@@ -9,8 +9,10 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-# Runner validates the Unix main-thread stack before opening a window.
-rustix = { version = "=1.1.6", features = ["process"] }
+# Bounded PNG/JPEG decoding reuses the exact image version already locked by GPUI.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+# Runner validates the Unix main-thread stack; assets open confined files without following symlinks.
+rustix = { version = "=1.1.6", features = ["process", "fs"] }
 # Bounded owned commit transport between JS workers and the UI thread.
 async-channel = "=2.5.0"
 thiserror = "=2.0.21"

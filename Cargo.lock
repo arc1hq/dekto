@@ -5204,6 +5204,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tansy-assets"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "rustix",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "tansy-core"
 version = "0.0.0"
 dependencies = [
