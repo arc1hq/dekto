@@ -1,0 +1,79 @@
+{
+  "scenario": "raw-hidden-update",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "raw": "old"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65537,
+          "text": ""
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65537,
+          "text": "latest"
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65537,
+          "text": ""
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

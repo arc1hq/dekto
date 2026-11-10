@@ -1,0 +1,176 @@
+use crate::MAX_ID;
+
+/// Maximum magnitude of every numeric style input (2^24).
+pub const MAX_MAGNITUDE: f64 = 16_777_216.0;
+
+/// Typed construction constraints; decoders add paths at their own boundary.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ValueError {
+    /// Nonfinite floating-point input.
+    #[error("{value} must be finite")]
+    NonFinite {
+        /// Rejected primitive.
+        value: f64,
+    },
+    /// Finite value below a lower bound.
+    #[error("{value} must be at least {minimum}")]
+    BelowMinimum {
+        /// Rejected primitive.
+        value: f64,
+        /// Inclusive lower bound.
+        minimum: f64,
+    },
+    /// Finite value outside inclusive bounds.
+    #[error("{value} must be in {minimum}..={maximum}")]
+    OutOfRange {
+        /// Rejected primitive.
+        value: f64,
+        /// Inclusive lower bound.
+        minimum: f64,
+        /// Inclusive upper bound.
+        maximum: f64,
+    },
+    /// Identity exceeds the exact JavaScript integer range.
+    #[error("identity {value} exceeds {maximum}")]
+    IdentityRange {
+        /// Rejected primitive.
+        value: u64,
+        /// Inclusive upper bound.
+        maximum: u64,
+    },
+    /// Finite style input exceeds the supported magnitude.
+    #[error("magnitude of {value} exceeds {bound}")]
+    Magnitude {
+        /// Rejected primitive.
+        value: f64,
+        /// Inclusive magnitude bound.
+        bound: f64,
+    },
+    /// Event priority contradicts its kind.
+    #[error("priority contradicts event kind")]
+    EventPriority,
+}
+
+macro_rules! scalar {
+    ($name:ident, $doc:literal, $valid:expr, $error:expr) => {
+        #[doc = $doc]
+        #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+        pub struct $name(f64);
+
+        impl $name {
+            /// Checks finiteness and the scalar constraint once.
+            ///
+            /// # Errors
+            /// Returns the violated constraint with the offending value.
+            pub fn new(value: f64) -> Result<Self, ValueError> {
+                if !value.is_finite() {
+                    return Err(ValueError::NonFinite { value });
+                }
+                if value.abs() > MAX_MAGNITUDE {
+                    return Err(ValueError::Magnitude {
+                        value,
+                        bound: MAX_MAGNITUDE,
+                    });
+                }
+                if ($valid)(value) {
+                    Ok(Self(value))
+                } else {
+                    Err(($error)(value))
+                }
+            }
+
+            /// Returns the validated primitive without conversion or allocation.
+            #[must_use]
+            pub const fn get(self) -> f64 {
+                self.0
+            }
+        }
+
+        impl TryFrom<f64> for $name {
+            type Error = ValueError;
+
+            fn try_from(value: f64) -> Result<Self, Self::Error> {
+                Self::new(value)
+            }
+        }
+
+        impl From<$name> for f64 {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+    };
+}
+
+scalar!(
+    Finite,
+    "Finite signed logical-point value, including negative margins.",
+    |value: f64| value.is_finite(),
+    |value| ValueError::NonFinite { value }
+);
+
+scalar!(
+    NonNegative,
+    "Finite nonnegative measurement or flex factor; magnitude at most 2^24.",
+    |value: f64| value.is_finite() && value >= 0.0,
+    |value| ValueError::BelowMinimum {
+        value,
+        minimum: 0.0
+    }
+);
+
+scalar!(
+    Opacity,
+    "Finite ancestor-multiplied alpha in the inclusive range 0..=1.",
+    |value: f64| value.is_finite() && (0.0..=1.0).contains(&value),
+    |value| ValueError::OutOfRange {
+        value,
+        minimum: 0.0,
+        maximum: 1.0
+    }
+);
+
+/// JS-safe identity, never an arena index. Root/JS ranges are checked at allocation
+/// because references can legally name either class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
+pub struct NodeId(u64);
+
+impl NodeId {
+    /// Constructs an exactly representable JS integer.
+    ///
+    /// # Errors
+    /// Rejects values above 2^53-1.
+    pub fn new(value: u64) -> Result<Self, ValueError> {
+        if value <= MAX_ID {
+            Ok(Self(value))
+        } else {
+            Err(ValueError::IdentityRange {
+                value,
+                maximum: MAX_ID,
+            })
+        }
+    }
+
+    /// Returns the wire identity, never a storage slot.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<u64> for NodeId {
+    type Error = ValueError;
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<NodeId> for u64 {
+    fn from(value: NodeId) -> Self {
+        value.0
+    }
+}

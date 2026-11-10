@@ -1,0 +1,212 @@
+//! Work counters prove that updates stay incremental: each test fails if an update
+//! falls back to per-node work over the whole tree. Counts are deterministic.
+use super::*;
+use crate::{
+    retained::Counters,
+    shapes::{self, Mounted, Shape},
+};
+
+const NODES: usize = 5_000;
+
+struct Mounted5k {
+    cx: gpui::VisualTestContext,
+    view: gpui::Entity<Surface>,
+    mounted: Mounted,
+}
+
+fn mounted(shape: Shape) -> Result<Mounted5k, Box<dyn Error>> {
+    let mut app = TestAppContext::single();
+    let window = app.open_window(size(px(640.0), px(480.0)), |_, _| surface(Rc::new(|_| {})));
+    let view = window.root(&mut app)?;
+    let mut cx = gpui::VisualTestContext::from_window(window.into(), &app);
+    let mounted = shapes::mount(shape, NODES, id(0))?;
+    commit(&mut cx, &view, mounted.batch.ops.clone())?;
+    Ok(Mounted5k { cx, view, mounted })
+}
+
+impl Mounted5k {
+    fn counters(&mut self) -> Counters {
+        let view = &self.view;
+        self.cx.update(|_, cx| view.read(cx).renderer.counters())
+    }
+
+    /// Work done by one commit and the frame GPUI draws after it.
+    fn work(&mut self, ops: Vec<Op>) -> Result<Counters, Box<dyn Error>> {
+        let before = self.counters();
+        commit(&mut self.cx, &self.view, ops)?;
+        Ok(difference(before, self.counters()))
+    }
+
+    fn refresh(&mut self) -> Counters {
+        let before = self.counters();
+        self.cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        difference(before, self.counters())
+    }
+
+    fn visible(&mut self) -> u64 {
+        let view = &self.view;
+        self.cx.update(|_, cx| {
+            let tree = &view.read(cx).tree;
+            tree.roots().next().map_or(0, |root| {
+                root.walk()
+                    .filter(|node| {
+                        !matches!(node.kind(), NodeKind::Element(Kind::Raw(_)))
+                            && !matches!(
+                                node.parent().map(NodeRef::kind),
+                                Some(NodeKind::Element(Kind::Text(_)))
+                            )
+                    })
+                    .count() as u64
+            })
+        })
+    }
+}
+
+fn difference(before: Counters, after: Counters) -> Counters {
+    Counters {
+        styled: after.styled - before.styled,
+        layout_writes: after.layout_writes - before.layout_writes,
+        child_reads: after.child_reads - before.child_reads,
+        paragraphs: after.paragraphs - before.paragraphs,
+        shapes: after.shapes - before.shapes,
+        measures: after.measures - before.measures,
+        painted: after.painted - before.painted,
+        growth: after.growth - before.growth,
+        extent_reads: after.extent_reads - before.extent_reads,
+    }
+}
+
+const SHAPES: [Shape; 3] = [Shape::Siblings, Shape::App, Shape::Reflow];
+
+#[::core::prelude::v1::test]
+fn text_change_rebuilds_one_paragraph_and_measures_one_leaf() -> TestResult {
+    for shape in SHAPES {
+        let mut tree = mounted(shape)?;
+        let visible = tree.visible();
+        for text in [shapes::LONG_LABEL, shapes::SHORT_LABEL] {
+            let work = tree.work(shapes::relabel(tree.mounted.label, text).ops)?;
+            assert_eq!(work.paragraphs, 1, "{}: {work:?}", shape.name());
+            assert_eq!(work.layout_writes, 1, "{}: {work:?}", shape.name());
+            assert_eq!(work.styled, 0, "{}: {work:?}", shape.name());
+            assert_eq!(work.child_reads, 0, "{}: {work:?}", shape.name());
+            assert_eq!(work.growth, 0, "{}: {work:?}", shape.name());
+            // Taffy asks only the dirty leaf, for seven constraint pairs at this Taffy
+            // pin, and the memo shapes it once; a fallback would measure every leaf.
+            assert!(work.measures <= 8, "{}: {work:?}", shape.name());
+            assert_eq!(work.shapes, 1, "{}: {work:?}", shape.name());
+            // The paint pass is the one per-frame walk, over visible nodes only.
+            assert_eq!(work.painted, visible, "{}: {work:?}", shape.name());
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn paint_only_change_skips_layout_and_text() -> TestResult {
+    for shape in SHAPES {
+        let mut tree = mounted(shape)?;
+        let work = tree.work(shapes::recolour(&tree.mounted, 9).ops)?;
+        assert_eq!(work.styled, 1, "{}: {work:?}", shape.name());
+        assert_eq!(work.layout_writes, 0, "{}: {work:?}", shape.name());
+        assert_eq!(work.measures, 0, "{}: {work:?}", shape.name());
+        assert_eq!(work.shapes, 0, "{}: {work:?}", shape.name());
+        assert_eq!(work.paragraphs, 0, "{}: {work:?}", shape.name());
+        assert_eq!(work.child_reads, 0, "{}: {work:?}", shape.name());
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn frame_without_changes_only_paints() -> TestResult {
+    for shape in SHAPES {
+        let mut tree = mounted(shape)?;
+        let visible = tree.visible();
+        let work = tree.refresh();
+        assert_eq!(
+            work,
+            Counters {
+                painted: visible,
+                ..Counters::default()
+            },
+            "{}",
+            shape.name()
+        );
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn structural_edits_reread_only_the_changed_child_list() -> TestResult {
+    let mut tree = mounted(Shape::Reflow)?;
+    let rows = tree.cx.update(|_, cx| {
+        tree.view
+            .read(cx)
+            .tree
+            .get(id(0))
+            .map_or(0, |root| root.children().count() as u64)
+    });
+    let row = shapes::node(NODES + 10)?;
+    let work = tree.work(vec![
+        Op::Create {
+            id: row,
+            kind: Kind::View(Props::default()),
+        },
+        Op::Append {
+            parent: id(0),
+            child: row,
+        },
+    ])?;
+    assert_eq!(work.child_reads, rows + 1, "{work:?}");
+    assert_eq!(work.styled, 1, "{work:?}");
+    assert_eq!(work.paragraphs, 0, "{work:?}");
+    assert_eq!(work.measures, 0, "{work:?}");
+    // Moving a whole row, paragraph included, between parents re-reads two child lists
+    // and restyles nothing: its percentage growth does not change.
+    let first = tree.mounted.tile;
+    let work = tree.work(vec![
+        Op::Remove {
+            parent: id(0),
+            child: first,
+        },
+        Op::Append {
+            parent: row,
+            child: first,
+        },
+    ])?;
+    assert_eq!(work.child_reads, rows + 1, "{work:?}");
+    assert_eq!(work.styled, 0, "{work:?}");
+    assert_eq!(work.paragraphs, 0, "{work:?}");
+    assert_eq!(work.growth, 1, "{work:?}");
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn unmount_frees_all_derived_state() -> TestResult {
+    let mut tree = mounted(Shape::App)?;
+    let top_level: Vec<NodeId> = tree.cx.update(|_, cx| {
+        tree.view
+            .read(cx)
+            .tree
+            .get(id(0))
+            .map(|root| root.children().map(NodeRef::id).collect())
+            .unwrap_or_default()
+    });
+    let mut ops: Vec<Op> = top_level
+        .iter()
+        .map(|&child| Op::Remove {
+            parent: id(0),
+            child,
+        })
+        .collect();
+    ops.extend(top_level.iter().map(|&node| Op::Destroy { id: node }));
+    tree.work(ops)?;
+    let view = &tree.view;
+    let derived = tree
+        .cx
+        .update(|_, cx| view.read(cx).renderer.derived_nodes());
+    assert_eq!(derived, 1, "only the root keeps derived state");
+    Ok(())
+}

@@ -1,0 +1,23 @@
+[package]
+name = "tansy-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tansy-core = { path = "../tansy-core" }
+tansy-gpui = { path = "../tansy-gpui" }
+tansy-js = { path = "../tansy-js" }
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+tansy-gpui = { path = "../tansy-gpui", features = ["test-support"] }
+serde_json.workspace = true
+tansy-core = { path = "../tansy-core", features = ["serde"] }

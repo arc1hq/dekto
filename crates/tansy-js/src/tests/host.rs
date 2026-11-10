@@ -1,0 +1,210 @@
+use super::*;
+
+#[test]
+fn session_and_attributes() -> TestResult {
+    let outputs = evaluate(
+        r"
+        const descriptor = Object.getOwnPropertyDescriptor(globalThis, '__tansy');
+        console.log(descriptor.writable, descriptor.configurable, Object.isFrozen(__tansy.startup), Object.isFrozen(__tansy.startup.roots));
+        for (const key of Object.keys(__tansy)) if (Object.getOwnPropertyDescriptor(__tansy,key).writable) throw Error(key);
+        try { __tansy.commit({version:6,ops:[]}); } catch(e) { console.log(e instanceof Error); }
+        __tansy.acknowledge({version:6});
+        try { __tansy.acknowledge({version:6}); } catch(e) { console.log('twice'); }
+        __tansy.commit({version:6,ops:[]});
+    ",
+    )?;
+    assert!(outputs.iter().any(
+        |output| matches!(output, Output::Console {text,..} if text == "false false true true")
+    ));
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::Acknowledged(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::Batch(_)))
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn shutdown_interrupts_running_script_and_last_drop_joins() -> TestResult {
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(
+        options("console.log('entered'); while(true) {}"),
+        move |output| {
+            let _ = sender.send(output);
+        },
+    )?;
+    assert!(matches!(receiver.recv()?, Output::Console { .. }));
+    handle.shutdown();
+    handle.join()?;
+    assert!(
+        receiver
+            .try_iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::Shutdown)))
+    );
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(options(""), move |output| {
+        let _ = sender.send(output);
+    })?;
+    assert!(matches!(receiver.recv()?, Output::Ready));
+    drop(handle);
+    assert!(
+        receiver
+            .try_iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::Shutdown)))
+    );
+    Ok(())
+}
+
+#[test]
+fn fatal_shapes_and_throwing_handler() -> TestResult {
+    for (script, reason, shape) in [
+        (
+            "__tansy.acknowledge({version:2})",
+            StopReason::Version,
+            "version",
+        ),
+        (
+            "__tansy.acknowledge({version:6});__tansy.commit(null)",
+            StopReason::Decode,
+            "decode",
+        ),
+    ] {
+        let (sender, receiver) = mpsc::channel();
+        let source = format!(
+            "__tansy.listen({{event(){{}},fatal(e){{console.log(e.kind);try{{__tansy.commit({{version:6,ops:[]}})}}catch(e){{console.log('stopped')}}throw Error('fatal-handler')}}}});{script}"
+        );
+        let handle = spawn(options(&source), move |output| {
+            let _ = sender.send(output);
+        })?;
+        handle.join()?;
+        let outputs: Vec<_> = receiver.try_iter().collect();
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Console {text,..} if text == shape)),
+            "{outputs:?}"
+        );
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Stopped(actual) if *actual == reason))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn apply_fatal_is_delivered_once_and_stops_events() -> TestResult {
+    let outputs = manual(
+        "__tansy.acknowledge({version:6});__tansy.listen({event(){console.log('event')},fatal(e){console.log(e.kind,e.error.level,e.error.reason.code)}})",
+        vec![
+            Message::Apply(ApplyError::Batch {
+                reason: tansy_core::Reason::Revision,
+            }),
+            Message::Apply(ApplyError::Batch {
+                reason: tansy_core::Reason::Revision,
+            }),
+            Message::Event(Event {
+                node: tansy_core::NodeId::new(0)?,
+                kind: tansy_core::EventKind::Press,
+            }),
+        ],
+    )?;
+    assert_eq!(console_text(&outputs), ["apply batch revision"]);
+    Ok(())
+}
+
+#[test]
+fn memory_and_stack_failures_are_reported() -> TestResult {
+    for source in [
+        "function recurse(){return recurse()+1}recurse()",
+        "let values=[];for(;;) values.push(new Array(10000).fill('memory'))",
+    ] {
+        let mut config = options(source);
+        config.limits.memory_bytes = 8 * 1024 * 1024;
+        let outputs = evaluate_options(config)?;
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Exception { .. })),
+            "{outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn console_inspects_value_classes_without_throwing() -> TestResult {
+    let outputs = evaluate(
+        r"
+        const cycle={};cycle.self=cycle;
+        for(const level of ['log','info','warn','error','debug']) console[level]('plain',undefined,null,true,12,12n,Symbol('symbol'),[1,'two'],{value:3},cycle);
+        console.log(Error('inspected'));
+        console.log({get value(){throw Error('inspector')}});
+        console.log(()=>1);
+        console.log(typeof window,typeof document,typeof process,typeof require,typeof module,typeof navigator,typeof fetch,typeof Intl);
+    ",
+    )?;
+    for level in [
+        ConsoleLevel::Log,
+        ConsoleLevel::Info,
+        ConsoleLevel::Warn,
+        ConsoleLevel::Error,
+        ConsoleLevel::Debug,
+    ] {
+        assert!(outputs.iter().any(|output| matches!(output,Output::Console {level:actual,text} if *actual == level && text == "plain undefined null true 12 12 Symbol(symbol) [1, two] {value: 3} {self: [Circular]}")),"{outputs:?}");
+    }
+    assert!(outputs.iter().any(
+        |output| matches!(output,Output::Console {text,..} if text.contains("test-bundle.js"))
+    ));
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output,Output::Console {text,..} if text == "[Uninspectable]"))
+    );
+    assert!(outputs.iter().any(|output| matches!(output,Output::Console {text,..} if text == "undefined undefined undefined undefined undefined undefined undefined undefined")));
+    Ok(())
+}
+
+#[test]
+fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
+    let outputs = manual(
+        r"
+        __tansy.acknowledge({version:6});
+        __tansy.listen({event(){throw Error('replaced')},fatal(){}});
+        __tansy.listen({event(e){console.log(e.node)},fatal(){}});
+        console = null; setTimeout = null; queueMicrotask = null; performance = null;
+    ",
+        vec![Message::Event(Event {
+            node: tansy_core::NodeId::new(0)?,
+            kind: tansy_core::EventKind::Press,
+        })],
+    )?;
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output,Output::Exception {message,..} if message != "replaced"))
+    );
+    let outputs = manual(
+        "__tansy.acknowledge({version:6})",
+        vec![Message::Event(Event {
+            node: tansy_core::NodeId::new(0)?,
+            kind: tansy_core::EventKind::Press,
+        })],
+    )?;
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. }))
+    );
+    Ok(())
+}

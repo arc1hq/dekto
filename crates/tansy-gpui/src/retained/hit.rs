@@ -1,0 +1,409 @@
+//! Pointer hit testing in Rust over the interactive regions of the last painted frame.
+//!
+//! Regions are the border boxes of `View`s and paragraphs that take presses, have a
+//! hover overlay or declare a cursor, clipped to the window's content mask and to every
+//! clipping ancestor; later-painted regions are on top. Nodes without such interest add
+//! no region and so never occlude one, for hover as for press.
+//!
+//! Press semantics follow the GPUI element renderer exactly: a primary-button
+//! press-down marks every pressable region under the pointer; the release then offers
+//! the press to marked regions under the pointer, topmost first, and the first that
+//! accepts wins. A paragraph accepts only when press-down and release resolve to the
+//! same target.
+//!
+//! Hover resolves to the topmost region under the pointer, pressable or not, and within
+//! a paragraph to the innermost span under the pointer that has a hover overlay or a
+//! cursor; the renderer's hover chain is that node and its ancestors.
+//!
+//! The frame also records each painted scroll container with the nearest scroll
+//! container around it, which is the chain wheel input is routed along.
+use super::{nodes::Ticket, text::TextHit};
+use gpui::{Bounds, Pixels, Point, px};
+use std::rc::Rc;
+use tansy_core::NodeId;
+
+/// Index of a region in paint order within one frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct RegionIndex(u32);
+
+pub(super) enum RegionKind {
+    View,
+    Paragraph {
+        /// Painted bounds of the text leaf, which positions are resolved against.
+        leaf: Bounds<Pixels>,
+        /// Hit geometry of the lines the paragraph paints in the same frame.
+        text: Rc<TextHit>,
+    },
+}
+
+pub(super) struct Region {
+    node: NodeId,
+    /// Border box clipped to the content mask, as GPUI's hit test clips hitboxes.
+    bounds: Bounds<Pixels>,
+    kind: RegionKind,
+    /// Whether presses can resolve here; hover-only regions take none.
+    press: bool,
+}
+
+/// Cells of this size cover the viewport; most regions touch only a few of them.
+const CELL: Pixels = px(32.0);
+
+/// Regions covering more cells than this are scanned on every query instead of being
+/// copied into each cell, which bounds the index to `LARGE_CELLS` entries per region.
+const LARGE_CELLS: usize = 64;
+
+/// Uniform grid over the viewport in compressed rows: cell `c` holds
+/// `entries[starts[c]..starts[c + 1]]`, region indices in paint order.
+struct Grid {
+    columns: usize,
+    rows: usize,
+    starts: Vec<usize>,
+    entries: Vec<RegionIndex>,
+    large: Vec<RegionIndex>,
+}
+
+impl Grid {
+    /// Compressed-row construction in two passes, so no per-cell vectors are allocated.
+    // Every cell index from a `CellSpan` is below `columns * rows`, because `cell_of`
+    // clamps into the grid, and `starts` holds `columns * rows + 1` prefix offsets.
+    #[allow(clippy::indexing_slicing)]
+    fn new(columns: usize, rows: usize, spans: &[Option<CellSpan>]) -> Self {
+        let cells = columns * rows;
+        let mut starts = vec![0_usize; cells + 1];
+        let mut large = Vec::new();
+        for (index, span) in spans.iter().enumerate() {
+            match span {
+                Some(span) if span.count() > LARGE_CELLS => large.push(region_index(index)),
+                Some(span) => span.for_each(columns, |cell| starts[cell + 1] += 1),
+                None => {}
+            }
+        }
+        for cell in 0..cells {
+            starts[cell + 1] += starts[cell];
+        }
+        let mut cursor = starts.clone();
+        let mut entries = vec![RegionIndex(0); starts[cells]];
+        for (index, span) in spans.iter().enumerate() {
+            if let Some(span) = span.filter(|span| span.count() <= LARGE_CELLS) {
+                span.for_each(columns, |cell| {
+                    entries[cursor[cell]] = region_index(index);
+                    cursor[cell] += 1;
+                });
+            }
+        }
+        debug_assert!((0..cells).all(|cell| cursor[cell] == starts[cell + 1]));
+        Self {
+            columns,
+            rows,
+            starts,
+            entries,
+            large,
+        }
+    }
+
+    // Same invariant as `new`: callers clamp cell coordinates into the grid.
+    #[allow(clippy::indexing_slicing)]
+    fn cell(&self, cell: usize) -> &[RegionIndex] {
+        debug_assert!(cell + 1 < self.starts.len());
+        &self.entries[self.starts[cell]..self.starts[cell + 1]]
+    }
+}
+
+/// Inclusive cell rectangle of one region.
+#[derive(Clone, Copy)]
+struct CellSpan {
+    first_column: usize,
+    last_column: usize,
+    first_row: usize,
+    last_row: usize,
+}
+
+impl CellSpan {
+    fn count(self) -> usize {
+        (self.last_column - self.first_column + 1) * (self.last_row - self.first_row + 1)
+    }
+
+    fn for_each(self, columns: usize, mut visit: impl FnMut(usize)) {
+        for row in self.first_row..=self.last_row {
+            for column in self.first_column..=self.last_column {
+                visit(row * columns + column);
+            }
+        }
+    }
+}
+
+// Cell coordinates of finite, viewport-clipped geometry; negative values cannot occur.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn cell_of(offset: Pixels, limit: usize) -> usize {
+    ((offset / CELL).floor().max(0.0) as usize).min(limit - 1)
+}
+
+/// Index of a scroll region in paint order within one frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ScrollerIndex(u32);
+
+/// A painted scroll container: where it takes wheel input and where input goes next.
+struct ScrollRegion {
+    /// Tickets, not slots: a commit may retire the node before the next frame.
+    container: Ticket,
+    /// Border box clipped like a press region.
+    bounds: Bounds<Pixels>,
+    /// Nearest painted scroll container around this one.
+    outer: Option<ScrollerIndex>,
+}
+
+/// The press regions of one painted frame and the presses awaiting release.
+#[derive(Default)]
+pub(super) struct HitIndex {
+    viewport: Bounds<Pixels>,
+    regions: Vec<Region>,
+    grid: Option<Grid>,
+    /// Regions marked by a primary press-down, with the press-down position.
+    pending: Vec<(NodeId, Point<Pixels>)>,
+    scrollers: Vec<ScrollRegion>,
+}
+
+impl HitIndex {
+    /// Starts a frame's regions. Pending presses survive, as GPUI keeps them per element.
+    pub(super) fn begin(&mut self, viewport: Bounds<Pixels>) {
+        self.viewport = viewport;
+        self.regions.clear();
+        self.scrollers.clear();
+        self.grid = None;
+    }
+
+    /// The window's content mask for this frame, the outermost clip.
+    pub(super) fn viewport(&self) -> Bounds<Pixels> {
+        self.viewport
+    }
+
+    /// Records an interactive region; `clip` is the frame's effective clip at the node.
+    pub(super) fn push(
+        &mut self,
+        node: NodeId,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        kind: RegionKind,
+        press: bool,
+    ) {
+        debug_assert!(u32::try_from(self.regions.len()).is_ok());
+        self.regions.push(Region {
+            node,
+            bounds: bounds.intersect(&clip),
+            kind,
+            press,
+        });
+    }
+
+    /// Records a painted scroll container inside `outer`.
+    pub(super) fn push_scroller(
+        &mut self,
+        container: Ticket,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        outer: Option<ScrollerIndex>,
+    ) -> ScrollerIndex {
+        let index = ScrollerIndex(
+            u32::try_from(self.scrollers.len())
+                .unwrap_or_else(|_| unreachable!("core caps nodes far below u32::MAX")),
+        );
+        self.scrollers.push(ScrollRegion {
+            container,
+            bounds: bounds.intersect(&clip),
+            outer,
+        });
+        index
+    }
+
+    /// The scroll containers wheel input at `position` is offered to, innermost first:
+    /// the topmost painted container under the pointer, then each enclosing one.
+    /// O(painted scroll containers), once per wheel event.
+    pub(super) fn scroll_chain(&self, position: Point<Pixels>) -> Vec<Ticket> {
+        let mut chain = Vec::new();
+        if !self.viewport.contains(&position) {
+            return chain;
+        }
+        let mut next = self
+            .scrollers
+            .iter()
+            .rposition(|region| region.bounds.contains(&position));
+        while let Some(index) = next {
+            let Some(region) = self.scrollers.get(index) else {
+                unreachable!("outer links name earlier regions of the same frame");
+            };
+            chain.push(region.container);
+            next = region.outer.map(|outer| outer.0 as usize);
+            debug_assert!(next.is_none_or(|outer| outer < index));
+        }
+        chain
+    }
+
+    /// Primary press-down: mark every pressable region under `position`. Returns the
+    /// target a release here would deliver to, which the pressed overlay follows.
+    pub(super) fn press(&mut self, position: Point<Pixels>) -> Option<NodeId> {
+        let mut target = None;
+        for index in self.under(position) {
+            let region = self.region(index);
+            if !region.press {
+                continue;
+            }
+            let node = region.node;
+            target = target.or_else(|| match &region.kind {
+                RegionKind::View => Some(node),
+                RegionKind::Paragraph { leaf, text } => text.target(*leaf, position),
+            });
+            match self
+                .pending
+                .iter_mut()
+                .find(|(pending, _)| *pending == node)
+            {
+                Some(entry) => entry.1 = position,
+                None => self.pending.push((node, position)),
+            }
+        }
+        target
+    }
+
+    /// The innermost node hover resolves to at `position`: the topmost region, or the
+    /// span under the pointer in a paragraph region. Builds the grid on the first query
+    /// of a frame (see `under`), then costs O(regions sharing the cell + large regions).
+    pub(super) fn hover_target(&mut self, position: Point<Pixels>) -> Option<NodeId> {
+        let topmost = self.under(position).first().copied()?;
+        Some(self.hover_node(topmost, position))
+    }
+
+    /// `hover_target` by one reverse scan of the frame's regions, O(regions) with no
+    /// grid. A frame resolves hover once, where building the grid would cost more.
+    pub(super) fn hover_target_scan(&self, position: Point<Pixels>) -> Option<NodeId> {
+        if !self.viewport.contains(&position) {
+            return None;
+        }
+        let topmost = self
+            .regions
+            .iter()
+            .rposition(|region| region.bounds.contains(&position))?;
+        Some(self.hover_node(region_index(topmost), position))
+    }
+
+    fn hover_node(&self, index: RegionIndex, position: Point<Pixels>) -> NodeId {
+        let region = self.region(index);
+        match &region.kind {
+            RegionKind::View => region.node,
+            RegionKind::Paragraph { leaf, text } => {
+                text.hover_target(*leaf, position).unwrap_or(region.node)
+            }
+        }
+    }
+
+    /// Any release clears every mark. A primary release returns the winning target.
+    pub(super) fn release(&mut self, position: Point<Pixels>, primary: bool) -> Option<NodeId> {
+        let pending = std::mem::take(&mut self.pending);
+        if !primary || pending.is_empty() {
+            return None;
+        }
+        for index in self.under(position) {
+            let region = self.region(index);
+            // A commit since press-down may have withdrawn the node's press interest
+            // while it stays hoverable.
+            if !region.press {
+                continue;
+            }
+            let Some(&(_, down)) = pending.iter().find(|(node, _)| *node == region.node) else {
+                continue;
+            };
+            match &region.kind {
+                RegionKind::View => return Some(region.node),
+                RegionKind::Paragraph { leaf, text } => {
+                    let target = text.target(*leaf, down);
+                    if target.is_some() && target == text.target(*leaf, position) {
+                        return target;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Regions containing `position`, topmost (last painted) first. Builds the grid on
+    /// the first query of a frame: O(regions × covered cells, at most `LARGE_CELLS`).
+    /// A query then costs O(regions sharing the cell + large regions).
+    fn under(&mut self, position: Point<Pixels>) -> Vec<RegionIndex> {
+        if !self.viewport.contains(&position) {
+            return Vec::new();
+        }
+        if self.grid.is_none() {
+            self.grid = Some(self.build());
+        }
+        let Some(grid) = &self.grid else {
+            unreachable!("built above");
+        };
+        let column = cell_of(position.x - self.viewport.origin.x, grid.columns);
+        let row = cell_of(position.y - self.viewport.origin.y, grid.rows);
+        let mut found: Vec<RegionIndex> = grid
+            .cell(row * grid.columns + column)
+            .iter()
+            .chain(&grid.large)
+            .copied()
+            .filter(|index| self.region(*index).bounds.contains(&position))
+            .collect();
+        found.sort_unstable_by(|left, right| right.cmp(left));
+        found
+    }
+
+    fn build(&self) -> Grid {
+        let columns = cell_count(self.viewport.size.width);
+        let rows = cell_count(self.viewport.size.height);
+        let origin = self.viewport.origin;
+        let spans: Vec<Option<CellSpan>> = self
+            .regions
+            .iter()
+            .map(|region| {
+                (!region.bounds.is_empty()).then(|| CellSpan {
+                    first_column: cell_of(region.bounds.left() - origin.x, columns),
+                    last_column: cell_of(region.bounds.right() - origin.x, columns),
+                    first_row: cell_of(region.bounds.top() - origin.y, rows),
+                    last_row: cell_of(region.bounds.bottom() - origin.y, rows),
+                })
+            })
+            .collect();
+        Grid::new(columns, rows, &spans)
+    }
+
+    // Region indices are issued by `push` for this frame's vector and never outlive it.
+    #[allow(clippy::indexing_slicing)]
+    fn region(&self, index: RegionIndex) -> &Region {
+        debug_assert!((index.0 as usize) < self.regions.len());
+        &self.regions[index.0 as usize]
+    }
+
+    #[cfg(test)]
+    pub(super) fn brute_force(&self, position: Point<Pixels>) -> Vec<NodeId> {
+        if !self.viewport.contains(&position) {
+            return Vec::new();
+        }
+        self.regions
+            .iter()
+            .rev()
+            .filter(|region| region.bounds.contains(&position))
+            .map(|region| region.node)
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn indexed(&mut self, position: Point<Pixels>) -> Vec<NodeId> {
+        self.under(position)
+            .into_iter()
+            .map(|index| self.region(index).node)
+            .collect()
+    }
+}
+
+fn region_index(index: usize) -> RegionIndex {
+    RegionIndex(u32::try_from(index).unwrap_or_else(|_| unreachable!("regions fit in u32")))
+}
+
+// Viewport extents are finite and at most a few thousand points.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn cell_count(extent: Pixels) -> usize {
+    ((extent / CELL).ceil().max(1.0) as usize).max(1)
+}

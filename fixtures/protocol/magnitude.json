@@ -1,0 +1,389 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "gap": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "width": {
+                    "points": 16777217
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "width": {
+                    "percent": 16777217
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "padding": [0, 0, 16777217, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "margin": [-16777217, 0, 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "grow": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "shrink": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "border_width": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "border_radius": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "font_size": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "line_height": 16777217
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hidden": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hidden": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hidden": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hidden": {
+                "set": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "width": {
+                    "percent": 16777216
+                  },
+                  "height": {
+                    "points": 16777216
+                  },
+                  "margin": [-16777216, 16777216, 0, 0],
+                  "padding": [16777216, 16777216, 16777216, 16777216],
+                  "gap": 16777216,
+                  "grow": 16777216,
+                  "shrink": 16777216,
+                  "border_width": 16777216,
+                  "border_radius": 16777216,
+                  "font_size": 16777216,
+                  "line_height": 16777216
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "percent": 16777216.0
+                },
+                "height": {
+                  "points": 16777216.0
+                },
+                "margin": [-16777216.0, 16777216.0, 0.0, 0.0],
+                "padding": [16777216.0, 16777216.0, 16777216.0, 16777216.0],
+                "gap": 16777216.0,
+                "grow": 16777216.0,
+                "shrink": 16777216.0,
+                "border_width": 16777216.0,
+                "border_radius": 16777216.0,
+                "font_size": 16777216.0,
+                "line_height": 16777216.0
+              },
+              "press": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

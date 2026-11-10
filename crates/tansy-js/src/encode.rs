@@ -1,0 +1,143 @@
+use rquickjs::{Array, Ctx, IntoJs, Object, Value};
+use tansy_core::{ApplyError, Event, EventKind, Priority, Reason, Resource, Startup};
+
+pub(crate) enum Fatal {
+    Apply(ApplyError),
+    Decode(String),
+    Version { expected: u32, actual: u32 },
+}
+
+pub(crate) fn startup<'js>(ctx: &Ctx<'js>, startup: &Startup) -> rquickjs::Result<Value<'js>> {
+    let object = Object::new(ctx.clone())?;
+    object.set("version", startup.version)?;
+    let roots = Array::new(ctx.clone())?;
+    for (index, root) in startup.roots.iter().enumerate() {
+        roots.set(index, root.get())?;
+    }
+    object.set("roots", roots)?;
+    Ok(object.into_value())
+}
+
+pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
+    let object = Object::new(ctx.clone())?;
+    object.set("node", event.node.get())?;
+    object.set(
+        "kind",
+        match event.kind {
+            EventKind::Press => "press",
+        },
+    )?;
+    object.set(
+        "priority",
+        match event.kind.priority() {
+            Priority::Discrete => "discrete",
+            Priority::Continuous => "continuous",
+            Priority::Default => "default",
+        },
+    )?;
+    Ok(object.into_value())
+}
+
+fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    let code = match reason {
+        Reason::Version { actual, expected } => {
+            object.set("actual", *actual)?;
+            object.set("expected", *expected)?;
+            "version"
+        }
+        Reason::Limit {
+            resource,
+            limit,
+            value,
+        } => {
+            object.set(
+                "resource",
+                match resource {
+                    Resource::Depth => "depth",
+                    Resource::Nodes => "nodes",
+                    Resource::Ops => "ops",
+                    Resource::TextBytes => "text_bytes",
+                    Resource::TotalTextBytes => "total_text_bytes",
+                    Resource::BatchTextBytes => "batch_text_bytes",
+                },
+            )?;
+            object.set("limit", *limit)?;
+            object.set("value", *value)?;
+            "limit"
+        }
+        Reason::Id { id, high_water } => {
+            object.set("id", id.get())?;
+            if let Some(high_water) = high_water {
+                object.set("high_water", high_water.get())?;
+            }
+            "id"
+        }
+        Reason::Missing { id } => {
+            object.set("id", id.get())?;
+            "missing"
+        }
+        Reason::Kind { id } => {
+            object.set("id", id.get())?;
+            "kind"
+        }
+        Reason::Attached { id, parent } => {
+            object.set("id", id.get())?;
+            object.set("parent", parent.get())?;
+            "attached"
+        }
+        Reason::ChildKind { parent, child } => {
+            object.set("parent", parent.get())?;
+            object.set("child", child.get())?;
+            "child_kind"
+        }
+        Reason::Cycle { parent, child } => {
+            object.set("parent", parent.get())?;
+            object.set("child", child.get())?;
+            "cycle"
+        }
+        Reason::NotChild { parent, child } => {
+            object.set("parent", parent.get())?;
+            object.set("child", child.get())?;
+            "not_child"
+        }
+        Reason::Revision => "revision",
+    };
+    object.set("code", code)?;
+    Ok(object)
+}
+
+pub(crate) fn apply<'js>(ctx: &Ctx<'js>, error: &ApplyError) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    let (level, source) = match error {
+        ApplyError::Batch { reason } => ("batch", reason),
+        ApplyError::Op { op, reason } => {
+            object.set("op", *op)?;
+            ("op", reason)
+        }
+    };
+    object.set("level", level)?;
+    object.set("reason", reason(ctx, source)?)?;
+    Ok(object)
+}
+
+pub(crate) fn fatal<'js>(ctx: &Ctx<'js>, fatal: &Fatal) -> rquickjs::Result<Value<'js>> {
+    let object = Object::new(ctx.clone())?;
+    let kind = match fatal {
+        Fatal::Apply(error) => {
+            object.set("error", apply(ctx, error)?)?;
+            "apply"
+        }
+        Fatal::Decode(message) => {
+            object.set("message", message.as_str().into_js(ctx)?)?;
+            "decode"
+        }
+        Fatal::Version { expected, actual } => {
+            object.set("expected", *expected)?;
+            object.set("actual", *actual)?;
+            "version"
+        }
+    };
+    object.set("kind", kind)?;
+    Ok(object.into_value())
+}

@@ -1,0 +1,374 @@
+//! Optional deterministic harness for measuring protocol-driven render passes.
+use super::{Handle, application::Surface};
+use gpui::{TestAppContext, TestDispatcher, VisualTestContext};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use tansy_core::{NodeId, Tree};
+
+/// Failures from a single nonblocking headless commit application.
+#[derive(Debug, thiserror::Error)]
+pub enum ApplyNextError {
+    /// No commit is queued yet.
+    #[error("commit queue is empty")]
+    Empty,
+    /// The transport closed with no remaining commits.
+    #[error("commit transport is closed")]
+    Closed,
+    /// The atomic commit was rejected.
+    #[error(transparent)]
+    Rejected(#[from] tansy_core::ApplyError),
+}
+
+/// Scroll position of a container, in logical points from the top-left of its content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollOffset {
+    /// Horizontal offset.
+    pub x: f32,
+    /// Vertical offset.
+    pub y: f32,
+}
+
+/// Logical-point rectangle a node was painted with, in window coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaintedBounds {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+impl PaintedBounds {
+    /// The centre point, `(x, y)`.
+    #[must_use]
+    pub fn center(self) -> (f32, f32) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+}
+
+/// A headless native window using the same renderer and submission handle as production.
+pub struct Headless {
+    context: VisualTestContext,
+    view: gpui::Entity<Surface>,
+    receiver: async_channel::Receiver<tansy_core::Batch>,
+    handle: Handle,
+    root: NodeId,
+    hooks: super::RunHooks,
+    error: Box<dyn Fn(tansy_core::ApplyError)>,
+}
+
+impl Headless {
+    /// Registers a root and creates a deterministic GPUI test window.
+    ///
+    /// # Errors
+    /// Returns an identity or native root registration error.
+    pub fn new() -> Result<Self, super::RunError> {
+        Self::with_events(|_| {})
+    }
+
+    /// Creates a window whose pointer events use the production event callback path.
+    ///
+    /// # Errors
+    /// Returns identity or native root registration failures.
+    pub fn with_events(
+        event: impl Fn(tansy_core::Event) + 'static,
+    ) -> Result<Self, super::RunError> {
+        Self::observed(event, |_| {}, super::RunHooks::default())
+    }
+
+    /// Creates a headless window with production apply/error observation semantics.
+    ///
+    /// # Errors
+    /// Returns root identity or registration errors.
+    pub fn observed(
+        event: impl Fn(tansy_core::Event) + 'static,
+        error: impl Fn(tansy_core::ApplyError) + 'static,
+        hooks: super::RunHooks,
+    ) -> Result<Self, super::RunError> {
+        Self::build(TestAppContext::single(), event, error, hooks)
+    }
+
+    /// Creates a headless window that shapes text with the platform's real font system
+    /// instead of GPUI's fixed-advance test shaper. Call it from the main thread.
+    ///
+    /// # Errors
+    /// Returns root identity or registration errors.
+    pub fn with_platform_text() -> Result<Self, super::RunError> {
+        let platform = gpui_platform::current_platform(true);
+        let context = TestAppContext::build_with_text_system(
+            TestDispatcher::new(0),
+            None,
+            platform.text_system(),
+        );
+        Self::build(context, |_| {}, |_| {}, super::RunHooks::default())
+    }
+
+    fn build(
+        mut context: TestAppContext,
+        event: impl Fn(tansy_core::Event) + 'static,
+        error: impl Fn(tansy_core::ApplyError) + 'static,
+        hooks: super::RunHooks,
+    ) -> Result<Self, super::RunError> {
+        let root = NodeId::new(0)?;
+        let mut tree = Tree::default();
+        tree.add_root(root)?;
+        let window =
+            context.open_window(gpui::size(gpui::px(640.0), gpui::px(480.0)), move |_, _| {
+                Surface::new(
+                    tree,
+                    root,
+                    super::Options::default().background,
+                    Rc::new(event),
+                )
+            });
+        let view = window
+            .root(&mut context)
+            .unwrap_or_else(|_| unreachable!("new test window has a root"));
+        let context = VisualTestContext::from_window(window.into(), &context);
+        let (batches, receiver) = async_channel::bounded(64);
+        let (quit, _) = async_channel::bounded(1);
+        Ok(Self {
+            context,
+            view,
+            receiver,
+            handle: Handle { batches, quit },
+            root,
+            hooks,
+            error: Box::new(error),
+        })
+    }
+
+    /// Returns the already registered native root.
+    #[must_use]
+    pub fn root(&self) -> NodeId {
+        self.root
+    }
+
+    /// Returns a clone of the production nonblocking transport handle.
+    #[must_use]
+    pub fn handle(&self) -> Handle {
+        self.handle.clone()
+    }
+
+    /// Applies all currently queued commits in order, without drawing.
+    ///
+    /// # Errors
+    /// Returns the first rejected atomic commit and freezes the session.
+    pub fn apply_pending(&mut self) -> Result<(), tansy_core::ApplyError> {
+        while let Ok(batch) = self.receiver.try_recv() {
+            self.apply(batch)?;
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, batch: tansy_core::Batch) -> Result<(), tansy_core::ApplyError> {
+        let result = self.context.update(|_, cx| {
+            self.view
+                .update(cx, |view, cx| view.apply_observed(batch, cx))
+        });
+        super::application::observe_result(
+            result.clone(),
+            &*self.error,
+            self.hooks.applied.as_deref(),
+        );
+        result.map(|_| ())
+    }
+
+    /// Applies one queued commit, failing promptly when the producer has not submitted.
+    /// Synchronize with the producer before calling; this method never blocks.
+    ///
+    /// # Errors
+    /// Returns an empty/closed transport or rejected commit.
+    pub fn apply_next(&mut self) -> Result<(), ApplyNextError> {
+        let batch = self.receiver.try_recv().map_err(|error| match error {
+            async_channel::TryRecvError::Empty => ApplyNextError::Empty,
+            async_channel::TryRecvError::Closed => ApplyNextError::Closed,
+        })?;
+        self.apply(batch)?;
+        Ok(())
+    }
+
+    /// Reads the retained tree without exposing renderer types.
+    pub fn inspect<R>(&mut self, read: impl FnOnce(&Tree) -> R) -> R {
+        self.context.update(|_, cx| read(&self.view.read(cx).tree))
+    }
+
+    /// Draws a frame, then clicks the center of the bounds `node` was painted with.
+    /// Returns false when `node` was not painted (absent, hidden, detached or inline).
+    pub fn click_node(&mut self, node: NodeId) -> bool {
+        self.render_pass();
+        let bounds = self
+            .context
+            .update(|_, cx| self.view.read(cx).renderer.painted_bounds(node));
+        let Some(bounds) = bounds else {
+            return false;
+        };
+        self.context
+            .simulate_click(bounds.center(), gpui::Modifiers::default());
+        true
+    }
+
+    /// Sends one precise (trackpad) wheel event of `delta_x`, `delta_y` logical points at
+    /// the centre of the bounds `node` was painted with, through GPUI's input dispatch.
+    /// Positive deltas reveal content above and to the left. A moved offset draws exactly
+    /// one frame. Returns false when `node` was not painted in the latest frame.
+    pub fn scroll_node(&mut self, node: NodeId, delta_x: f32, delta_y: f32) -> bool {
+        let bounds = self
+            .context
+            .update(|_, cx| self.view.read(cx).renderer.painted_bounds(node));
+        let Some(bounds) = bounds else {
+            return false;
+        };
+        self.context.simulate_event(gpui::ScrollEvent {
+            position: bounds.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(delta_x), gpui::px(delta_y))),
+            ..Default::default()
+        });
+        true
+    }
+
+    /// Sends one precise wheel event of `delta_x`, `delta_y` logical points at window
+    /// point `(x, y)` through GPUI's input dispatch, as `scroll_node` does.
+    pub fn scroll_at(&mut self, (x, y): (f32, f32), delta_x: f32, delta_y: f32) {
+        self.context.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(delta_x), gpui::px(delta_y))),
+            ..Default::default()
+        });
+    }
+
+    /// Moves the pointer to window point `(x, y)` with no button held, through GPUI's
+    /// input dispatch. A move that changes what is drawn draws exactly one frame.
+    pub fn move_pointer(&mut self, (x, y): (f32, f32)) {
+        self.context.simulate_mouse_move(
+            gpui::point(gpui::px(x), gpui::px(y)),
+            None,
+            gpui::Modifiers::default(),
+        );
+    }
+
+    /// Moves the pointer out of the window, as the platform reports it.
+    pub fn exit_pointer(&mut self) {
+        self.context.simulate_event(gpui::MouseExitEvent {
+            position: gpui::point(gpui::px(-1.0), gpui::px(-1.0)),
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        });
+    }
+
+    /// Primary-button press-down at window point `(x, y)`, with no release.
+    pub fn press_down(&mut self, (x, y): (f32, f32)) {
+        self.context.simulate_mouse_down(
+            gpui::point(gpui::px(x), gpui::px(y)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+    }
+
+    /// Primary-button release at window point `(x, y)`; a completed press reaches the
+    /// event callback.
+    pub fn release(&mut self, (x, y): (f32, f32)) {
+        self.context.simulate_mouse_up(
+            gpui::point(gpui::px(x), gpui::px(y)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+    }
+
+    /// Bounds `node` was painted with in the latest frame, if it was painted.
+    pub fn painted_bounds(&mut self, node: NodeId) -> Option<PaintedBounds> {
+        self.context.update(|_, cx| {
+            self.view
+                .read(cx)
+                .renderer
+                .painted_bounds(node)
+                .map(|bounds| PaintedBounds {
+                    x: f32::from(bounds.origin.x),
+                    y: f32::from(bounds.origin.y),
+                    width: f32::from(bounds.size.width),
+                    height: f32::from(bounds.size.height),
+                })
+        })
+    }
+
+    /// The solid background the latest frame's scene draws for `node`: the first quad
+    /// with exactly `node`'s painted bounds and no border, which is the background quad
+    /// a node draws before its border and its descendants. `None` when `node` was not
+    /// painted or draws no background. Channels are rounded to 8 bits.
+    pub fn painted_background(&mut self, node: NodeId) -> Option<tansy_core::Color> {
+        let view = &self.view;
+        self.context.update(|window, cx| {
+            let bounds = view
+                .read(cx)
+                .renderer
+                .painted_bounds(node)?
+                .scale(window.scale_factor());
+            let quad = window.painted_quads().into_iter().find(|quad| {
+                quad.bounds == bounds && quad.border_widths == gpui::Edges::default()
+            })?;
+            let rgba = gpui::Rgba::from(quad.background.as_solid()?);
+            // Channels are in 0..=1, so the rounded products fit in u8.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let channel = |value: f32| (value * 255.0).round() as u8;
+            Some(tansy_core::Color::from([
+                channel(rgba.r),
+                channel(rgba.g),
+                channel(rgba.b),
+                channel(rgba.a),
+            ]))
+        })
+    }
+
+    /// The hovered nodes, root first: the node under the pointer and its ancestors.
+    pub fn hovered(&mut self) -> Vec<NodeId> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.hovered())
+    }
+
+    /// The pressed nodes, root first: a held press's target and its ancestors.
+    pub fn pressed(&mut self) -> Vec<NodeId> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.pressed())
+    }
+
+    /// The cursor resolved for the pointer, which every frame requests from GPUI.
+    pub fn cursor(&mut self) -> tansy_core::Cursor {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.cursor())
+    }
+
+    /// Native scroll offset of `node`, if it is a scroll container.
+    pub fn scroll_offset(&mut self, node: NodeId) -> Option<ScrollOffset> {
+        self.context.update(|_, cx| {
+            self.view
+                .read(cx)
+                .renderer
+                .scroll_offset(node)
+                .map(|offset| ScrollOffset {
+                    x: f32::from(offset.x),
+                    y: f32::from(offset.y),
+                })
+        })
+    }
+
+    /// Frames the renderer has painted so far. Applying a commit draws exactly one
+    /// frame, because GPUI's test harness draws dirty windows when an update ends.
+    pub fn frames(&mut self) -> u64 {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.frames())
+    }
+
+    /// Measures one full root render, layout, prepaint and paint, including frame cleanup.
+    /// Excludes commit application, native GPU presentation and real font shaping.
+    pub fn render_pass(&mut self) -> Duration {
+        self.context.update(|window, _| window.refresh());
+        let start = Instant::now();
+        self.context.update(|window, cx| window.draw(cx).clear(cx));
+        start.elapsed()
+    }
+}

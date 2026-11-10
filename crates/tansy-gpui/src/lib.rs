@@ -1,0 +1,19 @@
+//! Main-thread desktop renderer with owned, bounded protocol transport.
+mod application;
+mod overlay;
+mod paragraph;
+mod retained;
+mod style;
+mod transport;
+
+pub use application::run;
+pub use transport::*;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "test-support")]
+pub mod headless;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod shapes;

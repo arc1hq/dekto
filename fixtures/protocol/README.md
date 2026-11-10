@@ -1,0 +1,29 @@
+# Shared protocol fixtures
+
+Each JSON file is an independent runtime session:
+`{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
+Register roots in order, then process steps in order on the same Tree.
+A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
+An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 6 stable codes);
+assert the complete Tree is unchanged and continue with the next step.
+
+Snapshots include every retained node in ascending ID order, including detached
+subtrees. A snapshot node is `{id, kind, parent, children}`. Root kind and detached
+parent are null. Kind uses the protocol representation; View props include default
+`style: {}`, `press: false`, `hidden: false` and `scroll: "none"`; Text props have no `scroll`; `hover_style` and `pressed_style` appear only when non-empty; absent Style fields remain absent. Children are
+ordered IDs. Revision and allocation high-water are deliberately not snapshot
+fields; Rust tests compare the entire arena on rejection, including these values.
+
+`lifecycle.json` exercises mounting, patching, reordering, detachment, destruction,
+ID retirement and error atomicity. `matrix-*.json` covers every parent/child kind
+combination. Rust deserializes and applies all steps. TypeScript validates the wire
+structure of all batches (including structurally valid but semantically rejected
+ones). A wire-shape/numeric rejection is `{ "batch": unknown, "decode_error": true }`;
+both languages must reject decoding, without applying. `startup.json` also checks
+Startup and Acknowledgement messages. Native state semantics are tested in Rust, not reimplemented in JS.
+
+`hidden.json` covers retained visibility, `magnitude.json` the scalar magnitude boundaries, and `depth-*.json` rooted depth acceptance and rejection for append and insert, as a leaf and as a subtree, including detached subtrees.
+
+`scroll.json` covers the View-only `scroll` prop (set, patch, reset) and the `overflow` style field, the `kind` apply error for a scroll patch on Text, and decode errors for `scroll` on Text, unknown or null `scroll` and `overflow` values.
+
+`hover.json` covers `hover_style` and `pressed_style` on Views, paragraphs and inline spans (set, replace, reset, keep, and an empty overlay equal to none), the `cursor` style field, `kind` apply errors for overlay patches on raw text and roots, and decode errors for null, unknown and invalid overlay values and cursors. Serde accepts a JSON array where a style object is expected (derived struct decoding takes sequences), while the live decoder and the schema reject it, so that case is tested per decoder instead.

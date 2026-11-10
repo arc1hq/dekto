@@ -1,0 +1,71 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "text": {}
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "hidden": false
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65537
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "hidden": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

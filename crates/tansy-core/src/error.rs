@@ -1,0 +1,156 @@
+use crate::NodeId;
+
+/// Closed resource budget catalogue, encoded with stable snake-case codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Resource {
+    /// Root-relative nesting depth.
+    Depth,
+    /// Retained nodes.
+    Nodes,
+    /// Operations in a commit.
+    Ops,
+    /// Bytes in one raw string.
+    TextBytes,
+    /// Retained raw bytes.
+    TotalTextBytes,
+    /// Raw bytes carried by a commit.
+    BatchTextBytes,
+}
+
+impl std::fmt::Display for Resource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Depth => "depth",
+            Self::Nodes => "nodes",
+            Self::Ops => "ops",
+            Self::TextBytes => "text_bytes",
+            Self::TotalTextBytes => "total_text_bytes",
+            Self::BatchTextBytes => "batch_text_bytes",
+        })
+    }
+}
+
+/// Stable application failure codes and diagnostic payloads. Decode failures are separate.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum Reason {
+    /// Unsupported contract version.
+    #[error("version {actual}, expected {expected}")]
+    Version {
+        /// Received version.
+        actual: u32,
+        /// Supported version.
+        expected: u32,
+    },
+    /// Resource budget exceeded before mutation.
+    #[error("{resource}: {value} exceeds {limit}")]
+    Limit {
+        /// Budget name from the protocol catalogue.
+        resource: Resource,
+        /// Maximum permitted value.
+        limit: usize,
+        /// Attempted value.
+        value: usize,
+    },
+    /// Allocation is reserved, duplicate, or below the high-water mark.
+    #[error("invalid allocation {id:?}, high water {high_water:?}")]
+    Id {
+        /// Attempted identity.
+        id: NodeId,
+        /// Last accepted JS allocation.
+        #[cfg_attr(
+            feature = "serde",
+            serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "decode_high_water"
+            )
+        )]
+        high_water: Option<NodeId>,
+    },
+    /// Referenced node does not exist.
+    #[error("missing {id:?}")]
+    Missing {
+        /// Absent identity.
+        id: NodeId,
+    },
+    /// Target content does not support the operation.
+    #[error("wrong kind at {id:?}")]
+    Kind {
+        /// Target identity.
+        id: NodeId,
+    },
+    /// Structural mutation requires a detached subtree.
+    #[error("{id:?} attached to {parent:?}")]
+    Attached {
+        /// Attached target.
+        id: NodeId,
+        /// Current parent.
+        parent: NodeId,
+    },
+    /// Pair violates the parent/child matrix.
+    #[error("illegal child {child:?} of {parent:?}")]
+    ChildKind {
+        /// Requested parent.
+        parent: NodeId,
+        /// Requested child.
+        child: NodeId,
+    },
+    /// Attachment would create a cycle.
+    #[error("cycle attaching {child:?} to {parent:?}")]
+    Cycle {
+        /// Requested parent.
+        parent: NodeId,
+        /// Requested child.
+        child: NodeId,
+    },
+    /// Removal target or insertion anchor is not a direct child.
+    #[error("{child:?} is not a child of {parent:?}")]
+    NotChild {
+        /// Requested parent.
+        parent: NodeId,
+        /// Child or insertion anchor.
+        child: NodeId,
+    },
+    /// Revision cannot advance without wrapping.
+    #[error("revision exhausted")]
+    Revision,
+}
+
+#[cfg(feature = "serde")]
+fn decode_high_water<'de, D>(deserializer: D) -> Result<Option<NodeId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <NodeId as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+/// Failed commit; enum variants distinguish batch and sequential-op failures.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(tag = "level", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum ApplyError {
+    /// Failure before operations execute.
+    #[error("batch: {reason}")]
+    Batch {
+        /// Stable wire code plus context.
+        reason: Reason,
+    },
+    /// First failed operation; all earlier mutations have been undone.
+    #[error("op {op}: {reason}")]
+    Op {
+        /// Zero-based operation index.
+        op: usize,
+        /// Stable wire code plus context.
+        reason: Reason,
+    },
+}

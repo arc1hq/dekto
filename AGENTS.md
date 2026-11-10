@@ -1,0 +1,107 @@
+# Tansy: rules for every agent working in this repo
+
+Tansy is an Expo-like framework for native desktop apps. Developers write React and
+TypeScript; a JS engine embedded in a Rust binary runs React; GPUI (Zed's UI framework)
+draws the result on the GPU. UI and app logic ship as a JS bundle that can update over
+the air without a new binary.
+
+## Architecture invariants
+
+These are decisions, not suggestions. If one blocks you, stop and report it instead of
+working around it.
+
+1. **JS runs on its own thread.** GPUI owns the main thread. The two sides exchange owned
+   data over channels. Nothing in a GPUI render, layout or paint path may call into JS or
+   wait on the JS thread.
+2. **At most one op batch per React commit.** Render-phase host instances are plain JS
+   objects. Native ops are emitted only at commit and sent as a single batch, which Rust
+   applies atomically: either the whole batch applies or none of it does. A commit that
+   changes no host node sends nothing.
+3. **Rust owns the node tree.** `tansy-core` holds it and knows nothing about GPUI or any
+   JS engine.
+4. **GPUI is named in exactly one crate, `tansy-gpui`.** No GPUI type appears in another
+   crate's public or private API.
+5. **The JS engine is named in exactly one crate, `tansy-js`.** No `rquickjs` type appears
+   anywhere else.
+6. **Input from JS is untrusted.** A malformed or hostile bundle must produce a reported
+   error, never a panic, a hang or memory unsafety.
+7. **Hover, pressed and focus styles, animation, scrolling and list virtualisation run in
+   Rust** from data declared once by JS. No per-frame JS.
+
+## Layout
+
+```
+crates/tansy-core     node arena, style and prop schema, op protocol, events
+crates/tansy-gpui     the only crate that depends on gpui
+crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
+crates/tansy-runner   the binary that wires the crates together
+packages/tansy        npm package: components, React reconciler host config
+examples/             runnable example apps
+docs/host.md          embedded JS host functions and scheduling contract
+fixtures/reconciler/  golden batches emitted by the real React reconciler
+docs/protocol.md      the JS <-> Rust contract; code and this file change together
+fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
+```
+
+## Quality bar
+
+The bar is strict. Work that does not meet it is sent back.
+
+- `pnpm check` at the repo root must pass before you report. It runs formatting, lints,
+  type checks and every test for both languages. Paste its real final output in your
+  report. Never report a check you did not run.
+- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`. `cargo fmt`. Clippy
+  with `-D warnings` and the workspace lint table (pedantic on). No `unwrap`, `expect`,
+  `panic!`, `todo!`, `unimplemented!` or indexing that can panic outside tests. Errors are
+  typed enums (`thiserror`), not strings. `unsafe` is forbidden unless a crate needs it,
+  and then every block carries a `// SAFETY:` comment that proves the claim. Every public
+  item has a doc comment that says what it guarantees.
+- **Panics versus invariants:** the no-panic rule is about input. Nothing a JS bundle,
+  a file or the network can send may panic. Internal invariants are different: do not
+  "handle" a broken invariant by silently skipping work (`if let Some(..)` with no
+  else, `filter_map` that drops the impossible case) or by returning an unrelated error.
+  Put storage behind a small private type whose methods uphold the invariant, allow
+  indexing there with a narrow `#[allow]` and a comment that states the invariant, and
+  add `debug_assert!` where a check is cheap.
+- **Readability:** descriptive names (no `s`, `p`, `c`, `j`, `n` for anything that lives
+  longer than three lines), named fields instead of positional tuples when a type has
+  more than one field of the same type, distinct newtypes for distinct index spaces,
+  and a blank line between items. `rustfmt` does not format macro bodies; format them
+  by hand to the same standard.
+- **TypeScript:** `strict` plus `noUncheckedIndexedAccess` and
+  `exactOptionalPropertyTypes`. No `any`, no non-null `!`, no `@ts-ignore`. Lint and
+  format with the configured tool.
+- **Lint suppressions** (`#[allow]`, `// biome-ignore` and the like) need a one-line
+  reason next to them and must be as narrow as possible. Never weaken a workspace-level
+  lint to make code pass.
+- **Tests:** every behaviour you add has a test that fails without it. Test invariants
+  and error paths, not only the happy path. Tests must be deterministic: no sleeps as
+  synchronisation, no reliance on wall-clock timing.
+- **Comments** explain why, not what. No commented-out code, no placeholder
+  implementations, no speculative abstractions for features nobody asked for.
+- **Dependencies:** add one only when it earns its place, pin it in the workspace table,
+  and say why in your report. Everything the `tansy` npm package imports at runtime ends
+  up in every app's JS bundle, is downloaded over the air and is parsed by an
+  interpreter at cold start, so its runtime dependencies are React and the reconciler
+  only. Validation libraries, test helpers and tooling are dev-only and must not be
+  reachable from the package entry point.
+- **Complexity:** no operation on the tree may be quadratic in the number of children
+  of one parent. Lists with tens of thousands of siblings are a normal workload.
+- Keep changes inside the scope you were given. If you find a problem elsewhere, report
+  it; do not fix it silently.
+
+## Working rules
+
+- Do not run `git commit`, `git push`, `git reset`, `git checkout --` or `git stash`.
+  The manager stages reviewed work; leave the index alone.
+- Other agents may be working in sibling directories at the same time. Touch only the
+  paths your task names. Shared files (`Cargo.toml` at the root, `pnpm-workspace.yaml`,
+  `docs/protocol.md`) may be edited only where your task says so.
+- Scratch files, clones and experiments go under a fresh directory in `/tmp`, never in
+  the repo.
+- Verify external APIs against real source or docs for the pinned version before you
+  write against them. GPUI and `react-reconciler` both change quickly and most examples
+  online are stale.
+- Your final message is your report: what you built, the design decisions and why, the
+  exact verification commands and their output, and every known gap or doubt. State
+  plainly anything you did not verify.

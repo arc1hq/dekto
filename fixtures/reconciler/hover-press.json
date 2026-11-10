@@ -1,0 +1,163 @@
+{
+  "scenario": "hover-press",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "padding": [4, 4, 4, 4]
+              },
+              "hover_style": {
+                "background": [238, 238, 238, 255]
+              },
+              "pressed_style": {
+                "background": [221, 221, 221, 255],
+                "padding": [8, 4, 4, 4]
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "pointer"
+              },
+              "hover_style": {
+                "color": [255, 0, 0, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "label"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "hover_style": {
+              "set": {
+                "background": [204, 204, 204, 255]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "hover_style": "reset"
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "style": {
+              "set": {
+                "background": [255, 255, 255, 255],
+                "padding": [6, 6, 6, 6]
+              }
+            },
+            "pressed_style": {
+              "set": {
+                "background": [221, 221, 221, 255],
+                "padding": [8, 6, 6, 6]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "style": {
+              "set": {
+                "background": [255, 255, 255, 255],
+                "padding": [4, 4, 4, 4]
+              }
+            },
+            "hover_style": "reset",
+            "pressed_style": "reset",
+            "press": {
+              "set": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "press": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

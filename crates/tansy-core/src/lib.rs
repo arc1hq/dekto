@@ -1,0 +1,29 @@
+//! Owned engine-independent protocol, validated values and transactional retained tree.
+mod error;
+
+mod protocol;
+
+mod style;
+
+mod tree;
+
+mod values;
+
+pub use error::*;
+
+pub use protocol::*;
+
+pub use style::*;
+
+pub use tree::*;
+
+pub use values::*;
+
+/// Wire version required at startup and on every commit.
+pub const PROTOCOL_VERSION: u32 = 6;
+
+/// Largest integer exactly representable by JavaScript numbers.
+pub const MAX_ID: u64 = 9_007_199_254_740_991;
+
+/// First JS allocation; lower IDs are reserved for native roots.
+pub const FIRST_NODE_ID: u64 = 65_536;

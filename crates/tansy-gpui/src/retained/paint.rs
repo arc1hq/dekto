@@ -1,0 +1,783 @@
+//! One paint pass over the visible tree, reproducing what GPUI's `div` painted: the
+//! background quad before children, text, then the border quad after children, with
+//! opacity multiplied down the ancestor chain.
+//!
+//! Draw order follows GPUI's scene rules. A scene gives each primitive an order one
+//! above every earlier primitive or layer it overlaps; `Window::paint_layer` gives every
+//! primitive inside it the layer's single order instead. Quads that share an order are
+//! drawn in insertion order, but text sprites are a different primitive kind and draw
+//! after all quads of the same order. So a layer is exact only around primitives of one
+//! kind: the pass groups each maximal run of consecutive quads, with no text between
+//! them, into one layer over the run's union bounds. Everything a quad overlapped before
+//! the run is also overlapped by the union, and everything painted later that overlaps a
+//! quad also overlaps the union, so every visible order relation is preserved.
+//!
+//! Clipping. A `View` with `overflow: hidden` or a scroll axis clips its descendants to
+//! its padding box, intersected with every clip around it. Each primitive carries the
+//! clip in effect where it was recorded and is emitted inside a GPUI content mask of
+//! exactly that rectangle; GPUI masks are rectangles, so rounded corners do not clip.
+//! A scroll container's children are positioned at its offset, and its indicator bars
+//! are drawn after its children and before its border, inside its own clip.
+//!
+//! Culling. Under a clip, a child whose subtree extent (`LayoutTree::extent`) does not
+//! touch the clip is skipped with its whole subtree. For long child lists the visible
+//! range is found by binary search over the children's extents along the container's
+//! main axis, valid when those extents never move backwards. That is checked once per
+//! layout generation per container by one linear pass (negative margins and overflowing
+//! descendants can break it); when it fails, every child is tested in turn.
+//!
+//! Hover. Recording a frame also records its hit regions. Content can move under a
+//! stationary pointer (a scroll, a commit), so before emitting, the frame resolves hover
+//! at the pointer against the regions it just recorded; if that changes any drawn style,
+//! it lays out again when an overlay touched layout and records once more. That second
+//! recording never resolves again, so an overlay that moves its node off the pointer
+//! cannot loop; the next pointer event resolves it.
+use super::{
+    Counters, Renderer,
+    hit::{HitIndex, RegionKind, ScrollerIndex},
+    layout::{self, Extent, LayoutTree},
+    nodes::{ChildOrder, Content, Decoration, Nodes, Painted, Slot},
+    scroll,
+};
+use gpui::{
+    App, BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, Pixels, Window,
+    WindowTextSystem, px, quad,
+};
+use std::{num::NonZeroU32, ops::Range};
+use tansy_core::Tree;
+
+/// Child lists this short are tested child by child; ordering checks cost more.
+const LINEAR_CHILDREN: usize = 16;
+
+/// A clip rectangle recorded in the current frame's `Clips`. Four bytes, so the paint
+/// stack stays small: its entries are written once per painted node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ClipId(NonZeroU32);
+
+/// Clip rectangles of one frame, in logical points; every `ClipId` indexes this frame's.
+#[derive(Default)]
+struct Clips(Vec<Bounds<Pixels>>);
+
+impl Clips {
+    fn push(&mut self, bounds: Bounds<Pixels>) -> ClipId {
+        self.0.push(bounds);
+        ClipId(
+            u32::try_from(self.0.len())
+                .ok()
+                .and_then(NonZeroU32::new)
+                .unwrap_or_else(|| unreachable!("at most one clip per node, far below u32")),
+        )
+    }
+
+    // A `ClipId` is issued by `push` for this frame's vector, which is cleared only
+    // between frames, and stores its index plus one.
+    #[allow(clippy::indexing_slicing)]
+    fn get(&self, id: ClipId) -> Bounds<Pixels> {
+        let index = id.0.get() as usize - 1;
+        debug_assert!(index < self.0.len());
+        self.0[index]
+    }
+
+    fn bounds(&self, id: Option<ClipId>) -> Option<Bounds<Pixels>> {
+        id.map(|id| self.get(id))
+    }
+}
+
+/// A quad waiting in `Scratch::deferred` until its node's children are painted.
+#[derive(Clone, Copy, Debug)]
+struct DeferredId(u32);
+
+/// A quad and the clip it is drawn under; `None` is the window's own content mask.
+#[derive(Clone)]
+struct ClippedQuad {
+    quad: PaintQuad,
+    clip: Option<ClipId>,
+}
+
+impl ClippedQuad {
+    /// The part of the quad its clip lets through, for layer bounds.
+    fn visible(&self, clips: &Clips) -> Bounds<Pixels> {
+        clips
+            .bounds(self.clip)
+            .map_or(self.quad.bounds, |clip| self.quad.bounds.intersect(&clip))
+    }
+
+    fn paint(&self, clips: &Clips, window: &mut Window) {
+        match clips.bounds(self.clip) {
+            None => window.paint_quad(self.quad.clone()),
+            Some(bounds) => window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                window.paint_quad(self.quad.clone());
+            }),
+        }
+    }
+}
+
+/// A primitive recorded by the traversal and emitted once run boundaries are known.
+enum PaintOp {
+    /// The next `count` entries of `Scratch::quads`, consecutive in paint order.
+    Quads { count: usize },
+    Text {
+        slot: Slot,
+        bounds: Bounds<Pixels>,
+        wrap_width: Pixels,
+        opacity: f32,
+        clip: Option<ClipId>,
+    },
+}
+
+/// Per-frame buffers kept between frames so steady-state painting does not allocate.
+#[derive(Default)]
+pub(super) struct Scratch {
+    ops: Vec<PaintOp>,
+    quads: Vec<ClippedQuad>,
+    /// Borders and indicators queued on the stack by index, keeping stack entries small.
+    deferred: Vec<ClippedQuad>,
+    clips: Clips,
+    stack: Vec<Visit>,
+}
+
+impl Scratch {
+    fn quad(&mut self, quad: ClippedQuad) {
+        self.quads.push(quad);
+        match self.ops.last_mut() {
+            Some(PaintOp::Quads { count }) => *count += 1,
+            Some(PaintOp::Text { .. }) | None => self.ops.push(PaintOp::Quads { count: 1 }),
+        }
+    }
+
+    fn defer(&mut self, quad: ClippedQuad) -> Visit {
+        let id = DeferredId(
+            u32::try_from(self.deferred.len())
+                .unwrap_or_else(|_| unreachable!("at most three quads per node, far below u32")),
+        );
+        self.deferred.push(quad);
+        Visit::Quad(id)
+    }
+
+    // Deferred ids are issued by `defer` in this frame and the vector is cleared only
+    // between frames.
+    #[allow(clippy::indexing_slicing)]
+    fn replay(&mut self, id: DeferredId) {
+        debug_assert!((id.0 as usize) < self.deferred.len());
+        let quad = self.deferred[id.0 as usize].clone();
+        self.quad(quad);
+    }
+}
+
+/// Device-pixel absolute origin, unsnapped, as GPUI accumulated it through parents.
+#[derive(Clone, Copy)]
+struct Origin {
+    x: f32,
+    y: f32,
+}
+
+/// What a visited node inherits from the ancestors already painted.
+#[derive(Clone, Copy)]
+struct Context {
+    /// Absolute origin its layout position is relative to, scroll offsets applied.
+    parent: Origin,
+    opacity: f32,
+    /// Intersection of every clipping ancestor's padding box.
+    clip: Option<ClipId>,
+    /// Nearest scroll container around it.
+    scroller: Option<ScrollerIndex>,
+}
+
+enum Visit {
+    Enter {
+        slot: Slot,
+        context: Context,
+    },
+    /// A border after the node's children, as GPUI's `div` did, or a scroll indicator.
+    Quad(DeferredId),
+}
+
+fn background(decoration: &Decoration, bounds: Bounds<Pixels>, opacity: f32) -> Option<PaintQuad> {
+    let color = decoration
+        .background
+        .filter(|color| !color.is_transparent())?;
+    let mut clear = color;
+    clear.a = 0.0;
+    Some(quad(
+        bounds,
+        radii(decoration, bounds),
+        color.opacity(opacity),
+        Edges::default(),
+        clear.opacity(opacity),
+        BorderStyle::default(),
+    ))
+}
+
+fn border(decoration: &Decoration, bounds: Bounds<Pixels>, opacity: f32) -> Option<PaintQuad> {
+    let color = decoration
+        .border_color
+        .filter(|color| !color.is_transparent())?;
+    if decoration.border_width <= Pixels::ZERO {
+        return None;
+    }
+    let mut clear = color;
+    clear.a = 0.0;
+    Some(quad(
+        bounds,
+        radii(decoration, bounds),
+        clear.opacity(opacity),
+        Edges::all(decoration.border_width),
+        color.opacity(opacity),
+        BorderStyle::default(),
+    ))
+}
+
+fn indicator(bounds: Bounds<Pixels>, opacity: f32) -> PaintQuad {
+    let color = scroll::indicator_color();
+    let mut clear = color;
+    clear.a = 0.0;
+    quad(
+        bounds,
+        Corners::all(px(scroll::INDICATOR_THICKNESS / 2.0)),
+        color.opacity(opacity),
+        Edges::default(),
+        clear,
+        BorderStyle::default(),
+    )
+}
+
+fn radii(decoration: &Decoration, bounds: Bounds<Pixels>) -> Corners<Pixels> {
+    Corners::all(decoration.corner_radius).clamp_radii_for_quad_size(bounds.size)
+}
+
+/// The padding box of a node painted at `bounds` with device-pixel `border` widths.
+fn padding_box(bounds: Bounds<Pixels>, border: taffy::Rect<f32>, scale: f32) -> Bounds<Pixels> {
+    let left = px(border.left / scale);
+    let top = px(border.top / scale);
+    let right = px(border.right / scale);
+    let bottom = px(border.bottom / scale);
+    Bounds {
+        origin: bounds.origin + gpui::point(left, top),
+        size: gpui::size(
+            (bounds.size.width - left - right).max(Pixels::ZERO),
+            (bounds.size.height - top - bottom).max(Pixels::ZERO),
+        ),
+    }
+}
+
+impl Renderer {
+    /// Paints the tree laid out by `layout` into `bounds`, filling it with `fill` first.
+    /// Visits every visible node that no clip culls once, records the frame's press,
+    /// hover and scroll regions, and resolves hover at a stationary pointer against them
+    /// (see the module documentation); a change there costs one more layout, when an
+    /// overlay touched it, and one more recording.
+    pub(crate) fn paint(
+        &mut self,
+        tree: &Tree,
+        fill: Hsla,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.frame += 1;
+        let text = window.text_system().clone();
+        self.record_frame(fill, bounds, window, &text);
+        let effect = self.rehover(tree);
+        if effect.relayout {
+            self.layout(tree, bounds, window);
+        }
+        if effect.repaint || effect.relayout {
+            self.record_frame(fill, bounds, window, &text);
+        }
+        let Self {
+            nodes,
+            paint,
+            counters,
+            ..
+        } = self;
+        emit(nodes, counters, paint, window.scale_factor(), window, cx);
+    }
+
+    /// Records the frame's primitives and regions without emitting anything.
+    fn record_frame(
+        &mut self,
+        fill: Hsla,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        text: &WindowTextSystem,
+    ) {
+        let scale = window.scale_factor();
+        let Self {
+            nodes,
+            layout,
+            root,
+            frame,
+            hits,
+            paint,
+            counters,
+            ..
+        } = self;
+        hits.begin(window.content_mask().bounds);
+        paint.ops.clear();
+        paint.quads.clear();
+        paint.deferred.clear();
+        paint.clips.0.clear();
+        let window_fill = Decoration {
+            background: Some(fill),
+            ..Decoration::NONE
+        };
+        if let Some(quad) = background(&window_fill, bounds, 1.0) {
+            paint.quad(ClippedQuad { quad, clip: None });
+        }
+        record(
+            &mut Traversal {
+                nodes,
+                layout,
+                hits,
+                counters,
+                text,
+                frame: *frame,
+                scale,
+            },
+            paint,
+            *root,
+            Origin {
+                x: f32::from(bounds.origin.x) * scale,
+                y: f32::from(bounds.origin.y) * scale,
+            },
+        );
+    }
+}
+
+struct Traversal<'a> {
+    nodes: &'a mut Nodes,
+    layout: &'a LayoutTree,
+    hits: &'a mut HitIndex,
+    counters: &'a mut Counters,
+    /// Shapes paragraphs whose hit geometry is recorded before the frame is emitted.
+    text: &'a WindowTextSystem,
+    frame: u64,
+    scale: f32,
+}
+
+/// A device-pixel rectangle in absolute coordinates.
+#[derive(Clone, Copy)]
+struct Area {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl Area {
+    /// `clip` in device pixels, grown by one device pixel so snapping never culls a node
+    /// that paints a sliver inside it.
+    fn of_clip(clip: Bounds<Pixels>, scale: f32) -> Self {
+        Self {
+            left: f32::from(clip.left()) * scale - 1.0,
+            top: f32::from(clip.top()) * scale - 1.0,
+            right: f32::from(clip.right()) * scale + 1.0,
+            bottom: f32::from(clip.bottom()) * scale + 1.0,
+        }
+    }
+
+    fn touches(self, other: Self) -> bool {
+        self.left <= other.right
+            && other.left <= self.right
+            && self.top <= other.bottom
+            && other.top <= self.bottom
+    }
+
+    /// The area's interval along a container's main axis.
+    fn span(self, horizontal: bool) -> Span {
+        if horizontal {
+            Span {
+                start: self.left,
+                end: self.right,
+            }
+        } else {
+            Span {
+                start: self.top,
+                end: self.bottom,
+            }
+        }
+    }
+}
+
+/// An interval along one axis, in device pixels.
+#[derive(Clone, Copy)]
+struct Span {
+    start: f32,
+    end: f32,
+}
+
+impl Traversal<'_> {
+    /// Absolute device-pixel extent of `child`'s subtree when its parent's children are
+    /// positioned from `origin`.
+    fn child_area(&mut self, child: Slot, origin: Origin) -> Area {
+        self.counters.extent_reads += 1;
+        let state = self.nodes.get(child);
+        let placement = self.layout.placement(state.layout);
+        let Extent {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.layout.extent(state.layout, state.clips);
+        let x = origin.x + placement.x;
+        let y = origin.y + placement.y;
+        Area {
+            left: x + left,
+            top: y + top,
+            right: x + right,
+            bottom: y + bottom,
+        }
+    }
+
+    /// Indices of `children` (of `parent`, positioned from `origin`) whose extents may
+    /// touch `clip`; a superset of the visible children, which callers test one by one.
+    fn candidates(
+        &mut self,
+        parent: Slot,
+        children: &[Slot],
+        origin: Origin,
+        clip: Area,
+    ) -> Range<usize> {
+        let all = 0..children.len();
+        if children.len() <= LINEAR_CHILDREN {
+            return all;
+        }
+        let generation = self.layout.generation();
+        let horizontal = self.layout.is_row(self.nodes.get(parent).layout);
+        let cached = self
+            .nodes
+            .get(parent)
+            .order
+            .filter(|order| order.generation == generation);
+        let order = if let Some(order) = cached {
+            order
+        } else {
+            let order = ChildOrder {
+                generation,
+                monotonic: self.monotonic(children, horizontal),
+            };
+            self.nodes.get_mut(parent).order = Some(order);
+            order
+        };
+        if !order.monotonic {
+            return all;
+        }
+        let visible = clip.span(horizontal);
+        // Both ends are non-decreasing, so each predicate is true on a prefix only.
+        let first = children.partition_point(|&child| {
+            self.child_area(child, origin).span(horizontal).end < visible.start
+        });
+        let last = children.partition_point(|&child| {
+            self.child_area(child, origin).span(horizontal).start <= visible.end
+        });
+        first..last.max(first)
+    }
+
+    /// Whether the children's extents along the main axis never move backwards.
+    fn monotonic(&mut self, children: &[Slot], horizontal: bool) -> bool {
+        let origin = Origin { x: 0.0, y: 0.0 };
+        let mut previous: Option<Span> = None;
+        for &child in children {
+            let span = self.child_area(child, origin).span(horizontal);
+            if previous.is_some_and(|before| span.start < before.start || span.end < before.end) {
+                return false;
+            }
+            previous = Some(span);
+        }
+        true
+    }
+}
+
+/// Pre-order walk with an explicit stack; untrusted nesting never recurses natively.
+fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
+    let mut stack = std::mem::take(&mut scratch.stack);
+    stack.clear();
+    stack.push(Visit::Enter {
+        slot: root,
+        context: Context {
+            parent: origin,
+            opacity: 1.0,
+            clip: None,
+            scroller: None,
+        },
+    });
+    let scale = traversal.scale;
+    let viewport = traversal.hits.viewport();
+    while let Some(visit) = stack.pop() {
+        let (slot, context) = match visit {
+            Visit::Quad(deferred) => {
+                scratch.replay(deferred);
+                continue;
+            }
+            Visit::Enter { slot, context } => (slot, context),
+        };
+        traversal.counters.painted += 1;
+        let state = traversal.nodes.get_mut(slot);
+        let placement = traversal.layout.placement(state.layout);
+        let absolute = Origin {
+            x: context.parent.x + placement.x,
+            y: context.parent.y + placement.y,
+        };
+        let bounds = layout::snapped(absolute.x, absolute.y, placement, scale);
+        state.painted = Some(Painted {
+            frame: traversal.frame,
+            bounds,
+        });
+        let opacity = match state.content {
+            Content::Root => context.opacity,
+            Content::View | Content::Paragraph(_) => context.opacity * state.decoration.opacity,
+        };
+        if let Some(background) = background(&state.decoration, bounds, opacity) {
+            scratch.quad(ClippedQuad {
+                quad: background,
+                clip: context.clip,
+            });
+        }
+        if let Some(border) = border(&state.decoration, bounds, opacity) {
+            stack.push(scratch.defer(ClippedQuad {
+                quad: border,
+                clip: context.clip,
+            }));
+        }
+        let visited = Visited {
+            slot,
+            bounds,
+            absolute,
+            opacity,
+            context,
+        };
+        match &state.content {
+            Content::Root | Content::View => {
+                if state.interest.any() && matches!(state.content, Content::View) {
+                    let clip = scratch.clips.bounds(context.clip).unwrap_or(viewport);
+                    traversal.hits.push(
+                        state.id,
+                        bounds,
+                        clip,
+                        RegionKind::View,
+                        state.interest.press,
+                    );
+                }
+                if state.clips {
+                    visit_clipping(traversal, &mut stack, scratch, &visited);
+                } else if let Some(clip) = context.clip {
+                    let list = std::mem::take(&mut state.children);
+                    let children = Context {
+                        parent: absolute,
+                        opacity,
+                        ..context
+                    };
+                    let clip = scratch.clips.get(clip);
+                    push_children(traversal, &mut stack, slot, &list, children, clip);
+                    traversal.nodes.get_mut(slot).children = list;
+                } else {
+                    // Outside every clip nothing is culled: the pre-clipping fast path.
+                    let children = Context {
+                        parent: absolute,
+                        opacity,
+                        ..context
+                    };
+                    stack.extend(state.children.iter().rev().map(|&slot| Visit::Enter {
+                        slot,
+                        context: children,
+                    }));
+                }
+            }
+            Content::Paragraph(_) => record_paragraph(traversal, scratch, &visited, viewport),
+        }
+    }
+    scratch.stack = stack;
+}
+
+/// Records a paragraph's text op and, when it takes presses or hover, its region.
+fn record_paragraph(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    visited: &Visited,
+    viewport: Bounds<Pixels>,
+) {
+    let scale = traversal.scale;
+    let state = traversal.nodes.get_mut(visited.slot);
+    let (id, hoverable) = (state.id, state.interest.hover);
+    let Content::Paragraph(paragraph) = &mut state.content else {
+        unreachable!("only paragraphs are recorded as text");
+    };
+    let leaf = traversal.layout.placement(paragraph.leaf);
+    let leaf_bounds = layout::snapped(
+        visited.absolute.x + leaf.x,
+        visited.absolute.y + leaf.y,
+        leaf,
+        scale,
+    );
+    let wrap_width = gpui::px(leaf.width / scale);
+    let clip = visited.context.clip;
+    if hoverable || paragraph.interactive() {
+        let text = paragraph.hit(
+            wrap_width,
+            visited.opacity,
+            scale,
+            traversal.text,
+            traversal.counters,
+        );
+        let press = paragraph.pressable();
+        traversal.hits.push(
+            id,
+            visited.bounds,
+            scratch.clips.bounds(clip).unwrap_or(viewport),
+            RegionKind::Paragraph {
+                leaf: leaf_bounds,
+                text,
+            },
+            press,
+        );
+    }
+    scratch.ops.push(PaintOp::Text {
+        slot: visited.slot,
+        bounds: leaf_bounds,
+        wrap_width,
+        opacity: visited.opacity,
+        clip,
+    });
+}
+
+/// A container whose box was just painted, with what its children inherit.
+struct Visited {
+    slot: Slot,
+    bounds: Bounds<Pixels>,
+    absolute: Origin,
+    opacity: f32,
+    context: Context,
+}
+
+/// A `View` that clips, after its background and press region: its clip, its scroll
+/// region and indicators, then its children.
+fn visit_clipping(
+    traversal: &mut Traversal<'_>,
+    stack: &mut Vec<Visit>,
+    scratch: &mut Scratch,
+    visited: &Visited,
+) {
+    let Visited {
+        slot,
+        bounds,
+        absolute,
+        opacity,
+        context,
+    } = *visited;
+    let scale = traversal.scale;
+    let outer = scratch.clips.bounds(context.clip);
+    let ticket = traversal.nodes.ticket(slot);
+    let state = traversal.nodes.get_mut(slot);
+    debug_assert!(state.clips);
+    let own = padding_box(bounds, traversal.layout.border(state.layout), scale);
+    let inner = outer.map_or(own, |outer| own.intersect(&outer));
+    let inner_id = scratch.clips.push(inner);
+    let mut children = Context {
+        parent: absolute,
+        opacity,
+        clip: Some(inner_id),
+        scroller: context.scroller,
+    };
+    if let Some(scroll) = state.scroll {
+        children.scroller = Some(traversal.hits.push_scroller(
+            ticket,
+            bounds,
+            outer.unwrap_or_else(|| traversal.hits.viewport()),
+            context.scroller,
+        ));
+        let offset = scroll.offset();
+        children.parent.x -= offset.x * scale;
+        children.parent.y -= offset.y * scale;
+        for bar in scroll.indicators(own).into_iter().flatten() {
+            stack.push(scratch.defer(ClippedQuad {
+                quad: indicator(bar, opacity),
+                clip: Some(inner_id),
+            }));
+        }
+    }
+    let list = std::mem::take(&mut traversal.nodes.get_mut(slot).children);
+    push_children(traversal, stack, slot, &list, children, inner);
+    traversal.nodes.get_mut(slot).children = list;
+}
+
+/// Queues the `children` of `parent` in paint order with `context`, skipping those
+/// whose subtree extent does not touch `clip`.
+fn push_children(
+    traversal: &mut Traversal<'_>,
+    stack: &mut Vec<Visit>,
+    parent: Slot,
+    children: &[Slot],
+    context: Context,
+    clip: Bounds<Pixels>,
+) {
+    let area = Area::of_clip(clip, traversal.scale);
+    let range = traversal.candidates(parent, children, context.parent, area);
+    let Some(candidates) = children.get(range) else {
+        unreachable!("partition points lie within the child list");
+    };
+    for &slot in candidates.iter().rev() {
+        if traversal.child_area(slot, context.parent).touches(area) {
+            stack.push(Visit::Enter { slot, context });
+        }
+    }
+}
+
+/// Emits recorded primitives, wrapping each run of two or more consecutive quads in one
+/// layer (see the module documentation for why that preserves GPUI's draw order).
+fn emit(
+    nodes: &mut Nodes,
+    counters: &mut Counters,
+    scratch: &Scratch,
+    scale: f32,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut quads = scratch.quads.iter();
+    for op in &scratch.ops {
+        match op {
+            PaintOp::Quads { count: 1 } => {
+                let Some(quad) = quads.next() else {
+                    unreachable!("runs count quads recorded in the same frame");
+                };
+                // A lone quad keeps its own scene order; a layer would only add a node.
+                quad.paint(&scratch.clips, window);
+            }
+            PaintOp::Quads { count } => {
+                let run = quads
+                    .as_slice()
+                    .get(..*count)
+                    .unwrap_or_else(|| unreachable!("runs count quads recorded in the same frame"));
+                quads.nth(count - 1);
+                let union = run
+                    .iter()
+                    .map(|quad| quad.visible(&scratch.clips))
+                    .reduce(|union, bounds| union.union(&bounds))
+                    .unwrap_or_default();
+                window.paint_layer(union, |window| {
+                    for quad in run {
+                        quad.paint(&scratch.clips, window);
+                    }
+                });
+            }
+            PaintOp::Text {
+                slot,
+                bounds,
+                wrap_width,
+                opacity,
+                clip,
+            } => {
+                let Some(paragraph) = nodes.get_mut(*slot).paragraph_mut() else {
+                    unreachable!("text ops are recorded for paragraphs");
+                };
+                let mask = scratch
+                    .clips
+                    .bounds(*clip)
+                    .map(|bounds| ContentMask { bounds });
+                window.with_content_mask(mask, |window| {
+                    paragraph.paint(*bounds, *wrap_width, *opacity, scale, window, cx, counters);
+                });
+            }
+        }
+    }
+    debug_assert!(quads.next().is_none(), "every recorded quad is emitted");
+}

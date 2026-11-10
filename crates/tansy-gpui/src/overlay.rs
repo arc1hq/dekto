@@ -1,0 +1,185 @@
+//! Hover and pressed overlays: which one applies to a node, the style a node is drawn
+//! with, and what a change of overlay can affect.
+//!
+//! The protocol's merge is `style`, then `hover_style` while hovered, then
+//! `pressed_style` while pressed, each set field overriding the one before.
+use std::borrow::Cow;
+use tansy_core::{Cursor, Props, Style};
+
+/// Whether a node is currently hovered and whether it is currently pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Activity {
+    pub(crate) hovered: bool,
+    pub(crate) pressed: bool,
+}
+
+impl Activity {
+    /// Neither hovered nor pressed: the base style alone.
+    pub(crate) const IDLE: Self = Self {
+        hovered: false,
+        pressed: false,
+    };
+}
+
+/// Which of a node's two overlays a state change concerns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    Hovered,
+    Pressed,
+}
+
+impl State {
+    /// The overlay this state applies.
+    pub(crate) fn overlay(self, props: &Props) -> Option<&Style> {
+        match self {
+            Self::Hovered => props.hover_style.style(),
+            Self::Pressed => props.pressed_style.style(),
+        }
+    }
+}
+
+/// Whether `props` declares any overlay, so its activity can matter at all.
+pub(crate) fn has_overlays(props: &Props) -> bool {
+    !props.hover_style.is_empty() || !props.pressed_style.is_empty()
+}
+
+/// The style a node with `props` is drawn with in `activity`. Borrowed, with no
+/// allocation, unless an active overlay sets a field.
+pub(crate) fn effective(props: &Props, activity: Activity) -> Cow<'_, Style> {
+    let hover = props.hover_style.style().filter(|_| activity.hovered);
+    let pressed = props.pressed_style.style().filter(|_| activity.pressed);
+    if hover.is_none() && pressed.is_none() {
+        return Cow::Borrowed(&props.style);
+    }
+    let mut style = props.style.clone();
+    for overlay in [hover, pressed].into_iter().flatten() {
+        style.overlay(overlay);
+    }
+    Cow::Owned(style)
+}
+
+/// One field of the effective style, read without building it.
+pub(crate) fn field<T: Copy>(
+    props: &Props,
+    activity: Activity,
+    read: impl Fn(&Style) -> Option<T>,
+) -> Option<T> {
+    let pressed = props
+        .pressed_style
+        .style()
+        .filter(|_| activity.pressed)
+        .and_then(&read);
+    let hovered = || {
+        props
+            .hover_style
+            .style()
+            .filter(|_| activity.hovered)
+            .and_then(&read)
+    };
+    pressed.or_else(hovered).or_else(|| read(&props.style))
+}
+
+/// Whether the hover chain must reach this node to show it correctly: it has a hover
+/// overlay or a cursor. Such nodes get hit regions even without press interest.
+pub(crate) fn hover_relevant(props: &Props) -> bool {
+    !props.hover_style.is_empty()
+        || props.style.cursor.is_some()
+        || props
+            .pressed_style
+            .style()
+            .is_some_and(|style| style.cursor.is_some())
+}
+
+/// The cursor a hovered node with `props` declares itself, given whether it is pressed.
+pub(crate) fn own_cursor(props: &Props, pressed: bool) -> Option<Cursor> {
+    field(
+        props,
+        Activity {
+            hovered: true,
+            pressed,
+        },
+        |style| style.cursor,
+    )
+}
+
+/// What setting a style's fields can change, by the work it takes to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Independent consequences of one overlay; they are not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct Reach {
+    /// Taffy styles or clipping: a relayout like an ordinary style update.
+    pub(crate) layout: bool,
+    /// Text runs or metrics: a paragraph rebuild, which itself decides between a
+    /// repaint and a remeasure.
+    pub(crate) text: bool,
+    /// Backgrounds, borders, radii or opacity: a repaint.
+    pub(crate) paint: bool,
+    /// The pointer cursor.
+    pub(crate) cursor: bool,
+}
+
+/// Classifies every field `style` sets. Destructuring is exhaustive, so a new style
+/// field fails to compile here until it is classified.
+pub(crate) fn reach(style: &Style) -> Reach {
+    let Style {
+        direction,
+        justify,
+        align,
+        gap,
+        padding,
+        margin,
+        width,
+        height,
+        min_width,
+        min_height,
+        max_width,
+        max_height,
+        grow,
+        shrink,
+        basis,
+        background,
+        border_width,
+        border_color,
+        border_radius,
+        opacity,
+        color,
+        font_size,
+        font_weight,
+        line_height,
+        text_align,
+        overflow,
+        cursor,
+    } = style;
+    Reach {
+        layout: direction.is_some()
+            || justify.is_some()
+            || align.is_some()
+            || gap.is_some()
+            || padding.is_some()
+            || margin.is_some()
+            || width.is_some()
+            || height.is_some()
+            || min_width.is_some()
+            || min_height.is_some()
+            || max_width.is_some()
+            || max_height.is_some()
+            || grow.is_some()
+            || shrink.is_some()
+            || basis.is_some()
+            || border_width.is_some()
+            || overflow.is_some(),
+        // A span's opacity is baked into its runs; a paragraph's is painted.
+        text: color.is_some()
+            || font_size.is_some()
+            || font_weight.is_some()
+            || line_height.is_some()
+            || text_align.is_some()
+            || opacity.is_some(),
+        paint: background.is_some()
+            || border_color.is_some()
+            || border_width.is_some()
+            || border_radius.is_some()
+            || opacity.is_some(),
+        cursor: cursor.is_some(),
+    }
+}

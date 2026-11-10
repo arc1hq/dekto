@@ -1,0 +1,29 @@
+import {
+  ContinuousEventPriority,
+  DefaultEventPriority,
+  DiscreteEventPriority,
+} from "react-reconciler/constants.js";
+
+const priorities = {
+  discrete: DiscreteEventPriority,
+  continuous: ContinuousEventPriority,
+  default: DefaultEventPriority,
+};
+/** Only discrete input forces a synchronous commit; other input uses root batching. */
+export function dispatchAtPriority(
+  kind: keyof typeof priorities,
+  priority: { current: number },
+  handler: () => void,
+  flush: (callback: () => void) => void,
+): void {
+  const previous = priority.current;
+  priority.current = priorities[kind];
+  try {
+    if (kind === "discrete") flush(handler);
+    else handler();
+  } catch (error) {
+    console.error("Tansy onPress failed", error);
+  } finally {
+    priority.current = previous;
+  }
+}

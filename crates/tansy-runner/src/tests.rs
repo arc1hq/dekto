@@ -1,0 +1,344 @@
+use super::*;
+use std::sync::mpsc;
+use tansy_core::{ApplyError, Batch, PROTOCOL_VERSION, Reason, Startup};
+use tansy_gpui::headless::Headless;
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[allow(clippy::unwrap_used)]
+// Constant native root zero is valid.
+fn options(source: &str) -> tansy_js::Options {
+    tansy_js::Options {
+        source: source.into(),
+        name: "lifecycle.js".into(),
+        startup: Startup {
+            version: PROTOCOL_VERSION,
+            roots: vec![tansy_core::NodeId::new(0).unwrap()],
+        },
+        limits: tansy_js::Limits::default(),
+    }
+}
+
+#[test]
+fn usage_and_bounded_bundle() -> TestResult {
+    for input in [
+        vec![],
+        vec!["--help"],
+        vec!["bundle", "--width", "NaN"],
+        vec!["bundle", "--height", "0"],
+        vec!["bundle", "--other"],
+        vec!["bundle", "--title"],
+        vec!["bundle", "--timings", "--timings"],
+    ] {
+        assert!(Arguments::parse(input.into_iter().map(Into::into)).is_err());
+    }
+    let arguments = Arguments::parse(
+        [
+            "bundle",
+            "--width",
+            "800",
+            "--height",
+            "600",
+            "--title",
+            "Counter",
+            "--timings",
+        ]
+        .into_iter()
+        .map(Into::into),
+    )?;
+    assert_eq!(arguments.window.width.to_bits(), 800.0_f32.to_bits());
+    assert_eq!(arguments.window.height.to_bits(), 600.0_f32.to_bits());
+    assert!(arguments.timings);
+    let path = std::env::temp_dir().join(format!("tansy-runner-test-{}", std::process::id()));
+    std::fs::create_dir_all(&path)?;
+    let bundle = path.join("bundle.js");
+    std::fs::write(&bundle, "hello")?;
+    assert_eq!(read_bundle(&bundle)?, "hello");
+    std::fs::write(&bundle, [255])?;
+    assert!(matches!(read_bundle(&bundle), Err(Error::Utf8(_))));
+    std::fs::File::create(&bundle)?.set_len(MAX_BUNDLE_BYTES + 1)?;
+    assert!(matches!(read_bundle(&bundle), Err(Error::Size)));
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult {
+    for source in [
+        "__tansy.acknowledge({version:6});__tansy.commit({bad:true})",
+        "__tansy.acknowledge({version:3})",
+        "throw Error('evaluation failed')",
+    ] {
+        let mut renderer = Headless::new()?;
+        let native = renderer.handle();
+        let root = renderer.root();
+        let text = tansy_core::NodeId::new(65536)?;
+        native.submit(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![
+                tansy_core::Op::Create {
+                    id: text,
+                    kind: tansy_core::Kind::Text(tansy_core::Props::default()),
+                },
+                tansy_core::Op::Append {
+                    parent: root,
+                    child: text,
+                },
+            ],
+        })?;
+        renderer.apply_pending()?;
+        let before = renderer.inspect(|tree| (tree.revision(), tree.nodes().count()));
+        let failed = Arc::new(AtomicBool::new(false));
+        let failure = failed.clone();
+        let (sender, outputs) = mpsc::channel();
+        let runtime = tansy_js::spawn(options(source), move |output| {
+            let ready = matches!(output, Output::Ready | Output::Stopped(_));
+            output_received(output, &native, &failure, None);
+            if ready {
+                let _ = sender.send(());
+            }
+        })?;
+        outputs.recv()?;
+        assert!(failed.load(Ordering::Acquire));
+        renderer.apply_pending()?;
+        assert_eq!(
+            renderer.inspect(|tree| (tree.revision(), tree.nodes().count())),
+            before
+        );
+        assert!(renderer.inspect(|tree| tree.get(text).is_some()));
+        renderer.handle().close_submissions();
+        runtime.shutdown();
+        runtime.join()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn apply_failure_reaches_runtime_and_stops_it() -> TestResult {
+    let (sender, outputs) = mpsc::channel();
+    let runtime = tansy_js::spawn(
+        options(
+            "__tansy.acknowledge({version:6});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
+        ),
+        move |output| {
+            let _ = sender.send(output);
+        },
+    )?;
+    while !matches!(outputs.recv()?, Output::Ready) {}
+    runtime.apply_error(ApplyError::Batch {
+        reason: Reason::Revision,
+    })?;
+    runtime.join()?;
+    let outputs: Vec<_> = outputs.try_iter().collect();
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Console {text,..} if text == "apply"))
+    );
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::Apply)))
+    );
+    Ok(())
+}
+
+#[test]
+fn shutdown_interrupts_busy_engine_and_releases_full_renderer_queue() -> TestResult {
+    for full in [false, true] {
+        let renderer = Headless::new()?;
+        let native = renderer.handle();
+        if full {
+            for _ in 0..64 {
+                native.submit(Batch {
+                    version: PROTOCOL_VERSION,
+                    ops: vec![],
+                })?;
+            }
+        }
+        let (sender, outputs) = mpsc::channel();
+        let runtime = tansy_js::spawn(
+            options(if full {
+                "__tansy.acknowledge({version:6});__tansy.commit({version:6,ops:[]})"
+            } else {
+                "console.log('entering loop');while(true){}"
+            }),
+            move |output| {
+                if matches!(output, Output::Batch(_) | Output::Console { .. }) {
+                    let _ = sender.send(());
+                }
+                if let Output::Batch(batch) = output {
+                    assert!(matches!(
+                        native.submit_blocking(batch),
+                        Err(tansy_gpui::SubmitError::Closed(_))
+                    ));
+                }
+            },
+        )?;
+        outputs.recv()?;
+        renderer.handle().close_submissions();
+        runtime.shutdown();
+        runtime.join()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
+    let (entered, paused) = mpsc::channel();
+    let resume = Arc::new(std::sync::Barrier::new(2));
+    let blocked = resume.clone();
+    let mut config = options("console.log('pause')");
+    config.limits.message_capacity = 1;
+    let runtime = tansy_js::spawn(config, move |output| {
+        if matches!(output, Output::Console { .. }) {
+            let _ = entered.send(());
+            blocked.wait();
+        }
+    })?;
+    paused.recv()?;
+    let warning = AtomicBool::new(false);
+    let event = tansy_core::Event {
+        node: tansy_core::NodeId::new(0)?,
+        kind: tansy_core::EventKind::Press,
+    };
+    forward_event(&runtime, event.clone(), &warning);
+    assert!(!warning.load(Ordering::Relaxed));
+    forward_event(&runtime, event.clone(), &warning);
+    assert!(warning.load(Ordering::Relaxed));
+    forward_event(&runtime, event.clone(), &warning);
+    runtime.shutdown();
+    resume.wait();
+    runtime.join()?;
+    let warning = AtomicBool::new(false);
+    forward_event(&runtime, event, &warning);
+    assert!(!warning.load(Ordering::Relaxed));
+    Ok(())
+}
+
+#[test]
+fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
+    let renderer = Headless::new()?;
+    let mut session = Session::new(None);
+    assert!(matches!(session.phase, Phase::Starting));
+    let mut invalid = options("");
+    invalid.limits.memory_bytes = 0;
+    session.start(invalid, renderer.handle());
+    assert_eq!(session.finish(Ok(())), Outcome::Failed);
+    assert_eq!(session.finish(Ok(())), Outcome::Failed);
+    assert!(matches!(session.phase, Phase::Finished(Outcome::Failed)));
+
+    let renderer = Headless::new()?;
+    let mut session = Session::new(None);
+    session.start(options("while(true){}"), renderer.handle());
+    assert!(matches!(session.phase, Phase::Running(_)));
+    assert_eq!(session.finish(Ok(())), Outcome::Success);
+    assert_eq!(session.finish(Ok(())), Outcome::Success);
+    Ok(())
+}
+
+#[test]
+fn output_labels_are_stable_lowercase() {
+    for (level, label) in [
+        (ConsoleLevel::Log, "log"),
+        (ConsoleLevel::Info, "info"),
+        (ConsoleLevel::Warn, "warn"),
+        (ConsoleLevel::Error, "error"),
+        (ConsoleLevel::Debug, "debug"),
+    ] {
+        assert_eq!(console_level(level), label);
+    }
+    assert_eq!(stop_reason(&StopReason::Decode), "invalid batch");
+    assert_eq!(stop_reason(&StopReason::Apply), "batch rejected");
+}
+
+#[test]
+#[cfg(debug_assertions)]
+// Channel receivers remain live until the session has joined.
+#[allow(clippy::unwrap_used)]
+fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
+    let session = Rc::new(RefCell::new(Session::new(None)));
+    let events = session.clone();
+    let mut native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
+    let (entered, blocked) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let (submitted, batches) = mpsc::channel();
+    let handler = session.borrow().output_handler(native.handle());
+    let output = move |output| {
+        let batch = matches!(output, Output::Batch(_));
+        let block = matches!(output, Output::Console { .. });
+        handler(output);
+        if batch {
+            submitted.send(()).unwrap();
+        }
+        if block {
+            entered.send(()).unwrap();
+            resume.recv().unwrap();
+        }
+    };
+    let source = r"
+        __tansy.acknowledge({version:6});
+        __tansy.listen({event(){
+            __tansy.commit({version:6,ops:[]});
+        },fatal(){}});
+        __tansy.commit({version:6,ops:[
+            {op:'create',id:65536,kind:{view:{
+                press:true,style:{width:{percent:100},height:{percent:100}}
+            }}},
+            {op:'append',parent:0,child:65536}
+        ]});
+        console.log('block');
+    ";
+    session
+        .borrow_mut()
+        .start_with_output(options(source), native.handle(), output);
+    blocked.recv()?;
+    batches.recv()?;
+    native.apply_next()?;
+    assert_eq!(native.inspect(tansy_core::Tree::revision), 2);
+    native.render_pass();
+    assert!(native.click_node(tansy_core::NodeId::new(65_536)?));
+    assert!(!session.borrow().overflow.load(Ordering::Relaxed));
+    assert!(batches.try_recv().is_err());
+    release.send(())?;
+    // Failure watchdog only; channel delivery establishes ordering.
+    batches.recv_timeout(std::time::Duration::from_secs(10))?;
+    native.apply_next()?;
+    assert_eq!(native.inspect(tansy_core::Tree::revision), 3);
+    assert_eq!(session.borrow_mut().finish(Ok(())), Outcome::Success);
+    Ok(())
+}
+
+mod counter;
+
+mod stall;
+
+#[test]
+fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish() -> TestResult {
+    let native = Headless::new()?;
+    let mut session = Session::new(None);
+    session.start(options("__tansy.acknowledge({version:6})"), native.handle());
+    session.apply_error(ApplyError::Batch {
+        reason: Reason::Revision,
+    });
+    assert!(matches!(session.phase, Phase::Failed(Some(_))));
+    session.event(tansy_core::Event {
+        node: native.root(),
+        kind: tansy_core::EventKind::Press,
+    });
+    assert!(!session.overflow.load(Ordering::Relaxed));
+    assert_eq!(session.finish(Ok(())), Outcome::Failed);
+    Ok(())
+}
+
+#[test]
+fn dimension_errors_name_the_dimension() {
+    for (flag, dimension) in [
+        ("--width", Dimension::Width),
+        ("--height", Dimension::Height),
+    ] {
+        let result = Arguments::parse(["bundle", flag, "NaN"].into_iter().map(Into::into));
+        assert_eq!(result.err(), Some(UsageError::Dimension(dimension)));
+    }
+    assert_eq!(Dimension::Width.to_string(), "width");
+    assert_eq!(Dimension::Height.to_string(), "height");
+}

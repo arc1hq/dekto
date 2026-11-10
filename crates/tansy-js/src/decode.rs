@@ -1,0 +1,1043 @@
+use rquickjs::{Atom, Ctx, Object, Persistent, Value};
+use tansy_core::{
+    Acknowledgement, Align, Batch, Color, Cursor, Direction, Edges, Finite, FontWeight, Justify,
+    Kind, Length, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId, NonNegative, Op, Opacity,
+    Overflow, Overlay, Patch, Props, PropsPatch, Scroll, Style, TextAlign, ValueError,
+};
+
+#[derive(Debug)]
+enum Segment {
+    Field(&'static str),
+    Index(usize),
+    Key(String),
+}
+
+#[derive(Debug)]
+pub(crate) enum Budget {
+    StringBytes,
+    TextBytes,
+    BatchTextBytes,
+    ArrayEntries,
+}
+impl std::fmt::Display for Budget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::StringBytes => "string bytes",
+            Self::TextBytes => "text_bytes",
+            Self::BatchTextBytes => "batch_text_bytes",
+            Self::ArrayEntries => "array entries",
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Reason {
+    #[error("expected {0}")]
+    Type(&'static str),
+    #[error("expected nonnegative safe integer")]
+    Integer,
+    #[error(transparent)]
+    Range(#[from] ValueError),
+    #[error("unknown field")]
+    UnknownField,
+    #[error("unknown variant")]
+    UnknownVariant,
+    #[error("{0} budget exceeded")]
+    Budget(Budget),
+    #[error("engine property/conversion exception: {0}")]
+    Engine(rquickjs::Error),
+    #[error("expected exactly one variant")]
+    VariantCount,
+    #[error("expected four tuple entries, got {0}")]
+    TupleLength(usize),
+    #[error("missing required field")]
+    MissingField,
+}
+
+#[derive(Debug)]
+pub(crate) struct DecodeError {
+    path: Vec<Segment>,
+    reason: Reason,
+}
+impl std::error::Error for DecodeError {}
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, segment) in self.path.iter().rev().enumerate() {
+            match segment {
+                Segment::Field(name) => {
+                    if index != 0 {
+                        formatter.write_str(".")?;
+                    }
+                    formatter.write_str(name)?;
+                }
+                Segment::Key(name) => {
+                    if index != 0 {
+                        formatter.write_str(".")?;
+                    }
+                    formatter.write_str(name)?;
+                }
+                Segment::Index(index) => write!(formatter, "[{index}]")?,
+            }
+        }
+        write!(formatter, ": {}", self.reason)
+    }
+}
+fn fail(reason: Reason) -> DecodeError {
+    DecodeError {
+        path: Vec::new(),
+        reason,
+    }
+}
+trait At<T> {
+    fn field(self, name: &'static str) -> Result<T, DecodeError>;
+    fn index(self, index: usize) -> Result<T, DecodeError>;
+}
+impl<T> At<T> for Result<T, DecodeError> {
+    fn field(self, name: &'static str) -> Self {
+        self.map_err(|mut error| {
+            error.path.push(Segment::Field(name));
+            error
+        })
+    }
+    fn index(self, index: usize) -> Self {
+        self.map_err(|mut error| {
+            error.path.push(Segment::Index(index));
+            error
+        })
+    }
+}
+fn engine(error: rquickjs::Error) -> DecodeError {
+    fail(Reason::Engine(error))
+}
+
+pub(crate) struct Keys {
+    create: Persistent<Atom<'static>>,
+    patch: Persistent<Atom<'static>>,
+    append: Persistent<Atom<'static>>,
+    insert: Persistent<Atom<'static>>,
+    remove: Persistent<Atom<'static>>,
+    destroy: Persistent<Atom<'static>>,
+
+    version: Persistent<Atom<'static>>,
+    ops: Persistent<Atom<'static>>,
+    length: Persistent<Atom<'static>>,
+    op: Persistent<Atom<'static>>,
+    id: Persistent<Atom<'static>>,
+    kind: Persistent<Atom<'static>>,
+    props: Persistent<Atom<'static>>,
+    text: Persistent<Atom<'static>>,
+    parent: Persistent<Atom<'static>>,
+    child: Persistent<Atom<'static>>,
+    before: Persistent<Atom<'static>>,
+    view: Persistent<Atom<'static>>,
+    raw: Persistent<Atom<'static>>,
+    style: Persistent<Atom<'static>>,
+    hover_style: Persistent<Atom<'static>>,
+    pressed_style: Persistent<Atom<'static>>,
+    hidden: Persistent<Atom<'static>>,
+    press: Persistent<Atom<'static>>,
+    scroll: Persistent<Atom<'static>>,
+    set: Persistent<Atom<'static>>,
+    points: Persistent<Atom<'static>>,
+    percent: Persistent<Atom<'static>>,
+    direction: Persistent<Atom<'static>>,
+    justify: Persistent<Atom<'static>>,
+    align: Persistent<Atom<'static>>,
+    gap: Persistent<Atom<'static>>,
+    padding: Persistent<Atom<'static>>,
+    margin: Persistent<Atom<'static>>,
+    width: Persistent<Atom<'static>>,
+    height: Persistent<Atom<'static>>,
+    min_width: Persistent<Atom<'static>>,
+    min_height: Persistent<Atom<'static>>,
+    max_width: Persistent<Atom<'static>>,
+    max_height: Persistent<Atom<'static>>,
+    basis: Persistent<Atom<'static>>,
+    grow: Persistent<Atom<'static>>,
+    shrink: Persistent<Atom<'static>>,
+    border_width: Persistent<Atom<'static>>,
+    border_radius: Persistent<Atom<'static>>,
+    font_size: Persistent<Atom<'static>>,
+    line_height: Persistent<Atom<'static>>,
+    background: Persistent<Atom<'static>>,
+    border_color: Persistent<Atom<'static>>,
+    color: Persistent<Atom<'static>>,
+    opacity: Persistent<Atom<'static>>,
+    font_weight: Persistent<Atom<'static>>,
+    text_align: Persistent<Atom<'static>>,
+    overflow: Persistent<Atom<'static>>,
+    cursor: Persistent<Atom<'static>>,
+}
+impl Keys {
+    pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
+        Ok(Self {
+            create: Persistent::save(ctx, Atom::from_str(ctx.clone(), "create")?),
+            patch: Persistent::save(ctx, Atom::from_str(ctx.clone(), "patch")?),
+            append: Persistent::save(ctx, Atom::from_str(ctx.clone(), "append")?),
+            insert: Persistent::save(ctx, Atom::from_str(ctx.clone(), "insert")?),
+            remove: Persistent::save(ctx, Atom::from_str(ctx.clone(), "remove")?),
+            destroy: Persistent::save(ctx, Atom::from_str(ctx.clone(), "destroy")?),
+
+            version: Persistent::save(ctx, Atom::from_str(ctx.clone(), "version")?),
+            ops: Persistent::save(ctx, Atom::from_str(ctx.clone(), "ops")?),
+            length: Persistent::save(ctx, Atom::from_str(ctx.clone(), "length")?),
+            op: Persistent::save(ctx, Atom::from_str(ctx.clone(), "op")?),
+            id: Persistent::save(ctx, Atom::from_str(ctx.clone(), "id")?),
+            kind: Persistent::save(ctx, Atom::from_str(ctx.clone(), "kind")?),
+            props: Persistent::save(ctx, Atom::from_str(ctx.clone(), "props")?),
+            text: Persistent::save(ctx, Atom::from_str(ctx.clone(), "text")?),
+            parent: Persistent::save(ctx, Atom::from_str(ctx.clone(), "parent")?),
+            child: Persistent::save(ctx, Atom::from_str(ctx.clone(), "child")?),
+            before: Persistent::save(ctx, Atom::from_str(ctx.clone(), "before")?),
+            view: Persistent::save(ctx, Atom::from_str(ctx.clone(), "view")?),
+            raw: Persistent::save(ctx, Atom::from_str(ctx.clone(), "raw")?),
+            style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "style")?),
+            hover_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hover_style")?),
+            pressed_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "pressed_style")?),
+            hidden: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hidden")?),
+            press: Persistent::save(ctx, Atom::from_str(ctx.clone(), "press")?),
+            scroll: Persistent::save(ctx, Atom::from_str(ctx.clone(), "scroll")?),
+            set: Persistent::save(ctx, Atom::from_str(ctx.clone(), "set")?),
+            points: Persistent::save(ctx, Atom::from_str(ctx.clone(), "points")?),
+            percent: Persistent::save(ctx, Atom::from_str(ctx.clone(), "percent")?),
+            direction: Persistent::save(ctx, Atom::from_str(ctx.clone(), "direction")?),
+            justify: Persistent::save(ctx, Atom::from_str(ctx.clone(), "justify")?),
+            align: Persistent::save(ctx, Atom::from_str(ctx.clone(), "align")?),
+            gap: Persistent::save(ctx, Atom::from_str(ctx.clone(), "gap")?),
+            padding: Persistent::save(ctx, Atom::from_str(ctx.clone(), "padding")?),
+            margin: Persistent::save(ctx, Atom::from_str(ctx.clone(), "margin")?),
+            width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "width")?),
+            height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "height")?),
+            min_width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "min_width")?),
+            min_height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "min_height")?),
+            max_width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "max_width")?),
+            max_height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "max_height")?),
+            basis: Persistent::save(ctx, Atom::from_str(ctx.clone(), "basis")?),
+            grow: Persistent::save(ctx, Atom::from_str(ctx.clone(), "grow")?),
+            shrink: Persistent::save(ctx, Atom::from_str(ctx.clone(), "shrink")?),
+            border_width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "border_width")?),
+            border_radius: Persistent::save(ctx, Atom::from_str(ctx.clone(), "border_radius")?),
+            font_size: Persistent::save(ctx, Atom::from_str(ctx.clone(), "font_size")?),
+            line_height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "line_height")?),
+            background: Persistent::save(ctx, Atom::from_str(ctx.clone(), "background")?),
+            border_color: Persistent::save(ctx, Atom::from_str(ctx.clone(), "border_color")?),
+            color: Persistent::save(ctx, Atom::from_str(ctx.clone(), "color")?),
+            opacity: Persistent::save(ctx, Atom::from_str(ctx.clone(), "opacity")?),
+            font_weight: Persistent::save(ctx, Atom::from_str(ctx.clone(), "font_weight")?),
+            text_align: Persistent::save(ctx, Atom::from_str(ctx.clone(), "text_align")?),
+            overflow: Persistent::save(ctx, Atom::from_str(ctx.clone(), "overflow")?),
+            cursor: Persistent::save(ctx, Atom::from_str(ctx.clone(), "cursor")?),
+        })
+    }
+}
+/// Whether a props shape includes the View-only `scroll` key.
+#[derive(Clone, Copy)]
+enum Scrollable {
+    Yes,
+    No,
+}
+struct Decoder<'keys, const STRICT: bool = true> {
+    keys: &'keys Keys,
+    text_left: usize,
+}
+fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
+    if value.is_array() || value.is_function() {
+        return Err(fail(Reason::Type("object")));
+    }
+    value
+        .into_object()
+        .ok_or_else(|| fail(Reason::Type("object")))
+}
+// All scalar decoders share an owning signature for tuple/patch composition.
+#[allow(clippy::needless_pass_by_value)]
+fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
+    let number = value
+        .as_number()
+        .ok_or_else(|| fail(Reason::Type("number")))?;
+    if !number.is_finite()
+        || number.fract() != 0.0
+        || !(0.0..=9_007_199_254_740_991.0).contains(&number)
+    {
+        return Err(fail(Reason::Integer));
+    }
+    // The checked safe-integer range makes both casts exact.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(number as u64)
+}
+fn version(value: Value<'_>) -> Result<u32, DecodeError> {
+    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+}
+fn id(value: Value<'_>) -> Result<NodeId, DecodeError> {
+    NodeId::new(integer(value)?).map_err(|error| fail(error.into()))
+}
+// All scalar decoders share an owning signature for tuple/patch composition.
+#[allow(clippy::needless_pass_by_value)]
+fn boolean(value: Value<'_>) -> Result<bool, DecodeError> {
+    value.as_bool().ok_or_else(|| fail(Reason::Type("boolean")))
+}
+// All scalar decoders share an owning signature for tuple/patch composition.
+#[allow(clippy::needless_pass_by_value)]
+fn number(value: Value<'_>) -> Result<f64, DecodeError> {
+    value
+        .as_number()
+        .ok_or_else(|| fail(Reason::Type("number")))
+}
+fn nonnegative(value: Value<'_>) -> Result<NonNegative, DecodeError> {
+    NonNegative::new(number(value)?).map_err(|error| fail(error.into()))
+}
+fn finite(value: Value<'_>) -> Result<Finite, DecodeError> {
+    Finite::new(number(value)?).map_err(|error| fail(error.into()))
+}
+fn opacity(value: Value<'_>) -> Result<Opacity, DecodeError> {
+    Opacity::new(number(value)?).map_err(|error| fail(error.into()))
+}
+fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
+    let string = value
+        .into_string()
+        .ok_or_else(|| fail(Reason::Type("string")))?;
+    if string.clone().to_cstring().map_err(engine)?.len() > limit {
+        return Err(fail(Reason::Budget(Budget::StringBytes)));
+    }
+    // rquickjs 0.14 CString::as_str assumes UTF-8, which lone surrogates violate.
+    // Use its checked conversion until upstream exposes checked borrowed bytes.
+    string.to_string().map_err(engine)
+}
+impl<const STRICT: bool> Decoder<'_, STRICT> {
+    // Stateless field access keeps call sites uniform with schema readers.
+    #[allow(clippy::unused_self)]
+    fn get<'js>(
+        &self,
+        object: &Object<'js>,
+        key: &Persistent<Atom<'static>>,
+    ) -> Result<Value<'js>, DecodeError> {
+        object
+            .get(key.clone().restore(object.ctx()).map_err(engine)?)
+            .map_err(engine)
+    }
+    // The STRICT const selects schema enforcement without runtime branching.
+    #[allow(clippy::unused_self)]
+    fn scan<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<(Object<'js>, u32), DecodeError> {
+        let object = object(value)?;
+        let mut present = 0;
+        for key in object.own_keys::<Atom>(rquickjs::Filter::new().string().symbol()) {
+            let key = Persistent::save(object.ctx(), key.map_err(engine)?);
+            if let Some(index) = allowed.iter().position(|allowed| **allowed == key) {
+                present |= 1 << index;
+            } else if STRICT {
+                let atom = key.restore(object.ctx()).map_err(engine)?;
+                let name = text(atom.to_js_string().map_err(engine)?.into_value(), 32)?;
+                let mut error = fail(Reason::UnknownField);
+                error.path.push(Segment::Key(name));
+                return Err(error);
+            }
+        }
+        Ok((object, present))
+    }
+    fn fields<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Object<'js>, DecodeError> {
+        if !STRICT {
+            return object(value);
+        }
+        let (object, present) = self.scan(value, allowed)?;
+        if let Some((index, key)) = allowed
+            .iter()
+            .enumerate()
+            .find(|(index, _)| present & (1 << index) == 0)
+        {
+            debug_assert!(index < allowed.len());
+            let mut error = fail(Reason::MissingField);
+            error.path.push(Segment::Key(
+                (*key)
+                    .clone()
+                    .restore(object.ctx())
+                    .map_err(engine)?
+                    .to_string()
+                    .map_err(engine)?,
+            ));
+            return Err(error);
+        }
+        Ok(object)
+    }
+    fn array<'js>(
+        &self,
+        value: Value<'js>,
+        cap: usize,
+    ) -> Result<(Object<'js>, usize), DecodeError> {
+        if !value.is_array() {
+            return Err(fail(Reason::Type("array")));
+        }
+        let object = value
+            .into_object()
+            .ok_or_else(|| fail(Reason::Type("array")))?;
+        let length = usize::try_from(integer(
+            self.get(&object, &self.keys.length).field("length")?,
+        )?)
+        .map_err(|_| fail(Reason::Integer))?;
+        if length > cap {
+            return Err(fail(Reason::Budget(Budget::ArrayEntries)));
+        }
+        Ok((object, length))
+    }
+    fn raw(&mut self, value: Value<'_>) -> Result<String, DecodeError> {
+        let limit = MAX_TEXT_BYTES.min(self.text_left);
+        let text = text(value, limit).map_err(|mut error| {
+            if matches!(error.reason, Reason::Budget(_)) {
+                error.reason = Reason::Budget(if self.text_left < MAX_TEXT_BYTES {
+                    Budget::BatchTextBytes
+                } else {
+                    Budget::TextBytes
+                });
+            }
+            error
+        })?;
+        self.text_left -= text.len();
+        Ok(text)
+    }
+    fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
+        let object = object(value.clone())?;
+        let tag_value = self.get(&object, &self.keys.op).field("op")?;
+        if !tag_value.is_string() {
+            return Err(fail(Reason::Type("string")));
+        }
+        let tag = Persistent::save(
+            object.ctx(),
+            Atom::from_value(object.ctx().clone(), &tag_value).map_err(engine)?,
+        );
+        match tag {
+            tag if tag == self.keys.create => {
+                let object =
+                    self.fields(value, &[&self.keys.op, &self.keys.id, &self.keys.kind])?;
+                Ok(Op::Create {
+                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    kind: self
+                        .kind(self.get(&object, &self.keys.kind).field("kind")?)
+                        .field("kind")?,
+                })
+            }
+            tag if tag == self.keys.patch => {
+                let object =
+                    self.fields(value, &[&self.keys.op, &self.keys.id, &self.keys.props])?;
+                Ok(Op::Patch {
+                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    props: self
+                        .props_patch(self.get(&object, &self.keys.props).field("props")?)
+                        .field("props")?,
+                })
+            }
+            tag if tag == self.keys.text => {
+                let object =
+                    self.fields(value, &[&self.keys.op, &self.keys.id, &self.keys.text])?;
+                Ok(Op::Text {
+                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                    text: self
+                        .raw(self.get(&object, &self.keys.text).field("text")?)
+                        .field("text")?,
+                })
+            }
+            tag if tag == self.keys.append => {
+                let object =
+                    self.fields(value, &[&self.keys.op, &self.keys.parent, &self.keys.child])?;
+                Ok(Op::Append {
+                    parent: id(self.get(&object, &self.keys.parent).field("parent")?)
+                        .field("parent")?,
+                    child: id(self.get(&object, &self.keys.child).field("child")?)
+                        .field("child")?,
+                })
+            }
+            tag if tag == self.keys.insert => {
+                let object = self.fields(
+                    value,
+                    &[
+                        &self.keys.op,
+                        &self.keys.parent,
+                        &self.keys.child,
+                        &self.keys.before,
+                    ],
+                )?;
+                Ok(Op::Insert {
+                    parent: id(self.get(&object, &self.keys.parent).field("parent")?)
+                        .field("parent")?,
+                    child: id(self.get(&object, &self.keys.child).field("child")?)
+                        .field("child")?,
+                    before: id(self.get(&object, &self.keys.before).field("before")?)
+                        .field("before")?,
+                })
+            }
+            tag if tag == self.keys.remove => {
+                let object =
+                    self.fields(value, &[&self.keys.op, &self.keys.parent, &self.keys.child])?;
+                Ok(Op::Remove {
+                    parent: id(self.get(&object, &self.keys.parent).field("parent")?)
+                        .field("parent")?,
+                    child: id(self.get(&object, &self.keys.child).field("child")?)
+                        .field("child")?,
+                })
+            }
+            tag if tag == self.keys.destroy => {
+                let object = self.fields(value, &[&self.keys.op, &self.keys.id])?;
+                Ok(Op::Destroy {
+                    id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
+                })
+            }
+            _ => Err(fail(Reason::UnknownVariant)).field("op"),
+        }
+    }
+    fn kind(&mut self, value: Value<'_>) -> Result<Kind, DecodeError> {
+        let (object, present) =
+            self.scan(value, &[&self.keys.view, &self.keys.text, &self.keys.raw])?;
+        match present {
+            1 => Ok(Kind::View(
+                self.props(
+                    self.get(&object, &self.keys.view).field("view")?,
+                    Scrollable::Yes,
+                )
+                .field("view")?,
+            )),
+            2 => Ok(Kind::Text(
+                self.props(
+                    self.get(&object, &self.keys.text).field("text")?,
+                    Scrollable::No,
+                )
+                .field("text")?,
+            )),
+            4 => Ok(Kind::Raw(
+                self.raw(self.get(&object, &self.keys.raw).field("raw")?)
+                    .field("raw")?,
+            )),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
+    /// names one fails as an unknown field.
+    fn props(&mut self, value: Value<'_>, scrollable: Scrollable) -> Result<Props, DecodeError> {
+        // Shared keys first, so their presence bits agree between the two shapes.
+        let view_keys = [
+            &self.keys.style,
+            &self.keys.hover_style,
+            &self.keys.pressed_style,
+            &self.keys.press,
+            &self.keys.hidden,
+            &self.keys.scroll,
+        ];
+        let text_keys = [
+            &self.keys.style,
+            &self.keys.hover_style,
+            &self.keys.pressed_style,
+            &self.keys.press,
+            &self.keys.hidden,
+        ];
+        let allowed: &[&Persistent<Atom<'static>>] = match scrollable {
+            Scrollable::Yes => &view_keys,
+            Scrollable::No => &text_keys,
+        };
+        let (object, present) = self.scan(value, allowed)?;
+        let mut result = Props::default();
+        if present & (1 << 0) != 0 {
+            result.style = self
+                .style(self.get(&object, &self.keys.style).field("style")?)
+                .field("style")?;
+        }
+        if present & (1 << 1) != 0 {
+            result.hover_style = self
+                .overlay(
+                    self.get(&object, &self.keys.hover_style)
+                        .field("hover_style")?,
+                )
+                .field("hover_style")?;
+        }
+        if present & (1 << 2) != 0 {
+            result.pressed_style = self
+                .overlay(
+                    self.get(&object, &self.keys.pressed_style)
+                        .field("pressed_style")?,
+                )
+                .field("pressed_style")?;
+        }
+        if present & (1 << 3) != 0 {
+            result.press =
+                boolean(self.get(&object, &self.keys.press).field("press")?).field("press")?;
+        }
+        if present & (1 << 4) != 0 {
+            result.hidden =
+                boolean(self.get(&object, &self.keys.hidden).field("hidden")?).field("hidden")?;
+        }
+        if present & (1 << 5) != 0 {
+            result.scroll =
+                scroll(self.get(&object, &self.keys.scroll).field("scroll")?).field("scroll")?;
+        }
+        Ok(result)
+    }
+    /// A hover or pressed overlay: the `Style` shape, stored boxed only when non-empty.
+    fn overlay(&self, value: Value<'_>) -> Result<Overlay, DecodeError> {
+        self.style(value).map(Overlay::new)
+    }
+    fn patch<T>(
+        &mut self,
+        value: Value<'_>,
+        decode: impl FnOnce(&mut Self, Value<'_>) -> Result<T, DecodeError>,
+    ) -> Result<Patch<T>, DecodeError> {
+        if value.is_string() {
+            return match text(value, 32)?.as_str() {
+                "keep" => Ok(Patch::Keep),
+                "reset" => Ok(Patch::Reset),
+                _ => Err(fail(Reason::UnknownVariant)),
+            };
+        }
+        let object = self.fields(value, &[&self.keys.set])?;
+        Ok(Patch::Set(
+            decode(self, self.get(&object, &self.keys.set).field("set")?).field("set")?,
+        ))
+    }
+    fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.style,
+                &self.keys.hover_style,
+                &self.keys.pressed_style,
+                &self.keys.press,
+                &self.keys.hidden,
+                &self.keys.scroll,
+            ],
+        )?;
+        let mut result = PropsPatch::default();
+        if present & (1 << 0) != 0 {
+            result.style = self
+                .patch(
+                    self.get(&object, &self.keys.style).field("style")?,
+                    |decoder, value| decoder.style(value),
+                )
+                .field("style")?;
+        }
+        if present & (1 << 1) != 0 {
+            result.hover_style = self
+                .patch(
+                    self.get(&object, &self.keys.hover_style)
+                        .field("hover_style")?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("hover_style")?;
+        }
+        if present & (1 << 2) != 0 {
+            result.pressed_style = self
+                .patch(
+                    self.get(&object, &self.keys.pressed_style)
+                        .field("pressed_style")?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("pressed_style")?;
+        }
+        if present & (1 << 3) != 0 {
+            result.press = self
+                .patch(
+                    self.get(&object, &self.keys.press).field("press")?,
+                    |_, value| boolean(value),
+                )
+                .field("press")?;
+        }
+        if present & (1 << 4) != 0 {
+            result.hidden = self
+                .patch(
+                    self.get(&object, &self.keys.hidden).field("hidden")?,
+                    |_, value| boolean(value),
+                )
+                .field("hidden")?;
+        }
+        if present & (1 << 5) != 0 {
+            result.scroll = self
+                .patch(
+                    self.get(&object, &self.keys.scroll).field("scroll")?,
+                    |_, value| scroll(value),
+                )
+                .field("scroll")?;
+        }
+        Ok(result)
+    }
+    fn length(&self, value: Value<'_>) -> Result<Length, DecodeError> {
+        if value.is_string() {
+            return if text(value, 32)? == "auto" {
+                Ok(Length::Auto)
+            } else {
+                Err(fail(Reason::UnknownVariant))
+            };
+        }
+        let (object, present) = self.scan(value, &[&self.keys.points, &self.keys.percent])?;
+        match present {
+            1 => Ok(Length::Points(
+                nonnegative(self.get(&object, &self.keys.points).field("points")?)
+                    .field("points")?,
+            )),
+            2 => Ok(Length::Percent(
+                nonnegative(self.get(&object, &self.keys.percent).field("percent")?)
+                    .field("percent")?,
+            )),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    fn tuple<T>(
+        &self,
+        value: Value<'_>,
+        decode: impl Fn(Value<'_>) -> Result<T, DecodeError>,
+    ) -> Result<[T; 4], DecodeError> {
+        let (object, length) = self.array(value, 4)?;
+        if length != 4 {
+            return Err(fail(Reason::TupleLength(length)));
+        }
+        let item = |index: u32| decode(object.get(index).map_err(engine)?).index(index as usize);
+        Ok([item(0)?, item(1)?, item(2)?, item(3)?])
+    }
+    fn color(&self, value: Value<'_>) -> Result<Color, DecodeError> {
+        self.tuple(value, |value| {
+            u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+        })
+        .map(Color::from)
+    }
+    fn padding(&self, value: Value<'_>) -> Result<Edges<NonNegative>, DecodeError> {
+        self.tuple(value, nonnegative).map(Edges::from)
+    }
+    fn margin(&self, value: Value<'_>) -> Result<Edges, DecodeError> {
+        self.tuple(value, finite).map(Edges::from)
+    }
+    // Keep the complete fixed schema together so field order and presence bits agree.
+    #[allow(clippy::too_many_lines)]
+    fn style(&self, value: Value<'_>) -> Result<Style, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.direction,
+                &self.keys.justify,
+                &self.keys.align,
+                &self.keys.gap,
+                &self.keys.padding,
+                &self.keys.margin,
+                &self.keys.width,
+                &self.keys.height,
+                &self.keys.min_width,
+                &self.keys.min_height,
+                &self.keys.max_width,
+                &self.keys.max_height,
+                &self.keys.basis,
+                &self.keys.grow,
+                &self.keys.shrink,
+                &self.keys.border_width,
+                &self.keys.border_radius,
+                &self.keys.font_size,
+                &self.keys.line_height,
+                &self.keys.background,
+                &self.keys.border_color,
+                &self.keys.color,
+                &self.keys.opacity,
+                &self.keys.font_weight,
+                &self.keys.text_align,
+                &self.keys.overflow,
+                &self.keys.cursor,
+            ],
+        )?;
+        let mut result = Style::default();
+        if present & (1 << 0) != 0 {
+            result.direction = Some(
+                direction(self.get(&object, &self.keys.direction).field("direction")?)
+                    .field("direction")?,
+            );
+        }
+        if present & (1 << 1) != 0 {
+            result.justify = Some(
+                justify(self.get(&object, &self.keys.justify).field("justify")?)
+                    .field("justify")?,
+            );
+        }
+        if present & (1 << 2) != 0 {
+            result.align =
+                Some(align(self.get(&object, &self.keys.align).field("align")?).field("align")?);
+        }
+        if present & (1 << 3) != 0 {
+            result.gap =
+                Some(nonnegative(self.get(&object, &self.keys.gap).field("gap")?).field("gap")?);
+        }
+        if present & (1 << 4) != 0 {
+            result.padding = Some(
+                self.padding(self.get(&object, &self.keys.padding).field("padding")?)
+                    .field("padding")?,
+            );
+        }
+        if present & (1 << 5) != 0 {
+            result.margin = Some(
+                self.margin(self.get(&object, &self.keys.margin).field("margin")?)
+                    .field("margin")?,
+            );
+        }
+        if present & (1 << 6) != 0 {
+            result.width = Some(
+                self.length(self.get(&object, &self.keys.width).field("width")?)
+                    .field("width")?,
+            );
+        }
+        if present & (1 << 7) != 0 {
+            result.height = Some(
+                self.length(self.get(&object, &self.keys.height).field("height")?)
+                    .field("height")?,
+            );
+        }
+        if present & (1 << 8) != 0 {
+            result.min_width = Some(
+                self.length(self.get(&object, &self.keys.min_width).field("min_width")?)
+                    .field("min_width")?,
+            );
+        }
+        if present & (1 << 9) != 0 {
+            result.min_height = Some(
+                self.length(
+                    self.get(&object, &self.keys.min_height)
+                        .field("min_height")?,
+                )
+                .field("min_height")?,
+            );
+        }
+        if present & (1 << 10) != 0 {
+            result.max_width = Some(
+                self.length(self.get(&object, &self.keys.max_width).field("max_width")?)
+                    .field("max_width")?,
+            );
+        }
+        if present & (1 << 11) != 0 {
+            result.max_height = Some(
+                self.length(
+                    self.get(&object, &self.keys.max_height)
+                        .field("max_height")?,
+                )
+                .field("max_height")?,
+            );
+        }
+        if present & (1 << 12) != 0 {
+            result.basis = Some(
+                self.length(self.get(&object, &self.keys.basis).field("basis")?)
+                    .field("basis")?,
+            );
+        }
+        if present & (1 << 13) != 0 {
+            result.grow =
+                Some(nonnegative(self.get(&object, &self.keys.grow).field("grow")?).field("grow")?);
+        }
+        if present & (1 << 14) != 0 {
+            result.shrink = Some(
+                nonnegative(self.get(&object, &self.keys.shrink).field("shrink")?)
+                    .field("shrink")?,
+            );
+        }
+        if present & (1 << 15) != 0 {
+            result.border_width = Some(
+                nonnegative(
+                    self.get(&object, &self.keys.border_width)
+                        .field("border_width")?,
+                )
+                .field("border_width")?,
+            );
+        }
+        if present & (1 << 16) != 0 {
+            result.border_radius = Some(
+                nonnegative(
+                    self.get(&object, &self.keys.border_radius)
+                        .field("border_radius")?,
+                )
+                .field("border_radius")?,
+            );
+        }
+        if present & (1 << 17) != 0 {
+            result.font_size = Some(
+                nonnegative(self.get(&object, &self.keys.font_size).field("font_size")?)
+                    .field("font_size")?,
+            );
+        }
+        if present & (1 << 18) != 0 {
+            result.line_height = Some(
+                nonnegative(
+                    self.get(&object, &self.keys.line_height)
+                        .field("line_height")?,
+                )
+                .field("line_height")?,
+            );
+        }
+        if present & (1 << 19) != 0 {
+            result.background = Some(
+                self.color(
+                    self.get(&object, &self.keys.background)
+                        .field("background")?,
+                )
+                .field("background")?,
+            );
+        }
+        if present & (1 << 20) != 0 {
+            result.border_color = Some(
+                self.color(
+                    self.get(&object, &self.keys.border_color)
+                        .field("border_color")?,
+                )
+                .field("border_color")?,
+            );
+        }
+        if present & (1 << 21) != 0 {
+            result.color = Some(
+                self.color(self.get(&object, &self.keys.color).field("color")?)
+                    .field("color")?,
+            );
+        }
+        if present & (1 << 22) != 0 {
+            result.opacity = Some(
+                opacity(self.get(&object, &self.keys.opacity).field("opacity")?)
+                    .field("opacity")?,
+            );
+        }
+        if present & (1 << 23) != 0 {
+            result.font_weight = Some(
+                font_weight(
+                    self.get(&object, &self.keys.font_weight)
+                        .field("font_weight")?,
+                )
+                .field("font_weight")?,
+            );
+        }
+        if present & (1 << 24) != 0 {
+            result.text_align = Some(
+                text_align(
+                    self.get(&object, &self.keys.text_align)
+                        .field("text_align")?,
+                )
+                .field("text_align")?,
+            );
+        }
+        if present & (1 << 25) != 0 {
+            result.overflow = Some(
+                overflow(self.get(&object, &self.keys.overflow).field("overflow")?)
+                    .field("overflow")?,
+            );
+        }
+        if present & (1 << 26) != 0 {
+            result.cursor = Some(
+                cursor(self.get(&object, &self.keys.cursor).field("cursor")?).field("cursor")?,
+            );
+        }
+        Ok(result)
+    }
+}
+fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "row" => Ok(Direction::Row),
+        "column" => Ok(Direction::Column),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn justify(value: Value<'_>) -> Result<Justify, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "start" => Ok(Justify::Start),
+        "center" => Ok(Justify::Center),
+        "end" => Ok(Justify::End),
+        "space_between" => Ok(Justify::SpaceBetween),
+        "space_around" => Ok(Justify::SpaceAround),
+        "space_evenly" => Ok(Justify::SpaceEvenly),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn align(value: Value<'_>) -> Result<Align, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "start" => Ok(Align::Start),
+        "center" => Ok(Align::Center),
+        "end" => Ok(Align::End),
+        "stretch" => Ok(Align::Stretch),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn font_weight(value: Value<'_>) -> Result<FontWeight, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "normal" => Ok(FontWeight::Normal),
+        "medium" => Ok(FontWeight::Medium),
+        "bold" => Ok(FontWeight::Bold),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn overflow(value: Value<'_>) -> Result<Overflow, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "visible" => Ok(Overflow::Visible),
+        "hidden" => Ok(Overflow::Hidden),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn cursor(value: Value<'_>) -> Result<Cursor, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "default" => Ok(Cursor::Default),
+        "pointer" => Ok(Cursor::Pointer),
+        "text" => Ok(Cursor::Text),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "none" => Ok(Scroll::None),
+        "vertical" => Ok(Scroll::Vertical),
+        "horizontal" => Ok(Scroll::Horizontal),
+        "both" => Ok(Scroll::Both),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn text_align(value: Value<'_>) -> Result<TextAlign, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "start" => Ok(TextAlign::Start),
+        "center" => Ok(TextAlign::Center),
+        "end" => Ok(TextAlign::End),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+pub(crate) fn acknowledgement(
+    value: Value<'_>,
+    keys: &Keys,
+) -> Result<Acknowledgement, DecodeError> {
+    let decoder = Decoder::<true> { keys, text_left: 0 };
+    let object = decoder
+        .fields(value, &[&keys.version])
+        .field("acknowledge")?;
+    Ok(Acknowledgement {
+        version: version(decoder.get(&object, &keys.version)?)
+            .field("version")
+            .field("acknowledge")?,
+    })
+}
+pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
+    batch_impl::<true>(value, keys)
+}
+#[cfg(test)]
+pub(crate) fn benchmark_batch<const STRICT: bool>(
+    value: Value<'_>,
+    keys: &Keys,
+) -> Result<Batch, DecodeError> {
+    batch_impl::<STRICT>(value, keys)
+}
+fn batch_impl<const STRICT: bool>(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
+    let mut decoder = Decoder::<STRICT> {
+        keys,
+        text_left: MAX_BATCH_TEXT_BYTES,
+    };
+    let object = decoder.fields(value, &[&keys.version, &keys.ops])?;
+    let version = version(decoder.get(&object, &keys.version)?).field("version")?;
+    let (array, length) = decoder
+        .array(decoder.get(&object, &keys.ops)?, MAX_OPS)
+        .field("ops")?;
+    let mut ops = Vec::with_capacity(length);
+    for index in 0..length {
+        let index_u32 = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
+        ops.push(
+            decoder
+                .op(array.get(index_u32).map_err(engine)?)
+                .index(index)
+                .field("ops")?,
+        );
+    }
+    Ok(Batch { version, ops })
+}

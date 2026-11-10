@@ -1,0 +1,1169 @@
+use crate::{
+    ApplyError, Batch, FIRST_NODE_ID, Kind, NodeId, Op, PROTOCOL_VERSION, Patch, Props, Reason,
+    Resource, Scroll,
+};
+use std::collections::HashMap;
+
+/// Maximum ancestors of a node reachable from a native root.
+pub const MAX_DEPTH: usize = 256;
+
+/// Maximum retained nodes, including roots and detached subtrees.
+pub const MAX_NODES: usize = 100_000;
+
+/// Maximum operations per commit.
+pub const MAX_OPS: usize = 100_000;
+
+/// Maximum UTF-8 bytes per raw string.
+pub const MAX_TEXT_BYTES: usize = 1_048_576;
+
+/// Maximum retained raw UTF-8 bytes.
+pub const MAX_TOTAL_TEXT_BYTES: usize = 16_777_216;
+
+/// Maximum raw UTF-8 bytes carried in one commit.
+pub const MAX_BATCH_TEXT_BYTES: usize = 16_777_216;
+
+/// Explicit retained content; native roots cannot occur in a Create operation.
+#[derive(Debug, Clone, PartialEq)]
+// Keeping content inline avoids a heap allocation and pointer chase per rendered node.
+#[allow(clippy::large_enum_variant)]
+pub enum NodeKind {
+    /// Immutable native window attachment point without props.
+    Root,
+    /// JS-created view, text span/paragraph, or raw text.
+    Element(Kind),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Node {
+    id: NodeId,
+    kind: NodeKind,
+    parent: Option<Slot>,
+    first_child: Option<Slot>,
+    last_child: Option<Slot>,
+    previous: Option<Slot>,
+    next: Option<Slot>,
+}
+
+/// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
+#[derive(Clone, Copy)]
+pub struct NodeRef<'a> {
+    tree: &'a Tree,
+    node: &'a Node,
+}
+
+impl<'a> NodeRef<'a> {
+    /// Stable wire identity, independent of slot reuse.
+    #[must_use]
+    pub fn id(self) -> NodeId {
+        self.node.id
+    }
+
+    /// Content borrowed without an ID lookup or allocation.
+    #[must_use]
+    pub fn kind(self) -> &'a NodeKind {
+        &self.node.kind
+    }
+
+    /// Parent handle, or None for native roots and detached subtree roots.
+    #[must_use]
+    pub fn parent(self) -> Option<Self> {
+        self.node.parent.map(|slot| self.tree.handle(slot))
+    }
+
+    /// Ordered layout/paint children; resolves slots directly without hashing.
+    #[must_use]
+    pub fn children(self) -> impl DoubleEndedIterator<Item = Self> + 'a {
+        Children {
+            tree: self.tree,
+            front: self.node.first_child,
+            back: self.node.last_child,
+        }
+    }
+}
+
+struct Children<'a> {
+    tree: &'a Tree,
+    front: Option<Slot>,
+    back: Option<Slot>,
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = NodeRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let slot = self.front?;
+        let node = self.tree.handle(slot);
+        self.front = if Some(slot) == self.back {
+            self.back = None;
+            None
+        } else {
+            node.node.next
+        };
+        Some(node)
+    }
+}
+
+impl DoubleEndedIterator for Children<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let slot = self.back?;
+        let node = self.tree.handle(slot);
+        self.back = if Some(slot) == self.front {
+            self.front = None;
+            None
+        } else {
+            node.node.previous
+        };
+        Some(node)
+    }
+}
+
+/// Constant-space pre-order walk, confined to the requested subtree.
+pub struct Walk<'a> {
+    root: NodeId,
+    next: Option<NodeRef<'a>>,
+}
+
+impl<'a> Iterator for Walk<'a> {
+    type Item = NodeRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let current = self.next.take()?;
+        self.next = current.children().next();
+        if self.next.is_none() {
+            let mut cursor = current;
+            while cursor.id() != self.root {
+                if let Some(slot) = cursor.node.next {
+                    self.next = Some(cursor.tree.handle(slot));
+                    break;
+                }
+                let Some(parent) = cursor.parent() else {
+                    unreachable!("subtree walk lost its root");
+                };
+                cursor = parent;
+            }
+        }
+        Some(current)
+    }
+}
+
+impl<'a> NodeRef<'a> {
+    /// Visits this node and descendants in paint order, with no allocation or ID lookup.
+    #[must_use]
+    pub fn walk(self) -> Walk<'a> {
+        Walk {
+            root: self.id(),
+            next: Some(self),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Slot(usize);
+
+/// Only allocated Slot values enter tree links. Live access requires an occupied
+/// entry; take/restore are paired by the journal before any link is read again.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Storage(Vec<Option<Node>>);
+
+#[cfg(test)]
+std::thread_local! {
+    static STORAGE_ACCESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Storage {
+    // Slots are created only by allocate and remain in bounds until journal rollback.
+    #[allow(clippy::indexing_slicing)]
+    fn entry(&mut self, slot: Slot) -> &mut Option<Node> {
+        #[cfg(test)]
+        STORAGE_ACCESSES.with(|accesses| accesses.set(accesses.get() + 1));
+        debug_assert!(slot.0 < self.0.len());
+        &mut self.0[slot.0]
+    }
+
+    // Live links and the identity map always name occupied entries.
+    #[allow(clippy::indexing_slicing)]
+    fn get(&self, slot: Slot) -> &Node {
+        #[cfg(test)]
+        STORAGE_ACCESSES.with(|accesses| accesses.set(accesses.get() + 1));
+        debug_assert!(self.0[slot.0].is_some());
+        match &self.0[slot.0] {
+            Some(node) => node,
+            None => unreachable!("live slot is empty"),
+        }
+    }
+
+    // Mutation uses the same occupied-slot invariant as get.
+    fn get_mut(&mut self, slot: Slot) -> &mut Node {
+        let entry = self.entry(slot);
+        debug_assert!(entry.is_some());
+        match entry {
+            Some(node) => node,
+            None => unreachable!("live slot is empty"),
+        }
+    }
+
+    // Each take retires a currently live node exactly once.
+    fn take(&mut self, slot: Slot) -> Node {
+        let entry = self.entry(slot);
+        debug_assert!(entry.is_some());
+        match entry.take() {
+            Some(node) => node,
+            None => unreachable!("live slot is empty"),
+        }
+    }
+
+    fn restore(&mut self, slot: Slot, node: Node) {
+        let entry = self.entry(slot);
+        debug_assert!(entry.is_none());
+        *entry = Some(node);
+    }
+}
+
+// Large payloads are boxed so a structural inverse stays small for wide lists.
+#[derive(Debug, Clone, PartialEq)]
+enum Undo {
+    Created {
+        slot: Slot,
+        reused: bool,
+    },
+    Text {
+        slot: Slot,
+        text: String,
+    },
+    Props {
+        slot: Slot,
+        props: Box<Props>,
+    },
+    Attached {
+        parent: Slot,
+        child: Slot,
+    },
+    Removed {
+        parent: Slot,
+        child: Slot,
+        before: Option<Slot>,
+    },
+    Destroyed {
+        slot: Slot,
+        node: Box<Node>,
+    },
+}
+
+/// Owned invalidations from one successful commit. IDs in each collection are unique;
+/// collection order is unspecified. `live` and `destroyed` are disjoint.
+///
+/// Read only the indicated live nodes in the post-commit tree. Initialize created nodes
+/// in full, then refresh flagged fields. Re-read each flagged parent's children once,
+/// after allocating all created nodes and before retiring destroyed derived state.
+/// Descendant invalidation (inheritance, layout, measurement) is consumer policy.
+/// Native root registration is separate: initialize roots when registering them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeSet {
+    /// Final live nodes requiring initialization or refresh, once per identity.
+    pub live: Vec<NodeChange>,
+    /// Every formerly live destroyed identity, including subtree descendants.
+    /// Nodes created and destroyed within this commit are omitted: no consumer state
+    /// existed for them. Slot reuse never merges different identities.
+    pub destroyed: Vec<NodeId>,
+}
+
+/// Final-state invalidations for one live identity. Content and parent flags compare
+/// pre-commit and post-commit values; reverting a value produces no invalidation.
+/// Child-list flags conservatively include structural edits that cancel each other,
+/// avoiding a scan or copy of an untouched sibling list during report construction.
+// Independent invalidations can coexist; these flags are not mutually exclusive states.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeChange {
+    /// Stable identity to query after the commit.
+    pub id: NodeId,
+    /// Newly created; initialize all fields, regardless of the other flags.
+    pub created: bool,
+    /// The complete style changed; classification of style fields is consumer policy.
+    pub style: bool,
+    /// The hover overlay changed.
+    pub hover_style: bool,
+    /// The pressed overlay changed.
+    pub pressed_style: bool,
+    /// Native press interest changed.
+    pub press: bool,
+    /// Hidden state changed.
+    pub hidden: bool,
+    /// Scroll axes changed.
+    pub scroll: bool,
+    /// Raw text content changed.
+    pub text: bool,
+    /// Parent identity changed, including attachment and detachment.
+    pub parent: bool,
+    /// Ordered children may have changed; re-read once for this parent per commit.
+    pub children: bool,
+}
+
+impl NodeChange {
+    fn new(id: NodeId) -> Self {
+        Self {
+            id,
+            created: false,
+            style: false,
+            hover_style: false,
+            pressed_style: false,
+            press: false,
+            hidden: false,
+            scroll: false,
+            text: false,
+            parent: false,
+            children: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct ReportMark {
+    revision: u64,
+    retired: Option<NodeId>,
+    change: Option<usize>,
+}
+
+/// Slot-indexed report scratch; epochs avoid clearing untouched nodes each commit.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct ReportMarks(Vec<ReportMark>);
+
+impl ReportMarks {
+    // Every journal slot was allocated before report construction sizes the marks.
+    #[allow(clippy::indexing_slicing)]
+    fn entry(&mut self, slot: Slot, revision: u64) -> &mut ReportMark {
+        debug_assert!(slot.0 < self.0.len());
+        let mark = &mut self.0[slot.0];
+        if mark.revision != revision {
+            *mark = ReportMark {
+                revision,
+                ..ReportMark::default()
+            };
+        }
+        mark
+    }
+}
+
+/// Flat slot arena. Hashing is confined to commit processing and explicit ID lookup.
+#[derive(Debug, Clone, Default)]
+pub struct Tree {
+    slots: Storage,
+    marks: ReportMarks,
+    // Empty outside apply; retain the allocation so tiny commits avoid journal malloc.
+    journal: Vec<Undo>,
+    ids: HashMap<NodeId, Slot>,
+    free: Vec<Slot>,
+    roots: Vec<Slot>,
+    high_water: Option<NodeId>,
+    revision: u64,
+    text_bytes: usize,
+}
+
+impl PartialEq for Tree {
+    fn eq(&self, other: &Self) -> bool {
+        // Reusable scratch allocations and marks are not retained application state.
+        self.slots == other.slots
+            && self.ids == other.ids
+            && self.free == other.free
+            && self.roots == other.roots
+            && self.high_water == other.high_water
+            && self.revision == other.revision
+            && self.text_bytes == other.text_bytes
+    }
+}
+
+fn limit(resource: Resource, value: usize, max: usize) -> Result<(), Reason> {
+    if value > max {
+        Err(Reason::Limit {
+            resource,
+            limit: max,
+            value,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+impl Tree {
+    /// Empty tree; native registers windows before publishing startup data.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a native root and advances revision once.
+    ///
+    /// # Errors
+    /// Rejects duplicate/non-root IDs, exhausted node budget or revision.
+    pub fn add_root(&mut self, id: NodeId) -> Result<(), Reason> {
+        if id.get() >= FIRST_NODE_ID || self.ids.contains_key(&id) {
+            return Err(Reason::Id {
+                id,
+                high_water: self.high_water,
+            });
+        }
+        limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
+        let revision = self.revision.checked_add(1).ok_or(Reason::Revision)?;
+        let (slot, _) = self.allocate(Node {
+            id,
+            kind: NodeKind::Root,
+            parent: None,
+            first_child: None,
+            last_child: None,
+            previous: None,
+            next: None,
+        });
+        self.roots.push(slot);
+        self.revision = revision;
+        Ok(())
+    }
+
+    fn handle(&self, slot: Slot) -> NodeRef<'_> {
+        NodeRef {
+            tree: self,
+            node: self.slots.get(slot),
+        }
+    }
+
+    /// Explicit identity lookup, including detached nodes; destroyed IDs return None.
+    #[must_use]
+    pub fn get(&self, id: NodeId) -> Option<NodeRef<'_>> {
+        Some(self.handle(*self.ids.get(&id)?))
+    }
+
+    /// Native window roots in registration order; detached subtrees are excluded.
+    pub fn roots(&self) -> impl Iterator<Item = NodeRef<'_>> {
+        self.roots.iter().map(|&slot| self.handle(slot))
+    }
+
+    /// All live nodes in storage order, including detached nodes; intended for inspection.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeRef<'_>> {
+        self.slots
+            .0
+            .iter()
+            .flatten()
+            .map(|node| NodeRef { tree: self, node })
+    }
+
+    /// Advances once per accepted batch, including an empty one, and per root registration.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Retained raw UTF-8 bytes, including detached nodes.
+    #[must_use]
+    pub fn text_bytes(&self) -> usize {
+        self.text_bytes
+    }
+
+    /// Applies atomically and returns owned final-state invalidations.
+    /// Cost follows changed data, ancestor checks and destroyed descendants, never all nodes
+    /// or an untouched sibling list. Report scratch storage is reused across commits.
+    ///
+    /// # Errors
+    /// Returns the first failure, restores all logical state and publishes no report.
+    pub fn apply(&mut self, batch: Batch) -> Result<ChangeSet, ApplyError> {
+        let fail = |reason| ApplyError::Batch { reason };
+        if batch.version != PROTOCOL_VERSION {
+            return Err(fail(Reason::Version {
+                actual: batch.version,
+                expected: PROTOCOL_VERSION,
+            }));
+        }
+        limit(Resource::Ops, batch.ops.len(), MAX_OPS).map_err(fail)?;
+        let mut bytes = 0usize;
+        let mut creates = 0usize;
+        for op in &batch.ops {
+            creates += usize::from(matches!(op, Op::Create { .. }));
+            let op_bytes = match op {
+                Op::Create {
+                    kind: Kind::Raw(text),
+                    ..
+                }
+                | Op::Text { text, .. } => text.len(),
+                _ => 0,
+            };
+            bytes = bytes.checked_add(op_bytes).ok_or_else(|| {
+                fail(Reason::Limit {
+                    resource: Resource::BatchTextBytes,
+                    limit: MAX_BATCH_TEXT_BYTES,
+                    value: usize::MAX,
+                })
+            })?;
+            limit(Resource::BatchTextBytes, bytes, MAX_BATCH_TEXT_BYTES).map_err(fail)?;
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| fail(Reason::Revision))?;
+        let previous_high_water = self.high_water;
+        let previous_text_bytes = self.text_bytes;
+        // The validation pass already visits every op. Reserve bounded mount storage
+        // once instead of repeatedly copying the large inline node arena and journal.
+        // Creates take free slots first, so the arena grows only by what they cannot
+        // cover; the identity map holds live nodes only and grows by every create.
+        let additional = creates.min(MAX_NODES - self.ids.len());
+        self.slots
+            .0
+            .reserve(additional.saturating_sub(self.free.len()));
+        self.ids.reserve(additional);
+        let mut journal = std::mem::take(&mut self.journal);
+        debug_assert!(journal.is_empty());
+        journal.reserve(batch.ops.len());
+        for (op, value) in batch.ops.into_iter().enumerate() {
+            if let Err(reason) = self.apply_op(value, &mut journal) {
+                self.rollback(&mut journal);
+                self.journal = journal;
+                self.high_water = previous_high_water;
+                self.text_bytes = previous_text_bytes;
+                return Err(ApplyError::Op { op, reason });
+            }
+        }
+        self.revision = revision;
+        let changes = self.changes(&journal, previous_high_water);
+        journal.clear();
+        self.journal = journal;
+        Ok(changes)
+    }
+
+    fn changes(&mut self, journal: &[Undo], previous_high_water: Option<NodeId>) -> ChangeSet {
+        // Text-only commits are common and need neither deduplication nor identity
+        // reconstruction. Avoid scratch bookkeeping and allocate exactly one result.
+        if let [Undo::Text { slot, text }] = journal {
+            let node = self.slots.get(*slot);
+            let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
+                unreachable!("text journal target changed kind");
+            };
+            return ChangeSet {
+                live: if text == current {
+                    Vec::new()
+                } else {
+                    let mut change = NodeChange::new(node.id);
+                    change.text = true;
+                    vec![change]
+                },
+                destroyed: Vec::new(),
+            };
+        }
+        let mut changes = ChangeSet::default();
+        self.marks
+            .0
+            .resize(self.slots.0.len(), ReportMark::default());
+        let is_created = |id: NodeId| {
+            id.get() >= FIRST_NODE_ID && previous_high_water.is_none_or(|previous| id > previous)
+        };
+        // Crossing a destruction supplies the historical identity until its creation is
+        // crossed. A retired identity cannot contribute live invalidations, even if its
+        // slot now holds a replacement. Each final live slot has one output index.
+        for undo in journal.iter().rev() {
+            match undo {
+                Undo::Destroyed { slot, node } => {
+                    if !is_created(node.id) {
+                        changes.destroyed.push(node.id);
+                    }
+                    self.marks.entry(*slot, self.revision).retired = Some(node.id);
+                }
+                Undo::Created { slot, .. } => {
+                    let mark = self.marks.entry(*slot, self.revision);
+                    if mark.retired.is_none() {
+                        let mut change = NodeChange::new(self.slots.get(*slot).id);
+                        change.created = true;
+                        changes.live.push(change);
+                    }
+                    mark.retired = None;
+                }
+                Undo::Props { slot, props } => {
+                    self.update_change(*slot, &mut changes, is_created, |change, node| {
+                        let NodeKind::Element(Kind::View(current) | Kind::Text(current)) =
+                            &node.kind
+                        else {
+                            unreachable!("props journal identity changed kind");
+                        };
+                        change.style = props.style != current.style;
+                        change.hover_style = props.hover_style != current.hover_style;
+                        change.pressed_style = props.pressed_style != current.pressed_style;
+                        change.press = props.press != current.press;
+                        change.hidden = props.hidden != current.hidden;
+                        change.scroll = props.scroll != current.scroll;
+                    });
+                }
+                Undo::Text { slot, text } => {
+                    self.update_change(*slot, &mut changes, is_created, |change, node| {
+                        let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
+                            unreachable!("text journal identity changed kind");
+                        };
+                        change.text = text != current;
+                    });
+                }
+                Undo::Attached { parent, child } | Undo::Removed { parent, child, .. } => {
+                    let parent_survives =
+                        self.marks.entry(*parent, self.revision).retired.is_none();
+                    self.update_change(*parent, &mut changes, is_created, |change, _| {
+                        change.children = true;
+                    });
+                    self.update_change(*child, &mut changes, is_created, |change, node| {
+                        change.parent = if matches!(undo, Undo::Attached { .. }) {
+                            node.parent.is_some()
+                        } else {
+                            // Slot equality implies identity equality only while the
+                            // historical parent is still the final occupant.
+                            node.parent != Some(*parent) || !parent_survives
+                        };
+                    });
+                }
+            }
+        }
+        changes.live.retain(|change| {
+            change.created
+                || change.style
+                || change.hover_style
+                || change.pressed_style
+                || change.press
+                || change.hidden
+                || change.scroll
+                || change.text
+                || change.parent
+                || change.children
+        });
+        changes
+    }
+
+    fn update_change(
+        &mut self,
+        slot: Slot,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+        edit: impl FnOnce(&mut NodeChange, &Node),
+    ) {
+        let mark = self.marks.entry(slot, self.revision);
+        if let Some(retired) = mark.retired {
+            // Reverse traversal has already visited this identity's destruction.
+            debug_assert!(!self.ids.contains_key(&retired));
+            return;
+        }
+        let node = self.slots.get(slot);
+        if is_created(node.id) {
+            return;
+        }
+        let index = *mark.change.get_or_insert_with(|| {
+            let index = changes.live.len();
+            changes.live.push(NodeChange::new(node.id));
+            index
+        });
+        // Only this method creates indices, and retain runs after all edits finish.
+        #[allow(clippy::indexing_slicing)]
+        edit(&mut changes.live[index], node);
+    }
+
+    fn slot(&self, id: NodeId) -> Result<Slot, Reason> {
+        self.ids.get(&id).copied().ok_or(Reason::Missing { id })
+    }
+
+    fn node(&self, slot: Slot) -> &Node {
+        self.slots.get(slot)
+    }
+
+    fn node_mut(&mut self, slot: Slot) -> &mut Node {
+        self.slots.get_mut(slot)
+    }
+
+    fn allocate(&mut self, node: Node) -> (Slot, bool) {
+        let id = node.id;
+        let reused = self.free.pop();
+        let slot = if let Some(slot) = reused {
+            self.slots.restore(slot, node);
+            slot
+        } else {
+            let slot = Slot(self.slots.0.len());
+            self.slots.0.push(Some(node));
+            slot
+        };
+        self.ids.insert(id, slot);
+        (slot, reused.is_some())
+    }
+
+    fn text_total(&self, old: usize, new: usize) -> Result<usize, Reason> {
+        limit(Resource::TextBytes, new, MAX_TEXT_BYTES)?;
+        // old is a live raw string included in text_bytes; subtraction cannot underflow.
+        let remaining = self.text_bytes - old;
+        let total = remaining.checked_add(new).ok_or(Reason::Limit {
+            resource: Resource::TotalTextBytes,
+            limit: MAX_TOTAL_TEXT_BYTES,
+            value: usize::MAX,
+        })?;
+        limit(Resource::TotalTextBytes, total, MAX_TOTAL_TEXT_BYTES)?;
+        Ok(total)
+    }
+
+    fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
+        match op {
+            Op::Create { id, kind } => {
+                if id.get() < FIRST_NODE_ID
+                    || self.high_water.is_some_and(|high_water| id <= high_water)
+                {
+                    return Err(Reason::Id {
+                        id,
+                        high_water: self.high_water,
+                    });
+                }
+                if let Kind::Text(props) = &kind
+                    && props.scroll != Scroll::None
+                {
+                    return Err(Reason::Kind { id });
+                }
+                limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
+                if let Kind::Raw(text) = &kind {
+                    self.text_bytes = self.text_total(0, text.len())?;
+                }
+                let (slot, reused) = self.allocate(Node {
+                    id,
+                    kind: NodeKind::Element(kind),
+                    parent: None,
+                    first_child: None,
+                    last_child: None,
+                    previous: None,
+                    next: None,
+                });
+                journal.push(Undo::Created { slot, reused });
+                self.high_water = Some(id);
+            }
+            Op::Patch { id, props } => {
+                let slot = self.slot(id)?;
+                let node = self.node_mut(slot);
+                let current = match &mut node.kind {
+                    NodeKind::Element(Kind::View(current)) => current,
+                    NodeKind::Element(Kind::Text(current)) if props.scroll == Patch::Keep => {
+                        current
+                    }
+                    NodeKind::Root | NodeKind::Element(Kind::Text(_) | Kind::Raw(_)) => {
+                        return Err(Reason::Kind { id });
+                    }
+                };
+                let old = current.clone();
+                patch(&mut current.style, props.style);
+                patch(&mut current.hover_style, props.hover_style);
+                patch(&mut current.pressed_style, props.pressed_style);
+                patch(&mut current.press, props.press);
+                patch(&mut current.hidden, props.hidden);
+                patch(&mut current.scroll, props.scroll);
+                journal.push(Undo::Props {
+                    slot,
+                    props: Box::new(old),
+                });
+            }
+            Op::Text { id, text } => {
+                let slot = self.slot(id)?;
+                let NodeKind::Element(Kind::Raw(old)) = &self.node(slot).kind else {
+                    return Err(Reason::Kind { id });
+                };
+                self.text_bytes = self.text_total(old.len(), text.len())?;
+                let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind else {
+                    unreachable!("validated text target changed kind");
+                };
+                let previous = std::mem::replace(current, text);
+                journal.push(Undo::Text {
+                    slot,
+                    text: previous,
+                });
+            }
+            Op::Append { parent, child } => self.attach(parent, child, None, journal)?,
+            Op::Insert {
+                parent,
+                child,
+                before,
+            } => self.attach(parent, child, Some(before), journal)?,
+            Op::Remove { parent, child } => {
+                let child_slot = self.slot(child)?;
+                let Some(parent_slot) = self.node(child_slot).parent else {
+                    return Err(Reason::NotChild { parent, child });
+                };
+                if self.node(parent_slot).id != parent {
+                    return Err(Reason::NotChild { parent, child });
+                }
+                let before = self.node(child_slot).next;
+                self.detach(parent_slot, child_slot);
+                journal.push(Undo::Removed {
+                    parent: parent_slot,
+                    child: child_slot,
+                    before,
+                });
+            }
+            Op::Destroy { id } => {
+                self.destroy(id, journal)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn destroy(&mut self, id: NodeId, journal: &mut Vec<Undo>) -> Result<(), Reason> {
+        let slot = self.slot(id)?;
+        let node = self.node(slot);
+        if node.kind == NodeKind::Root {
+            return Err(Reason::Kind { id });
+        }
+        if let Some(parent_slot) = node.parent {
+            return Err(Reason::Attached {
+                id,
+                parent: self.node(parent_slot).id,
+            });
+        }
+        let mut stack = vec![slot];
+        while let Some(slot) = stack.pop() {
+            let mut child = self.node(slot).first_child;
+            while let Some(slot) = child {
+                stack.push(slot);
+                child = self.node(slot).next;
+            }
+            let node = self.slots.take(slot);
+            if let NodeKind::Element(Kind::Raw(text)) = &node.kind {
+                self.text_bytes -= text.len();
+            }
+            self.ids.remove(&node.id);
+            self.free.push(slot);
+            journal.push(Undo::Destroyed {
+                slot,
+                node: Box::new(node),
+            });
+        }
+        Ok(())
+    }
+
+    fn attach(
+        &mut self,
+        parent: NodeId,
+        child: NodeId,
+        before: Option<NodeId>,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let parent_slot = self.slot(parent)?;
+        let child_slot = self.slot(child)?;
+        let parent_node = self.node(parent_slot);
+        let child_node = self.node(child_slot);
+        if child_node.kind == NodeKind::Root {
+            return Err(Reason::Kind { id: child });
+        }
+        if let Some(slot) = child_node.parent {
+            return Err(Reason::Attached {
+                id: child,
+                parent: self.node(slot).id,
+            });
+        }
+        if !matches!(
+            (&parent_node.kind, &child_node.kind),
+            (
+                NodeKind::Root | NodeKind::Element(Kind::View(_)),
+                NodeKind::Element(Kind::View(_) | Kind::Text(_))
+            ) | (
+                NodeKind::Element(Kind::Text(_)),
+                NodeKind::Element(Kind::Text(_) | Kind::Raw(_))
+            )
+        ) {
+            return Err(Reason::ChildKind { parent, child });
+        }
+        // A leaf child cannot be an ancestor; initial mounts remain linear even at depth.
+        if child_node.first_child.is_some() || parent_slot == child_slot {
+            let mut cursor = Some(parent_slot);
+            while let Some(slot) = cursor {
+                if slot == child_slot {
+                    return Err(Reason::Cycle { parent, child });
+                }
+                cursor = self.node(slot).parent;
+            }
+        }
+        let before = if let Some(id) = before {
+            let anchor = self
+                .ids
+                .get(&id)
+                .copied()
+                .filter(|&slot| self.node(slot).parent == Some(parent_slot))
+                .ok_or(Reason::NotChild { parent, child: id })?;
+            Some(anchor)
+        } else {
+            None
+        };
+        self.check_depth(parent_slot, child_slot)?;
+        self.link(parent_slot, child_slot, before);
+        journal.push(Undo::Attached {
+            parent: parent_slot,
+            child: child_slot,
+        });
+        Ok(())
+    }
+
+    fn check_depth(&self, parent: Slot, child: Slot) -> Result<(), Reason> {
+        let mut ancestor = parent;
+        let mut parent_depth = 0;
+        while self.node(ancestor).kind != NodeKind::Root {
+            let Some(next) = self.node(ancestor).parent else {
+                return Ok(());
+            };
+            ancestor = next;
+            parent_depth += 1;
+            // A root cannot be reached beyond the accepted depth budget.
+            if parent_depth > MAX_DEPTH {
+                return Ok(());
+            }
+        }
+        if self.node(child).first_child.is_none() {
+            return limit(Resource::Depth, parent_depth + 1, MAX_DEPTH);
+        }
+        let mut pending = vec![(child, parent_depth + 1)];
+        let mut deepest = parent_depth;
+        while let Some((slot, depth)) = pending.pop() {
+            deepest = deepest.max(depth);
+            let mut child = self.node(slot).first_child;
+            while let Some(slot) = child {
+                pending.push((slot, depth + 1));
+                child = self.node(slot).next;
+            }
+        }
+        limit(Resource::Depth, deepest, MAX_DEPTH)
+    }
+
+    fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
+        debug_assert!(self.node(child).parent.is_none());
+        let previous = before.map_or(self.node(parent).last_child, |anchor| {
+            self.node(anchor).previous
+        });
+        if let Some(previous) = previous {
+            self.node_mut(previous).next = Some(child);
+        } else {
+            self.node_mut(parent).first_child = Some(child);
+        }
+        if let Some(next) = before {
+            self.node_mut(next).previous = Some(child);
+        } else {
+            self.node_mut(parent).last_child = Some(child);
+        }
+        let node = self.node_mut(child);
+        node.parent = Some(parent);
+        node.previous = previous;
+        node.next = before;
+    }
+
+    fn detach(&mut self, parent: Slot, child: Slot) {
+        debug_assert_eq!(self.node(child).parent, Some(parent));
+        let previous = self.node(child).previous;
+        let next = self.node(child).next;
+        if let Some(previous) = previous {
+            self.node_mut(previous).next = next;
+        } else {
+            self.node_mut(parent).first_child = next;
+        }
+        if let Some(next) = next {
+            self.node_mut(next).previous = previous;
+        } else {
+            self.node_mut(parent).last_child = previous;
+        }
+        let node = self.node_mut(child);
+        node.parent = None;
+        node.previous = None;
+        node.next = None;
+    }
+
+    fn rollback(&mut self, journal: &mut Vec<Undo>) {
+        for undo in journal.drain(..).rev() {
+            match undo {
+                Undo::Created { slot, reused } => {
+                    let node = self.slots.take(slot);
+                    self.ids.remove(&node.id);
+                    if reused {
+                        self.free.push(slot);
+                    } else {
+                        debug_assert_eq!(slot.0 + 1, self.slots.0.len());
+                        self.slots.0.pop();
+                    }
+                }
+                Undo::Text { slot, text } => {
+                    let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind
+                    else {
+                        unreachable!("text journal target changed kind");
+                    };
+                    *current = text;
+                }
+                Undo::Props { slot, props } => {
+                    // A props journal entry always belongs to a view or text node.
+                    let NodeKind::Element(Kind::View(target) | Kind::Text(target)) =
+                        &mut self.node_mut(slot).kind
+                    else {
+                        unreachable!("props journal target changed kind")
+                    };
+                    *target = *props;
+                }
+                Undo::Attached { child, .. } => {
+                    // link creates the parent before recording this inverse.
+                    let parent = self.node(child).parent;
+                    match parent {
+                        Some(parent) => self.detach(parent, child),
+                        None => unreachable!("attached journal target lost parent"),
+                    }
+                }
+                Undo::Removed {
+                    parent,
+                    child,
+                    before,
+                } => self.link(parent, child, before),
+                Undo::Destroyed { slot, node } => {
+                    let retired = self.free.pop();
+                    debug_assert_eq!(retired, Some(slot));
+                    self.ids.insert(node.id, slot);
+                    self.slots.restore(slot, *node);
+                }
+            }
+        }
+    }
+}
+
+fn patch<T: Default>(target: &mut T, update: Patch<T>) {
+    match update {
+        Patch::Keep => {}
+        Patch::Reset => *target = T::default(),
+        Patch::Set(value) => *target = value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn empty() -> Batch {
+        Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![],
+        }
+    }
+
+    #[test]
+    fn equality_ignores_report_scratch() -> Result<(), Box<dyn std::error::Error>> {
+        let mut tree = Tree::new();
+        tree.add_root(NodeId::new(0)?)?;
+        tree.apply(empty())?;
+        let mut other = tree.clone();
+        other.marks = ReportMarks::default();
+        assert_eq!(tree, other);
+        Ok(())
+    }
+
+    #[test]
+    fn revision_exhaustion_preserves_tree() -> Result<(), crate::ValueError> {
+        let mut tree = Tree {
+            revision: u64::MAX,
+            ..Tree::default()
+        };
+        let before = tree.clone();
+        assert_eq!(
+            tree.apply(empty()),
+            Err(ApplyError::Batch {
+                reason: Reason::Revision
+            })
+        );
+        assert_eq!(tree, before);
+        assert_eq!(tree.add_root(NodeId::new(0)?), Err(Reason::Revision));
+        assert_eq!(tree, before);
+        Ok(())
+    }
+
+    #[test]
+    fn remount_reuses_free_slots_without_growing_the_arena()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let count = 5_000;
+        let mut tree = Tree::new();
+        let root = NodeId::new(0)?;
+        tree.add_root(root)?;
+        let mount = |base: u64| -> Result<Batch, crate::ValueError> {
+            let mut ops = Vec::new();
+            for offset in 0..count {
+                let child = NodeId::new(FIRST_NODE_ID + base + offset)?;
+                ops.push(Op::Create {
+                    id: child,
+                    kind: Kind::View(Props::default()),
+                });
+                ops.push(Op::Append {
+                    parent: root,
+                    child,
+                });
+            }
+            Ok(Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            })
+        };
+        let unmount = |base: u64| -> Result<Batch, crate::ValueError> {
+            let mut ops = Vec::new();
+            for offset in 0..count {
+                let child = NodeId::new(FIRST_NODE_ID + base + offset)?;
+                ops.push(Op::Remove {
+                    parent: root,
+                    child,
+                });
+                ops.push(Op::Destroy { id: child });
+            }
+            Ok(Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            })
+        };
+        tree.apply(mount(0)?)?;
+        tree.apply(unmount(0)?)?;
+        let capacity = tree.slots.0.capacity();
+        assert!(capacity >= 5_001);
+        tree.apply(mount(count)?)?;
+        assert_eq!(
+            tree.slots.0.capacity(),
+            capacity,
+            "free slots cover the remount"
+        );
+        // A mount larger than the free list grows the arena by the difference only.
+        tree.apply(unmount(count)?)?;
+        let mut larger = mount(2 * count)?;
+        larger.ops.extend(mount(3 * count)?.ops);
+        tree.apply(larger)?;
+        assert!(tree.slots.0.capacity() >= 10_001);
+        Ok(())
+    }
+
+    #[test]
+    fn sibling_mutations_touch_a_fixed_number_of_slots() -> Result<(), Box<dyn std::error::Error>> {
+        let mut measured = Vec::new();
+        for count in [2_000, 20_000] {
+            let mut tree = Tree::new();
+            let root = NodeId::new(0)?;
+            tree.add_root(root)?;
+            let mut ops = Vec::new();
+            for offset in 0..count {
+                let child = NodeId::new(FIRST_NODE_ID + offset)?;
+                ops.push(Op::Create {
+                    id: child,
+                    kind: Kind::View(Props::default()),
+                });
+                ops.push(Op::Append {
+                    parent: root,
+                    child,
+                });
+            }
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            })?;
+            STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![
+                    Op::Remove {
+                        parent: root,
+                        child: NodeId::new(FIRST_NODE_ID)?,
+                    },
+                    Op::Insert {
+                        parent: root,
+                        child: NodeId::new(FIRST_NODE_ID)?,
+                        before: NodeId::new(FIRST_NODE_ID + count - 1)?,
+                    },
+                ],
+            })?;
+            measured.push(STORAGE_ACCESSES.with(std::cell::Cell::get));
+        }
+        assert_eq!(measured.first(), measured.last());
+        assert!(measured.into_iter().all(|accesses| accesses < 40));
+        Ok(())
+    }
+}

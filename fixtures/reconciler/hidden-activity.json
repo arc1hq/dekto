@@ -1,0 +1,202 @@
+{
+  "scenario": "hidden-activity",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "before"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "retained"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "second"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65541
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "raw": "after"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65541,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65541,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65541,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

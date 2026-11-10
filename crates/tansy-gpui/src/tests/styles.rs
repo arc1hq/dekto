@@ -1,0 +1,130 @@
+use super::*;
+
+#[::core::prelude::v1::test]
+fn style_defaults_and_families() -> TestResult {
+    let style = legacy::layout(&Style::default());
+    assert_eq!(style.flex_direction, Some(FlexDirection::Column));
+    assert_eq!(style.align_items, Some(AlignItems::Stretch));
+    assert_eq!(style.flex_shrink, Some(1.0));
+    let number = NonNegative::new(12.0)?;
+    let input = Style {
+        direction: Some(tansy_core::Direction::Row),
+        justify: Some(tansy_core::Justify::SpaceEvenly),
+        align: Some(tansy_core::Align::End),
+        gap: Some(number),
+        padding: Some([number; 4].into()),
+        margin: Some([tansy_core::Finite::new(-2.0)?; 4].into()),
+        width: Some(points(20.0)),
+        height: Some(points(30.0)),
+        min_width: Some(points(1.0)),
+        min_height: Some(points(2.0)),
+        max_width: Some(points(40.0)),
+        max_height: Some(points(50.0)),
+        grow: Some(number),
+        shrink: Some(number),
+        basis: Some(points(12.0)),
+        background: Some([1, 2, 3, 255].into()),
+        border_width: Some(number),
+        border_radius: Some(number),
+        border_color: Some([4, 5, 6, 255].into()),
+        opacity: Some(tansy_core::Opacity::new(0.5)?),
+        color: Some([7, 8, 9, 255].into()),
+        font_size: Some(number),
+        font_weight: Some(tansy_core::FontWeight::Bold),
+        line_height: Some(number),
+        text_align: Some(tansy_core::TextAlign::End),
+        overflow: None,
+        cursor: None,
+    };
+    let mapped = legacy::layout(&input);
+    assert_eq!(mapped.flex_direction, Some(FlexDirection::Row));
+    assert_eq!(mapped.justify_content, Some(JustifyContent::SpaceEvenly));
+    assert_eq!(mapped.align_items, Some(AlignItems::FlexEnd));
+    assert_eq!(mapped.gap.width, Some(px(12.0).into()));
+    assert_eq!(mapped.padding.left, Some(px(12.0).into()));
+    assert_eq!(mapped.margin.top, Some(px(-2.0).into()));
+    assert_eq!(mapped.size.width, Some(px(20.0).into()));
+    assert_eq!(mapped.min_size.height, Some(px(2.0).into()));
+    assert_eq!(mapped.max_size.width, Some(px(40.0).into()));
+    assert_eq!(mapped.flex_grow, Some(12.0));
+    assert_eq!(mapped.flex_basis, Some(px(12.0).into()));
+    assert_eq!(mapped.border_widths.left, Some(px(12.0).into()));
+    assert_eq!(mapped.corner_radii.top_left, Some(px(12.0).into()));
+    assert!(mapped.background.is_some());
+    assert_eq!(
+        mapped.border_color,
+        Some(style::color([4, 5, 6, 255].into()))
+    );
+    assert_eq!(mapped.opacity, Some(0.5));
+    let text = legacy::text(&input);
+    assert_eq!(text.color, Some(style::color([7, 8, 9, 255].into())));
+    assert_eq!(text.font_size, Some(px(12.0).into()));
+    assert_eq!(text.font_weight, Some(gpui::FontWeight::BOLD));
+    assert_eq!(text.line_height, Some(px(12.0).into()));
+    assert_eq!(text.text_align, Some(gpui::TextAlign::Right));
+    assert!(style::number(tansy_core::MAX_MAGNITUDE).is_finite());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn extreme_numeric_styles_draw_finitely() -> TestResult {
+    for font in [0.0, tansy_core::MAX_MAGNITUDE] {
+        for negative in [false, true] {
+            let mut app = TestAppContext::single();
+            let (view, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+            mount(cx, &view, fixtures::extreme(font, negative))?;
+            let bounds = painted(cx, &view, id(65537)).ok_or("missing bounds")?;
+            assert!(f32::from(bounds.size.width).is_finite());
+            assert!(f32::from(bounds.size.height).is_finite());
+            assert!(f32::from(bounds.origin.x).is_finite());
+            assert!(f32::from(bounds.origin.y).is_finite());
+        }
+    }
+    assert_eq!(
+        style::number(tansy_core::MAX_MAGNITUDE).to_bits(),
+        16_777_216.0_f32.to_bits()
+    );
+    assert_eq!(
+        style::number(-tansy_core::MAX_MAGNITUDE).to_bits(),
+        (-16_777_216.0_f32).to_bits()
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn extreme_percent_chain_at_depth_limit_stays_finite() -> TestResult {
+    std::thread::Builder::new()
+        .stack_size(REQUIRED_STACK_BYTES)
+        .spawn(|| assert!(extreme_percent_chain().is_ok()))?
+        .join()
+        .map_err(|_| "layout panicked")?;
+    Ok(())
+}
+
+fn extreme_percent_chain() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    mount(cx, &view, fixtures::percent_chain())?;
+    let bounds = painted(cx, &view, id(65791)).ok_or("missing deepest view")?;
+    assert!(f32::from(bounds.size.width).is_finite());
+    assert!(f32::from(bounds.size.height).is_finite());
+    assert!(f32::from(bounds.origin.x).is_finite());
+    assert!(f32::from(bounds.origin.y).is_finite());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn ordinary_large_geometry_and_percentages_are_preserved() -> TestResult {
+    let input = Style {
+        width: Some(Length::Percent(NonNegative::new(300.0)?)),
+        height: Some(points(20_000.0)),
+        ..Default::default()
+    };
+    let (bounded, growth) = style::bounded_percentages(&input, 1.0);
+    assert_eq!(bounded, input);
+    assert_eq!(growth.to_bits(), 3.0_f64.to_bits());
+    let layout = legacy::layout(&bounded);
+    assert_eq!(layout.size.width, Some(gpui::relative(3.0).into()));
+    assert_eq!(layout.size.height, Some(px(20_000.0).into()));
+    Ok(())
+}

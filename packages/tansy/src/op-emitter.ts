@@ -1,0 +1,261 @@
+import type { Host } from "./host.js";
+import {
+  type Op,
+  PROTOCOL_VERSION,
+  type Props,
+  type PropsPatch,
+} from "./protocol.js";
+import type { HostProps } from "./shadow-tree.js";
+import {
+  type ChildNode,
+  type ElementNode,
+  link,
+  nativeId,
+  type ParentNode,
+  type RawNode,
+  unlink,
+} from "./shadow-tree.js";
+import { normalizeOverlay, normalizeStyle } from "./style.js";
+import { stylesEqual } from "./style-equality.js";
+
+export function createEmitter(
+  host: Host,
+  fatal: (error: unknown) => void,
+  isStopped: () => boolean,
+) {
+  let nextId = 65536;
+  let ops: Op[] = [];
+  const live = new Map<number, ChildNode>();
+  function detach(child: ChildNode): void {
+    if (child.attached) {
+      if (!child.parent)
+        throw new Error(
+          "Tansy internal invariant: attached node has no parent",
+        );
+      ops.push({
+        op: "remove",
+        parent: nativeId(child.parent),
+        child: nativeId(child),
+      });
+      child.attached = false;
+    }
+  }
+  function create(instance: ChildNode): void {
+    if (instance.id !== null) return;
+    type Work =
+      | { kind: "create"; instance: ChildNode }
+      | { kind: "attach"; parent: ParentNode; child: ChildNode };
+    const pending: Work[] = [{ kind: "create", instance }];
+    while (pending.length) {
+      const work = pending.pop();
+      if (!work)
+        throw new Error("Tansy internal invariant: empty creation work");
+      if (work.kind === "attach") {
+        ops.push({
+          op: "append",
+          parent: nativeId(work.parent),
+          child: nativeId(work.child),
+        });
+        work.child.attached = true;
+        continue;
+      }
+      const current = work.instance;
+      if (current.id !== null) continue;
+      if (!Number.isSafeInteger(nextId))
+        throw new Error("Tansy identity space exhausted; restart runtime");
+      current.id = nextId++;
+      live.set(nativeId(current), current);
+      const props: Props = {};
+      if (current.type !== "Raw") {
+        if (Object.keys(current.style).length) props.style = current.style;
+        if (Object.keys(current.hoverStyle).length)
+          props.hover_style = current.hoverStyle;
+        if (Object.keys(current.pressedStyle).length)
+          props.pressed_style = current.pressedStyle;
+        if (current.props.onPress) props.press = true;
+        if (current.hidden || current.props.hidden) props.hidden = true;
+        const scroll = current.props.scroll ?? "none";
+        if (current.type === "View" && scroll !== "none") props.scroll = scroll;
+      }
+      ops.push({
+        op: "create",
+        id: nativeId(current),
+        kind:
+          current.type === "Raw"
+            ? { raw: current.hidden ? "" : current.text }
+            : current.type === "Text"
+              ? { text: props }
+              : { view: props },
+      });
+      // An explicit stack keeps deep declarative trees off the interpreter stack.
+      if (current.type === "Raw") continue;
+      for (let child = current.last; child; child = child.previous) {
+        pending.push({ kind: "attach", parent: current, child });
+        pending.push({ kind: "create", instance: child });
+      }
+    }
+  }
+  function place(
+    parent: ParentNode,
+    child: ChildNode,
+    before: ChildNode | null = null,
+  ): void {
+    if (before && (before.parent !== parent || !before.attached))
+      throw new Error(
+        "Tansy internal invariant: insertion anchor is not attached",
+      );
+    detach(child);
+    link(parent, child, before);
+    // Render-phase parents are assembled by appendInitialChild, never emitted.
+    create(child);
+    ops.push(
+      before
+        ? {
+            op: "insert",
+            parent: nativeId(parent),
+            child: nativeId(child),
+            before: nativeId(before),
+          }
+        : { op: "append", parent: nativeId(parent), child: nativeId(child) },
+    );
+    child.attached = true;
+  }
+  function remove(_parent: ParentNode, child: ChildNode): void {
+    detach(child);
+    unlink(child);
+    if (child.id !== null) ops.push({ op: "destroy", id: nativeId(child) });
+    const pending = [child];
+    while (pending.length) {
+      const current = pending.pop();
+      if (!current)
+        throw new Error("Tansy internal invariant: empty traversal");
+      if (current.id !== null) live.delete(current.id);
+      if (current.type === "Raw") continue;
+      for (
+        let descendant = current.first;
+        descendant;
+        descendant = descendant.next
+      )
+        pending.push(descendant);
+    }
+  }
+  function visibility(instance: ChildNode, hidden: boolean): void {
+    if (instance.hidden === hidden) return;
+    instance.hidden = hidden;
+    if (instance.id === null) return;
+    if (instance.type === "Raw")
+      ops.push({
+        op: "text",
+        id: nativeId(instance),
+        text: hidden ? "" : instance.text,
+      });
+    else
+      ops.push({
+        op: "patch",
+        id: nativeId(instance),
+        props: { hidden: { set: hidden || Boolean(instance.props.hidden) } },
+      });
+  }
+  function update(
+    instance: ElementNode,
+    _type: string,
+    _old: HostProps,
+    props: HostProps,
+  ): void {
+    if (instance.type === "Text" && props.scroll !== undefined)
+      throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
+    const baseChanged = instance.props.style !== props.style;
+    const style = baseChanged
+      ? normalizeStyle(props.style, instance.type)
+      : instance.style;
+    // Overlays complete padding, margin and flex from the base style, so a new base
+    // re-normalizes them too.
+    const hoverStyle =
+      baseChanged || instance.props.hoverStyle !== props.hoverStyle
+        ? normalizeOverlay(
+            props.style,
+            props.hoverStyle,
+            instance.type,
+            "hoverStyle",
+          )
+        : instance.hoverStyle;
+    const pressedStyle =
+      baseChanged || instance.props.pressedStyle !== props.pressedStyle
+        ? normalizeOverlay(
+            props.style,
+            props.pressedStyle,
+            instance.type,
+            "pressedStyle",
+          )
+        : instance.pressedStyle;
+    const styleChanged =
+      style !== instance.style && !stylesEqual(style, instance.style);
+    const hoverChanged =
+      hoverStyle !== instance.hoverStyle &&
+      !stylesEqual(hoverStyle, instance.hoverStyle);
+    const pressedChanged =
+      pressedStyle !== instance.pressedStyle &&
+      !stylesEqual(pressedStyle, instance.pressedStyle);
+    const pressChanged =
+      Boolean(props.onPress) !== Boolean(instance.props.onPress);
+    const hiddenChanged =
+      Boolean(props.hidden) !== Boolean(instance.props.hidden);
+    const scroll = props.scroll ?? "none";
+    const scrollChanged = scroll !== (instance.props.scroll ?? "none");
+    instance.props = props;
+    instance.style = style;
+    instance.hoverStyle = hoverStyle;
+    instance.pressedStyle = pressedStyle;
+    if (
+      instance.id !== null &&
+      (styleChanged ||
+        hoverChanged ||
+        pressedChanged ||
+        pressChanged ||
+        hiddenChanged ||
+        scrollChanged)
+    ) {
+      const patch: PropsPatch = {};
+      if (styleChanged)
+        patch.style = Object.keys(style).length ? { set: style } : "reset";
+      if (hoverChanged)
+        patch.hover_style = Object.keys(hoverStyle).length
+          ? { set: hoverStyle }
+          : "reset";
+      if (pressedChanged)
+        patch.pressed_style = Object.keys(pressedStyle).length
+          ? { set: pressedStyle }
+          : "reset";
+      if (pressChanged) patch.press = { set: Boolean(props.onPress) };
+      if (hiddenChanged)
+        patch.hidden = { set: instance.hidden || Boolean(props.hidden) };
+      if (scrollChanged)
+        patch.scroll = scroll === "none" ? "reset" : { set: scroll };
+      ops.push({ op: "patch", id: nativeId(instance), props: patch });
+    }
+  }
+  function flush(): void {
+    const batch = ops;
+    ops = [];
+    if (!isStopped() && batch.length) {
+      try {
+        host.commit({ version: PROTOCOL_VERSION, ops: batch });
+      } catch (error) {
+        fatal(error);
+      }
+    }
+  }
+  return {
+    live,
+    place,
+    remove,
+    visibility,
+    update,
+    flush,
+    updateText(instance: RawNode, text: string): void {
+      instance.text = text;
+      if (instance.id !== null && !instance.hidden)
+        ops.push({ op: "text", id: nativeId(instance), text });
+    },
+  };
+}

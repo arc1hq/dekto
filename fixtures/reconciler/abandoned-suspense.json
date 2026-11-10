@@ -1,0 +1,184 @@
+{
+  "scenario": "abandoned-suspense",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "raw": "loading"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "discarded render"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "ready"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65538
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "raw": "loading"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65543
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65543
+        },
+        {
+          "op": "destroy",
+          "id": 65543
+        },
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 6,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65538
+        },
+        {
+          "op": "destroy",
+          "id": 65538
+        }
+      ]
+    }
+  ]
+}

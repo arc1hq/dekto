@@ -1,0 +1,158 @@
+//! Unit tests of renderer internals that have no window.
+use super::{hit::HitIndex, hit::RegionKind, layout};
+use gpui::{Bounds, point, px, size};
+use proptest::prelude::*;
+use tansy_core::{Length, NodeId, NonNegative, Style};
+
+fn id(value: u64) -> NodeId {
+    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+}
+
+/// Half-point coordinates, so regions and probes land on and between cell edges.
+fn half(value: i16) -> gpui::Pixels {
+    px(f32::from(value) / 2.0)
+}
+
+fn bounds() -> impl Strategy<Value = Bounds<gpui::Pixels>> {
+    (-200_i16..900, -200_i16..700, 0_i16..800, 0_i16..600).prop_map(|(x, y, width, height)| {
+        Bounds {
+            origin: point(half(x), half(y)),
+            size: size(half(width), half(height)),
+        }
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x6869_7473),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// The grid returns exactly the regions a linear scan finds, topmost first, for
+    /// regions of every size (including the large ones it scans on every query); hover
+    /// by grid and by scan both resolve to the topmost region; a press-down marks and
+    /// targets only pressable regions.
+    #[test]
+    fn grid_matches_linear_scan(
+        regions in prop::collection::vec((bounds(), prop::bool::ANY), 0..300),
+        probes in prop::collection::vec((-50_i16..1350, -50_i16..1010), 1..64),
+    ) {
+        let mut index = HitIndex::default();
+        let viewport = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(640.0), px(480.0)),
+        };
+        index.begin(viewport);
+        let mut pressable = std::collections::HashSet::new();
+        for (offset, (region, press)) in regions.iter().enumerate() {
+            let node = id(65_536 + u64::try_from(offset)?);
+            if *press {
+                pressable.insert(node);
+            }
+            index.push(node, *region, viewport, RegionKind::View, *press);
+        }
+        for (x, y) in probes {
+            let position = point(half(x), half(y));
+            let expected = index.brute_force(position);
+            prop_assert_eq!(index.indexed(position), expected.clone());
+            prop_assert_eq!(index.hover_target(position), expected.first().copied());
+            prop_assert_eq!(index.hover_target_scan(position), expected.first().copied());
+            let press = expected.iter().copied().find(|node| pressable.contains(node));
+            prop_assert_eq!(index.press(position), press);
+            // The release here delivers to the same target the press-down pressed.
+            prop_assert_eq!(index.release(position, true), press);
+        }
+    }
+}
+
+#[test]
+fn press_marks_survive_frames_and_clear_on_any_release() {
+    let viewport = Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(640.0), px(480.0)),
+    };
+    let button = Bounds {
+        origin: point(px(10.0), px(10.0)),
+        size: size(px(50.0), px(40.0)),
+    };
+    let mut index = HitIndex::default();
+    index.begin(viewport);
+    index.push(id(65_536), button, viewport, RegionKind::View, true);
+    index.press(point(px(20.0), px(20.0)));
+    // A new frame repaints the same region; the press survives, as GPUI's element
+    // state does, and the release completes it.
+    index.begin(viewport);
+    index.push(id(65_536), button, viewport, RegionKind::View, true);
+    assert_eq!(
+        index.release(point(px(30.0), px(30.0)), true),
+        Some(id(65_536))
+    );
+    // A secondary release clears marks without delivering.
+    index.press(point(px(20.0), px(20.0)));
+    assert_eq!(index.release(point(px(20.0), px(20.0)), false), None);
+    assert_eq!(index.release(point(px(20.0), px(20.0)), true), None);
+    // Releasing outside the press region delivers nothing.
+    index.press(point(px(20.0), px(20.0)));
+    assert_eq!(index.release(point(px(200.0), px(200.0)), true), None);
+}
+
+#[test]
+fn layout_style_maps_every_field_in_device_pixels() -> Result<(), Box<dyn std::error::Error>> {
+    use taffy::style::{
+        AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage,
+        LengthPercentageAuto,
+    };
+    let number = |value: f64| NonNegative::new(value);
+    let style = Style {
+        direction: Some(tansy_core::Direction::Row),
+        justify: Some(tansy_core::Justify::SpaceEvenly),
+        align: Some(tansy_core::Align::End),
+        gap: Some(number(12.25)?),
+        padding: Some([number(1.25)?; 4].into()),
+        margin: Some([tansy_core::Finite::new(-2.25)?; 4].into()),
+        width: Some(Length::Points(number(20.25)?)),
+        height: Some(Length::Percent(number(50.0)?)),
+        min_width: Some(Length::Points(number(1.0)?)),
+        min_height: Some(Length::Auto),
+        max_width: Some(Length::Percent(number(300.0)?)),
+        max_height: Some(Length::Points(number(50.0)?)),
+        grow: Some(number(2.0)?),
+        shrink: Some(number(0.5)?),
+        basis: Some(Length::Points(number(12.0)?)),
+        border_width: Some(number(0.25)?),
+        ..Style::default()
+    };
+    let visible = layout::overflow(false, tansy_core::Scroll::None);
+    let mapped = layout::container_style(&style, visible, 1.0, 2.0);
+    assert_eq!(mapped.flex_direction, FlexDirection::Row);
+    assert_eq!(mapped.justify_content, JustifyContent::SPACE_EVENLY);
+    assert_eq!(mapped.align_items, AlignItems::FLEX_END);
+    // Lengths round half toward zero in device pixels, as GPUI's `to_taffy` does.
+    assert_eq!(mapped.gap.width, LengthPercentage::length(24.0));
+    assert_eq!(mapped.padding.left, LengthPercentage::length(2.0));
+    assert_eq!(mapped.margin.top, LengthPercentageAuto::length(-4.0));
+    assert_eq!(mapped.size.width, Dimension::length(40.0));
+    assert_eq!(mapped.size.height, Dimension::percent(0.5));
+    assert_eq!(mapped.min_size.width, LengthPercentageAuto::length(2.0));
+    assert_eq!(mapped.min_size.height, LengthPercentageAuto::auto());
+    assert_eq!(mapped.max_size.width, LengthPercentageAuto::percent(3.0));
+    assert_eq!(mapped.max_size.height, LengthPercentageAuto::length(100.0));
+    assert_eq!(mapped.flex_basis, Dimension::length(24.0));
+    assert!((mapped.flex_grow - 2.0).abs() < f32::EPSILON);
+    assert!((mapped.flex_shrink - 0.5).abs() < f32::EPSILON);
+    // A nonzero stroke never rounds below one device pixel.
+    assert_eq!(mapped.border.left, LengthPercentage::length(1.0));
+    let defaults = layout::container_style(&Style::default(), visible, 1.0, 2.0);
+    assert_eq!(defaults.flex_direction, FlexDirection::Column);
+    assert_eq!(defaults.align_items, AlignItems::STRETCH);
+    assert!((defaults.flex_shrink - 1.0).abs() < f32::EPSILON);
+    assert_eq!(defaults.border.left, LengthPercentage::length(0.0));
+    // A percentage that would push path growth past 2^24 becomes 100%; one that would
+    // not is kept.
+    let bounded = layout::container_style(&style, visible, tansy_core::MAX_MAGNITUDE, 2.0);
+    assert_eq!(bounded.max_size.width, LengthPercentageAuto::percent(1.0));
+    assert_eq!(bounded.size.height, Dimension::percent(0.5));
+    Ok(())
+}

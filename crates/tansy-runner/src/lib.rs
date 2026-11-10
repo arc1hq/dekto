@@ -1,0 +1,349 @@
+//! Main-thread application lifecycle and bounded, engine-independent runner wiring.
+mod args;
+mod stack;
+mod timings;
+pub use args::{Arguments, Dimension, UsageError};
+use std::{
+    cell::RefCell,
+    io::Read,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+use tansy_js::{ConsoleLevel, Output, StopReason};
+
+/// Maximum UTF-8 bundle size (32 MiB), checked again while reading growing files.
+pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Runner failures retain their underlying typed cause.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Main-thread stack cannot support the renderer depth budget.
+    #[error(transparent)]
+    Stack(#[from] stack::StackError),
+    /// Reading the bundle failed.
+    #[error("could not read bundle: {0}")]
+    Read(#[from] std::io::Error),
+    /// Bundle exceeded the allocation budget.
+    #[error("bundle exceeds 32 MiB")]
+    Size,
+    /// Bundle is not a UTF-8 classic script.
+    #[error("bundle is not UTF-8: {0}")]
+    Utf8(#[from] std::string::FromUtf8Error),
+}
+
+/// Reads bounded UTF-8 source without trusting file metadata alone.
+///
+/// # Errors
+/// Returns read, size or UTF-8 errors before opening a window.
+pub fn read_bundle(path: &std::path::Path) -> Result<String, Error> {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > MAX_BUNDLE_BYTES {
+        return Err(Error::Size);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BUNDLE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BUNDLE_BYTES {
+        return Err(Error::Size);
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
+/// Final session status, including asynchronous JavaScript failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// No runtime or renderer failure occurred.
+    Success,
+    /// At least one runtime or renderer failure occurred.
+    Failed,
+}
+
+impl Outcome {
+    /// Returns the conventional process status for this outcome.
+    #[must_use]
+    pub fn exit_code(self) -> i32 {
+        i32::from(self == Self::Failed)
+    }
+}
+
+enum Phase {
+    Starting,
+    Running(LiveSession),
+    Failed(Option<LiveSession>),
+    ShuttingDown,
+    Finished(Outcome),
+}
+
+struct LiveSession {
+    runtime: tansy_js::Handle,
+    renderer: tansy_gpui::Handle,
+}
+
+struct Session {
+    phase: Phase,
+    failed: Arc<AtomicBool>,
+    overflow: AtomicBool,
+    stopping: Arc<AtomicBool>,
+    measurement: Option<timings::Timings>,
+}
+
+impl Session {
+    fn new(measurement: Option<timings::Timings>) -> Self {
+        Self {
+            phase: Phase::Starting,
+            failed: Arc::default(),
+            overflow: AtomicBool::new(false),
+            stopping: Arc::default(),
+            measurement,
+        }
+    }
+
+    fn start(&mut self, options: tansy_js::Options, renderer: tansy_gpui::Handle) {
+        debug_assert!(matches!(self.phase, Phase::Starting));
+        let output = self.output_handler(renderer.clone());
+        self.start_with_output(options, renderer, output);
+    }
+
+    fn output_handler(&self, sink: tansy_gpui::Handle) -> impl Fn(Output) + Send + 'static {
+        let failure = self.failed.clone();
+        let measurement = self.measurement.clone();
+        let stopping = self.stopping.clone();
+        move |output| {
+            // Teardown interruptions must not turn a successful session into failure.
+            if !stopping.load(Ordering::Acquire) {
+                output_received(output, &sink, &failure, measurement.as_ref());
+            }
+        }
+    }
+
+    fn start_with_output(
+        &mut self,
+        options: tansy_js::Options,
+        renderer: tansy_gpui::Handle,
+        output: impl Fn(Output) + Send + 'static,
+    ) {
+        debug_assert!(matches!(self.phase, Phase::Starting));
+        match tansy_js::spawn(options, output) {
+            Ok(runtime) => self.phase = Phase::Running(LiveSession { runtime, renderer }),
+            Err(error) => {
+                renderer.close_submissions();
+                self.failed.store(true, Ordering::Release);
+                self.phase = Phase::Failed(None);
+                eprintln!("[fatal] {error}");
+            }
+        }
+    }
+
+    fn refresh_failure(&mut self) {
+        // Worker failures are owned data in an atomic latch. Only the main thread
+        // transitions resource ownership; every callback reconciles that latch.
+        if self.failed.load(Ordering::Acquire) && matches!(self.phase, Phase::Running(_)) {
+            let previous = std::mem::replace(&mut self.phase, Phase::ShuttingDown);
+            let Phase::Running(live) = previous else {
+                unreachable!("running state was checked without intervening callbacks")
+            };
+            self.phase = Phase::Failed(Some(live));
+        }
+    }
+
+    fn event(&mut self, event: tansy_core::Event) {
+        self.refresh_failure();
+        if let Phase::Running(live) = &self.phase {
+            forward_event(&live.runtime, event, &self.overflow);
+        }
+    }
+
+    fn apply_error(&mut self, error: tansy_core::ApplyError) {
+        self.failed.store(true, Ordering::Release);
+        eprintln!("[fatal] {error}");
+        self.refresh_failure();
+        if let Phase::Failed(Some(live)) = &self.phase {
+            // Stopped means JS already failed; the retained native frame stays frozen.
+            if let Err(failure) = live.runtime.apply_error(error) {
+                eprintln!("[warn] fatal delivery: {failure}");
+            }
+        }
+    }
+
+    fn finish(&mut self, result: Result<(), tansy_gpui::RunError>) -> Outcome {
+        if let Phase::Finished(outcome) = self.phase {
+            return outcome;
+        }
+        if let Err(error) = result {
+            eprintln!("[fatal] {error}");
+            self.failed.store(true, Ordering::Release);
+        }
+        if let Some(timings) = &self.measurement {
+            timings.mark("shutdown requested");
+        }
+        self.stopping.store(true, Ordering::Release);
+        let previous = std::mem::replace(&mut self.phase, Phase::ShuttingDown);
+        if let Phase::Running(LiveSession { runtime, renderer })
+        | Phase::Failed(Some(LiveSession { runtime, renderer })) = previous
+        {
+            // Release backpressure before interrupting and joining the engine.
+            renderer.close_submissions();
+            runtime.shutdown();
+            if let Err(error) = runtime.join() {
+                self.failed.store(true, Ordering::Release);
+                eprintln!("[fatal] shutdown: {error}");
+            }
+        }
+        let outcome = if self.failed.load(Ordering::Acquire) {
+            Outcome::Failed
+        } else {
+            Outcome::Success
+        };
+        self.phase = Phase::Finished(outcome);
+        if let Some(timings) = &self.measurement {
+            timings.mark("JS joined");
+            timings.report();
+        }
+        outcome
+    }
+}
+
+fn forward_event(handle: &tansy_js::Handle, event: tansy_core::Event, overflow: &AtomicBool) {
+    if matches!(handle.event(event), Err(tansy_js::Error::QueueFull))
+        && !overflow.swap(true, Ordering::Relaxed)
+    {
+        eprintln!("[warn] JS event queue full; dropping input (reported once)");
+    }
+}
+
+/// Runs a desktop session, preserving the last published frame after failure.
+/// On macOS `AppKit` terminates without returning; the runner finishes synchronously
+/// in the quit callback and exits with the joined session's status.
+///
+/// # Errors
+/// Returns bundle or stack validation errors. Native and JS failures produce
+/// `Outcome::Failed`. `started` selects the timing reference when enabled;
+/// absent timestamps are acquired only on the enabled path.
+pub fn run(arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
+    let source = read_bundle(&arguments.bundle)?;
+    stack::check()?;
+    let session =
+        Rc::new(RefCell::new(Session::new(arguments.timings.then(|| {
+            timings::Timings::new(started.unwrap_or_else(Instant::now))
+        }))));
+    let events = session.clone();
+    let errors = session.clone();
+    let ready = session.clone();
+    let shutdown = session.clone();
+    let applied = session
+        .borrow()
+        .measurement
+        .clone()
+        .map(|timings| Box::new(move |revision| timings.applied(revision)) as Box<dyn Fn(u64)>);
+    let startup = session
+        .borrow()
+        .measurement
+        .clone()
+        .map(|timings| Box::new(move |name| timings.mark(name)) as Box<dyn Fn(&'static str)>);
+    let result = tansy_gpui::run(
+        arguments.window,
+        tansy_gpui::Callbacks {
+            event: Box::new(move |event| events.borrow_mut().event(event)),
+            error: Box::new(move |error| errors.borrow_mut().apply_error(error)),
+        },
+        move |root, renderer| {
+            let mut session = ready.borrow_mut();
+            if let Some(timings) = &session.measurement {
+                timings.mark("window ready");
+            }
+            session.start(
+                tansy_js::Options {
+                    source,
+                    name: arguments.bundle.to_string_lossy().into_owned(),
+                    startup: tansy_core::Startup {
+                        version: tansy_core::PROTOCOL_VERSION,
+                        roots: vec![root],
+                    },
+                    limits: tansy_js::Limits::default(),
+                },
+                renderer,
+            );
+        },
+        tansy_gpui::RunHooks {
+            startup,
+            applied,
+            shutdown: Some(Box::new(move |result| {
+                let outcome = shutdown.borrow_mut().finish(result);
+                // AppKit's terminate: does not return to main. Run teardown before
+                // GPUI starts its timed future wait (app.rs:1285-1287).
+                #[cfg(target_os = "macos")]
+                std::process::exit(outcome.exit_code());
+                #[cfg(not(target_os = "macos"))]
+                let _ = outcome;
+            })),
+        },
+    );
+    Ok(session.borrow_mut().finish(result))
+}
+
+fn output_received(
+    output: Output,
+    handle: &tansy_gpui::Handle,
+    failure: &AtomicBool,
+    sink_measurement: Option<&timings::Timings>,
+) {
+    match output {
+        Output::Batch(batch) => {
+            if !failure.load(Ordering::Acquire) {
+                if let Some(timings) = &sink_measurement {
+                    timings.submitted();
+                }
+                // Closure means shutdown has closed transport and preserved the last frame.
+                if let Err(error) = handle.submit_blocking(batch) {
+                    eprintln!("[warn] commit discarded: {error}");
+                }
+            }
+        }
+        Output::Console { level, text } => match level {
+            ConsoleLevel::Warn | ConsoleLevel::Error => {
+                eprintln!("[{}] {text}", console_level(level));
+            }
+            _ => println!("[{}] {text}", console_level(level)),
+        },
+        Output::Exception { message, stack, .. } => {
+            failure.store(true, Ordering::Release);
+            eprintln!("[exception] {message}\n{stack}");
+        }
+        Output::Stopped(reason) if reason != StopReason::Shutdown => {
+            failure.store(true, Ordering::Release);
+            eprintln!("[fatal] JS stopped: {}", stop_reason(&reason));
+        }
+        Output::Ready => {
+            if let Some(timings) = &sink_measurement {
+                timings.mark("bundle evaluated");
+            }
+        }
+        Output::Acknowledged(_) | Output::Stopped(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+fn console_level(level: ConsoleLevel) -> &'static str {
+    match level {
+        ConsoleLevel::Log => "log",
+        ConsoleLevel::Info => "info",
+        ConsoleLevel::Warn => "warn",
+        ConsoleLevel::Error => "error",
+        ConsoleLevel::Debug => "debug",
+    }
+}
+
+fn stop_reason(reason: &StopReason) -> &'static str {
+    match reason {
+        StopReason::Shutdown => "shutdown",
+        StopReason::Decode => "invalid batch",
+        StopReason::Version => "protocol version mismatch",
+        StopReason::Apply => "batch rejected",
+        StopReason::Engine => "engine failure",
+    }
+}

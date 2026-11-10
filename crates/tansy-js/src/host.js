@@ -1,0 +1,116 @@
+(startup, acknowledge, commit, output, now, microtask, timers) => {
+  const nativeSchedule = timers.schedule,
+    nativeClear = timers.clear;
+  const define = Object.defineProperty,
+    freeze = Object.freeze;
+  const keys = Object.keys,
+    isArray = Array.isArray;
+  const apply = Reflect.apply,
+    stringify = String;
+  const ErrorType = Error,
+    TypeErrorType = TypeError;
+  const wellFormed = Function.prototype.call.bind(
+    String.prototype.toWellFormed,
+  );
+  const map = Function.prototype.call.bind(Array.prototype.map);
+  const join = Function.prototype.call.bind(Array.prototype.join);
+  const slice = Function.prototype.call.bind(Array.prototype.slice);
+  const includes = Function.prototype.call.bind(Array.prototype.includes);
+  let eventHandler, fatalHandler;
+  const inspect = (value, depth = 0, seen = []) => {
+    try {
+      if (typeof value === "string") return value;
+      if (value === null || typeof value !== "object") return stringify(value);
+      if (includes(seen, value)) return "[Circular]";
+      if (depth >= 3) return isArray(value) ? "[Array]" : "[Object]";
+      if (value instanceof ErrorType) return value.stack || stringify(value);
+      const next = slice(seen);
+      next[next.length] = value;
+      const names = slice(keys(value), 0, 32);
+      const values = map(names, (key) =>
+        isArray(value)
+          ? inspect(value[key], depth + 1, next)
+          : `${key}: ${inspect(value[key], depth + 1, next)}`,
+      );
+      return (
+        (isArray(value) ? "[" : "{") +
+        join(values, ", ") +
+        (isArray(value) ? "]" : "}")
+      );
+    } catch (_) {
+      return "[Uninspectable]";
+    }
+  };
+  const console = {};
+  for (const level of ["log", "info", "warn", "error", "debug"]) {
+    console[level] = (...args) => {
+      try {
+        output(
+          level,
+          wellFormed(
+            join(
+              map(args, (value) => inspect(value)),
+              " ",
+            ),
+          ),
+        );
+      } catch (_) {
+        try {
+          output(level, "[Uninspectable]");
+        } catch (_) {}
+      }
+    };
+  }
+  const schedule = (kind, callback, delay, args) => {
+    if (typeof callback !== "function")
+      throw new TypeErrorType("callback must be a function");
+    const milliseconds = +delay || 0;
+    return nativeSchedule(
+      kind,
+      () => apply(callback, undefined, args),
+      milliseconds,
+    );
+  };
+  const clear = (id) => nativeClear(+id);
+  const globals = {
+    console,
+    setTimeout: (fn, delay = 0, ...args) => schedule(1, fn, delay, args),
+    setInterval: (fn, delay = 0, ...args) => schedule(2, fn, delay, args),
+    clearTimeout: clear,
+    clearInterval: clear,
+    setImmediate: (fn, ...args) => schedule(0, fn, 0, args),
+    clearImmediate: clear,
+    queueMicrotask: microtask,
+    performance: { now },
+  };
+  for (const key of keys(globals))
+    define(globalThis, key, {
+      value: globals[key],
+      writable: true,
+      configurable: true,
+    });
+  freeze(startup.roots);
+  freeze(startup);
+  const host = {};
+  for (const [key, value] of Object.entries({
+    startup,
+    acknowledge,
+    commit,
+    listen(handlers) {
+      const event = handlers.event,
+        fatal = handlers.fatal;
+      if (typeof event !== "function" || typeof fatal !== "function")
+        throw new TypeErrorType("listen requires event and fatal functions");
+      eventHandler = event;
+      fatalHandler = fatal;
+    },
+  }))
+    define(host, key, { value, enumerable: true });
+  define(globalThis, "__tansy", { value: host });
+  return {
+    native(kind, data) {
+      const handler = kind === "event" ? eventHandler : fatalHandler;
+      if (handler) apply(handler, undefined, [data]);
+    },
+  };
+};

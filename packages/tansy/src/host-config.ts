@@ -1,0 +1,120 @@
+import { createContext } from "react";
+import { DefaultEventPriority } from "react-reconciler/constants.js";
+import { disabledHostConfig } from "./disabled-host-config.js";
+import type { SupportedHostConfig } from "./host-config-types.js";
+import type { createEmitter } from "./op-emitter.js";
+import type { HostProps } from "./shadow-tree.js";
+import {
+  type ChildNode,
+  link,
+  makeElement,
+  makeRaw,
+  type ParentNode,
+  type RawNode,
+  type RootNode,
+} from "./shadow-tree.js";
+export function createHostConfig(
+  emitter: ReturnType<typeof createEmitter>,
+  priority: { current: number },
+) {
+  const doNothing = () => {};
+  const returnFalse = () => false;
+  const config: SupportedHostConfig & typeof disabledHostConfig = {
+    ...disabledHostConfig,
+    rendererVersion: "0.0.0",
+    rendererPackageName: "tansy",
+    isPrimaryRenderer: true,
+    supportsMutation: true,
+    supportsPersistence: false,
+    supportsHydration: false,
+    supportsResources: false,
+    supportsSingletons: false,
+    supportsTestSelectors: false,
+    warnsIfNotActing: false,
+    supportsMicrotasks: true,
+    getRootHostContext: () => "Root",
+    getChildHostContext: (_context: string, type: string) => type,
+    getPublicInstance: () => null,
+    createInstance: (
+      type: string,
+      props: HostProps,
+      _root: RootNode,
+      context: string,
+    ) => {
+      if (type !== "View" && type !== "Text")
+        throw new TypeError(`Unknown Tansy host component ${type}`);
+      if (context === "Text" && type === "View")
+        throw new TypeError(
+          "Text cannot contain View; use nested Text for spans",
+        );
+      if (type === "Text" && props.scroll !== undefined)
+        throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
+      return makeElement(type, props);
+    },
+    createTextInstance: (text: string, _root: RootNode, context: string) => {
+      if (context !== "Text")
+        throw new TypeError(
+          `${context} cannot contain raw text; wrap strings and numbers in Text`,
+        );
+      return makeRaw(text);
+    },
+    appendInitialChild: link,
+    finalizeInitialChildren: returnFalse,
+    shouldSetTextContent: returnFalse,
+    prepareForCommit: () => null,
+    resetAfterCommit: emitter.flush,
+    appendChild: emitter.place,
+    appendChildToContainer: emitter.place,
+    insertBefore: emitter.place,
+    insertInContainerBefore: emitter.place,
+    removeChild: emitter.remove,
+    removeChildFromContainer: emitter.remove,
+    clearContainer: (container: ParentNode) => {
+      while (container.first) emitter.remove(container, container.first);
+    },
+    commitUpdate: emitter.update,
+    commitTextUpdate: (instance: RawNode, _old: string, text: string) =>
+      emitter.updateText(instance, text),
+    hideInstance: (instance: ChildNode) => emitter.visibility(instance, true),
+    hideTextInstance: (instance: ChildNode) =>
+      emitter.visibility(instance, true),
+    unhideInstance: (instance: ChildNode) =>
+      emitter.visibility(instance, false),
+    unhideTextInstance: (instance: ChildNode) =>
+      emitter.visibility(instance, false),
+    detachDeletedInstance: doNothing,
+    commitMount: doNothing,
+    resetTextContent: doNothing,
+    preparePortalMount: doNothing,
+    prepareScopeUpdate: doNothing,
+    getInstanceFromScope: () => null,
+    scheduleTimeout: setTimeout,
+    cancelTimeout: clearTimeout,
+    noTimeout: -1,
+    scheduleMicrotask: queueMicrotask,
+    setCurrentUpdatePriority: (value: number) => {
+      priority.current = value;
+    },
+    getCurrentUpdatePriority: () => priority.current,
+    resolveUpdatePriority: () => priority.current || DefaultEventPriority,
+    shouldAttemptEagerTransition: returnFalse,
+    trackSchedulerEvent: doNothing,
+    resolveEventType: () => null,
+    resolveEventTimeStamp: () => -1.1,
+    maySuspendCommit: returnFalse,
+    maySuspendCommitOnUpdate: returnFalse,
+    maySuspendCommitInSyncRender: returnFalse,
+    preloadInstance: () => true,
+    startSuspendingCommit: doNothing,
+    suspendInstance: doNothing,
+    suspendOnActiveViewTransition: doNothing,
+    waitForCommitToBeReady: () => null,
+    getSuspendedCommitReason: () => null,
+    NotPendingTransition: null,
+    HostTransitionContext: createContext(null),
+    resetFormInstance: doNothing,
+    bindToConsole: (_method: string, args: unknown[]) => () =>
+      console.error(...args),
+  };
+  return config;
+}

@@ -1,0 +1,144 @@
+use super::*;
+
+#[test]
+fn deterministic_tasks_microtasks_intervals_and_clearing() -> TestResult {
+    let outputs = manual(
+        r"
+        console.log(performance.now());
+        setTimeout(() => console.log('later', performance.now()), 20);
+        setTimeout(() => { console.log('first'); queueMicrotask(() => console.log('micro')); }, 10);
+        setTimeout(() => console.log('second'), 10);
+        const timeout = setTimeout(() => console.log('cleared'), 1); clearInterval(timeout);
+        const immediate = setImmediate(() => console.log('cleared')); clearImmediate(immediate);
+        let count = 0;
+        const interval = setInterval(() => {console.log('interval'); if (++count === 2) clearTimeout(interval)}, 5);
+        setImmediate(() => { console.log('immediate'); queueMicrotask(() => console.log('immediate-micro')); });
+        setImmediate(() => console.log('immediate2'));
+        for (const schedule of [setTimeout,setInterval,setImmediate,queueMicrotask]) { try {schedule('invalid')} catch(e) {if (!(e instanceof TypeError)) throw e;} }
+    ",
+        vec![],
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        [
+            "0",
+            "immediate",
+            "immediate-micro",
+            "immediate2",
+            "interval",
+            "first",
+            "micro",
+            "second",
+            "interval",
+            "later 20"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn native_fifo_and_bidirectional_fairness() -> TestResult {
+    let mut messages = Vec::new();
+    for identity in 0..20 {
+        messages.push(Message::Event(Event {
+            node: tansy_core::NodeId::new(identity)?,
+            kind: tansy_core::EventKind::Press,
+        }));
+    }
+    let outputs = manual(
+        r"
+        __tansy.acknowledge({version:6});
+        __tansy.listen({event(e){console.log('event',e.node,e.kind,e.priority); __tansy.commit({version:6,ops:[]})},fatal(){}});
+        let count=0;
+        function immediate(){ console.log('immediate',++count); if(count<20)setImmediate(immediate); }
+        setImmediate(immediate);
+        setTimeout(()=>console.log('timer'),0);
+    ",
+        messages,
+    )?;
+    let text = console_text(&outputs);
+    assert_eq!(text.first(), Some(&"event 0 press discrete"));
+    assert_eq!(text.get(1), Some(&"immediate 1"));
+    assert_eq!(text.get(2), Some(&"timer"));
+    let events: Vec<_> = text
+        .iter()
+        .filter(|text| text.starts_with("event"))
+        .collect();
+    assert_eq!(events.len(), 20);
+    assert_eq!(events.last(), Some(&&"event 19 press discrete"));
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::Batch(_)))
+            .count(),
+        20
+    );
+    Ok(())
+}
+
+#[test]
+fn errors_and_rejections_continue_the_loop() -> TestResult {
+    let outputs = manual(
+        r"
+        Promise.reject(Error('handled')).catch(()=>{});
+        Promise.reject(Error('unhandled'));
+        queueMicrotask(()=>{throw Error('microtask')});
+        setImmediate(()=>{throw Error('task')});
+        setImmediate(()=>console.log('continued'));
+        throw Error('initial');
+    ",
+        vec![],
+    )?;
+    for expected in ["unhandled", "microtask", "task", "initial"] {
+        assert!(outputs.iter().any(|output| matches!(output, Output::Exception {message,stack,..} if message == expected && stack.contains("test-bundle.js"))), "{expected}: {outputs:?}");
+    }
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception {message,..} if message == "handled"))
+    );
+    assert_eq!(console_text(&outputs), ["continued"]);
+    Ok(())
+}
+
+#[test]
+fn endlessly_requeued_tasks_do_not_starve_native_delivery() -> TestResult {
+    for schedule in ["setImmediate", "setTimeout"] {
+        let (sender, receiver) = mpsc::sync_channel(2);
+        for identity in 0..2 {
+            sender.try_send(Message::Event(Event {
+                node: tansy_core::NodeId::new(identity)?,
+                kind: tansy_core::EventKind::Press,
+            }))?;
+        }
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let clock: Rc<dyn Clock> = Rc::new(ManualClock {
+            milliseconds: Cell::new(0.0),
+            shutdown: shutdown.clone(),
+        });
+        let outputs = Rc::new(RefCell::new(Vec::new()));
+        let collected = outputs.clone();
+        let stop = shutdown.clone();
+        let sink: Rc<dyn Fn(Output)> = Rc::new(move |output| {
+            if matches!(&output,Output::Console {text,..} if text == "event 1") {
+                stop.store(true, Ordering::Release);
+            }
+            collected.borrow_mut().push(output);
+        });
+        run(
+            options(&format!(
+                "__tansy.listen({{event(e){{console.log('event',e.node)}},fatal(){{}}}});function again(){{console.log('task');{schedule}(again)}}{schedule}(again)"
+            )),
+            &receiver,
+            &shutdown,
+            &sink,
+            &clock,
+            &mpsc::sync_channel(1).1,
+        )?;
+        assert_eq!(
+            console_text(&outputs.borrow()),
+            ["event 0", "task", "event 1"]
+        );
+    }
+    Ok(())
+}

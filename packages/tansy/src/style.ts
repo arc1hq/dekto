@@ -1,0 +1,521 @@
+import type { Color, Length, Style } from "./protocol.js";
+
+export type Dimension = number | "auto" | `${number}%`;
+interface EdgesStyle {
+  padding?: number;
+  paddingHorizontal?: number;
+  paddingVertical?: number;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  paddingLeft?: number;
+  margin?: number;
+  marginHorizontal?: number;
+  marginVertical?: number;
+  marginTop?: number;
+  marginRight?: number;
+  marginBottom?: number;
+  marginLeft?: number;
+}
+interface LayoutStyle extends EdgesStyle {
+  flexDirection?: "row" | "column";
+  justifyContent?:
+    | "flex-start"
+    | "center"
+    | "flex-end"
+    | "space-between"
+    | "space-around"
+    | "space-evenly";
+  alignItems?: "flex-start" | "center" | "flex-end" | "stretch";
+  gap?: number;
+  width?: Dimension;
+  height?: Dimension;
+  minWidth?: Dimension;
+  minHeight?: Dimension;
+  maxWidth?: Dimension;
+  maxHeight?: Dimension;
+  flexGrow?: number;
+  flexShrink?: number;
+  flexBasis?: Dimension;
+  flex?: number;
+  backgroundColor?: string;
+  borderWidth?: number;
+  borderColor?: string;
+  borderRadius?: number;
+  opacity?: number;
+  /** Shown while the pointer is over the node or a descendant, innermost first. */
+  cursor?: "default" | "pointer" | "text";
+}
+export interface ViewStyle extends LayoutStyle {
+  /** "hidden" clips descendants' painting and input to the padding box. */
+  overflow?: "visible" | "hidden";
+  color?: never;
+  fontSize?: never;
+  fontWeight?: never;
+  lineHeight?: never;
+  textAlign?: never;
+}
+export interface TextStyle extends LayoutStyle {
+  overflow?: never;
+  color?: string;
+  fontSize?: number;
+  fontWeight?: "normal" | "medium" | "bold";
+  lineHeight?: number;
+  textAlign?: "start" | "center" | "end";
+}
+export type StyleInput<T> =
+  | T
+  | readonly StyleInput<T>[]
+  | false
+  | null
+  | undefined
+  | 0
+  | "";
+export const StyleSheet = {
+  create<T extends Record<string, ViewStyle | TextStyle>>(styles: T): T {
+    for (const style of Object.values(styles)) {
+      registered.add(style);
+      if (process.env.NODE_ENV !== "production") Object.freeze(style);
+    }
+    return styles;
+  },
+};
+
+/** `key` is the prop-qualified name, such as `style.gap` or `hoverStyle.gap`. */
+function invalid(component: string, key: string, value: unknown): never {
+  throw new TypeError(`${component} ${key}: invalid value ${String(value)}`);
+}
+function numeric(
+  value: unknown,
+  component: string,
+  key: string,
+  signed = false,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    Math.abs(value) > 16777216 ||
+    (!signed && value < 0)
+  )
+    return invalid(component, key, value);
+  return value;
+}
+function length(value: unknown, component: string, key: string): Length {
+  if (value === "auto") return value;
+  if (typeof value === "string" && value.endsWith("%")) {
+    const digits = value.slice(0, -1);
+    let decimal = false;
+    let count = 0;
+    for (const character of digits) {
+      if (character === "." && !decimal) decimal = true;
+      else if (character >= "0" && character <= "9") count++;
+      else return invalid(component, key, value);
+    }
+    const percent = Number(digits);
+    if (!count || !Number.isFinite(percent) || percent > 16777216)
+      return invalid(component, key, value);
+    return { percent };
+  }
+  return { points: numeric(value, component, key) };
+}
+/** CSS numeric colors only; named colors deliberately require explicit hex. */
+export function parseColor(
+  value: unknown,
+  component: string,
+  key: string,
+): Color {
+  if (value === "transparent") return [0, 0, 0, 0];
+  if (typeof value !== "string") return invalid(component, key, value);
+  if (/^#[\da-f]{3,4}$/i.test(value))
+    return parseColor(
+      `#${value
+        .slice(1)
+        .split("")
+        .map((character) => character + character)
+        .join("")}`,
+      component,
+      key,
+    );
+  if (/^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(value))
+    return [
+      Number.parseInt(value.slice(1, 3), 16),
+      Number.parseInt(value.slice(3, 5), 16),
+      Number.parseInt(value.slice(5, 7), 16),
+      value.length === 9 ? Number.parseInt(value.slice(7, 9), 16) : 255,
+    ];
+  const match = /^rgba?\((.*)\)$/.exec(value);
+  if (!match?.[1]) return invalid(component, key, value);
+  const body = match[1].trim();
+  let parts: string[];
+  if (body.includes(",")) {
+    parts = body.split(/\s*,\s*/);
+  } else {
+    const sections = body.split(/\s*\/\s*/);
+    const rgb = sections[0]?.split(/\s+/) ?? [];
+    if (sections.length > 2 || rgb.length !== 3)
+      return invalid(component, key, value);
+    parts = sections.length === 2 ? [...rgb, sections[1] ?? ""] : rgb;
+  }
+  if (parts.length !== 3 && parts.length !== 4)
+    return invalid(component, key, value);
+  const channels = parts.map((part, index) => {
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)%?$/.test(part))
+      return invalid(component, key, value);
+    const percent = part.endsWith("%");
+    const amount = Number(percent ? part.slice(0, -1) : part);
+    const maximum = percent ? 100 : index === 3 ? 1 : 255;
+    if (amount > maximum) return invalid(component, key, value);
+    return Math.round((amount / maximum) * 255);
+  });
+  const [red, green, blue, alpha = 255] = channels;
+  if (red === undefined || green === undefined || blue === undefined)
+    return invalid(component, key, value);
+  return [red, green, blue, alpha];
+}
+type Handler = (
+  output: Style,
+  value: unknown,
+  component: string,
+  key: string,
+) => void;
+const handlers: Record<string, Handler> = Object.create(null);
+const registered = new WeakSet<object>();
+const cached = new WeakMap<object, Map<string, Style>>();
+handlers.gap = (output, value, component, key) => {
+  output.gap = numeric(value, component, key);
+};
+handlers.flexGrow = (output, value, component, key) => {
+  output.grow = numeric(value, component, key);
+};
+handlers.flexShrink = (output, value, component, key) => {
+  output.shrink = numeric(value, component, key);
+};
+handlers.borderWidth = (output, value, component, key) => {
+  output.border_width = numeric(value, component, key);
+};
+handlers.borderRadius = (output, value, component, key) => {
+  output.border_radius = numeric(value, component, key);
+};
+handlers.fontSize = (output, value, component, key) => {
+  output.font_size = numeric(value, component, key);
+};
+handlers.lineHeight = (output, value, component, key) => {
+  output.line_height = numeric(value, component, key);
+};
+handlers.width = (output, value, component, key) => {
+  output.width = length(value, component, key);
+};
+handlers.height = (output, value, component, key) => {
+  output.height = length(value, component, key);
+};
+handlers.minWidth = (output, value, component, key) => {
+  output.min_width = length(value, component, key);
+};
+handlers.minHeight = (output, value, component, key) => {
+  output.min_height = length(value, component, key);
+};
+handlers.maxWidth = (output, value, component, key) => {
+  output.max_width = length(value, component, key);
+};
+handlers.maxHeight = (output, value, component, key) => {
+  output.max_height = length(value, component, key);
+};
+handlers.flexBasis = (output, value, component, key) => {
+  output.basis = length(value, component, key);
+};
+handlers.backgroundColor = (output, value, component, key) => {
+  output.background = parseColor(value, component, key);
+};
+handlers.borderColor = (output, value, component, key) => {
+  output.border_color = parseColor(value, component, key);
+};
+handlers.color = (output, value, component, key) => {
+  output.color = parseColor(value, component, key);
+};
+handlers.flexDirection = (output, value, component, key) => {
+  switch (value) {
+    case "row":
+      output.direction = "row";
+      return;
+    case "column":
+      output.direction = "column";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.justifyContent = (output, value, component, key) => {
+  switch (value) {
+    case "flex-start":
+      output.justify = "start";
+      return;
+    case "center":
+      output.justify = "center";
+      return;
+    case "flex-end":
+      output.justify = "end";
+      return;
+    case "space-between":
+      output.justify = "space_between";
+      return;
+    case "space-around":
+      output.justify = "space_around";
+      return;
+    case "space-evenly":
+      output.justify = "space_evenly";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.alignItems = (output, value, component, key) => {
+  switch (value) {
+    case "flex-start":
+      output.align = "start";
+      return;
+    case "center":
+      output.align = "center";
+      return;
+    case "flex-end":
+      output.align = "end";
+      return;
+    case "stretch":
+      output.align = "stretch";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.fontWeight = (output, value, component, key) => {
+  switch (value) {
+    case "normal":
+      output.font_weight = "normal";
+      return;
+    case "medium":
+      output.font_weight = "medium";
+      return;
+    case "bold":
+      output.font_weight = "bold";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.textAlign = (output, value, component, key) => {
+  switch (value) {
+    case "start":
+      output.text_align = "start";
+      return;
+    case "center":
+      output.text_align = "center";
+      return;
+    case "end":
+      output.text_align = "end";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.overflow = (output, value, component, key) => {
+  switch (value) {
+    case "visible":
+      output.overflow = "visible";
+      return;
+    case "hidden":
+      output.overflow = "hidden";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.cursor = (output, value, component, key) => {
+  switch (value) {
+    case "default":
+      output.cursor = "default";
+      return;
+    case "pointer":
+      output.cursor = "pointer";
+      return;
+    case "text":
+      output.cursor = "text";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.opacity = (output, value, component, key) => {
+  const opacity = numeric(value, component, key);
+  if (opacity > 1) invalid(component, key, value);
+  output.opacity = opacity;
+};
+const textKeys = new Set([
+  "color",
+  "fontSize",
+  "fontWeight",
+  "lineHeight",
+  "textAlign",
+]);
+const edgeKeys = new Set([
+  "padding",
+  "paddingHorizontal",
+  "paddingVertical",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "margin",
+  "marginHorizontal",
+  "marginVertical",
+  "marginTop",
+  "marginRight",
+  "marginBottom",
+  "marginLeft",
+]);
+/** The props that take a style; errors name the prop that held the bad value. */
+export type StyleProp = "style" | "hoverStyle" | "pressedStyle";
+/** Inline objects take one own-key pass; registered objects reuse per-kind results. */
+export function normalizeStyle(
+  input: StyleInput<ViewStyle | TextStyle>,
+  component: string,
+  prop: StyleProp = "style",
+): Style {
+  if (
+    input &&
+    !Array.isArray(input) &&
+    typeof input === "object" &&
+    registered.has(input)
+  ) {
+    const existing = cached.get(input)?.get(component);
+    if (existing) return existing;
+    const result = normalizeUncached(input, component, prop);
+    let kinds = cached.get(input);
+    if (!kinds) {
+      kinds = new Map();
+      cached.set(input, kinds);
+    }
+    kinds.set(component, result);
+    return result;
+  }
+  return normalizeUncached(input, component, prop);
+}
+function normalizeUncached(
+  input: StyleInput<ViewStyle | TextStyle>,
+  component: string,
+  prop: StyleProp,
+): Style {
+  // Arrays must merge before validation: an overridden invalid value is ignored.
+  let flat: object;
+  if (Array.isArray(input)) {
+    const merged: Record<string, unknown> = {};
+    const flatten = (value: StyleInput<ViewStyle | TextStyle>): void => {
+      if (!value) return;
+      if (Array.isArray(value)) {
+        for (const entry of value) flatten(entry);
+      } else {
+        for (const key of Object.keys(value))
+          merged[key] = Reflect.get(value, key);
+      }
+    };
+    flatten(input);
+    flat = merged;
+  } else flat = input || {};
+  const output: Style = {};
+  const edges: Record<string, number> = Object.create(null);
+  let flex: number | undefined;
+  for (const key of Object.keys(flat)) {
+    const value: unknown = Reflect.get(flat, key);
+    const label = `${prop}.${key}`;
+    if (key === "flex") {
+      flex = numeric(value, component, label);
+      continue;
+    }
+    if (edgeKeys.has(key)) {
+      edges[key] = numeric(value, component, label, key.startsWith("margin"));
+      continue;
+    }
+    const handler = handlers[key];
+    if (
+      !handler ||
+      (component === "View" && textKeys.has(key)) ||
+      (component === "Text" && key === "overflow")
+    )
+      invalid(component, label, value);
+    handler(output, value, component, label);
+  }
+  if (flex !== undefined) {
+    output.grow ??= flex;
+    output.shrink ??= flex > 0 ? 1 : 0;
+    output.basis ??= flex > 0 ? { points: 0 } : "auto";
+  }
+  if (Object.keys(edges).length) {
+    for (const family of edgeFamilies) {
+      if (
+        edges[family] === undefined &&
+        edges[`${family}Horizontal`] === undefined &&
+        edges[`${family}Vertical`] === undefined &&
+        edges[`${family}Top`] === undefined &&
+        edges[`${family}Right`] === undefined &&
+        edges[`${family}Bottom`] === undefined &&
+        edges[`${family}Left`] === undefined
+      )
+        continue;
+      output[family] = [
+        edges[`${family}Top`] ??
+          edges[`${family}Vertical`] ??
+          edges[family] ??
+          0,
+        edges[`${family}Right`] ??
+          edges[`${family}Horizontal`] ??
+          edges[family] ??
+          0,
+        edges[`${family}Bottom`] ??
+          edges[`${family}Vertical`] ??
+          edges[family] ??
+          0,
+        edges[`${family}Left`] ??
+          edges[`${family}Horizontal`] ??
+          edges[family] ??
+          0,
+      ];
+    }
+  }
+  return output;
+}
+const edgeFamilies = ["padding", "margin"] as const;
+
+/**
+ * Normalizes a hover or pressed overlay that native applies over `base`, field by wire
+ * field. Padding and margin are one wire field each and `flex` sets three, so an
+ * overlay that touches them sends those fields resolved from `[base, overlay]`: a
+ * hover `paddingTop` keeps the base's other edges instead of zeroing them.
+ */
+export function normalizeOverlay(
+  base: StyleInput<ViewStyle | TextStyle>,
+  overlay: StyleInput<ViewStyle | TextStyle>,
+  component: string,
+  prop: "hoverStyle" | "pressedStyle",
+): Style {
+  const own = normalizeStyle(overlay, component, prop);
+  if (
+    own.padding === undefined &&
+    own.margin === undefined &&
+    own.grow === undefined &&
+    own.shrink === undefined &&
+    own.basis === undefined
+  )
+    return own;
+  const merged = normalizeStyle([base, overlay], component, prop);
+  // `own` may be a cached result shared by every user of a registered style.
+  const completed: Style = { ...own };
+  if (own.padding !== undefined && merged.padding !== undefined)
+    completed.padding = merged.padding;
+  if (own.margin !== undefined && merged.margin !== undefined)
+    completed.margin = merged.margin;
+  if (own.grow !== undefined && merged.grow !== undefined)
+    completed.grow = merged.grow;
+  if (own.shrink !== undefined && merged.shrink !== undefined)
+    completed.shrink = merged.shrink;
+  if (own.basis !== undefined && merged.basis !== undefined)
+    completed.basis = merged.basis;
+  return completed;
+}

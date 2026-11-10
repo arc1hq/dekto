@@ -1,0 +1,262 @@
+# Tansy protocol version 6
+
+## Ownership and transport
+
+- `tansy-core` owns the retained tree and imports no UI or JS-engine types.
+- GPUI owns the main thread; JS executes on a dedicated thread.
+- Render, layout and paint never call JS or wait for its thread.
+- Channels carry owned data; no engine handles, closures or borrowed values.
+- A React commit that mutates host nodes sends exactly one batch. A commit with no host mutations sends nothing (React does not call the host's commit hooks for it).
+- An empty batch is still legal on the wire and advances the revision; senders have no reason to produce one.
+- The engine adapter decodes live values directly; JSON here is a fixture/debug representation, not a JSON bridge.
+- Apply errors are fatal to the mounted app: stop commits until runtime restart so host state cannot diverge.
+- Serialize native root registration and commits. Publish only successful trees to the renderer.
+- Bound channel queues; legal large commits still consume CPU and memory.
+
+## Decode rules
+
+- Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
+- Reject null everywhere; optional fields may be absent, never null.
+- Exact objects have only the fields shown below; tuples have exactly four entries.
+- Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
+- Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
+- Enforce resource budgets before allocating: check `ops` length, key counts and string lengths against their caps before building vectors or copying strings.
+- A decode failure precedes application. Report its path/op index when available; never submit partial batches.
+- Numeric style failures include the field and constraint. Rust constructors return typed constraints; serde Style decoding adds the style field.
+- Version values decode as u32, then startup/application checks agreement. TypeScript `isBatch` checks decode outcome, not semantic acceptance.
+
+## Startup
+
+| Message                                | Required fields           | Example                     |
+| -------------------------------------- | ------------------------- | --------------------------- |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":6,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":6}`             |
+
+- Register each native root with `Tree::add_root` before publishing its ID.
+- Both peers reject a version mismatch before app execution/commits.
+- Additional windows may register more roots. Window closing is outside this stage.
+
+## Identities and content
+
+- ID is an integer in 0..9007199254740991 (2^53−1); Rust `NodeId` enforces this at construction/decode.
+- Native root IDs occupy 0..65535. JS creates allocate 65536..9007199254740991.
+- JS create IDs strictly increase globally across all windows. Successful creates advance the high-water mark.
+- Destroyed/skipped IDs never become available again; failed batches consume none.
+- Exhausted identity space requires a fresh runtime.
+- There is no implicit root. JS cannot create, patch, detach or destroy a root.
+- Retained roots are explicit `NodeKind::Root`; JS content is `NodeKind::Element(Kind)`.
+- Detached subtrees persist until attached or destroyed; renderer root iteration excludes them.
+- Every attached node occurs once in its parent's ordered list and has the matching parent link.
+- Cycles, sharing and dangling references are forbidden.
+
+| Parent | View | Text | Raw | Root |
+| ------ | ---- | ---- | --- | ---- |
+| Root   | yes  | yes  | no  | no   |
+| View   | yes  | yes  | no  | no   |
+| Text   | no   | yes  | yes | no   |
+| Raw    | no   | no   | no  | no   |
+
+| Content    | Shape/example                                                                                                                     | Meaning                                                  |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| View       | `{"view":{}}`                                                                                                                     | Container with View Props                                |
+| Text       | `{"text":{}}`                                                                                                                     | Paragraph with Text Props; nested Text is an inline span |
+| Raw        | `{"raw":"hello"}`                                                                                                                 | React text instance; no props/events/children            |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"hidden":false,"scroll":"none"}`                                   | All fields optional; defaults shown                      |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"hidden":false}`                                                   | View Props without `scroll`; a `scroll` key fails decode |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value        |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                              | Preserve, restore default, replace                       |
+
+- `hidden` defaults to false on View and Text. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
+- Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
+- Setting style replaces the whole object. JS merges declarative style fields before sending it.
+- `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
+- A View with a scroll axis is a scroll container: it clips like `overflow: "hidden"` and lays out as a CSS scroll container, Taffy `Overflow::Scroll` on each scroll axis (with no scrollbar gutter) and `Overflow::Hidden` on the other. As in CSS, its automatic minimum size is zero and its children are still flex items of its padding box: a child with nonzero `shrink` shrinks along the main axis to fit. JS `ScrollView` therefore wraps its children in a content View with `shrink: 0`, as React Native does, and lays it along the scroll axis (column for vertical, row for horizontal).
+- The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. This version has no `onScroll` event and no `scrollTo`; both are later stages.
+- No handler IDs or functions cross the wire; press is native event interest.
+
+### Hover, pressed and cursor
+
+- `hover_style` and `pressed_style` are partial Style overlays on View and Text, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change.
+- The effective style is `style`, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
+- Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; without absolute positioning, siblings overlap only through negative margins or overflowing content.
+- Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
+- Pressed follows CSS `:active`: a primary-button press-down over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
+- `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow.
+- There are no hover or press-down events. JS receives nothing until a completed press, delivered on release exactly as before. All of this runs on the main thread from native state, so it continues while JS is blocked.
+
+## Ordered operations
+
+A Batch is `{"version":6,"ops":[]}`. Both fields are required.
+
+| Op      | Exact example                                              | Semantics                                    |
+| ------- | ---------------------------------------------------------- | -------------------------------------------- |
+| create  | `{"op":"create","id":65536,"kind":{"text":{}}}`            | Allocate detached content                    |
+| patch   | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}` | Replace/reset/keep view or text props        |
+| text    | `{"op":"text","id":65537,"text":"1"}`                      | Replace a raw string                         |
+| append  | `{"op":"append","parent":0,"child":65536}`                 | Attach detached child at end                 |
+| insert  | `{"op":"insert","parent":0,"child":65536,"before":65538}`  | Attach before a current direct child         |
+| remove  | `{"op":"remove","parent":0,"child":65536}`                 | Detach a direct child, retaining descendants |
+| destroy | `{"op":"destroy","id":65536}`                              | Iteratively retire detached non-root subtree |
+
+- Execute in array order; referenced nodes must already exist at that point.
+- Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
+- Later references to destroyed descendants fail.
+
+Initial mount example:
+
+```json
+{
+  "version": 6,
+  "ops": [
+    { "op": "create", "id": 65536, "kind": { "text": {} } },
+    { "op": "create", "id": 65537, "kind": { "raw": "0" } },
+    { "op": "append", "parent": 65536, "child": 65537 },
+    { "op": "append", "parent": 0, "child": 65536 }
+  ]
+}
+```
+
+## Style values
+
+| Type                       | Wire examples                                | Constraints                                            |
+| -------------------------- | -------------------------------------------- | ------------------------------------------------------ |
+| Length                     | `"auto"`, `{"points":12}`, `{"percent":150}` | Finite nonnegative numbers; magnitude at most 16777216 |
+| Color                      | `[255,0,0,255]`                              | Four integer channels in 0..255, straight RGBA         |
+| Padding                    | `[1,2,3,4]`                                  | Top/right/bottom/left, finite nonnegative points       |
+| Margin                     | `[-1,0,0,0]`                                 | Top/right/bottom/left, finite signed points            |
+| Opacity                    | `0.5`                                        | Finite in inclusive 0..1                               |
+| Other numeric style values | `12`                                         | Finite nonnegative                                     |
+
+- Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
+- Measurements are logical points, independent of device scale.
+- Percent units are percentage points, resolved against the containing block (flex basis uses its main axis).
+- Auto min/max denotes unconstrained intrinsic/default bounds.
+- JS parses color strings. Core accepts only numeric channels; renderers normalize/premultiply as needed.
+- Every Style field is optional; absence selects these defaults.
+
+| Fields                                       | Type                                                                                  | Default                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------- |
+| direction                                    | `"row"` or `"column"`                                                                 | column                                    |
+| justify                                      | `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"` | start                                     |
+| align                                        | `"start"`, `"center"`, `"end"`, `"stretch"`                                           | stretch                                   |
+| gap                                          | nonnegative number                                                                    | 0                                         |
+| padding, margin                              | Edges                                                                                 | [0,0,0,0]                                 |
+| width, height                                | Length                                                                                | auto                                      |
+| min_width, min_height, max_width, max_height | Length                                                                                | auto                                      |
+| grow, shrink                                 | nonnegative number                                                                    | 0, 1 respectively                         |
+| basis                                        | Length                                                                                | auto                                      |
+| background                                   | Color                                                                                 | transparent [0,0,0,0]                     |
+| border_width, border_radius                  | nonnegative number                                                                    | 0                                         |
+| border_color                                 | Color                                                                                 | transparent [0,0,0,0]                     |
+| opacity                                      | number in 0..1                                                                        | 1                                         |
+| color                                        | Color                                                                                 | inherited or [0,0,0,255]                  |
+| font_size                                    | nonnegative points                                                                    | inherited or 14                           |
+| font_weight                                  | `"normal"`, `"medium"`, `"bold"` (400, 500, 700)                                      | inherited or normal                       |
+| line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
+| text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
+| overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
+| cursor                                       | `"default"`, `"pointer"`, `"text"`                                                    | the platform arrow                        |
+
+- Text-only fields on Views are stored without effect, and so is `overflow` on Text.
+- `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
+- Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
+- Text fields inherit through nested Text only.
+- Opacity multiplies down the ancestor chain.
+- GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes and basis, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
+- Min greater than max is legal; renderer flex layout applies min precedence.
+
+## Events
+
+| Message | Exact example                                         |
+| ------- | ----------------------------------------------------- |
+| Event   | `{"node":65536,"kind":"press","priority":"discrete"}` |
+
+- `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
+- Encoding derives priority; decoding rejects a contradictory priority.
+- Priority classes are discrete, continuous and default; current press events use discrete only.
+- Future event variants own their payload data; press has no payload field.
+- Native emits press for a live interested View/Text on keyboard/pointer activation; no native bubbling.
+- JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers.
+- JS discards events for destroyed/unmounted targets or absent handlers.
+- Hover, pressed/focus style, animations, scrolling and virtualisation execute in Rust from declarative data. Hover and press-down produce no events (see Hover, pressed and cursor).
+- Wheel and trackpad input scrolls on the main thread with no JS involvement: the innermost scroll container under the pointer that can still move along an axis takes the delta on that axis and passes the remainder to the next one out. Axes are independent. Line deltas are converted with GPUI's own `Window::line_height()`. Offsets stop at the edges; there is no rubber-banding (it needs animation, a later stage). A static indicator bar is drawn along each scroll axis whose content overflows; it does not fade and cannot be dragged yet.
+- Future measure APIs read a published layout snapshot on JS, never synchronously enter the main thread.
+
+## Atomicity and limits
+
+- `Tree::apply(Batch)` takes ownership and records inverse mutations in a journal.
+- Rejection restores content, structure/order, high-water mark, bytes, revision and reusable-slot order.
+- Untouched nodes/strings are never cloned by application.
+- Cost follows operations, ancestor checks and destroyed descendants; there is no whole-tree commit copy.
+- An accepted batch, including empty, advances revision once. Root registration also advances it once.
+- Revision uses checked addition and never wraps.
+- Traversal, destruction, journal rollback and dropping the arena are iterative.
+- Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
+
+| Budget name      | Limit    | Includes                                               |
+| ---------------- | -------- | ------------------------------------------------------ |
+| depth            | 256      | Ancestors between a reachable node and its window root |
+| nodes            | 100000   | Roots, attached and detached nodes                     |
+| ops              | 100000   | All operations in one batch                            |
+| text_bytes       | 1048576  | UTF-8 bytes in one raw string                          |
+| total_text_bytes | 16777216 | All retained raw strings                               |
+| batch_text_bytes | 16777216 | Each create/raw or text-op string, counted once per op |
+
+- A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
+- Append/insert checks the whole attached subtree when its target parent is rooted. A violation rejects that op with `{"code":"limit","resource":"depth","limit":256,"value":DEEPEST_ATTEMPTED_DEPTH}` and rolls back the batch.
+- The depth budget protects the main thread from recursive Taffy layout: measured with the retained renderer, a 256-deep tree needs 2,244 KiB of stack in debug builds and 596 KiB in release (about 8.5 and 2.3 KiB per level); the renderer requires 4 MiB (`REQUIRED_STACK_BYTES`).
+- Per-op limits apply in sequence: free before allocating near capacity.
+- Batch text budget counts replacements even if they free earlier content.
+
+## Stable application error catalogue
+
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":6}}`.
+Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
+Native root registration returns a Reason directly.
+
+| code       | Level           | Additional reason payload                                                                       | Trigger                                                                       |
+| ---------- | --------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| version    | batch           | actual:u32, expected:u32                                                                        | Unsupported batch version                                                     |
+| limit      | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes, limit:usize, value:usize | Named resource exceeds cap                                                    |
+| revision   | batch/native    | none                                                                                            | Revision cannot increment                                                     |
+| id         | op/native       | id:ID, high_water?:ID                                                                           | Create reserved/not increasing; root registration non-root/duplicate          |
+| missing    | op              | id:ID                                                                                           | Reference absent, including retired ID                                        |
+| kind       | op              | id:ID                                                                                           | Patch root/raw, scroll on Text, text non-raw, destroy root, attach root child |
+| attached   | op              | id:ID, parent:ID                                                                                | Attach/destroy requires detached target                                       |
+| child_kind | op              | parent:ID, child:ID                                                                             | Matrix violation                                                              |
+| cycle      | op              | parent:ID, child:ID                                                                             | Attachment creates cycle                                                      |
+| not_child  | op              | parent:ID, child:ID                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)       |
+
+Codes/payloads are serialized types, independent of Rust Debug/display formatting.
+Invalid scalar/style values are decode/construction failures, never ApplyError.
+
+### Check order
+
+- Batch: version → op count → aggregate text bytes → revision → ordered ops.
+- Create: ID/range/high-water → Text carrying scroll (`kind`) → node cap → raw string size → retained text cap.
+- Patch: target existence → target kind, including a scroll patch on Text (style already valid).
+- Text: target existence → raw kind → string size → retained text cap.
+- Append/insert: parent existence → child existence → root-child kind → attached child → matrix → cycle → insertion anchor → depth.
+- Remove: child existence → child's parent matches supplied parent.
+- Destroy: target existence → root kind → attached target → iterative destruction.
+- Native add_root: range/duplicate → node cap → revision.
+- Within batch text counting, the first prefix exceeding the cap is reported; arithmetic overflow reports usize::MAX.
+
+## Read API and evolution
+
+- Slots are private and reusable; wire identities never reuse.
+- `Tree::get(NodeId)` is the explicit identity lookup, including detached content.
+- `Tree::roots()` returns borrowed native roots in registration order.
+- `NodeRef` exposes identity, explicit kind, parent and ordered children via borrowed slot handles.
+- `NodeRef::walk()` performs pre-order DFS confined to that subtree, with constant auxiliary space, no allocation and no identity map lookups.
+- `Tree::nodes()` includes detached nodes in storage order for diagnostics; it is not a draw list.
+- Handles cannot outlive their immutable borrow; mutation therefore cannot invalidate a live handle.
+- Revision allows full cache invalidation; defer finer dirty tracking until renderer requirements exist.
+- Every wire change increments the version and updates both mirrors, schema, spec and fixtures. No implicit negotiation/fallback.
+- Future data must preserve owned transport, native frame work and atomic commits.
+
+Version 4 changes add retained hidden props, a rooted depth budget of 256, and a numeric style magnitude bound of 2^24.
+
+Version 5 changes add the View-only `scroll` prop with native, Rust-owned scroll offsets, the `overflow` style field, and the `scroll` change-set flag.
+
+Version 6 changes add the `hover_style` and `pressed_style` overlays on View and Text with native hover and pressed state, the `cursor` style field, and the `hover_style` and `pressed_style` change-set flags.

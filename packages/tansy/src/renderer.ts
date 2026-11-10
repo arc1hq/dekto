@@ -1,0 +1,216 @@
+import { createElement, type ReactNode } from "react";
+import Reconciler from "react-reconciler";
+import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
+import { dispatchAtPriority } from "./events.js";
+import { fatalMessage } from "./fatal.js";
+import type { Host } from "./host.js";
+import { createHostConfig } from "./host-config.js";
+import { createEmitter } from "./op-emitter.js";
+import { PROTOCOL_VERSION } from "./protocol.js";
+import type { Node, RootNode } from "./shadow-tree.js";
+import {
+  StyleSheet,
+  type StyleInput,
+  type TextStyle,
+  type ViewStyle,
+} from "./style.js";
+
+export interface ViewProps {
+  children?: ReactNode;
+  style?: StyleInput<ViewStyle>;
+  /**
+   * Applied over `style` while the pointer is over this View or a descendant, as CSS
+   * `:hover`. Evaluated natively: hover never runs JS and keeps working while JS is
+   * busy. Each wire field overrides `style`'s; padding, margin and `flex` are
+   * completed from `style`, so `paddingTop` alone keeps the other edges.
+   */
+  hoverStyle?: StyleInput<ViewStyle>;
+  /**
+   * Applied over `style` and `hoverStyle` from a primary press-down on this View (it
+   * needs `onPress`) or on a pressable descendant until release, as CSS `:active`.
+   * Evaluated natively; JS still receives only one `onPress`, on release.
+   */
+  pressedStyle?: StyleInput<ViewStyle>;
+  hidden?: boolean;
+  onPress?: () => void;
+}
+export interface TextProps {
+  children?: ReactNode;
+  style?: StyleInput<TextStyle>;
+  /** As `ViewProps.hoverStyle`; on a nested Text it applies to that span only. */
+  hoverStyle?: StyleInput<TextStyle>;
+  /** As `ViewProps.pressedStyle`; on a nested Text it applies to that span only. */
+  pressedStyle?: StyleInput<TextStyle>;
+  hidden?: boolean;
+  onPress?: () => void;
+}
+/**
+ * React Native's `Pressable` shape: a View with `onPress` and styles for its hovered
+ * and pressed states. `style` takes a style, never React Native's function of
+ * `{ pressed }`: that form needs a JS render per state change, and these states are
+ * evaluated natively so they stay live while JS is busy.
+ */
+export interface PressableProps {
+  children?: ReactNode;
+  onPress?: () => void;
+  style?: StyleInput<ViewStyle>;
+  hoverStyle?: StyleInput<ViewStyle>;
+  pressedStyle?: StyleInput<ViewStyle>;
+  hidden?: boolean;
+}
+export interface ScrollViewProps {
+  children?: ReactNode;
+  /** Scrolls along the horizontal axis instead of the vertical one. */
+  horizontal?: boolean;
+  /**
+   * Style of the clipping viewport. Its `flexDirection` is overridden so the content
+   * container lies along the scroll axis.
+   */
+  style?: StyleInput<ViewStyle>;
+  /** Style of the inner View that holds the children and moves inside the viewport. */
+  contentContainerStyle?: StyleInput<ViewStyle>;
+}
+export function View(props: ViewProps): ReactNode {
+  return createElement("View", props);
+}
+// The content container never shrinks along the scroll axis, as in React Native: a
+// scroll container's flex items would otherwise shrink to fit its viewport.
+const scrollStyles = StyleSheet.create({
+  vertical: { flexDirection: "column" },
+  horizontal: { flexDirection: "row" },
+  verticalContent: { flexShrink: 0 },
+  horizontalContent: { flexShrink: 0, flexDirection: "row" },
+});
+/** A View whose content scrolls natively; the offset never round-trips through JS. */
+export function ScrollView(props: ScrollViewProps): ReactNode {
+  const horizontal = props.horizontal === true;
+  return createElement(
+    "View",
+    {
+      style: [
+        props.style,
+        horizontal ? scrollStyles.horizontal : scrollStyles.vertical,
+      ],
+      scroll: horizontal ? "horizontal" : "vertical",
+    },
+    createElement(
+      "View",
+      {
+        style: [
+          horizontal
+            ? scrollStyles.horizontalContent
+            : scrollStyles.verticalContent,
+          props.contentContainerStyle,
+        ],
+      },
+      props.children,
+    ),
+  );
+}
+export function Text(props: TextProps): ReactNode {
+  return createElement("Text", props);
+}
+/** A View that presses; see `PressableProps`. */
+export function Pressable(props: PressableProps): ReactNode {
+  return createElement("View", props);
+}
+/** Per-runtime state is instantiated lazily so importing the package needs no host. */
+function session(host: Host) {
+  if (host.startup.version !== PROTOCOL_VERSION)
+    throw new Error(
+      `Tansy protocol mismatch: expected ${PROTOCOL_VERSION}, received ${host.startup.version}`,
+    );
+  host.acknowledge({ version: PROTOCOL_VERSION });
+  let stopped = false;
+  const priority = { current: NoEventPriority };
+  const emitter = createEmitter(host, fatal, () => stopped);
+  const { live } = emitter;
+  const roots = new Map<number, ReturnType<typeof makeRoot>>();
+  function fatal(error: unknown): void {
+    if (stopped) return;
+    stopped = true;
+    console.error(fatalMessage(error));
+  }
+  const config = createHostConfig(emitter, priority);
+  const reconciler = Reconciler(config);
+  host.listen({
+    fatal,
+    event(event) {
+      if (stopped) return;
+      const instance = live.get(event.node);
+      if (!instance) return;
+      // Native events already queued before a hide must also be dropped.
+      for (
+        let ancestor: Node | null = instance;
+        ancestor;
+        ancestor = ancestor.type === "Root" ? null : ancestor.parent
+      )
+        if (
+          ancestor.type !== "Root" &&
+          (ancestor.hidden ||
+            (ancestor.type !== "Raw" && ancestor.props.hidden))
+        )
+          return;
+      const handler =
+        instance.type === "Raw" ? undefined : instance.props.onPress;
+      if (!handler) return;
+      dispatchAtPriority(event.priority, priority, handler, (callback) =>
+        reconciler.flushSyncFromReconciler(callback),
+      );
+    },
+  });
+  function makeRoot(rootId: number) {
+    if (!host.startup.roots.includes(rootId))
+      throw new Error(`Unknown native root ${rootId}`);
+    const container: RootNode = {
+      type: "Root",
+      id: rootId,
+      first: null,
+      last: null,
+    };
+    const report = (error: unknown, info: unknown) =>
+      console.error("Tansy React error", error, info);
+    const root = reconciler.createContainer(
+      container,
+      ConcurrentRoot,
+      null,
+      false,
+      null,
+      "",
+      report,
+      report,
+      report,
+      null,
+    );
+    return {
+      render(element: ReactNode): void {
+        if (stopped) throw new Error("Tansy session stopped; restart runtime");
+        reconciler.updateContainer(element, root, null, null);
+      },
+      unmount(): void {
+        this.render(null);
+      },
+    };
+  }
+  return {
+    createRoot(rootId: number) {
+      let root = roots.get(rootId);
+      if (!root) {
+        root = makeRoot(rootId);
+        roots.set(rootId, root);
+      }
+      return root;
+    },
+  };
+}
+let current: ReturnType<typeof session> | undefined;
+export function createRoot(rootId: number) {
+  current ??= session(globalThis.__tansy);
+  return current.createRoot(rootId);
+}
+export function render(element: ReactNode): void {
+  const rootId = globalThis.__tansy.startup.roots[0];
+  if (rootId === undefined)
+    throw new Error("Tansy startup has no native roots");
+  createRoot(rootId).render(element);
+}

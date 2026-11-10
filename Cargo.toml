@@ -1,0 +1,57 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Runner validates the Unix main-thread stack before opening a window.
+rustix = { version = "=1.1.6", features = ["process"] }
+# Bounded owned commit transport between JS workers and the UI thread.
+async-channel = "=2.5.0"
+thiserror = "=2.0.21"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+proptest = "=1.12.0"
+# Dev-only: tansy-gpui's memory test counts live heap bytes through this global allocator,
+# which declares the allocator without unsafe code (the workspace forbids unsafe_code).
+stats_alloc = "=0.1.10"
+# 0.14.0 verified against the crates.io sparse index; engine APIs must be checked before use.
+rquickjs = "=0.14.0"
+# Zed manifests inspected at this revision: gpui defaults include font-kit, wayland,
+# x11 and windows-manifest. gpui_platform defaults to multithreaded; renderer must
+# select platform features explicitly (gpui/font-kit does not forward platform font-kit).
+# gpui_platform forwards font-kit through gpui_macos to gpui_apple; Linux forwards wayland/x11.
+# These pins are declared but not compiled in Stage 1. React/reconciler must be verified later.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "58e29b637c8670770817245e05e08bd9bd19b408" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "58e29b637c8670770817245e05e08bd9bd19b408" }
+# tansy-gpui keeps a persistent layout tree; this is the exact Taffy GPUI 58e29b6 already builds.
+taffy = { version = "=0.15.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+# The model-based property test walks wide trees thousands of times; unoptimised it
+# takes 40 s. Optimise only the crates on that path so other test builds stay fast.
+[profile.test.package.tansy-core]
+opt-level = 2
+
+[profile.test.package.proptest]
+opt-level = 2
+
+[profile.test.package.serde_json]
+opt-level = 2

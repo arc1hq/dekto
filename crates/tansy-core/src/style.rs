@@ -1,0 +1,355 @@
+use crate::{Finite, NonNegative, Opacity};
+
+/// Flex main-axis orientation.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Direction {
+    /// Lay children along the horizontal main axis.
+    Row,
+    /// Lay children along the vertical main axis.
+    Column,
+}
+
+/// Flex main-axis free-space distribution.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Justify {
+    /// Align to the leading edge of the relevant axis.
+    Start,
+    /// Center on the relevant axis.
+    Center,
+    /// Align to the trailing edge of the relevant axis.
+    End,
+    /// Distribute free space between items.
+    SpaceBetween,
+    /// Distribute space around items with half space at edges.
+    SpaceAround,
+    /// Distribute equal space between items and at edges.
+    SpaceEvenly,
+}
+
+/// Flex cross-axis alignment.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Align {
+    /// Align to the leading edge of the relevant axis.
+    Start,
+    /// Center on the relevant axis.
+    Center,
+    /// Align to the trailing edge of the relevant axis.
+    End,
+    /// Stretch auto-sized items across the cross axis.
+    Stretch,
+}
+
+/// Paragraph inline text alignment.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum TextAlign {
+    /// Align to the leading edge of the relevant axis.
+    Start,
+    /// Center on the relevant axis.
+    Center,
+    /// Align to the trailing edge of the relevant axis.
+    End,
+}
+
+/// Whether a `View` clips the painting and hit testing of its descendants.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Overflow {
+    /// Descendants paint and receive input outside the view's box.
+    Visible,
+    /// Descendants are clipped to the view's padding box.
+    Hidden,
+}
+
+/// Pointer cursor shown while the pointer is over a node or its descendants.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Cursor {
+    /// The platform's ordinary arrow.
+    Default,
+    /// A pointing hand, conventional for links and buttons.
+    Pointer,
+    /// A text-selection I-beam.
+    Text,
+}
+
+/// Portable text weight choices.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FontWeight {
+    /// Normal text weight (400).
+    Normal,
+    /// Medium text weight (500).
+    Medium,
+    /// Bold text weight (700).
+    Bold,
+}
+
+/// Dimensions use points, finite nonnegative percentages, or intrinsic sizing.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Length {
+    /// Logical pixels, independent of device scale.
+    Points(NonNegative),
+    /// Percentage of the containing block.
+    Percent(NonNegative),
+    /// Let layout determine the dimension.
+    Auto,
+}
+
+/// RGBA channels in 0..=255; alpha is also an integer channel.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "[u8; 4]", into = "[u8; 4]"))]
+pub struct Color {
+    /// Red channel.
+    pub r: u8,
+    /// Green channel.
+    pub g: u8,
+    /// Blue channel.
+    pub b: u8,
+    /// Alpha channel.
+    pub a: u8,
+}
+
+impl From<[u8; 4]> for Color {
+    fn from([r, g, b, a]: [u8; 4]) -> Self {
+        Self { r, g, b, a }
+    }
+}
+
+impl From<Color> for [u8; 4] {
+    fn from(color: Color) -> Self {
+        [color.r, color.g, color.b, color.a]
+    }
+}
+
+/// Clockwise point insets: top, right, bottom, left.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        from = "[T; 4]",
+        into = "[T; 4]",
+        bound(
+            serialize = "T: Clone + serde::Serialize",
+            deserialize = "T: serde::Deserialize<'de>"
+        )
+    )
+)]
+pub struct Edges<T = Finite> {
+    /// Top inset.
+    pub top: T,
+    /// Right inset.
+    pub right: T,
+    /// Bottom inset.
+    pub bottom: T,
+    /// Left inset.
+    pub left: T,
+}
+
+impl<T> From<[T; 4]> for Edges<T> {
+    fn from([top, right, bottom, left]: [T; 4]) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+}
+
+impl<T> From<Edges<T>> for [T; 4] {
+    fn from(edges: Edges<T>) -> Self {
+        [edges.top, edges.right, edges.bottom, edges.left]
+    }
+}
+
+macro_rules! style {
+    ($(#[doc = $doc:literal] pub $name:ident: Option<$ty:ty> => $decode:ident => $path:literal,)*) => {
+        /// Complete validated style overrides. Absence selects protocol defaults.
+        #[derive(Debug, Clone, PartialEq, Default)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+        pub struct Style {
+            $(
+                #[doc = $doc]
+                #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none", deserialize_with = $path))]
+                pub $name: Option<$ty>,
+            )*
+        }
+
+        impl Style {
+            /// Copies every field `top` sets over this style, leaving the others as
+            /// they are: the protocol's overlay merge, applied once per active overlay.
+            pub fn overlay(&mut self, top: &Self) {
+                $(
+                    if top.$name.is_some() {
+                        self.$name = top.$name;
+                    }
+                )*
+            }
+
+            /// Whether no field is set.
+            #[must_use]
+            pub fn is_empty(&self) -> bool {
+                true $(&& self.$name.is_none())*
+            }
+        }
+
+        $(
+            #[cfg(feature = "serde")]
+            fn $decode<'de, D>(deserializer: D) -> Result<Option<$ty>, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                non_null(deserializer).map_err(|source| {
+                    serde::de::Error::custom(FieldDiagnostic {
+                        field: stringify!($name),
+                        source,
+                    })
+                })
+            }
+        )*
+    }
+}
+
+style! {
+    /// Flex main axis; defaults to column.
+    pub direction: Option<Direction> => decode_style_direction => "decode_style_direction",
+    /// Main-axis free-space distribution; defaults to start.
+    pub justify: Option<Justify> => decode_style_justify => "decode_style_justify",
+    /// Cross-axis alignment; defaults to stretch.
+    pub align: Option<Align> => decode_style_align => "decode_style_align",
+    /// Nonnegative logical-point spacing between children; defaults to zero.
+    pub gap: Option<NonNegative> => decode_style_gap => "decode_style_gap",
+    /// Clockwise nonnegative logical-point insets; defaults to zero.
+    pub padding: Option<Edges<NonNegative>> => decode_style_padding => "decode_style_padding",
+    /// Clockwise finite logical-point margins, including negative values; defaults to zero.
+    pub margin: Option<Edges> => decode_style_margin => "decode_style_margin",
+    /// Width in logical points; defaults to auto.
+    pub width: Option<Length> => decode_style_width => "decode_style_width",
+    /// Height in logical points; defaults to auto.
+    pub height: Option<Length> => decode_style_height => "decode_style_height",
+    /// Min width in logical points; defaults to auto.
+    pub min_width: Option<Length> => decode_style_min_width => "decode_style_min_width",
+    /// Min height in logical points; defaults to auto.
+    pub min_height: Option<Length> => decode_style_min_height => "decode_style_min_height",
+    /// Max width in logical points; defaults to auto.
+    pub max_width: Option<Length> => decode_style_max_width => "decode_style_max_width",
+    /// Max height in logical points; defaults to auto.
+    pub max_height: Option<Length> => decode_style_max_height => "decode_style_max_height",
+    /// Nonnegative flex growth factor; defaults to zero.
+    pub grow: Option<NonNegative> => decode_style_grow => "decode_style_grow",
+    /// Nonnegative flex shrink factor; defaults to one.
+    pub shrink: Option<NonNegative> => decode_style_shrink => "decode_style_shrink",
+    /// Initial main-axis size before flex distribution; defaults to auto.
+    pub basis: Option<Length> => decode_style_basis => "decode_style_basis",
+    /// Straight RGBA fill; defaults to transparent.
+    pub background: Option<Color> => decode_style_background => "decode_style_background",
+    /// Nonnegative border width in logical points; defaults to zero.
+    pub border_width: Option<NonNegative> => decode_style_border_width => "decode_style_border_width",
+    /// Straight RGBA border paint; defaults to transparent.
+    pub border_color: Option<Color> => decode_style_border_color => "decode_style_border_color",
+    /// Nonnegative corner radius in logical points; defaults to zero.
+    pub border_radius: Option<NonNegative> => decode_style_border_radius => "decode_style_border_radius",
+    /// Ancestor-multiplied alpha factor in 0..=1; defaults to one.
+    pub opacity: Option<Opacity> => decode_style_opacity => "decode_style_opacity",
+    /// Straight RGBA text paint; inherits through Text, otherwise opaque black.
+    pub color: Option<Color> => decode_style_color => "decode_style_color",
+    /// Text size in logical points; inherits, otherwise 14.
+    pub font_size: Option<NonNegative> => decode_style_font_size => "decode_style_font_size",
+    /// Text weight 400, 500 or 700; inherits, otherwise normal.
+    pub font_weight: Option<FontWeight> => decode_style_font_weight => "decode_style_font_weight",
+    /// Text line height in logical points; inherits, otherwise 1.2 times font size.
+    pub line_height: Option<NonNegative> => decode_style_line_height => "decode_style_line_height",
+    /// Paragraph inline alignment; inherits, otherwise start.
+    pub text_align: Option<TextAlign> => decode_style_text_align => "decode_style_text_align",
+    /// View clipping of descendants to the padding box; defaults to visible. No effect on Text.
+    pub overflow: Option<Overflow> => decode_style_overflow => "decode_style_overflow",
+    /// Pointer cursor over this node and its descendants, innermost first; defaults to the arrow.
+    pub cursor: Option<Cursor> => decode_style_cursor => "decode_style_cursor",
+}
+
+/// A partial `Style` applied over `Props::style` while a node is hovered or pressed.
+/// Fields it sets override the base style's; fields it leaves unset keep them.
+///
+/// Stored boxed and only when non-empty, so a node without overlays pays one pointer
+/// per overlay instead of a whole inline `Style`. An empty overlay has exactly one
+/// representation, so equality compares contents.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "Style", into = "Style"))]
+pub struct Overlay(Option<Box<Style>>);
+
+impl Overlay {
+    /// The overlay setting exactly the fields `style` sets.
+    #[must_use]
+    pub fn new(style: Style) -> Self {
+        if style.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(Box::new(style)))
+        }
+    }
+
+    /// The fields this overlay sets, or `None` when it sets none.
+    #[must_use]
+    pub fn style(&self) -> Option<&Style> {
+        self.0.as_deref()
+    }
+
+    /// Whether the overlay sets no field.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+impl From<Style> for Overlay {
+    fn from(style: Style) -> Self {
+        Self::new(style)
+    }
+}
+
+impl From<Overlay> for Style {
+    fn from(overlay: Overlay) -> Self {
+        overlay.0.map(|style| *style).unwrap_or_default()
+    }
+}
+
+#[cfg(feature = "serde")]
+fn non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+// serde's error trait accepts Display rather than a structured path. Keep field
+// and source separate until that final formatting boundary.
+#[cfg(feature = "serde")]
+struct FieldDiagnostic<Error> {
+    field: &'static str,
+    source: Error,
+}
+
+#[cfg(feature = "serde")]
+impl<Error: std::fmt::Display> std::fmt::Display for FieldDiagnostic<Error> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.field, self.source)
+    }
+}

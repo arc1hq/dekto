@@ -1,0 +1,2 @@
+# Seeds for failures discovered by the model-based transaction test.
+# Proptest appends minimized regressions here; keep this file in version control.

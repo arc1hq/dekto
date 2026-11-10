@@ -1,0 +1,276 @@
+use super::*;
+
+#[test]
+fn fatal_slot_survives_full_queue_and_rejects_later_events() -> TestResult {
+    let (sender, receiver) = mpsc::channel();
+    let (resume, blocked) = mpsc::channel();
+    let blocked = Mutex::new(blocked);
+    let mut config = options(
+        "__tansy.listen({event(){console.log('event')},fatal(e){console.log(e.kind)}});console.log('blocked')",
+    );
+    config.limits.message_capacity = 1;
+    let handle = spawn(config, move |output| {
+        let pause = matches!(&output, Output::Console {text,..} if text == "blocked");
+        let _ = sender.send(output);
+        if pause {
+            let _ = blocked.lock().map(|receiver| receiver.recv());
+        }
+    })?;
+    assert!(matches!(receiver.recv()?, Output::Console { .. }));
+    let event = Event {
+        node: tansy_core::NodeId::new(0)?,
+        kind: tansy_core::EventKind::Press,
+    };
+    handle.event(event.clone())?;
+    assert!(matches!(handle.event(event.clone()), Err(Error::QueueFull)));
+    handle.apply_error(ApplyError::Batch {
+        reason: tansy_core::Reason::Revision,
+    })?;
+    handle.apply_error(ApplyError::Batch {
+        reason: tansy_core::Reason::Version {
+            actual: 1,
+            expected: 6,
+        },
+    })?;
+    assert!(matches!(handle.event(event), Err(Error::Stopped)));
+    resume.send(())?;
+    handle.join()?;
+    let outputs: Vec<_> = receiver.try_iter().collect();
+    assert_eq!(console_text(&outputs), ["apply"]);
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::Apply)))
+    );
+    Ok(())
+}
+
+#[test]
+fn captured_console_intrinsics_survive_tampering() -> TestResult {
+    for mutation in [
+        "Math.max = Math.min = () => {throw 1}",
+        "globalThis.Number = null",
+        "Array.prototype.map = Array.prototype.join = Array.prototype.slice = Array.prototype.includes = () => {throw 1}",
+        "Array.prototype[Symbol.iterator] = () => {throw 1}",
+        "Object.entries = Object.keys = Object.defineProperty = Object.freeze = () => {throw 1}",
+        "Reflect.apply = () => {throw 1}",
+        "Function.prototype.call = Function.prototype.bind = () => {throw 1}",
+        "String.prototype.toWellFormed = () => {throw 1};globalThis.String = null",
+    ] {
+        let outputs = evaluate(&format!(
+            "{mutation};console.log('still',[1,2],{{value:3}});setTimeout(()=>console.log('timer'),0)"
+        ))?;
+        assert!(
+            console_text(&outputs).contains(&"still [1, 2] {value: 3}"),
+            "{mutation}: {outputs:?}"
+        );
+        assert!(
+            !outputs
+                .iter()
+                .any(|output| matches!(output, Output::Exception { .. })),
+            "{outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn large_timer_population_fires_and_clears() -> TestResult {
+    let outputs = manual(
+        "let count=0;for(let index=0;index<100000;index++)setTimeout(()=>count++,0);setTimeout(()=>console.log(count),0)",
+        vec![],
+    )?;
+    assert_eq!(console_text(&outputs), ["100000"]);
+    Ok(())
+}
+
+#[test]
+fn typed_encoders_match_all_core_wire_variants() -> TestResult {
+    use tansy_core::{NodeId, Reason, Resource};
+    let id = NodeId::new(65536)?;
+    let parent = NodeId::new(0)?;
+    let mut reasons = vec![
+        Reason::Version {
+            actual: 1,
+            expected: 6,
+        },
+        Reason::Revision,
+        Reason::Id {
+            id,
+            high_water: None,
+        },
+        Reason::Id {
+            id,
+            high_water: Some(id),
+        },
+        Reason::Missing { id },
+        Reason::Kind { id },
+        Reason::Attached { id, parent },
+        Reason::ChildKind { parent, child: id },
+        Reason::Cycle { parent, child: id },
+        Reason::NotChild { parent, child: id },
+    ];
+    for resource in [
+        Resource::Depth,
+        Resource::Nodes,
+        Resource::Ops,
+        Resource::TextBytes,
+        Resource::TotalTextBytes,
+        Resource::BatchTextBytes,
+    ] {
+        reasons.push(Reason::Limit {
+            resource,
+            limit: 42,
+            value: 43,
+        });
+    }
+    let runtime = Runtime::new()?;
+    let context = Context::full(&runtime)?;
+    context.with(|ctx| -> TestResult {
+        check_envelope_encoders(&ctx, id, parent)?;
+        for reason in reasons {
+            for error in [
+                ApplyError::Batch {
+                    reason: reason.clone(),
+                },
+                ApplyError::Op { op: 7, reason },
+            ] {
+                ctx.globals().set("encoded", encode::apply(&ctx, &error)?)?;
+                let json: String = ctx.eval("JSON.stringify(encoded)")?;
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&json)?,
+                    serde_json::to_value(&error)?
+                );
+                ctx.globals().set(
+                    "encoded",
+                    encode::fatal(&ctx, &encode::Fatal::Apply(error.clone()))?,
+                )?;
+                let json: String = ctx.eval("JSON.stringify(encoded)")?;
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&json)?,
+                    serde_json::json!({"kind":"apply","error":error})
+                );
+            }
+        }
+        let event = Event {
+            node: id,
+            kind: tansy_core::EventKind::Press,
+        };
+        ctx.globals().set("encoded", encode::event(&ctx, &event)?)?;
+        let json: String = ctx.eval("JSON.stringify(encoded)")?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json)?,
+            serde_json::to_value(&event)?
+        );
+        let keys = crate::decode::Keys::new(&ctx)?;
+        let value: Value = ctx.eval("({version:6,ops:[]})")?;
+        assert_eq!(
+            crate::decode::benchmark_batch::<false>(value.clone(), &keys)?,
+            crate::decode::batch(value, &keys)?
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn malformed_registration_preserves_session_and_listeners() -> TestResult {
+    let outputs = manual(
+        "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:6});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:6,ops:[]})",
+        vec![Message::Event(Event {
+            node: tansy_core::NodeId::new(0)?,
+            kind: tansy_core::EventKind::Press,
+        })],
+    )?;
+    assert_eq!(console_text(&outputs), ["true", "true", "retained"]);
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::Batch(_)))
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn scheduler_clamps_delays_and_skips_missed_interval_ticks() -> TestResult {
+    let runtime = Runtime::new()?;
+    let context = Context::full(&runtime)?;
+    context.with(|ctx| -> TestResult {
+        let callback: Function = ctx.eval("()=>{}")?;
+        let mut scheduler = Scheduler::default();
+        let interval =
+            scheduler.schedule(&ctx, Persistent::save(&ctx, callback.clone()), 2, 10.0, 0.0)?;
+        assert!(scheduler.take(Source::Timer, 1000.0).is_some());
+        assert!(scheduler.take(Source::Timer, 1000.0).is_none());
+        assert_eq!(scheduler.delay(1000.0), Some(Duration::from_millis(10)));
+        scheduler.clear(interval);
+        for delay in [f64::NAN, -1.0] {
+            scheduler.schedule(
+                &ctx,
+                Persistent::save(&ctx, callback.clone()),
+                1,
+                delay,
+                0.0,
+            )?;
+            assert!(scheduler.take(Source::Timer, 0.0).is_some());
+        }
+        scheduler.schedule(
+            &ctx,
+            Persistent::save(&ctx, callback),
+            1,
+            f64::INFINITY,
+            0.0,
+        )?;
+        assert_eq!(
+            scheduler.delay(0.0),
+            Some(Duration::from_millis(2_147_483_647))
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn inspector_uses_defined_placeholder_for_poisoned_array_species() -> TestResult {
+    let outputs = evaluate(
+        "Object.defineProperty(Array,Symbol.species,{get(){throw 1}});console.log({value:1})",
+    )?;
+    assert_eq!(console_text(&outputs), ["[Uninspectable]"]);
+    Ok(())
+}
+
+fn check_envelope_encoders(
+    ctx: &Ctx<'_>,
+    id: tansy_core::NodeId,
+    parent: tansy_core::NodeId,
+) -> TestResult {
+    let startup = Startup {
+        version: 6,
+        roots: vec![parent, id],
+    };
+    ctx.globals()
+        .set("encoded", encode::startup(ctx, &startup)?)?;
+    let json: String = ctx.eval("JSON.stringify(encoded)")?;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json)?,
+        serde_json::to_value(&startup)?
+    );
+    for (fatal, expected) in [
+        (
+            encode::Fatal::Decode("invalid".into()),
+            serde_json::json!({"kind":"decode","message":"invalid"}),
+        ),
+        (
+            encode::Fatal::Version {
+                actual: 2,
+                expected: 6,
+            },
+            serde_json::json!({"kind":"version","actual":2,"expected":6}),
+        ),
+    ] {
+        ctx.globals().set("encoded", encode::fatal(ctx, &fatal)?)?;
+        let json: String = ctx.eval("JSON.stringify(encoded)")?;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&json)?, expected);
+    }
+    Ok(())
+}

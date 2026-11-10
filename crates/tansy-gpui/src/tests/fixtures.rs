@@ -1,0 +1,418 @@
+//! Trees shared by the behaviour tests and the differential oracle. Each fixture is a
+//! sequence of batches applied in order; every node is attached under root `0`.
+use super::*;
+
+pub(super) fn view(node: u64, props: Props) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::View(props),
+    }
+}
+
+pub(super) fn text(node: u64, props: Props) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::Text(props),
+    }
+}
+
+pub(super) fn raw(node: u64, content: &str) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::Raw(content.into()),
+    }
+}
+
+pub(super) fn append(parent: u64, child: u64) -> Op {
+    Op::Append {
+        parent: id(parent),
+        child: id(child),
+    }
+}
+
+pub(super) fn sized(width: f64, height: f64) -> Style {
+    Style {
+        width: Some(points(width)),
+        height: Some(points(height)),
+        ..Default::default()
+    }
+}
+
+pub(super) fn pressable(style: Style) -> Props {
+    Props {
+        press: true,
+        style,
+        ..Default::default()
+    }
+}
+
+pub(super) fn styled(style: Style) -> Props {
+    Props {
+        style,
+        ..Default::default()
+    }
+}
+
+fn number(value: f64) -> NonNegative {
+    NonNegative::new(value).unwrap_or_else(|error| unreachable!("fixture number: {error}"))
+}
+
+fn opacity(value: f64) -> tansy_core::Opacity {
+    tansy_core::Opacity::new(value).unwrap_or_else(|error| unreachable!("fixture opacity: {error}"))
+}
+
+/// A pressable 200x200 view holding a pressable 50x40 view, plus a detached view.
+/// Then a rejected destroy, then a detach the frozen surface must ignore.
+pub(super) fn click() -> Vec<Vec<Op>> {
+    vec![
+        vec![
+            view(65536, pressable(sized(200.0, 200.0))),
+            view(65537, pressable(sized(50.0, 40.0))),
+            view(65538, Props::default()),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+        vec![Op::Destroy { id: id(65537) }],
+        vec![Op::Remove {
+            parent: id(0),
+            child: id(65536),
+        }],
+    ]
+}
+
+/// A centred, padded row with a gap and two 25% wide children.
+pub(super) fn row() -> Vec<Vec<Op>> {
+    let child = styled(Style {
+        width: Some(Length::Percent(number(25.0))),
+        height: Some(points(20.0)),
+        ..Default::default()
+    });
+    vec![vec![
+        view(
+            65536,
+            styled(Style {
+                direction: Some(tansy_core::Direction::Row),
+                align: Some(tansy_core::Align::Center),
+                padding: Some([number(10.0); 4].into()),
+                gap: Some(number(20.0)),
+                ..sized(200.0, 100.0)
+            }),
+        ),
+        view(65537, child.clone()),
+        view(65538, child),
+        append(65536, 65537),
+        append(65536, 65538),
+        append(0, 65536),
+    ]]
+}
+
+/// One pressable 50x40 view.
+pub(super) fn button() -> Vec<Vec<Op>> {
+    vec![vec![
+        view(65536, pressable(sized(50.0, 40.0))),
+        append(0, 65536),
+    ]]
+}
+
+/// A pressable view with a 50pt font holding a pressable paragraph "é猫!" whose middle
+/// character is a nested pressable span.
+pub(super) fn inline_spans() -> Vec<Vec<Op>> {
+    vec![vec![
+        view(
+            65536,
+            pressable(Style {
+                font_size: Some(number(50.0)),
+                ..Default::default()
+            }),
+        ),
+        text(65537, pressable(Style::default())),
+        raw(65538, "é"),
+        text(65539, pressable(Style::default())),
+        raw(65540, "猫"),
+        raw(65541, "!"),
+        append(65539, 65540),
+        append(65537, 65538),
+        append(65537, 65539),
+        append(65537, 65541),
+        append(65536, 65537),
+        append(0, 65536),
+    ]]
+}
+
+/// A hidden pressable 200x200 view or paragraph over a pressable paragraph, beside a
+/// visible 20x20 view; then the hidden node is revealed.
+pub(super) fn hidden(paragraph: bool) -> Vec<Vec<Op>> {
+    let props = Props {
+        hidden: true,
+        press: true,
+        style: sized(200.0, 200.0),
+        ..Props::default()
+    };
+    vec![
+        vec![
+            if paragraph {
+                text(65536, props)
+            } else {
+                view(65536, props)
+            },
+            text(65537, pressable(Style::default())),
+            raw(65538, "hidden target"),
+            view(65539, styled(sized(20.0, 20.0))),
+            append(65537, 65538),
+            append(65536, 65537),
+            append(0, 65536),
+            append(0, 65539),
+        ],
+        vec![Op::Patch {
+            id: id(65536),
+            props: tansy_core::PropsPatch {
+                hidden: tansy_core::Patch::Reset,
+                ..Default::default()
+            },
+        }],
+    ]
+}
+
+/// A paragraph with a hidden pressable span before visible text.
+pub(super) fn hidden_inline() -> Vec<Vec<Op>> {
+    vec![vec![
+        text(65536, Props::default()),
+        text(
+            65537,
+            Props {
+                hidden: true,
+                press: true,
+                ..Default::default()
+            },
+        ),
+        raw(65538, "hidden"),
+        raw(65539, "visible"),
+        append(65537, 65538),
+        append(65536, 65537),
+        append(65536, 65539),
+        append(0, 65536),
+    ]]
+}
+
+/// A pressable paragraph "é猫!" whose middle run is a bold red pressable span.
+pub(super) fn nested_utf8() -> Vec<Vec<Op>> {
+    vec![vec![
+        text(65536, pressable(Style::default())),
+        raw(65537, "é"),
+        text(
+            65538,
+            pressable(Style {
+                font_weight: Some(tansy_core::FontWeight::Bold),
+                color: Some([255, 0, 0, 255].into()),
+                ..Default::default()
+            }),
+        ),
+        raw(65539, "猫"),
+        raw(65540, "!"),
+        append(65538, 65539),
+        append(65536, 65537),
+        append(65536, 65538),
+        append(65536, 65540),
+        append(0, 65536),
+    ]]
+}
+
+/// A paragraph whose middle span is red at half opacity.
+pub(super) fn span_styles() -> Vec<Vec<Op>> {
+    vec![vec![
+        text(65536, Props::default()),
+        raw(65537, "default"),
+        text(
+            65538,
+            styled(Style {
+                color: Some([255, 0, 0, 255].into()),
+                opacity: Some(opacity(0.5)),
+                ..Default::default()
+            }),
+        ),
+        raw(65539, "styled"),
+        raw(65540, "default again"),
+        append(65536, 65537),
+        append(65538, 65539),
+        append(65536, 65538),
+        append(65536, 65540),
+        append(0, 65536),
+    ]]
+}
+
+/// Half opacity on a view, its paragraph and a nested span.
+pub(super) fn opacity_chain() -> Vec<Vec<Op>> {
+    let half = || {
+        styled(Style {
+            opacity: Some(opacity(0.5)),
+            ..Default::default()
+        })
+    };
+    vec![vec![
+        view(65536, half()),
+        text(65537, half()),
+        raw(65538, "a"),
+        text(65539, half()),
+        raw(65540, "b"),
+        append(65539, 65540),
+        append(65537, 65538),
+        append(65537, 65539),
+        append(65536, 65537),
+        append(0, 65536),
+    ]]
+}
+
+/// Every numeric field at the protocol's magnitude bound on a view and a paragraph.
+pub(super) fn extreme(font: f64, negative_margin: bool) -> Vec<Vec<Op>> {
+    let huge = number(tansy_core::MAX_MAGNITUDE);
+    let margin = tansy_core::Finite::new(if negative_margin {
+        -tansy_core::MAX_MAGNITUDE
+    } else {
+        tansy_core::MAX_MAGNITUDE
+    })
+    .unwrap_or_else(|error| unreachable!("fixture margin: {error}"));
+    let props = styled(Style {
+        width: Some(Length::Points(huge)),
+        height: Some(Length::Percent(huge)),
+        gap: Some(huge),
+        padding: Some([huge; 4].into()),
+        margin: Some([margin; 4].into()),
+        grow: Some(huge),
+        shrink: Some(huge),
+        border_width: Some(huge),
+        border_radius: Some(huge),
+        font_size: Some(number(font)),
+        line_height: Some(number(font)),
+        ..Default::default()
+    });
+    vec![vec![
+        view(65536, props.clone()),
+        text(65537, props),
+        raw(65538, "extreme"),
+        append(65537, 65538),
+        append(65536, 65537),
+        append(0, 65536),
+    ]]
+}
+
+/// A chain of views at the depth limit, each with maximal percentages and spacing.
+pub(super) fn percent_chain() -> Vec<Vec<Op>> {
+    let huge = number(tansy_core::MAX_MAGNITUDE);
+    let mut ops = Vec::new();
+    for offset in 0..tansy_core::MAX_DEPTH as u64 {
+        ops.push(view(
+            65536 + offset,
+            styled(Style {
+                width: Some(Length::Percent(huge)),
+                height: Some(Length::Percent(huge)),
+                gap: Some(huge),
+                padding: Some([huge; 4].into()),
+                grow: Some(huge),
+                shrink: Some(huge),
+                ..Default::default()
+            }),
+        ));
+        ops.push(append(
+            if offset == 0 { 0 } else { 65535 + offset },
+            65536 + offset,
+        ));
+    }
+    vec![ops]
+}
+
+/// A chain of `depth` views, or of nested text ending in a raw string.
+pub(super) fn chain(depth: u64, paragraph: bool) -> Vec<Vec<Op>> {
+    let mut ops = Vec::new();
+    for offset in 0..depth {
+        let node = 65536 + offset;
+        ops.push(if paragraph && offset + 1 == depth {
+            raw(node, "leaf")
+        } else if paragraph {
+            text(node, Props::default())
+        } else {
+            view(node, Props::default())
+        });
+        ops.push(append(if offset == 0 { 0 } else { 65535 + offset }, node));
+    }
+    vec![ops]
+}
+
+/// A view moves out of a parent that is destroyed in the same commit.
+pub(super) fn move_from_destroyed() -> Vec<Vec<Op>> {
+    vec![
+        vec![
+            view(65536, styled(sized(100.0, 100.0))),
+            view(65537, styled(sized(30.0, 30.0))),
+            view(65538, styled(sized(10.0, 10.0))),
+            append(65536, 65537),
+            append(65537, 65538),
+            append(0, 65536),
+        ],
+        vec![
+            Op::Remove {
+                parent: id(65536),
+                child: id(65537),
+            },
+            append(0, 65537),
+            Op::Remove {
+                parent: id(0),
+                child: id(65536),
+            },
+            Op::Destroy { id: id(65536) },
+        ],
+    ]
+}
+
+/// The depth-limit percentage chain, then growth changes halfway down: dropping the
+/// percentages there lowers every deeper node's bound, and restoring them raises it.
+pub(super) fn growth_changes() -> Vec<Vec<Op>> {
+    let huge = number(tansy_core::MAX_MAGNITUDE);
+    let middle = 65536 + tansy_core::MAX_DEPTH as u64 / 2;
+    let restyle = |width: Length| Op::Patch {
+        id: id(middle),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(Style {
+                width: Some(width),
+                height: Some(Length::Percent(huge)),
+                gap: Some(huge),
+                padding: Some([huge; 4].into()),
+                grow: Some(huge),
+                shrink: Some(huge),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    };
+    let mut fixture = percent_chain();
+    fixture.push(vec![restyle(Length::Auto)]);
+    fixture.push(vec![restyle(Length::Percent(huge))]);
+    fixture
+}
+
+/// Every fixture above with a name for failure messages.
+pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
+    vec![
+        ("click", click()),
+        ("row", row()),
+        ("button", button()),
+        ("inline_spans", inline_spans()),
+        ("hidden view", hidden(false)),
+        ("hidden paragraph", hidden(true)),
+        ("hidden_inline", hidden_inline()),
+        ("nested_utf8", nested_utf8()),
+        ("span_styles", span_styles()),
+        ("opacity_chain", opacity_chain()),
+        ("extreme 0", extreme(0.0, false)),
+        ("extreme max", extreme(tansy_core::MAX_MAGNITUDE, false)),
+        ("extreme 0 negative", extreme(0.0, true)),
+        (
+            "extreme max negative",
+            extreme(tansy_core::MAX_MAGNITUDE, true),
+        ),
+        ("percent_chain", percent_chain()),
+        ("growth_changes", growth_changes()),
+        ("move_from_destroyed", move_from_destroyed()),
+        ("view chain", chain(tansy_core::MAX_DEPTH as u64, false)),
+        ("text chain", chain(tansy_core::MAX_DEPTH as u64, true)),
+    ]
+}

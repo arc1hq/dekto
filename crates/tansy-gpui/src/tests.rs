@@ -1,0 +1,100 @@
+use super::*;
+use crate::{application::Surface, paragraph::paragraph};
+use gpui::{AlignItems, FlexDirection, JustifyContent, Modifiers, TestAppContext, point};
+use gpui::{Bounds, MouseButton, px, size};
+use std::rc::Rc;
+use std::{cell::RefCell, error::Error};
+use tansy_core::{Batch, Event, EventKind, Kind, NodeId, NodeKind, NodeRef, Tree};
+use tansy_core::{Length, NonNegative, Op, PROTOCOL_VERSION, Props, Style};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+fn id(value: u64) -> NodeId {
+    NodeId::new(value).unwrap_or_else(|error| unreachable!("test ID: {error}"))
+}
+
+fn points(value: f64) -> Length {
+    Length::Points(
+        NonNegative::new(value).unwrap_or_else(|error| unreachable!("test points: {error}")),
+    )
+}
+
+fn batch(ops: Vec<Op>) -> Batch {
+    Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    }
+}
+
+fn rooted_tree() -> Tree {
+    let mut tree = Tree::default();
+    tree.add_root(id(0))
+        .unwrap_or_else(|error| unreachable!("test root: {error}"));
+    tree
+}
+
+fn surface(event: Rc<dyn Fn(Event)>) -> Surface {
+    Surface::new(rooted_tree(), id(0), Options::default().background, event)
+}
+
+/// Applies one batch through the production surface path; GPUI's test harness then
+/// draws the window before the update returns.
+fn commit(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    ops: Vec<Op>,
+) -> Result<(), tansy_core::ApplyError> {
+    cx.update(|_, cx| view.update(cx, |view, cx| view.apply(batch(ops), cx)))
+}
+
+/// Applies every batch of a fixture, failing on the first rejection.
+fn mount(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    fixture: Vec<Vec<Op>>,
+) -> Result<(), tansy_core::ApplyError> {
+    fixture
+        .into_iter()
+        .try_for_each(|ops| commit(cx, view, ops))
+}
+
+/// Bounds the retained renderer painted `node` with in the window's latest frame.
+fn painted(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    node: NodeId,
+) -> Option<Bounds<gpui::Pixels>> {
+    cx.update(|_, cx| view.read(cx).renderer.painted_bounds(node))
+}
+
+mod fixtures;
+
+mod paragraphs;
+
+mod rendering;
+
+mod transport;
+
+mod styles;
+
+mod depth;
+
+mod lifecycle;
+
+mod bounds;
+
+mod hidden;
+
+mod legacy;
+
+mod oracle;
+
+mod differential;
+
+mod incremental;
+
+mod scroll;
+
+mod hover;
+
+pub(crate) mod probe;

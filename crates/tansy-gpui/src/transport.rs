@@ -1,0 +1,139 @@
+use tansy_core::{ApplyError, Batch, Event};
+
+/// Initial logical-point window geometry and title.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Native title bar text.
+    pub title: String,
+    /// Initial logical-point width; must be finite and positive.
+    pub width: f32,
+    /// Initial logical-point height; must be finite and positive.
+    pub height: f32,
+    /// Root fill, including unoccupied window space; defaults to opaque white.
+    pub background: tansy_core::Color,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            title: "Tansy".into(),
+            width: 640.0,
+            height: 480.0,
+            background: [255, 255, 255, 255].into(),
+        }
+    }
+}
+
+/// Main-thread callbacks. Each must return immediately; handles may be used reentrantly.
+pub struct Callbacks {
+    /// Receives native primary-pointer activations.
+    pub event: Box<dyn Fn(Event)>,
+    /// Receives the first fatal apply error; later commits are discarded.
+    pub error: Box<dyn Fn(ApplyError)>,
+}
+
+/// Nonblocking submission failure. The rejected batch remains available to retry.
+#[derive(Debug, thiserror::Error)]
+pub enum SubmitError {
+    /// The bounded queue has no free slots.
+    #[error("renderer queue is full")]
+    Full(Batch),
+    /// The application has stopped receiving work.
+    #[error("renderer is closed")]
+    Closed(Batch),
+}
+
+/// Startup failures reported without leaking native UI types.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// The runtime froze after a fatal commit failure.
+    #[error(transparent)]
+    Apply(#[from] ApplyError),
+    /// The platform event loop returned without invoking application startup.
+    #[error("native event loop returned before startup")]
+    Startup,
+    /// Window geometry must be finite and positive.
+    #[error("invalid initial window size")]
+    Size,
+    /// Native window creation failed.
+    #[error("native window creation failed: {0}")]
+    Window(Box<dyn std::error::Error + Send + Sync>),
+    /// Native root registration failed.
+    #[error(transparent)]
+    Root(#[from] tansy_core::Reason),
+    /// Native root identity construction failed.
+    #[error(transparent)]
+    Identity(#[from] tansy_core::ValueError),
+}
+
+/// Cheap, cloneable Send handle for ordered commits and independent exit requests.
+#[derive(Clone)]
+pub struct Handle {
+    pub(crate) batches: async_channel::Sender<Batch>,
+    pub(crate) quit: async_channel::Sender<()>,
+}
+
+impl Handle {
+    /// Enqueues one atomic commit in channel order.
+    ///
+    /// # Errors
+    /// Returns the batch when the bounded queue is full or closed.
+    pub fn submit(&self, batch: Batch) -> Result<(), SubmitError> {
+        self.batches.try_send(batch).map_err(|error| match error {
+            async_channel::TrySendError::Full(batch) => SubmitError::Full(batch),
+            async_channel::TrySendError::Closed(batch) => SubmitError::Closed(batch),
+        })
+    }
+
+    /// Waits for queue space and enqueues one atomic commit without losing it.
+    ///
+    /// Call only from a worker (normally the JS thread), never the main/UI thread.
+    /// Closing the renderer wakes blocked senders and returns their unqueued batch.
+    ///
+    /// # Errors
+    /// Returns `SubmitError::Closed` if the renderer stops receiving.
+    pub fn submit_blocking(&self, batch: Batch) -> Result<(), SubmitError> {
+        self.batches
+            .send_blocking(batch)
+            .map_err(|error| SubmitError::Closed(error.0))
+    }
+
+    /// Closes commit transport and wakes blocked submitters without waiting for them.
+    /// The last published frame is preserved until the window closes.
+    pub fn close_submissions(&self) {
+        self.batches.close();
+    }
+
+    /// Requests exit independently of commit queue capacity. Repeated requests coalesce.
+    pub fn quit(&self) {
+        let _ = self.quit.try_send(());
+    }
+}
+
+/// Required main-thread stack size in bytes for core's 256-level tree budget.
+///
+/// Measured for the retained renderer on macOS ARM64 (2026-11-10): the smallest thread
+/// stack on which a headless window mounts, lays out, paints twice and drops a 256-deep
+/// chain of views, of scroll containers, or of views ending in a paragraph, found by
+/// bisecting the stack size at 4 KiB resolution, is 2,244 KiB in debug builds and
+/// 596 KiB in release (about 8.5 and 2.3 KiB per level over a 2-deep tree; Taffy's
+/// recursive layout is the deep path). 4 MiB leaves 1.8 MiB above the debug figure, and
+/// over 3.4 MiB above release, for the platform event loop's frames beneath the draw.
+/// Windows independently reserves 8 MiB at link time. Other platforms must verify this
+/// requirement with their native toolchain.
+pub const REQUIRED_STACK_BYTES: usize = 4 * 1024 * 1024;
+
+/// Optional apply observations and synchronous, one-shot termination handling.
+#[derive(Default)]
+pub struct RunHooks {
+    /// Optional startup milestones, invoked only when observation is enabled.
+    pub startup: Option<Box<dyn Fn(&'static str)>>,
+    /// Called after a successful commit, outside tree borrows, with its revision.
+    pub applied: Option<Box<dyn Fn(u64)>>,
+    /// Called after closing submissions, before GPUI's timed quit-future wait.
+    /// Teardown may join interrupted workers here; never runs in rendering paths.
+    pub shutdown: Option<Shutdown>,
+}
+
+/// One-shot synchronous teardown receiving the final renderer outcome.
+pub type Shutdown = Box<dyn FnOnce(Result<(), RunError>)>;

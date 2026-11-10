@@ -1,0 +1,94 @@
+use super::*;
+
+pub(super) fn id(node: u64) -> NodeId {
+    NodeId::new(node).unwrap()
+}
+
+pub(super) fn batch(ops: Vec<Op>) -> Batch {
+    Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    }
+}
+
+pub(super) fn snapshot(tree: &Tree) -> Value {
+    let mut nodes: Vec<_> = tree.nodes().collect();
+    nodes.sort_by_key(|node| node.id());
+    json!(
+        nodes
+            .into_iter()
+            .map(|node| {
+                let kind = match node.kind() {
+                    NodeKind::Root => Value::Null,
+                    NodeKind::Element(kind) => json!(kind),
+                };
+                json!({
+                    "id": node.id(),
+                    "kind": kind,
+                    "parent": node.parent().map(NodeRef::id),
+                    "children": node.children().map(NodeRef::id).collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
+pub(super) fn invariants(tree: &Tree) {
+    let bytes: usize = tree
+        .nodes()
+        .map(|node| match node.kind() {
+            NodeKind::Element(Kind::Raw(value)) => value.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(bytes, tree.text_bytes());
+    let mut owners = BTreeMap::new();
+    for node in tree.nodes() {
+        let id = node.id();
+        let mut seen = BTreeSet::new();
+        let mut cursor = Some(node);
+        while let Some(node) = cursor {
+            assert!(seen.insert(node.id()));
+            cursor = node.parent();
+        }
+        let mut children = BTreeSet::new();
+        for child in node.children() {
+            assert!(children.insert(child.id()));
+            assert_eq!(owners.insert(child.id(), id), None);
+            assert_eq!(child.parent().map(NodeRef::id), Some(id));
+        }
+        assert_eq!(
+            node.children().map(NodeRef::id).collect::<Vec<_>>(),
+            node.children()
+                .rev()
+                .map(NodeRef::id)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+        );
+    }
+    for node in tree.nodes() {
+        assert_eq!(
+            owners.get(&node.id()).copied(),
+            node.parent().map(NodeRef::id)
+        );
+    }
+    let walked: BTreeSet<_> = tree
+        .roots()
+        .flat_map(NodeRef::walk)
+        .map(NodeRef::id)
+        .collect();
+    let mut stack: Vec<_> = tree.roots().collect();
+    let mut reachable = BTreeSet::new();
+    while let Some(node) = stack.pop() {
+        assert!(reachable.insert(node.id()));
+        stack.extend(node.children());
+        let mut ancestor = node;
+        while let Some(parent) = ancestor.parent() {
+            ancestor = parent;
+        }
+        assert_eq!(ancestor.kind(), &NodeKind::Root);
+    }
+    assert_eq!(reachable, walked);
+}

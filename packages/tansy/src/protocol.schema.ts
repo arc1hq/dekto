@@ -1,0 +1,179 @@
+import { z } from "zod";
+/** Every wire change requires a matching native version. */
+import { PROTOCOL_VERSION } from "./protocol.js";
+
+export { PROTOCOL_VERSION };
+export const id = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const nonnegative = z.number().min(0).max(16777216);
+export const finite = z.number().min(-16777216).max(16777216);
+export const color = z.tuple([
+  z.int().min(0).max(255),
+  z.int().min(0).max(255),
+  z.int().min(0).max(255),
+  z.int().min(0).max(255),
+]);
+const edges = (n: z.ZodNumber) => z.tuple([n, n, n, n]);
+export const direction = z.enum(["row", "column"]);
+export const justify = z.enum([
+  "start",
+  "center",
+  "end",
+  "space_between",
+  "space_around",
+  "space_evenly",
+]);
+export const align = z.enum(["start", "center", "end", "stretch"]);
+export const textAlign = z.enum(["start", "center", "end"]);
+export const fontWeight = z.enum(["normal", "medium", "bold"]);
+export const overflow = z.enum(["visible", "hidden"]);
+export const scroll = z.enum(["none", "vertical", "horizontal", "both"]);
+export const cursor = z.enum(["default", "pointer", "text"]);
+export const length = z.union([
+  z.literal("auto"),
+  z.strictObject({ points: nonnegative }),
+  z.strictObject({ percent: nonnegative }),
+]);
+export const styleSchema = z
+  .strictObject({
+    direction,
+    justify,
+    align,
+    gap: nonnegative,
+    padding: edges(nonnegative),
+    margin: edges(finite),
+    width: length,
+    height: length,
+    min_width: length,
+    min_height: length,
+    max_width: length,
+    max_height: length,
+    grow: nonnegative,
+    shrink: nonnegative,
+    basis: length,
+    background: color,
+    border_width: nonnegative,
+    border_color: color,
+    border_radius: nonnegative,
+    opacity: nonnegative.max(1),
+    color,
+    font_size: nonnegative,
+    font_weight: fontWeight,
+    line_height: nonnegative,
+    text_align: textAlign,
+    overflow,
+    cursor,
+  })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
+export const props = z
+  .strictObject({
+    style: styleSchema,
+    hover_style: styleSchema,
+    pressed_style: styleSchema,
+    press: z.boolean(),
+    hidden: z.boolean(),
+    scroll,
+  })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
+/** Text has no `scroll` key, so a Text that names one fails to decode. */
+export const textProps = z
+  .strictObject({
+    style: styleSchema,
+    hover_style: styleSchema,
+    pressed_style: styleSchema,
+    press: z.boolean(),
+    hidden: z.boolean(),
+  })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
+const patch = <T extends z.ZodType>(value: T) =>
+  z.union([
+    z.literal("keep"),
+    z.literal("reset"),
+    z.strictObject({ set: value }),
+  ]);
+export const propsPatch = z
+  .strictObject({
+    style: patch(styleSchema),
+    hover_style: patch(styleSchema),
+    pressed_style: patch(styleSchema),
+    press: patch(z.boolean()),
+    hidden: patch(z.boolean()),
+    scroll: patch(scroll),
+  })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
+export const kind = z.union([
+  z.strictObject({ view: props }),
+  z.strictObject({ text: textProps }),
+  z.strictObject({ raw: z.string() }),
+]);
+export const op = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("create"), id, kind }),
+  z.strictObject({ op: z.literal("patch"), id, props: propsPatch }),
+  z.strictObject({ op: z.literal("text"), id, text: z.string() }),
+  z.strictObject({ op: z.literal("append"), parent: id, child: id }),
+  z.strictObject({
+    op: z.literal("insert"),
+    parent: id,
+    child: id,
+    before: id,
+  }),
+  z.strictObject({ op: z.literal("remove"), parent: id, child: id }),
+  z.strictObject({ op: z.literal("destroy"), id }),
+]);
+/** Exact wire decoder; numeric validity is checked here, arena semantics in Rust. */
+export const batchSchema = z.strictObject({
+  version: z.number().int().min(0).max(4294967295),
+  ops: z.array(op),
+});
+export const startupSchema = z.strictObject({
+  version: z.number().int().min(0).max(4294967295),
+  roots: z.array(id),
+});
+export const acknowledgementSchema = startupSchema.omit({ roots: true });
+export const eventSchema = z.strictObject({
+  node: id,
+  kind: z.literal("press"),
+  priority: z.literal("discrete"),
+});
+export const reasonSchema = z.union([
+  z.strictObject({
+    code: z.literal("version"),
+    actual: z.int().nonnegative(),
+    expected: z.int().nonnegative(),
+  }),
+  z.strictObject({
+    code: z.literal("limit"),
+    resource: z.enum([
+      "depth",
+      "nodes",
+      "ops",
+      "text_bytes",
+      "total_text_bytes",
+      "batch_text_bytes",
+    ]),
+    limit: z.int().nonnegative(),
+    value: z.int().nonnegative(),
+  }),
+  z.strictObject({ code: z.literal("revision") }),
+  z.strictObject({ code: z.literal("id"), id, high_water: id.optional() }),
+  z.strictObject({ code: z.literal("missing"), id }),
+  z.strictObject({ code: z.literal("kind"), id }),
+  z.strictObject({ code: z.literal("attached"), id, parent: id }),
+  z.strictObject({ code: z.literal("child_kind"), parent: id, child: id }),
+  z.strictObject({ code: z.literal("cycle"), parent: id, child: id }),
+  z.strictObject({ code: z.literal("not_child"), parent: id, child: id }),
+]);
+export const applyErrorSchema = z.union([
+  z.strictObject({ level: z.literal("batch"), reason: reasonSchema }),
+  z.strictObject({
+    level: z.literal("op"),
+    op: z.int().nonnegative(),
+    reason: reasonSchema,
+  }),
+]);
+
+export const edgesSchema = edges(finite);
+export const patchSchema = patch(z.string());

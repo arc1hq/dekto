@@ -1,0 +1,279 @@
+//! Release CPU benchmark:
+//! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
+//! optionally followed by `-- --platform-text`.
+//!
+//! Every timed sample is a whole notify-to-drawn frame. GPUI's test harness draws dirty
+//! windows when an update returns, so timing `apply_next` covers commit application,
+//! derived-state update, layout, prepaint and paint of exactly one frame; the harness
+//! checks that one frame was drawn. "No change" times a forced redraw of an unchanged
+//! tree. Excludes GPU presentation; glyph rasterization only with `--platform-text`.
+//!
+//! Text updates come in two kinds: one that changes the label's width but not its line
+//! count, and one that adds or removes a wrapped line, which moves every later sibling
+//! and, in the `app` shape, every child of a 1,392-child ancestor of the label.
+//!
+//! `scroll_frame` times one trackpad wheel event over a window-filling scroll list, from
+//! input dispatch to the drawn frame, alternating 37pt down and up around the middle of
+//! the list; the harness checks that each event drew exactly one frame. For the
+//! `scroll_list` shape the `nodes` column counts rows, three nodes each.
+//!
+//! The `hover_list` shape is the same list with a paint-only hover background and
+//! pressed background on every row. `hover_frame` times one pointer move from one row to
+//! the next, from input dispatch to the drawn frame; `press_frame` times a press-down
+//! or a release on the hovered row; `hover_scroll_frame` times the wheel events of
+//! `scroll_frame` with the pointer resting over the list, so each also moves hover to
+//! the row now under the pointer. The harness checks each input drew exactly one frame.
+use std::time::{Duration, Instant};
+use tansy_gpui::{
+    headless::Headless,
+    shapes::{self, Labels, RowOverlays, Shape},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Windows per configuration; each mounts once and then runs `UPDATES` of each kind.
+const WINDOWS: usize = 25;
+/// Windows whose mount is discarded as warm-up.
+const MOUNT_WARMUP: usize = 5;
+/// Updates of each kind per window; the first `UPDATE_WARMUP` are discarded.
+const UPDATES: usize = 6;
+const UPDATE_WARMUP: usize = 2;
+
+#[derive(Default)]
+struct Samples {
+    mount: Vec<Duration>,
+    recolour: Vec<Duration>,
+    widen: Vec<Duration>,
+    relabel: Vec<Duration>,
+    unchanged: Vec<Duration>,
+}
+
+fn quantiles(samples: &mut [Duration]) -> Result<(f64, f64)> {
+    samples.sort_unstable();
+    let middle = samples.len() / 2;
+    let median = (samples
+        .get(middle - 1)
+        .ok_or("no lower median")?
+        .as_secs_f64()
+        + samples.get(middle).ok_or("no upper median")?.as_secs_f64())
+        * 500.0;
+    let p95 = samples
+        .get((samples.len() * 95).div_ceil(100) - 1)
+        .ok_or("no p95")?
+        .as_secs_f64()
+        * 1000.0;
+    Ok((median, p95))
+}
+
+/// Applies the next queued commit and returns the time to the drawn frame.
+fn frame(window: &mut Headless) -> Result<Duration> {
+    let before = window.frames();
+    let start = Instant::now();
+    window.apply_next()?;
+    let elapsed = start.elapsed();
+    if window.frames() != before + 1 {
+        return Err("a commit must draw exactly one frame".into());
+    }
+    Ok(elapsed)
+}
+
+fn measure(shape: Shape, count: usize, labels: Labels, platform_text: bool) -> Result<Samples> {
+    let mut samples = Samples::default();
+    for sample in 0..WINDOWS {
+        let mut window = if platform_text {
+            Headless::with_platform_text()?
+        } else {
+            Headless::new()?
+        };
+        let mounted = shapes::mount_labelled(shape, count, window.root(), labels)?;
+        window.handle().submit(mounted.batch.clone())?;
+        let mount = frame(&mut window)?;
+        if sample >= MOUNT_WARMUP {
+            samples.mount.push(mount);
+        }
+        for update in 0..UPDATES {
+            let keep = update >= UPDATE_WARMUP;
+            window
+                .handle()
+                .submit(shapes::recolour(&mounted, u8::try_from(update)?))?;
+            let recolour = frame(&mut window)?;
+            let mut text = |text| -> Result<Duration> {
+                window
+                    .handle()
+                    .submit(shapes::relabel(mounted.label, text))?;
+                frame(&mut window)
+            };
+            let widen = [text(shapes::WIDER_LABEL)?, text(shapes::SHORT_LABEL)?];
+            let relabel = [text(shapes::LONG_LABEL)?, text(shapes::SHORT_LABEL)?];
+            let unchanged = window.render_pass();
+            if keep {
+                samples.recolour.push(recolour);
+                samples.widen.extend(widen);
+                samples.relabel.extend(relabel);
+                samples.unchanged.push(unchanged);
+            }
+        }
+    }
+    Ok(samples)
+}
+
+/// Scroll frames over a list of `rows` rows.
+fn measure_scroll(rows: usize) -> Result<Vec<Duration>> {
+    let mut samples = Vec::new();
+    for sample in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let list = shapes::scroll_list(rows, window.root(), 0)?;
+        for batch in list.batches {
+            window.handle().submit(batch)?;
+            window.apply_next()?;
+        }
+        // Start in the middle so both directions move.
+        let middle = f32::from(u16::try_from(rows / 2)?) * 20.0;
+        if !window.scroll_node(list.viewport, 0.0, -middle) {
+            return Err("scroll list was not painted".into());
+        }
+        for update in 0..2 * UPDATES {
+            let delta = if update % 2 == 0 { -37.0 } else { 37.0 };
+            let before = window.frames();
+            let start = Instant::now();
+            window.scroll_node(list.viewport, 0.0, delta);
+            let elapsed = start.elapsed();
+            if window.frames() != before + 1 {
+                return Err("a scroll event must draw exactly one frame".into());
+            }
+            if sample >= MOUNT_WARMUP && update >= 2 * UPDATE_WARMUP {
+                samples.push(elapsed);
+            }
+        }
+    }
+    Ok(samples)
+}
+
+/// Hover, press and hover-while-scrolling frames over a hoverable list of `rows` rows.
+#[derive(Default)]
+struct HoverSamples {
+    hover: Vec<Duration>,
+    press: Vec<Duration>,
+    scroll: Vec<Duration>,
+}
+
+/// Times `input`, which must draw exactly one frame.
+fn input_frame(window: &mut Headless, input: impl FnOnce(&mut Headless)) -> Result<Duration> {
+    let before = window.frames();
+    let start = Instant::now();
+    input(window);
+    let elapsed = start.elapsed();
+    if window.frames() != before + 1 {
+        return Err("an input must draw exactly one frame".into());
+    }
+    Ok(elapsed)
+}
+
+fn measure_hover(rows: usize) -> Result<HoverSamples> {
+    let mut samples = HoverSamples::default();
+    for sample in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let list = shapes::hover_list(rows, window.root(), 0, &RowOverlays::paint_only())?;
+        for batch in list.batches {
+            window.handle().submit(batch)?;
+            window.apply_next()?;
+        }
+        let middle = f32::from(u16::try_from(rows / 2)?) * 20.0;
+        if !window.scroll_node(list.viewport, 0.0, -middle) {
+            return Err("hover list was not painted".into());
+        }
+        let viewport = window
+            .painted_bounds(list.viewport)
+            .ok_or("hover list was not painted")?;
+        // Two points 25pt apart are always over different rows of about 25pt.
+        let left = viewport.x + 40.0;
+        let (upper, lower) = ((left, viewport.y + 100.0), (left, viewport.y + 125.0));
+        window.move_pointer(lower);
+        let keep = sample >= MOUNT_WARMUP;
+        for update in 0..2 * UPDATES {
+            let point = if update % 2 == 0 { upper } else { lower };
+            let hover = input_frame(&mut window, |window| window.move_pointer(point))?;
+            let down = input_frame(&mut window, |window| window.press_down(point))?;
+            let up = input_frame(&mut window, |window| window.release(point))?;
+            let delta = if update % 2 == 0 { -37.0 } else { 37.0 };
+            let scroll = input_frame(&mut window, |window| window.scroll_at(point, 0.0, delta))?;
+            if keep && update >= 2 * UPDATE_WARMUP {
+                samples.hover.push(hover);
+                samples.press.extend([down, up]);
+                samples.scroll.push(scroll);
+            }
+        }
+    }
+    Ok(samples)
+}
+
+fn main() -> Result<()> {
+    let platform_text = std::env::args().any(|argument| argument == "--platform-text");
+    println!("text,nodes,shape,labels,metric,median_ms,p95_ms,samples");
+    let configurations: Vec<(usize, Shape, Labels)> = if platform_text {
+        vec![
+            (5_000, Shape::App, Labels::Repeated),
+            (5_000, Shape::App, Labels::Distinct),
+            (20_000, Shape::App, Labels::Repeated),
+            (20_000, Shape::App, Labels::Distinct),
+        ]
+    } else {
+        [5_000, 20_000]
+            .into_iter()
+            .flat_map(|count| {
+                [
+                    (count, Shape::Siblings, Labels::Repeated),
+                    (count, Shape::App, Labels::Repeated),
+                    (count, Shape::Reflow, Labels::Distinct),
+                ]
+            })
+            .collect()
+    };
+    for (count, shape, labels) in configurations {
+        let mut samples = measure(shape, count, labels, platform_text)?;
+        for (metric, values) in [
+            ("first_mount", &mut samples.mount),
+            ("paint_only_update", &mut samples.recolour),
+            ("text_width_update", &mut samples.widen),
+            ("text_reflow_update", &mut samples.relabel),
+            ("no_change_frame", &mut samples.unchanged),
+        ] {
+            let (median, p95) = quantiles(values)?;
+            println!(
+                "{},{count},{},{},{metric},{median:.3},{p95:.3},{}",
+                if platform_text { "platform" } else { "test" },
+                shape.name(),
+                match labels {
+                    Labels::Repeated => "repeated",
+                    Labels::Distinct => "distinct",
+                },
+                values.len()
+            );
+        }
+    }
+    if !platform_text {
+        for rows in [5_000, 20_000] {
+            let mut samples = measure_scroll(rows)?;
+            let (median, p95) = quantiles(&mut samples)?;
+            println!(
+                "test,{rows},scroll_list,distinct,scroll_frame,{median:.3},{p95:.3},{}",
+                samples.len()
+            );
+        }
+        for rows in [5_000, 20_000] {
+            let mut samples = measure_hover(rows)?;
+            for (metric, values) in [
+                ("hover_frame", &mut samples.hover),
+                ("press_frame", &mut samples.press),
+                ("hover_scroll_frame", &mut samples.scroll),
+            ] {
+                let (median, p95) = quantiles(values)?;
+                println!(
+                    "test,{rows},hover_list,distinct,{metric},{median:.3},{p95:.3},{}",
+                    values.len()
+                );
+            }
+        }
+    }
+    Ok(())
+}

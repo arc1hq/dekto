@@ -1,0 +1,272 @@
+//! Arena of derived per-node state. Only nodes that take part in layout own state: the
+//! window root, every `View`, and every `Text` whose parent is a `View` or the root (a
+//! paragraph). Nested spans and raw strings belong to their paragraph and own nothing.
+use super::{layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
+use gpui::{Bounds, Hsla, Pixels};
+use std::collections::HashMap;
+use tansy_core::NodeId;
+
+/// Index of one node's derived state. Not a wire identity and not a Taffy node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Slot(usize);
+
+/// A slot and the generation it was issued under. Work lists that outlive a commit hold
+/// tickets, because the slot may be retired and reissued to another node meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Ticket {
+    slot: Slot,
+    generation: u32,
+}
+
+pub(super) enum Content {
+    Root,
+    View,
+    Paragraph(Box<ParagraphState>),
+}
+
+/// Paint-only style of a container, in the units GPUI's `div` painted with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Decoration {
+    pub(super) background: Option<Hsla>,
+    pub(super) border_color: Option<Hsla>,
+    pub(super) border_width: Pixels,
+    pub(super) corner_radius: Pixels,
+    /// This node's own factor; the painter multiplies it down the ancestor chain.
+    pub(super) opacity: f32,
+}
+
+impl Decoration {
+    pub(super) const NONE: Self = Self {
+        background: None,
+        border_color: None,
+        border_width: Pixels::ZERO,
+        corner_radius: Pixels::ZERO,
+        opacity: 1.0,
+    };
+}
+
+/// Whether paint visits children inside a list in order of position along the
+/// container's main axis, which lets it binary-search the visible range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChildOrder {
+    /// Layout generation the check ran against; any later layout invalidates it.
+    pub(super) generation: u64,
+    /// Children's extents along the main axis never move backwards.
+    pub(super) monotonic: bool,
+}
+
+/// The pointer input a node takes a hit region for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Interest {
+    /// Native press events are delivered to it.
+    pub(super) press: bool,
+    /// It has a hover overlay or a cursor, so hover must resolve to it.
+    pub(super) hover: bool,
+}
+
+impl Interest {
+    /// Whether it needs a hit region at all.
+    pub(super) fn any(self) -> bool {
+        self.press || self.hover
+    }
+}
+
+/// Bounds a node was painted with, stamped with the frame that painted it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Painted {
+    pub(super) frame: u64,
+    pub(super) bounds: Bounds<Pixels>,
+}
+
+/// Deduplication marks for work collected while one commit is processed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Independent pending-work marks; they are not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
+pub(super) struct Marks {
+    /// Queued for style conversion at the next frame.
+    pub(super) style: bool,
+    /// Queued for a child-list re-read in the current commit.
+    pub(super) children: bool,
+    /// Queued for a paragraph rebuild in the current commit.
+    pub(super) paragraph: bool,
+    /// Queued for percentage-growth propagation in the current commit.
+    pub(super) growth: bool,
+    /// Gained derived state in the current commit and was initialised in full.
+    pub(super) fresh: bool,
+    /// Loses derived state at the end of the current commit.
+    pub(super) retire: bool,
+}
+
+pub(super) struct NodeState {
+    pub(super) id: NodeId,
+    pub(super) content: Content,
+    pub(super) layout: LayoutNode,
+    /// Layout parent (a `View` or the root); `None` for the root and detached subtrees.
+    pub(super) parent: Option<Slot>,
+    /// Visible children in paint order. Always empty for paragraphs.
+    pub(super) children: Vec<Slot>,
+    /// Percentage growth along the ancestor path, as `style::bounded_percentages` takes it.
+    pub(super) growth: f64,
+    /// Growth handed to children; meaningful for `View`s only.
+    pub(super) child_growth: f64,
+    /// Paint style of the effective style: the base style with any active overlays.
+    pub(super) decoration: Decoration,
+    pub(super) interest: Interest,
+    pub(super) hidden: bool,
+    /// Clips descendants' paint and hits to the padding box: `overflow: hidden` or any
+    /// scroll axis. Always false for the root and paragraphs.
+    pub(super) clips: bool,
+    /// Native scroll offset of a `View` with scroll axes; dropped with the node.
+    pub(super) scroll: Option<ScrollState>,
+    /// Cached child-order check used by culled paint.
+    pub(super) order: Option<ChildOrder>,
+    pub(super) marks: Marks,
+    pub(super) painted: Option<Painted>,
+}
+
+impl NodeState {
+    pub(super) fn new(id: NodeId, content: Content, layout: LayoutNode) -> Self {
+        Self {
+            id,
+            content,
+            layout,
+            parent: None,
+            children: Vec::new(),
+            growth: 1.0,
+            child_growth: 1.0,
+            decoration: Decoration::NONE,
+            interest: Interest {
+                press: false,
+                hover: false,
+            },
+            hidden: false,
+            clips: false,
+            scroll: None,
+            order: None,
+            marks: Marks::default(),
+            painted: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn paragraph_ref(&self) -> Option<&ParagraphState> {
+        match &self.content {
+            Content::Paragraph(paragraph) => Some(paragraph),
+            Content::Root | Content::View => None,
+        }
+    }
+
+    pub(super) fn paragraph_mut(&mut self) -> Option<&mut ParagraphState> {
+        match &mut self.content {
+            Content::Paragraph(paragraph) => Some(paragraph),
+            Content::Root | Content::View => None,
+        }
+    }
+}
+
+struct Entry {
+    generation: u32,
+    state: Option<NodeState>,
+}
+
+/// Slots in `ids` and in every `NodeState` link always name occupied entries: links are
+/// written only by the renderer's commit processing, which unlinks a slot before
+/// `remove` frees it. Generations distinguish reissued slots for tickets.
+#[derive(Default)]
+pub(super) struct Nodes {
+    entries: Vec<Entry>,
+    free: Vec<Slot>,
+    ids: HashMap<NodeId, Slot>,
+}
+
+impl Nodes {
+    pub(super) fn insert(&mut self, state: NodeState) -> Slot {
+        let id = state.id;
+        let slot = if let Some(slot) = self.free.pop() {
+            let entry = self.entry_mut(slot);
+            debug_assert!(entry.state.is_none());
+            entry.state = Some(state);
+            slot
+        } else {
+            self.entries.push(Entry {
+                generation: 0,
+                state: Some(state),
+            });
+            Slot(self.entries.len() - 1)
+        };
+        let previous = self.ids.insert(id, slot);
+        debug_assert!(previous.is_none(), "one derived state per identity");
+        slot
+    }
+
+    pub(super) fn remove(&mut self, slot: Slot) -> NodeState {
+        let entry = self.entry_mut(slot);
+        // Wrapping is harmless: a ticket lives for at most one frame, far fewer reissues.
+        entry.generation = entry.generation.wrapping_add(1);
+        let Some(state) = entry.state.take() else {
+            unreachable!("removed slot was occupied");
+        };
+        self.ids.remove(&state.id);
+        self.free.push(slot);
+        state
+    }
+
+    pub(super) fn slot(&self, id: NodeId) -> Option<Slot> {
+        self.ids.get(&id).copied()
+    }
+
+    pub(super) fn get(&self, slot: Slot) -> &NodeState {
+        match &self.entry(slot).state {
+            Some(state) => state,
+            None => unreachable!("linked slot is occupied"),
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, slot: Slot) -> &mut NodeState {
+        match &mut self.entry_mut(slot).state {
+            Some(state) => state,
+            None => unreachable!("linked slot is occupied"),
+        }
+    }
+
+    pub(super) fn ticket(&self, slot: Slot) -> Ticket {
+        Ticket {
+            slot,
+            generation: self.entry(slot).generation,
+        }
+    }
+
+    /// The ticket's slot if it still holds the node it was issued for.
+    pub(super) fn redeem(&self, ticket: Ticket) -> Option<Slot> {
+        let entry = self.entry(ticket.slot);
+        (entry.generation == ticket.generation && entry.state.is_some()).then_some(ticket.slot)
+    }
+
+    /// Every occupied slot, in storage order.
+    pub(super) fn slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.state.is_some())
+            .map(|(index, _)| Slot(index))
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    // Slots are created only by `insert` and never index past the entry vector.
+    #[allow(clippy::indexing_slicing)]
+    fn entry(&self, slot: Slot) -> &Entry {
+        debug_assert!(slot.0 < self.entries.len());
+        &self.entries[slot.0]
+    }
+
+    // Same invariant as `entry`.
+    #[allow(clippy::indexing_slicing)]
+    fn entry_mut(&mut self, slot: Slot) -> &mut Entry {
+        debug_assert!(slot.0 < self.entries.len());
+        &mut self.entries[slot.0]
+    }
+}

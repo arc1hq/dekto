@@ -1,0 +1,53 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { expect, test } from "vitest";
+
+function runtimeDependencies(entry: URL): Set<string> {
+  const visited = new Set<string>();
+  const dependencies = new Set<string>();
+  function visit(file: URL) {
+    if (visited.has(file.href)) return;
+    visited.add(file.href);
+    const emitted = ts.transpileModule(readFileSync(file, "utf8"), {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+      fileName: fileURLToPath(file),
+    }).outputText;
+    for (const imported of ts.preProcessFile(emitted, true, true)
+      .importedFiles) {
+      const specifier = imported.fileName;
+      if (specifier.startsWith(".")) {
+        visit(new URL(specifier.replace(/\.js$/, ".ts"), file));
+      } else {
+        dependencies.add(
+          specifier.startsWith("@")
+            ? specifier.split("/").slice(0, 2).join("/")
+            : (specifier.split("/")[0] ?? specifier),
+        );
+      }
+    }
+  }
+  visit(entry);
+  return dependencies;
+}
+
+test("entry runtime imports stay within declared dependencies", () => {
+  const manifest: { dependencies: Record<string, string> } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  const dependencies = runtimeDependencies(
+    new URL("./index.ts", import.meta.url),
+  );
+  expect(
+    [...dependencies].filter((name) => !(name in manifest.dependencies)),
+  ).toEqual([]);
+});
+
+test("runtime scanner follows validation module into zod", () => {
+  expect(
+    runtimeDependencies(new URL("./validate.ts", import.meta.url)),
+  ).toEqual(new Set(["zod"]));
+});

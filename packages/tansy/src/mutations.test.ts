@@ -1,0 +1,222 @@
+import { expect, test } from "vitest";
+import { dispatchAtPriority } from "./events.js";
+import { fatalMessage } from "./fatal.js";
+import type { Host } from "./host.js";
+import { createHostConfig } from "./host-config.js";
+import { createEmitter } from "./op-emitter.js";
+import type { Batch } from "./protocol.js";
+import { batchSchema, reasonSchema } from "./protocol.schema.js";
+import { link, makeElement, makeRaw, type RootNode } from "./shadow-tree.js";
+import { normalizeStyle, StyleSheet } from "./style.js";
+
+function harness() {
+  const batches: Batch[] = [];
+  const host: Host = {
+    startup: { version: 6, roots: [0] },
+    acknowledge() {},
+    listen() {},
+    commit(batch) {
+      batchSchema.parse(batch);
+      batches.push(batch);
+    },
+  };
+  const emitter = createEmitter(
+    host,
+    (error) => {
+      throw error;
+    },
+    () => false,
+  );
+  const root: RootNode = { type: "Root", id: 0, first: null, last: null };
+  return { batches, emitter, root };
+}
+test("mutation hooks never scan existing siblings on append, insert, move, hide or remove", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("View", {});
+  const children = Array.from({ length: 1000 }, () => makeElement("Text", {}));
+  for (const child of children) link(parent, child);
+  emitter.place(root, parent);
+  emitter.flush();
+  const first = children[0];
+  const last = children.at(-1);
+  if (!first || !last) throw Error("Missing children");
+  let reads = 0;
+  for (const child of children) {
+    let next = child.next;
+    let previous = child.previous;
+    Object.defineProperties(child, {
+      next: {
+        get() {
+          reads++;
+          return next;
+        },
+        set(value) {
+          next = value;
+        },
+      },
+      previous: {
+        get() {
+          reads++;
+          return previous;
+        },
+        set(value) {
+          previous = value;
+        },
+      },
+    });
+  }
+  const extra = makeElement("Text", {});
+  emitter.place(parent, extra);
+  emitter.flush();
+  emitter.place(parent, extra, first);
+  emitter.flush();
+  emitter.visibility(parent, true);
+  emitter.flush();
+  emitter.remove(parent, last);
+  emitter.flush();
+  expect(reads).toBeLessThan(20);
+  expect(batches.slice(1).map((batch) => batch.ops.length)).toEqual([
+    2, 2, 1, 2,
+  ]);
+});
+test("raw text hides without detaching and restores updates received while hidden", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("Text", {});
+  const raw = makeRaw("old");
+  link(parent, raw);
+  emitter.place(root, parent);
+  emitter.flush();
+  emitter.visibility(raw, true);
+  emitter.flush();
+  emitter.updateText(raw, "latest");
+  emitter.flush();
+  expect(batches).toHaveLength(2);
+  emitter.visibility(raw, false);
+  emitter.flush();
+  expect(batches.slice(1).map((batch) => batch.ops)).toEqual([
+    [{ op: "text", id: raw.id, text: "" }],
+    [{ op: "text", id: raw.id, text: "latest" }],
+  ]);
+});
+test("public instances expose no mutable renderer state", () => {
+  const { emitter } = harness();
+  expect(
+    createHostConfig(emitter, { current: 0 }).getPublicInstance(),
+  ).toBeNull();
+});
+test.each(["discrete", "continuous", "default"] as const)(
+  "%s input restores priority and only discrete flushes",
+  (kind) => {
+    const priority = { current: 123 };
+    let flushes = 0;
+    let observed = 0;
+    dispatchAtPriority(
+      kind,
+      priority,
+      () => {
+        observed = priority.current;
+      },
+      (callback) => {
+        flushes++;
+        callback();
+      },
+    );
+    expect(observed).not.toBe(123);
+    expect(priority.current).toBe(123);
+    expect(flushes).toBe(kind === "discrete" ? 1 : 0);
+  },
+);
+test("registered styles reuse identity by component and reject development mutation", () => {
+  const styles = StyleSheet.create({ box: { gap: 2 } });
+  expect(() => {
+    styles.box.gap = 3;
+  }).toThrow();
+  const view = normalizeStyle(styles.box, "View");
+  expect(normalizeStyle(styles.box, "View")).toBe(view);
+  expect(normalizeStyle(styles.box, "Text")).not.toBe(view);
+});
+test.each([
+  "gap",
+  "padding",
+  "margin",
+  "borderRadius",
+  "borderWidth",
+  "fontSize",
+  "lineHeight",
+  "flex",
+  "flexGrow",
+  "flexShrink",
+  "width",
+])("%s enforces v4 numeric magnitude", (key) => {
+  expect(() => normalizeStyle({ [key]: 16777217 }, "Text")).toThrow(
+    `Text style.${key}: invalid value 16777217`,
+  );
+});
+test("percentage and signed edge bounds retain the source key and value", () => {
+  expect(() => normalizeStyle({ width: "16777217%" }, "View")).toThrow(
+    "View style.width",
+  );
+  expect(() => normalizeStyle({ margin: -16777217 }, "View")).toThrow(
+    "View style.margin: invalid value -16777217",
+  );
+  expect(
+    normalizeStyle({ margin: -16777216, width: 16777216 }, "View").margin,
+  ).toEqual([-16777216, -16777216, -16777216, -16777216]);
+  expect(
+    batchSchema.safeParse({
+      version: 6,
+      ops: [
+        {
+          op: "create",
+          id: 65536,
+          kind: { view: { style: { gap: 16777217 } } },
+        },
+      ],
+    }).success,
+  ).toBe(false);
+  expect(
+    reasonSchema.safeParse({
+      code: "limit",
+      resource: "depth",
+      limit: 4,
+      value: 5,
+    }).success,
+  ).toBe(true);
+});
+test("fatal diagnostics explain decode paths, version rebuilds and tree depth", () => {
+  expect(
+    fatalMessage({
+      kind: "decode",
+      message: "ops[2].props.style.gap: out of range",
+    }),
+  ).toContain("ops[2].props.style.gap");
+  expect(fatalMessage({ kind: "version", expected: 4, actual: 3 })).toContain(
+    "Rebuild",
+  );
+  expect(
+    fatalMessage({
+      kind: "apply",
+      error: {
+        level: "op",
+        op: 2,
+        reason: { code: "limit", resource: "depth", limit: 10, value: 11 },
+      },
+    }),
+  ).toContain("tree is nested deeper");
+});
+
+test("edge and flex overrides survive reversed key order and invalid overwritten array entries", () => {
+  expect(normalizeStyle([{ gap: -1 }, { gap: 2 }], "View")).toEqual({ gap: 2 });
+  expect(
+    normalizeStyle(
+      { flexGrow: 3, flexBasis: "auto", flexShrink: 4, flex: 2 },
+      "View",
+    ),
+  ).toEqual({ grow: 3, shrink: 4, basis: "auto" });
+  expect(() =>
+    normalizeStyle(
+      StyleSheet.create({ label: { color: "#fff" } }).label,
+      "View",
+    ),
+  ).toThrow("View style.color");
+});

@@ -1,0 +1,27 @@
+{
+  "roots": [],
+  "steps": [
+    {
+      "batch": {
+        "version": 6,
+        "ops": [
+          {
+            "op": "create",
+            "id": 0,
+            "kind": {
+              "view": {}
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 0
+        }
+      }
+    }
+  ]
+}

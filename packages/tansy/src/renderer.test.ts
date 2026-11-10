@@ -1,0 +1,668 @@
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createContext, runInContext, runInNewContext } from "node:vm";
+import { gzipSync } from "node:zlib";
+import { build } from "esbuild";
+import { expect, test } from "vitest";
+import { bundle, hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import type { Host } from "./host.js";
+import type { Batch } from "./protocol.js";
+import { batchSchema } from "./protocol.schema.js";
+
+const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
+import {createRoot, View, Text, ScrollView, Pressable} from './src/index.ts';
+const root = createRoot(0);
+const h = React.createElement;
+class Boundary extends React.Component { state = {failed:false}; static getDerivedStateFromError(){return {failed:true}} render(){return this.state.failed ? h(Text,null,'error') : this.props.children} }
+function Throw(){throw Error('render failure')}
+let ready = false; const pending = new Promise(()=>{});
+function Suspend(){if(!ready) throw pending; return h(Text,null,'ready')}
+function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
+globalThis.api={
+ show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
+ text(value){root.render(h(Text,null,value))},
+ list(values){root.render(h(View,null,values.map(value=>h(Text,{key:value},value))))},
+ props(style,handler){root.render(h(View,{style,onPress:handler}))},
+ nested(){root.render(h(Text,null,'a',h(Text,null,'b'),'c'))},
+ fragment(){root.render(h(React.Fragment,null,h(Text,null,'a'),h(Text,null,'b')))},
+ error(){root.render(h(Boundary,null,h(Throw)))},
+ suspense(){root.render(h(Suspense,{fallback:h(Text,null,'loading')},h(View,null,h(Text,null,'discarded render'),h(Suspend))))},
+ reveal(){ready=true;this.suspense()}, resuspend(){ready=false;this.suspense()},
+ strict(){root.render(h(StrictMode,null,h(Counter)))},
+ counter(){root.render(h(Counter))},
+ rawActivity(mode,value){root.render(h(Text,null,h(Activity,{mode},value)))},
+ hiddenProp(hidden){root.render(h(View,{hidden},h(Text,null,'retained')))},
+ activity(mode){root.render(h(View,null,h(Text,null,'before'),h(Activity,{mode},h(Text,null,'retained'),h(Text,null,'second')),h(Text,null,'after')))},
+ invalid(){root.render(h(Boundary,null,h(View,null,'bad')))},
+ scroll(horizontal,rows){root.render(h(ScrollView,{horizontal,style:{height:120},contentContainerStyle:{padding:4,gap:2}},rows.map(row=>h(Text,{key:row},row))))},
+ hostScroll(scroll){root.render(h('View',{scroll},h(Text,null,'content')))},
+ textScroll(){root.render(h(Boundary,null,h('Text',{scroll:'vertical'},'bad')))},
+ pressable(props){root.render(h(Pressable,props,h(Text,{style:{cursor:'pointer'},hoverStyle:props.link},'label')))},
+ badOverlay(){root.render(h(Boundary,null,h(View,{hoverStyle:{gap:-1}})))}
+};`;
+const compiled = await build({
+  stdin: {
+    contents: source,
+    resolveDir: new URL("..", import.meta.url).pathname,
+  },
+  bundle: true,
+  write: false,
+  format: "iife",
+  platform: "neutral",
+  target: "es2023",
+  define: hostDefines(false),
+  plugins: hostPlugins(),
+});
+const script = compiled.outputFiles[0]?.text ?? "";
+if (!script) throw new Error("Missing test bundle");
+
+type API = {
+  rawActivity(mode: string, value: string): void;
+  hiddenProp(hidden: boolean): void;
+  second(): void;
+  text(value: string): void;
+  list(values: string[]): void;
+  props(style: unknown, handler?: () => void): void;
+  nested(): void;
+  fragment(): void;
+  error(): void;
+  suspense(): void;
+  reveal(): void;
+  resuspend(): void;
+  strict(): void;
+  counter(): void;
+  activity(mode: string): void;
+  unmount(): void;
+  invalid(): void;
+  scroll(horizontal: boolean, rows: string[]): void;
+  hostScroll(scroll: string | undefined): void;
+  textScroll(): void;
+  pressable(props: Record<string, unknown>): void;
+  badOverlay(): void;
+};
+function realm(
+  code: string,
+  options: { version?: number; roots?: number[]; failCommit?: boolean } = {},
+) {
+  const batches: Batch[] = [];
+  const errors: unknown[][] = [];
+  const tasks = new Map<number, () => void>();
+  let timer = 0;
+  let receivers: Parameters<Host["listen"]>[0] | undefined;
+  let acknowledged = false;
+  const host: Host = {
+    startup: { version: options.version ?? 6, roots: options.roots ?? [0] },
+    acknowledge(ack) {
+      expect(ack.version).toBe(6);
+      expect(acknowledged).toBe(false);
+      acknowledged = true;
+    },
+    commit(batch) {
+      expect(acknowledged).toBe(true);
+      batchSchema.parse(batch);
+      if (options.failCommit) throw new Error("decode failure");
+      batches.push(JSON.parse(JSON.stringify(batch)));
+    },
+    listen(handlers) {
+      receivers = handlers;
+    },
+  };
+  function schedule(callback: () => void) {
+    tasks.set(++timer, callback);
+    return timer;
+  }
+  const intrinsics: Record<string, unknown> = runInNewContext(
+    'Object.fromEntries(Object.getOwnPropertyNames(globalThis).filter(key => !["Intl"].includes(key)).map(key => [key,globalThis[key]]))',
+  );
+  const missing = new Set<string>();
+  const globals: Record<string, unknown> = {
+    ...intrinsics,
+    __tansy: host,
+    console: {
+      log() {},
+      info() {},
+      warn() {},
+      debug() {},
+      error(...args: unknown[]) {
+        errors.push(args);
+      },
+    },
+    performance: { now: () => 0 },
+    setTimeout: schedule,
+    clearTimeout: (id: number) => tasks.delete(id),
+    setInterval: schedule,
+    clearInterval: (id: number) => tasks.delete(id),
+    setImmediate: schedule,
+    clearImmediate: (id: number) => tasks.delete(id),
+    queueMicrotask: schedule,
+  };
+  delete globals.globalThis;
+  const proxy = new Proxy(globals, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && !(key in target)) missing.add(key);
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  globals.globalThis = proxy;
+  const context = createContext(proxy);
+  runInContext(code, context);
+  function drain() {
+    let count = 0;
+    while (tasks.size) {
+      if (++count > 1000) throw new Error("Task queue failed to settle");
+      const entry = tasks.entries().next().value;
+      if (!entry) throw new Error("Missing task");
+      tasks.delete(entry[0]);
+      entry[1]();
+    }
+  }
+  const api = globals.api as API;
+  return {
+    api,
+    batches,
+    errors,
+    missing,
+    drain,
+    press(node: number) {
+      receivers?.event({ node, kind: "press", priority: "discrete" });
+    },
+    fatal() {
+      receivers?.fatal({ kind: "decode", message: "failed" });
+    },
+  };
+}
+function scenario(
+  name: string,
+  run: (runtime: ReturnType<typeof realm>) => void,
+) {
+  test(name, () => {
+    const runtime = realm(script);
+    run(runtime);
+    const golden = { scenario: name, roots: [0], batches: runtime.batches };
+    const path = new URL(
+      `../../../fixtures/reconciler/${name}.json`,
+      import.meta.url,
+    );
+    if (process.env.TANSY_UPDATE_GOLDENS === "1")
+      writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
+    expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  });
+}
+scenario("text-lifecycle", (runtime) => {
+  runtime.api.text("0");
+  runtime.drain();
+  expect(runtime.batches[0]?.ops).toEqual([
+    { op: "create", id: 65536, kind: { text: {} } },
+    { op: "create", id: 65537, kind: { raw: "0" } },
+    { op: "append", parent: 65536, child: 65537 },
+    { op: "append", parent: 0, child: 65536 },
+  ]);
+  runtime.api.text("1");
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "text", id: 65537, text: "1" },
+  ]);
+  runtime.api.text("1");
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  runtime.api.unmount();
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "remove", parent: 0, child: 65536 },
+    { op: "destroy", id: 65536 },
+  ]);
+});
+scenario("list-edits", (runtime) => {
+  for (const values of [
+    ["a", "b", "c"],
+    ["c", "a", "b"],
+    ["front", "c", "a", "middle", "b", "end"],
+    ["c", "a", "middle", "b", "end"],
+    ["c", "a", "b", "end"],
+    ["c", "a", "b"],
+    [],
+    ["new"],
+  ]) {
+    runtime.api.list(values);
+    runtime.drain();
+  }
+});
+scenario("props-and-replacement", (runtime) => {
+  runtime.api.props({ padding: 2 }, () => {});
+  runtime.drain();
+  runtime.api.props({ padding: 3 }, () => {});
+  runtime.drain();
+  runtime.api.props({ padding: 3 });
+  runtime.drain();
+  runtime.api.text("replacement");
+  runtime.drain();
+  runtime.api.nested();
+  runtime.drain();
+  runtime.api.fragment();
+  runtime.drain();
+  runtime.api.unmount();
+  runtime.drain();
+});
+scenario("error-boundary", (runtime) => {
+  runtime.api.error();
+  runtime.drain();
+  expect(runtime.errors.length).toBeGreaterThan(0);
+});
+scenario("abandoned-suspense", (runtime) => {
+  runtime.api.suspense();
+  runtime.drain();
+  expect(runtime.batches[0]?.ops[0]).toMatchObject({ op: "create", id: 65536 });
+  runtime.api.reveal();
+  runtime.drain();
+  runtime.api.resuspend();
+  runtime.drain();
+  runtime.api.reveal();
+  runtime.drain();
+  runtime.api.unmount();
+  runtime.drain();
+});
+scenario("hidden-activity", (runtime) => {
+  runtime.api.activity("visible");
+  runtime.drain();
+  runtime.api.activity("hidden");
+  runtime.drain();
+  runtime.api.activity("visible");
+  runtime.drain();
+  runtime.api.activity("hidden");
+  runtime.drain();
+  runtime.api.unmount();
+  runtime.drain();
+});
+scenario("strict-events", (runtime) => {
+  runtime.api.strict();
+  runtime.drain();
+  const press = runtime.batches[0]?.ops.find(
+    (op) => op.op === "create" && "view" in op.kind,
+  );
+  if (press?.op !== "create") throw Error("Missing button");
+  runtime.press(press.id);
+  expect(runtime.batches).toHaveLength(2);
+  runtime.press(press.id);
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "text", id: 65538, text: "2" },
+  ]);
+  runtime.api.unmount();
+  runtime.drain();
+  const count = runtime.batches.length;
+  runtime.press(press.id);
+  runtime.press(90000);
+  expect(runtime.batches).toHaveLength(count);
+});
+scenario("raw-hidden-update", (runtime) => {
+  runtime.api.rawActivity("visible", "old");
+  runtime.drain();
+  runtime.api.rawActivity("hidden", "old");
+  runtime.drain();
+  runtime.api.rawActivity("hidden", "latest");
+  runtime.drain();
+  runtime.api.rawActivity("visible", "latest");
+  runtime.drain();
+  runtime.api.rawActivity("hidden", "latest");
+  runtime.drain();
+  runtime.api.unmount();
+  runtime.drain();
+});
+scenario("hidden-prop", (runtime) => {
+  runtime.api.hiddenProp(true);
+  runtime.drain();
+  runtime.api.hiddenProp(false);
+  runtime.drain();
+  runtime.api.hiddenProp(true);
+  runtime.drain();
+  runtime.api.unmount();
+  runtime.drain();
+});
+scenario("scroll-view", (runtime) => {
+  runtime.api.scroll(false, ["a", "b"]);
+  runtime.drain();
+  // A viewport View with scroll, wrapping a content View that carries
+  // contentContainerStyle and never shrinks along the scroll axis.
+  expect(runtime.batches[0]?.ops.slice(0, 2)).toEqual([
+    {
+      op: "create",
+      id: 65536,
+      kind: {
+        view: {
+          style: { height: { points: 120 }, direction: "column" },
+          scroll: "vertical",
+        },
+      },
+    },
+    {
+      op: "create",
+      id: 65537,
+      kind: { view: { style: { shrink: 0, padding: [4, 4, 4, 4], gap: 2 } } },
+    },
+  ]);
+  runtime.api.scroll(true, ["a", "b"]);
+  runtime.drain();
+  // React commits a child's update before its parent's.
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65537,
+      props: {
+        style: {
+          set: { shrink: 0, direction: "row", padding: [4, 4, 4, 4], gap: 2 },
+        },
+      },
+    },
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        style: { set: { height: { points: 120 }, direction: "row" } },
+        scroll: { set: "horizontal" },
+      },
+    },
+  ]);
+  // Rows change; the axis does not, so no scroll patch is sent.
+  runtime.api.scroll(true, ["a", "b", "c"]);
+  runtime.drain();
+  expect(
+    runtime.batches[2]?.ops.some(
+      (op) => op.op === "patch" && op.props.scroll !== undefined,
+    ),
+  ).toBe(false);
+  runtime.api.unmount();
+  runtime.drain();
+  // A host View's scroll prop is set, patched and reset like press and hidden.
+  runtime.api.hostScroll("both");
+  runtime.drain();
+  runtime.api.hostScroll("vertical");
+  runtime.drain();
+  runtime.api.hostScroll(undefined);
+  runtime.drain();
+  runtime.api.hostScroll("none");
+  runtime.drain();
+  runtime.api.hostScroll("horizontal");
+  runtime.drain();
+  // "none" equals an absent prop, so that commit sends nothing.
+  const host = runtime.batches.slice(-4);
+  const view = host[0]?.ops.find((op) => op.op === "create");
+  if (view?.op !== "create") throw Error("Missing host scroll view");
+  expect(view.kind).toEqual({ view: { scroll: "both" } });
+  expect(host.slice(1).map((batch) => batch.ops)).toEqual([
+    [{ op: "patch", id: view.id, props: { scroll: { set: "vertical" } } }],
+    [{ op: "patch", id: view.id, props: { scroll: "reset" } }],
+    [{ op: "patch", id: view.id, props: { scroll: { set: "horizontal" } } }],
+  ]);
+  runtime.api.unmount();
+  runtime.drain();
+});
+scenario("hover-press", (runtime) => {
+  const style = { padding: 4, backgroundColor: "#ffffff" };
+  const onPress = () => {};
+  runtime.api.pressable({
+    style,
+    hoverStyle: { backgroundColor: "#eeeeee" },
+    pressedStyle: { backgroundColor: "#dddddd", paddingTop: 8 },
+    link: { color: "#ff0000" },
+    onPress,
+  });
+  runtime.drain();
+  // Pressable is a View with press; overlays are sent once, as wire styles, and the
+  // pressed padding is completed from the base style.
+  expect(runtime.batches[0]?.ops.slice(0, 2)).toEqual([
+    {
+      op: "create",
+      id: 65536,
+      kind: {
+        view: {
+          style: { padding: [4, 4, 4, 4], background: [255, 255, 255, 255] },
+          hover_style: { background: [238, 238, 238, 255] },
+          pressed_style: {
+            background: [221, 221, 221, 255],
+            padding: [8, 4, 4, 4],
+          },
+          press: true,
+        },
+      },
+    },
+    {
+      op: "create",
+      id: 65537,
+      kind: {
+        text: {
+          style: { cursor: "pointer" },
+          hover_style: { color: [255, 0, 0, 255] },
+        },
+      },
+    },
+  ]);
+  // A new hover overlay patches only hover_style.
+  runtime.api.pressable({
+    style,
+    hoverStyle: { backgroundColor: "#cccccc" },
+    pressedStyle: { backgroundColor: "#dddddd", paddingTop: 8 },
+    link: { color: "#ff0000" },
+    onPress,
+  });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { hover_style: { set: { background: [204, 204, 204, 255] } } },
+    },
+  ]);
+  // Equal overlays in new objects send nothing.
+  runtime.api.pressable({
+    style: { ...style },
+    hoverStyle: { backgroundColor: "#cccccc" },
+    pressedStyle: { backgroundColor: "#dddddd", paddingTop: 8 },
+    link: { color: "#ff0000" },
+    onPress,
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  // A new base padding re-completes the pressed padding; removing overlays resets.
+  runtime.api.pressable({
+    style: { padding: 6, backgroundColor: "#ffffff" },
+    hoverStyle: { backgroundColor: "#cccccc" },
+    pressedStyle: { backgroundColor: "#dddddd", paddingTop: 8 },
+    onPress,
+  });
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65537, props: { hover_style: "reset" } },
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        style: {
+          set: { padding: [6, 6, 6, 6], background: [255, 255, 255, 255] },
+        },
+        pressed_style: {
+          set: { background: [221, 221, 221, 255], padding: [8, 6, 6, 6] },
+        },
+      },
+    },
+  ]);
+  runtime.api.pressable({ style });
+  runtime.drain();
+  expect(runtime.batches[3]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        style: {
+          set: { padding: [4, 4, 4, 4], background: [255, 255, 255, 255] },
+        },
+        hover_style: "reset",
+        pressed_style: "reset",
+        press: { set: false },
+      },
+    },
+  ]);
+  // Hover and press-down send JS nothing; a completed press is one event.
+  let presses = 0;
+  runtime.api.pressable({ style, onPress: () => presses++ });
+  runtime.drain();
+  runtime.press(65536);
+  expect(presses).toBe(1);
+  runtime.api.unmount();
+  runtime.drain();
+});
+test("an invalid overlay is a developer error before anything is sent", () => {
+  const runtime = realm(script);
+  runtime.api.badOverlay();
+  runtime.drain();
+  expect(String(runtime.errors.flat())).toContain(
+    "View hoverStyle.gap: invalid value -1",
+  );
+  // Only the boundary's fallback Text is mounted; the invalid View never reaches native.
+  expect(
+    runtime.batches
+      .flatMap((batch) => batch.ops)
+      .some((op) => op.op === "create" && "view" in op.kind),
+  ).toBe(false);
+});
+test("Text rejects the scroll prop before anything is sent", () => {
+  const runtime = realm(script);
+  runtime.api.textScroll();
+  runtime.drain();
+  expect(String(runtime.errors.flat())).toContain("Text cannot scroll");
+  expect(
+    runtime.batches
+      .flatMap((batch) => batch.ops)
+      .some(
+        (op) =>
+          op.op === "create" && "text" in op.kind && "scroll" in op.kind.text,
+      ),
+  ).toBe(false);
+});
+test("startup version, roots and stopped commits are checked", () => {
+  expect(() => realm(script, { version: 3 })).toThrow("protocol mismatch");
+  const runtime = realm(script, { failCommit: true });
+  runtime.api.text("first");
+  runtime.drain();
+  expect(runtime.errors).toHaveLength(1);
+  expect(() => runtime.api.text("next")).toThrow("session stopped");
+});
+test("multiple concurrent roots share one allocation sequence", () => {
+  const runtime = realm(script, { roots: [0, 1] });
+  runtime.api.text("first");
+  runtime.drain();
+  runtime.api.second();
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "create", id: 65538, kind: { text: {} } },
+    { op: "create", id: 65539, kind: { raw: "second window" } },
+    { op: "append", parent: 65538, child: 65539 },
+    { op: "append", parent: 1, child: 65538 },
+  ]);
+});
+
+test("same style reference is not re-read and equivalent styles emit nothing", () => {
+  const runtime = realm(script);
+  let reads = 0;
+  const style = {
+    get gap() {
+      reads++;
+      return 2;
+    },
+  };
+  runtime.api.props(style, () => {});
+  runtime.drain();
+  const afterMount = reads;
+  runtime.api.props(style, () => {});
+  runtime.drain();
+  expect(reads).toBe(afterMount);
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.props({ gap: 2 }, () => {});
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+});
+
+test("latest handler, contained errors, fatal session", () => {
+  const runtime = realm(script);
+  let calls = 0;
+  runtime.api.props({}, () => {
+    calls++;
+  });
+  runtime.drain();
+  runtime.press(65536);
+  expect(calls).toBe(1);
+  runtime.api.props({}, () => {
+    calls += 2;
+    throw Error("handler");
+  });
+  runtime.drain();
+  runtime.press(65536);
+  expect(calls).toBe(3);
+  expect(runtime.errors).toHaveLength(1);
+  runtime.fatal();
+  runtime.fatal();
+  expect(runtime.errors).toHaveLength(2);
+  expect(() => runtime.api.text("stopped")).toThrow("session stopped");
+  runtime.press(65536);
+  expect(calls).toBe(3);
+});
+test("raw text gets a component-specific developer error", () => {
+  const runtime = realm(script);
+  runtime.api.invalid();
+  runtime.drain();
+  expect(String(runtime.errors.flat())).toContain(
+    "View cannot contain raw text",
+  );
+});
+test("counter production and development bundles work in a bare realm", async () => {
+  for (const production of [true, false]) {
+    const result = await bundle({
+      entry: "examples/counter/src/index.tsx",
+      outfile: "/tmp/tansy-counter-test.js",
+      write: false,
+      production,
+    });
+    const code = result.outputFiles?.find((file) =>
+      file.path.endsWith(".js"),
+    )?.text;
+    if (!code) throw Error("Missing bundle");
+    const runtime = realm(code);
+    runtime.drain();
+    expect(runtime.errors).toEqual([]);
+    const button = runtime.batches[0]?.ops.find(
+      (op) => op.op === "create" && "view" in op.kind && op.kind.view?.press,
+    );
+    if (button?.op !== "create") throw Error("Missing button");
+    runtime.press(button.id);
+    expect(runtime.batches[1]?.ops).toEqual([
+      { op: "text", id: 65538, text: "1" },
+    ]);
+    expect([...runtime.missing]).toEqual([]);
+    if (production)
+      console.log(
+        `Counter bundle: ${code.length} bytes, gzip ${gzipSync(code).length} bytes`,
+      );
+  }
+});
+test("every golden has a scenario", () => {
+  expect(
+    readdirSync(
+      new URL("../../../fixtures/reconciler/", import.meta.url),
+    ).filter((name) => name.endsWith(".json")),
+  ).toHaveLength(11);
+});
+
+test("dependency probe folding preserves application globals", async () => {
+  const result = await build({
+    stdin: {
+      contents: `globalThis.window={value:1}; globalThis.reportError=()=>2; globalThis.AbortController=()=>3; globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__=4; globalThis.IS_REACT_ACT_ENVIRONMENT=5; globalThis.result=[window.value,reportError(),AbortController(),__REACT_DEVTOOLS_GLOBAL_HOOK__,IS_REACT_ACT_ENVIRONMENT];`,
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    define: hostDefines(false),
+    plugins: hostPlugins(),
+  });
+  const code = result.outputFiles[0]?.text;
+  if (!code) throw Error("Missing bundle");
+  const globals: { result?: number[] } = {};
+  runInNewContext(code, globals);
+  expect(globals.result).toEqual([1, 2, 3, 4, 5]);
+});

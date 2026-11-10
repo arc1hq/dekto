@@ -1,0 +1,819 @@
+import { type ReactNode, useState } from "react";
+import {
+  Pressable,
+  render,
+  ScrollView,
+  StyleSheet,
+  Text,
+  type ViewStyle,
+  View,
+} from "tansy";
+
+// Every section is a numbered, titled card with its own accent colour, so the same
+// section can be found and compared on screen between two renderers.
+const styles = StyleSheet.create({
+  page: { flexGrow: 1, padding: 12, gap: 10, backgroundColor: "#f4f1ea" },
+  header: { gap: 2 },
+  title: { fontSize: 20, fontWeight: "bold", color: "#1d1b16" },
+  subtitle: { fontSize: 12, color: "#5d584c" },
+  columns: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
+  column: { flexGrow: 1, flexBasis: 0, minWidth: 0, gap: 10 },
+  card: {
+    padding: 10,
+    gap: 6,
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#d8d2c4",
+    borderRadius: 8,
+  },
+  cardTitle: { fontSize: 13, fontWeight: "bold" },
+  caption: { fontSize: 11, color: "#6b6556" },
+  row: { flexDirection: "row", gap: 6, alignItems: "center" },
+  track: {
+    flexDirection: "row",
+    height: 34,
+    padding: 4,
+    gap: 4,
+    backgroundColor: "#eef3fb",
+    borderRadius: 4,
+  },
+  chip: { width: 18, height: 18, borderRadius: 3 },
+  button: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: "#3b5bdb",
+  },
+  buttonLabel: { color: "#ffffff", fontSize: 12, fontWeight: "medium" },
+  listRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  listText: { fontSize: 11, color: "#2b2a26" },
+  // A text's automatic minimum width is its unwrapped line, so a label in a row
+  // overflows instead of wrapping unless that floor is removed.
+  listLabel: { flexShrink: 1, minWidth: 0 },
+  listNumber: { flexShrink: 0 },
+  link: { fontWeight: "bold" },
+  pressable: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: "#1098ad",
+    cursor: "pointer",
+  },
+  pressableHover: { backgroundColor: "#0c8599" },
+  pressablePressed: { backgroundColor: "#0b7285", opacity: 0.8 },
+  stall: { backgroundColor: "#e03131" },
+  stallHover: { backgroundColor: "#c92a2a" },
+  stallPressed: { backgroundColor: "#a51111" },
+  hoverLink: { color: "#1c7ed6", fontWeight: "bold", cursor: "pointer" },
+  hoverLinkHover: { color: "#e64980" },
+  grow: { padding: 4, borderRadius: 4, backgroundColor: "#e3fafc" },
+  growHover: { paddingVertical: 12, backgroundColor: "#c5f6fa" },
+  hoverRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    backgroundColor: "#f8f9fa",
+  },
+  hoverRowHover: { backgroundColor: "#ffe066" },
+});
+
+const accents = {
+  flex: "#e8590c",
+  box: "#2f9e44",
+  sizing: "#1971c2",
+  paint: "#9c36b5",
+  opacity: "#c2255c",
+  text: "#0c8599",
+  press: "#5f3dc4",
+  hidden: "#e67700",
+  list: "#495057",
+  scroll: "#087f5b",
+  hover: "#1098ad",
+} as const;
+
+function Card(props: {
+  number: number;
+  title: string;
+  accent: string;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <View style={[styles.card, { borderColor: props.accent }]}>
+      <Text style={[styles.cardTitle, { color: props.accent }]}>
+        {`${props.number} · ${props.title}`}
+      </Text>
+      {props.children}
+    </View>
+  );
+}
+
+function Button(props: { label: string; onPress: () => void }): ReactNode {
+  return (
+    <View style={styles.button} onPress={props.onPress}>
+      <Text style={styles.buttonLabel}>{props.label}</Text>
+    </View>
+  );
+}
+
+function Chips(props: { colour: string; count?: number }): ReactNode {
+  return Array.from({ length: props.count ?? 3 }, (_, index) => (
+    <View
+      // biome-ignore lint/suspicious/noArrayIndexKey: chips are fixed, positional decoration.
+      key={index}
+      style={[styles.chip, { backgroundColor: props.colour }]}
+    />
+  ));
+}
+
+const justifications = [
+  "flex-start",
+  "center",
+  "flex-end",
+  "space-between",
+  "space-around",
+  "space-evenly",
+] as const;
+const alignments = ["flex-start", "center", "flex-end", "stretch"] as const;
+
+function FlexSection(): ReactNode {
+  return (
+    <Card
+      number={1}
+      title="Direction, justify, align, gap"
+      accent={accents.flex}
+    >
+      {justifications.map((justify) => (
+        <View key={justify} style={styles.row}>
+          <Text style={[styles.caption, { width: 92 }]}>{justify}</Text>
+          <View
+            style={[styles.track, { flexGrow: 1, justifyContent: justify }]}
+          >
+            <Chips colour={accents.flex} />
+          </View>
+        </View>
+      ))}
+      <View style={[styles.row, { alignItems: "stretch" }]}>
+        {alignments.map((align) => (
+          <View
+            key={align}
+            style={{
+              flexGrow: 1,
+              height: 64,
+              padding: 4,
+              gap: 3,
+              alignItems: align,
+              backgroundColor: "#fff4e6",
+              borderRadius: 4,
+            }}
+          >
+            <Text style={styles.caption}>{align}</Text>
+            <View
+              style={{
+                height: 10,
+                minWidth: 22,
+                backgroundColor: accents.flex,
+              }}
+            />
+          </View>
+        ))}
+      </View>
+      <View
+        style={[styles.track, { flexDirection: "column", height: 60, gap: 8 }]}
+      >
+        <View style={{ height: 8, backgroundColor: "#ffa94d" }} />
+        <View style={{ height: 8, backgroundColor: "#fd7e14" }} />
+        <View style={{ height: 8, backgroundColor: accents.flex }} />
+      </View>
+    </Card>
+  );
+}
+
+function BoxSection(): ReactNode {
+  return (
+    <Card
+      number={2}
+      title="Padding, margin, sizes, min/max"
+      accent={accents.box}
+    >
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+        <View style={{ padding: 12, backgroundColor: "#d3f9d8" }}>
+          <View
+            style={{ width: 24, height: 24, backgroundColor: accents.box }}
+          />
+        </View>
+        <View
+          style={{
+            paddingTop: 2,
+            paddingRight: 16,
+            paddingBottom: 8,
+            paddingLeft: 4,
+            backgroundColor: "#b2f2bb",
+          }}
+        >
+          <View
+            style={{ width: 24, height: 24, backgroundColor: accents.box }}
+          />
+        </View>
+        <View style={{ backgroundColor: "#ebfbee", padding: 4 }}>
+          <View
+            style={{
+              marginLeft: -8,
+              marginTop: 6,
+              width: 30,
+              height: 18,
+              backgroundColor: "#37b24d",
+            }}
+          />
+        </View>
+      </View>
+      <View style={{ height: 22, backgroundColor: "#ebfbee" }}>
+        <View
+          style={{ width: "50%", height: "100%", backgroundColor: "#69db7c" }}
+        />
+      </View>
+      <View style={{ flexDirection: "row", gap: 4, height: 22 }}>
+        <View
+          style={{ width: 300, maxWidth: "30%", backgroundColor: "#8ce99a" }}
+        />
+        <View style={{ width: 4, minWidth: 60, backgroundColor: "#51cf66" }} />
+        <View
+          style={{
+            minHeight: 30,
+            maxHeight: 14,
+            width: 40,
+            backgroundColor: "#2b8a3e",
+          }}
+        />
+      </View>
+    </Card>
+  );
+}
+
+function SizingSection(): ReactNode {
+  const bar = (style: ViewStyle, colour: string, label: string) => (
+    <View
+      style={[
+        {
+          height: 20,
+          justifyContent: "center",
+          paddingLeft: 4,
+          backgroundColor: colour,
+        },
+        style,
+      ]}
+    >
+      <Text style={{ fontSize: 10, color: "#ffffff" }}>{label}</Text>
+    </View>
+  );
+  return (
+    <Card number={3} title="Grow, shrink, basis" accent={accents.sizing}>
+      <View style={{ flexDirection: "row", gap: 4 }}>
+        {bar({ flexGrow: 1 }, "#74c0fc", "grow 1")}
+        {bar({ flexGrow: 2 }, "#339af0", "grow 2")}
+        {bar({ flexGrow: 3 }, accents.sizing, "grow 3")}
+      </View>
+      <View style={{ flexDirection: "row", gap: 4, width: 220 }}>
+        {bar({ width: 140, flexShrink: 0 }, "#1864ab", "shrink 0")}
+        {bar({ width: 140, flexShrink: 1 }, "#4dabf7", "shrink 1")}
+      </View>
+      <View style={{ flexDirection: "row", gap: 4 }}>
+        {bar({ flexBasis: 60 }, "#a5d8ff", "basis 60")}
+        {bar({ flexBasis: "40%" }, "#1c7ed6", "basis 40%")}
+        {bar({ flex: 1 }, "#228be6", "flex 1")}
+      </View>
+    </Card>
+  );
+}
+
+function PaintSection(): ReactNode {
+  return (
+    <Card number={4} title="Backgrounds, borders, radii" accent={accents.paint}>
+      <View style={[styles.row, { gap: 10 }]}>
+        <View style={{ width: 44, height: 44, backgroundColor: "#e599f7" }} />
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderWidth: 2,
+            borderColor: accents.paint,
+          }}
+        />
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderWidth: 4,
+            borderColor: "#862e9c",
+            borderRadius: 10,
+            backgroundColor: "#f3d9fa",
+          }}
+        />
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            backgroundColor: "#be4bdb",
+          }}
+        />
+        <View
+          style={{
+            width: 70,
+            height: 24,
+            borderRadius: 40,
+            backgroundColor: "#da77f2",
+          }}
+        />
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderWidth: 6,
+            borderColor: "#cc5de880",
+            backgroundColor: "#7048e840",
+          }}
+        />
+      </View>
+      <Text style={styles.caption}>
+        filled · 2pt outline · 4pt rounded · circle · pill (radius clamped) ·
+        translucent
+      </Text>
+    </Card>
+  );
+}
+
+function OpacitySection(): ReactNode {
+  return (
+    <Card number={5} title="Opacity stacking" accent={accents.opacity}>
+      <View style={[styles.row, { gap: 10 }]}>
+        {[1, 0.75, 0.5, 0.25].map((opacity) => (
+          <View
+            key={opacity}
+            style={{
+              width: 52,
+              height: 52,
+              padding: 6,
+              opacity,
+              backgroundColor: accents.opacity,
+            }}
+          >
+            <View
+              style={{ flexGrow: 1, opacity: 0.5, backgroundColor: "#ffffff" }}
+            />
+          </View>
+        ))}
+        <View style={{ opacity: 0.5, padding: 6, backgroundColor: "#ffdeeb" }}>
+          <Text style={{ fontSize: 13, color: "#a61e4d", opacity: 0.6 }}>
+            {"view 0.5 × text 0.6 × "}
+            <Text style={{ opacity: 0.5, fontWeight: "bold" }}>span 0.5</Text>
+          </Text>
+        </View>
+      </View>
+    </Card>
+  );
+}
+
+function TextSection(): ReactNode {
+  return (
+    <Card
+      number={6}
+      title="Text: runs, sizes, wrapping, alignment"
+      accent={accents.text}
+    >
+      <Text style={{ fontSize: 14, color: "#212529" }}>
+        {"Plain, "}
+        <Text style={{ color: "#e03131" }}>red</Text>
+        {", "}
+        <Text style={{ fontWeight: "medium", color: "#2f9e44" }}>
+          medium green
+        </Text>
+        {", "}
+        <Text style={{ fontWeight: "bold", color: "#1971c2" }}>
+          {"bold blue with a "}
+          <Text style={{ color: "#f08c00" }}>nested orange</Text>
+          {" run"}
+        </Text>
+        .
+      </Text>
+      <View style={styles.row}>
+        <Text style={{ fontSize: 10 }}>10pt</Text>
+        <Text style={{ fontSize: 14 }}>14pt</Text>
+        <Text style={{ fontSize: 20 }}>20pt</Text>
+        <Text style={{ fontSize: 28, fontWeight: "bold" }}>28pt</Text>
+      </View>
+      {(["start", "center", "end"] as const).map((textAlign) => (
+        <Text
+          key={textAlign}
+          style={{
+            textAlign,
+            fontSize: 12,
+            lineHeight: textAlign === "center" ? 22 : 16,
+            padding: 4,
+            backgroundColor: "#e3fafc",
+            color: "#0b7285",
+          }}
+        >
+          {`${textAlign}-aligned paragraph that wraps across lines inside its card, line height ${textAlign === "center" ? 22 : 16}pt.`}
+        </Text>
+      ))}
+      <Text style={{ fontSize: 12, color: "#495057" }}>
+        {"Explicit\nline breaks\nstay put."}
+      </Text>
+    </Card>
+  );
+}
+
+function PressSection(): ReactNode {
+  const [pressed, setPressed] = useState("nothing yet");
+  const [count, setCount] = useState(0);
+  const press = (target: string) => () => {
+    setPressed(target);
+    setCount((value) => value + 1);
+  };
+  return (
+    <Card number={7} title="Press targets" accent={accents.press}>
+      <View style={styles.row}>
+        <Button label="View button" onPress={press("view button")} />
+        <View
+          style={{ padding: 6, backgroundColor: "#e5dbff", borderRadius: 6 }}
+          onPress={press("outer view")}
+        >
+          <View
+            style={{ padding: 4, backgroundColor: "#b197fc", borderRadius: 4 }}
+            onPress={press("inner view")}
+          >
+            <Text style={{ fontSize: 11, color: "#ffffff" }}>inner wins</Text>
+          </View>
+        </View>
+      </View>
+      <Text style={{ fontSize: 13 }} onPress={press("paragraph")}>
+        {"Paragraph with "}
+        <Text
+          style={{ color: "#5f3dc4", fontWeight: "bold" }}
+          onPress={press("first link")}
+        >
+          first link
+        </Text>
+        {" and "}
+        <Text
+          style={{ color: "#c2255c", fontWeight: "bold" }}
+          onPress={press("second link")}
+        >
+          second link
+        </Text>
+        {"; elsewhere the paragraph itself."}
+      </Text>
+      <Text style={{ fontSize: 13, textAlign: "center" }}>
+        {"Centred: "}
+        <Text
+          style={[styles.link, { color: "#5f3dc4" }]}
+          onPress={press("centred link")}
+        >
+          centred link
+        </Text>
+        {" and "}
+        <Text
+          style={[styles.link, { color: "#c2255c" }]}
+          onPress={press("centred second")}
+        >
+          another
+        </Text>
+      </Text>
+      <Text style={{ fontSize: 13, textAlign: "end" }}>
+        {"End-aligned: "}
+        <Text
+          style={[styles.link, { color: "#5f3dc4" }]}
+          onPress={press("end link")}
+        >
+          end link
+        </Text>
+      </Text>
+      <Text style={styles.caption}>{`last press: ${pressed} (${count})`}</Text>
+    </Card>
+  );
+}
+
+function HiddenSection(): ReactNode {
+  const [boxHidden, setBoxHidden] = useState(false);
+  const [spanHidden, setSpanHidden] = useState(false);
+  return (
+    <Card number={8} title="Hidden toggling" accent={accents.hidden}>
+      <View style={styles.row}>
+        <Button
+          label={boxHidden ? "Show box" : "Hide box"}
+          onPress={() => setBoxHidden((value) => !value)}
+        />
+        <Button
+          label={spanHidden ? "Show span" : "Hide span"}
+          onPress={() => setSpanHidden((value) => !value)}
+        />
+      </View>
+      <View style={[styles.row, { backgroundColor: "#fff9db", padding: 4 }]}>
+        <View style={{ width: 30, height: 30, backgroundColor: "#ffd43b" }} />
+        <View
+          hidden={boxHidden}
+          style={{ width: 30, height: 30, backgroundColor: accents.hidden }}
+        />
+        <View style={{ width: 30, height: 30, backgroundColor: "#fab005" }} />
+      </View>
+      <Text style={styles.caption}>
+        The middle box takes no space when hidden.
+      </Text>
+      <Text style={{ fontSize: 13 }}>
+        {"Before "}
+        <Text
+          hidden={spanHidden}
+          style={{ color: accents.hidden, fontWeight: "bold" }}
+        >
+          [hideable span]
+        </Text>
+        {" after."}
+      </Text>
+    </Card>
+  );
+}
+
+const LIST_ROWS = 2_000;
+
+function ListSection(): ReactNode {
+  const [shown, setShown] = useState(true);
+  const [edits, setEdits] = useState(0);
+  return (
+    <Card
+      number={9}
+      title={`Large list: ${LIST_ROWS} rows`}
+      accent={accents.list}
+    >
+      <View style={styles.row}>
+        <Button
+          label={shown ? "Hide list" : "Show list"}
+          onPress={() => setShown((value) => !value)}
+        />
+        <Button
+          label="Edit row 0"
+          onPress={() => setEdits((value) => value + 1)}
+        />
+      </View>
+      <Text style={styles.caption}>
+        Scrolls natively; only rows in view are painted. Hiding keeps the scroll
+        position.
+      </Text>
+      <View hidden={!shown}>
+        <ScrollView
+          style={{ height: 220, borderWidth: 1, borderColor: "#adb5bd" }}
+        >
+          {Array.from({ length: LIST_ROWS }, (_, index) => (
+            <View
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
+              key={index}
+              style={[
+                styles.listRow,
+                { backgroundColor: index % 2 === 0 ? "#f8f9fa" : "#e9ecef" },
+              ]}
+            >
+              <Text style={[styles.listText, styles.listLabel]}>
+                {index === 0 && edits > 0
+                  ? `Row 0, edited ${edits} time${edits === 1 ? "" : "s"}, now long enough to wrap onto another line and push every row below it down`
+                  : `Row ${index}`}
+              </Text>
+              <Text
+                style={[
+                  styles.listText,
+                  styles.listNumber,
+                  { color: "#868e96" },
+                ]}
+              >{`#${(index * 7919) % 10007}`}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    </Card>
+  );
+}
+
+const tiles = [
+  "#c3fae8",
+  "#96f2d7",
+  "#63e6be",
+  "#38d9a9",
+  "#20c997",
+  "#12b886",
+  "#0ca678",
+  "#099268",
+  "#087f5b",
+  "#0b7285",
+  "#1864ab",
+  "#364fc7",
+];
+
+function ScrollSection(): ReactNode {
+  return (
+    <Card
+      number={10}
+      title="Nested scrolling, clipping"
+      accent={accents.scroll}
+    >
+      <ScrollView
+        style={{ height: 170, borderWidth: 1, borderColor: "#96f2d7" }}
+        contentContainerStyle={{ padding: 6, gap: 6 }}
+      >
+        <Text style={styles.caption}>
+          Vertical outer view; the strip below scrolls sideways and hands
+          vertical motion to the outer view.
+        </Text>
+        <ScrollView
+          horizontal
+          style={{ height: 56, backgroundColor: "#f1f3f5", borderRadius: 4 }}
+          contentContainerStyle={{ padding: 4, gap: 4 }}
+        >
+          {tiles.map((colour, index) => (
+            <View
+              key={colour}
+              style={{
+                width: 64,
+                height: 48,
+                borderRadius: 4,
+                backgroundColor: colour,
+                justifyContent: "center",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ fontSize: 11, color: "#ffffff" }}>
+                {`tile ${index + 1}`}
+              </Text>
+            </View>
+          ))}
+        </ScrollView>
+        {Array.from({ length: 8 }, (_, index) => (
+          <View
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
+            key={index}
+            style={{ padding: 6, backgroundColor: "#e6fcf5", borderRadius: 4 }}
+          >
+            <Text style={styles.listText}>{`Outer row ${index + 1}`}</Text>
+          </View>
+        ))}
+      </ScrollView>
+      <View style={[styles.row, { gap: 12 }]}>
+        <View
+          style={{
+            width: 96,
+            height: 64,
+            overflow: "hidden",
+            borderRadius: 12,
+            borderWidth: 2,
+            borderColor: accents.scroll,
+            backgroundColor: "#e6fcf5",
+          }}
+        >
+          {[0, 1, 2, 3].map((stripe) => (
+            <View
+              key={stripe}
+              style={{
+                width: 160,
+                height: 24,
+                flexShrink: 0,
+                marginLeft: -20 + stripe * 12,
+                backgroundColor: tiles[stripe * 3] ?? accents.scroll,
+              }}
+            />
+          ))}
+        </View>
+        <Text style={[styles.caption, { flexShrink: 1, minWidth: 0 }]}>
+          overflow: hidden clips the stripes to the padding box. Clipping is
+          rectangular: rounded corners do not clip yet.
+        </Text>
+      </View>
+    </Card>
+  );
+}
+
+const HOVER_ROWS = 200;
+
+/** Busy-waits on the JS thread only; the window must stay live meanwhile. */
+function blockJs(milliseconds: number): void {
+  const end = performance.now() + milliseconds;
+  while (performance.now() < end) {
+    /* Deliberately occupy only the JS thread. */
+  }
+}
+
+function HoverSection(): ReactNode {
+  const [presses, setPresses] = useState(0);
+  const [stalls, setStalls] = useState(0);
+  const [link, setLink] = useState("none yet");
+  return (
+    <Card number={11} title="Hover, press, cursor" accent={accents.hover}>
+      <Text style={styles.caption}>
+        Hover and pressed styles and the cursor are native: they keep working
+        while JS is blocked. Block JS, then scroll and hover the list below.
+      </Text>
+      <View style={styles.row}>
+        <Pressable
+          style={styles.pressable}
+          hoverStyle={styles.pressableHover}
+          pressedStyle={styles.pressablePressed}
+          onPress={() => setPresses((value) => value + 1)}
+        >
+          <Text style={styles.buttonLabel}>Pressable</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.pressable, styles.stall]}
+          hoverStyle={styles.stallHover}
+          pressedStyle={styles.stallPressed}
+          onPress={() => {
+            blockJs(500);
+            setStalls((value) => value + 1);
+          }}
+        >
+          <Text style={styles.buttonLabel}>Block JS for 500 ms</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.caption}>
+        {`presses ${presses} · stalls ${stalls} · last link: ${link}`}
+      </Text>
+      <Text style={{ fontSize: 13 }}>
+        {"Links take a hover colour and the pointer: "}
+        <Text
+          style={styles.hoverLink}
+          hoverStyle={styles.hoverLinkHover}
+          onPress={() => setLink("first")}
+        >
+          first link
+        </Text>
+        {", "}
+        <Text
+          style={styles.hoverLink}
+          hoverStyle={styles.hoverLinkHover}
+          onPress={() => setLink("second")}
+        >
+          second link
+        </Text>
+        {"; selectable-looking text shows the "}
+        <Text style={{ cursor: "text", fontWeight: "medium" }}>I-beam</Text>.
+      </Text>
+      <View style={styles.grow} hoverStyle={styles.growHover}>
+        <Text style={styles.listText}>
+          Hover grows this box's vertical padding: a layout overlay.
+        </Text>
+      </View>
+      <ScrollView
+        style={{ height: 140, borderWidth: 1, borderColor: accents.hover }}
+      >
+        {Array.from({ length: HOVER_ROWS }, (_, index) => (
+          <View
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
+            key={index}
+            style={styles.hoverRow}
+            hoverStyle={styles.hoverRowHover}
+          >
+            <Text style={styles.listText}>{`Hoverable row ${index}`}</Text>
+          </View>
+        ))}
+      </ScrollView>
+    </Card>
+  );
+}
+
+function Gallery(): ReactNode {
+  return (
+    <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Tansy gallery</Text>
+        <Text style={styles.subtitle}>
+          Every style field, nested text, press targets, hidden toggling, a
+          large scrolling list, nested scroll views and native hover, press and
+          cursor styles. The page scrolls too.
+        </Text>
+      </View>
+      <View style={styles.columns}>
+        <View style={styles.column}>
+          <FlexSection />
+          <BoxSection />
+          <SizingSection />
+          <HoverSection />
+        </View>
+        <View style={styles.column}>
+          <PaintSection />
+          <OpacitySection />
+          <TextSection />
+          <ScrollSection />
+        </View>
+        <View style={styles.column}>
+          <PressSection />
+          <HiddenSection />
+          <ListSection />
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+render(<Gallery />);
