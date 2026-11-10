@@ -23,6 +23,7 @@ mod focus;
 mod hit;
 mod interaction;
 mod layout;
+mod list;
 mod nodes;
 mod paint;
 mod scroll;
@@ -39,7 +40,7 @@ use interaction::Interaction;
 use layout::{LayoutTree, TextLeaf};
 use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
 use scroll::{Axes, ScrollState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tansy_core::{
     ChangeSet, Kind, NodeId, NodeKind, NodeRef, Overflow, Props, Scroll, Style, Tree,
 };
@@ -67,6 +68,12 @@ pub(crate) struct Counters {
     /// Child subtree extents read by culled paint: binary-search probes, order checks
     /// and the per-child clip test.
     pub(crate) extent_reads: u64,
+    /// List indices rebuilt after structural commits.
+    pub(crate) list_rebuilds: u64,
+    /// Window rows visited for independent layout.
+    pub(crate) list_rows: u64,
+    /// Core children read while propagating percentage growth outside list windows.
+    pub(crate) growth_child_reads: u64,
 }
 
 #[cfg(test)]
@@ -85,6 +92,9 @@ impl std::ops::Sub for Counters {
             painted: self.painted - earlier.painted,
             growth: self.growth - earlier.growth,
             extent_reads: self.extent_reads - earlier.extent_reads,
+            list_rebuilds: self.list_rebuilds - earlier.list_rebuilds,
+            list_rows: self.list_rows - earlier.list_rows,
+            growth_child_reads: self.growth_child_reads - earlier.growth_child_reads,
         }
     }
 }
@@ -176,6 +186,14 @@ pub(crate) struct Renderer {
     paint: paint::Scratch,
     /// Every node with scroll state, clamped after each layout.
     scrollers: HashSet<Slot>,
+    /// Every live node whose props declare `list`, realized or not. Empty means no list
+    /// work at all, which keeps list checks off the ordinary paths.
+    lists: HashSet<NodeId>,
+    /// Row order and visibility of each list in `lists` whose index has been built,
+    /// kept current for every commit, whether or not the list is in a window.
+    list_indices: HashMap<NodeId, list::RowIndex>,
+    /// User scroll positions survive eviction of layout and shaped text.
+    dormant_scroll: HashMap<NodeId, ScrollState>,
     interaction: Interaction,
     counters: Counters,
     focus: focus::Focus,
@@ -199,6 +217,9 @@ impl Renderer {
             hits: hit::HitIndex::default(),
             paint: paint::Scratch::default(),
             scrollers: HashSet::new(),
+            lists: HashSet::new(),
+            list_indices: HashMap::new(),
+            dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
             counters: Counters::default(),
             focus: focus::Focus::default(),
@@ -207,6 +228,7 @@ impl Renderer {
             tree.get(root)
                 .is_some_and(|node| matches!(node.kind(), NodeKind::Root))
         );
+        renderer.initialize_list_indices(tree);
         let mut pending = Pending::default();
         renderer.queue_resync(root_slot, &mut pending);
         renderer.finish(tree, pending, &[]);
@@ -216,11 +238,18 @@ impl Renderer {
     /// Brings derived state in step with one successful commit of `tree`.
     pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
         let mut pending = Pending::default();
+        // List discovery needs these core lookups; reuse them in both ordinary commit
+        // passes instead of paying an extra identity lookup for every mounted node.
+        let live_changes: Vec<_> = changes
+            .live
+            .iter()
+            .map(|change| (change, live(tree, change.id)))
+            .collect();
+        self.prepare_lists(tree, changes, &live_changes, &mut pending);
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
-        for change in &changes.live {
-            let node = live(tree, change.id);
-            match (self.nodes.slot(change.id), role(node)) {
+        for &(change, node) in &live_changes {
+            match (self.nodes.slot(change.id), self.active_role(node)) {
                 (None, Some(role)) => {
                     let slot = self.create(node, role);
                     pending.fresh.push(slot);
@@ -243,8 +272,12 @@ impl Renderer {
             }
         }
         pending.fresh = fresh;
-        for change in &changes.live {
-            let node = live(tree, change.id);
+        for &(change, node) in &live_changes {
+            // Fresh paragraphs read the final core subtree in `finish`; existing
+            // parents' child changes cover newly created inline content too.
+            if change.created {
+                continue;
+            }
             let owned = self.nodes.slot(change.id).filter(|&slot| {
                 let marks = self.nodes.get(slot).marks;
                 !marks.fresh && !marks.retire
@@ -276,8 +309,14 @@ impl Renderer {
                 || change.press
                 || change.hidden
                 || change.scroll
+                || change.list
             {
-                self.refresh_props(slot, node, restyled || change.scroll, &mut pending);
+                self.refresh_props(
+                    slot,
+                    node,
+                    restyled || change.scroll || change.list,
+                    &mut pending,
+                );
             }
             if restyled || change.parent {
                 self.queue_growth(slot, &mut pending);
@@ -290,7 +329,7 @@ impl Renderer {
             {
                 self.queue_paragraph(slot, &mut pending);
             }
-            if change.children {
+            if change.children || change.list {
                 if paragraph {
                     self.queue_paragraph(slot, &mut pending);
                 } else {
@@ -301,13 +340,17 @@ impl Renderer {
                 self.nodes.get_mut(slot).parent = None;
             }
         }
+        self.update_list_visibility(tree, changes);
+        for id in &changes.destroyed {
+            self.dormant_scroll.remove(id);
+        }
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
         self.validate_focus(tree);
     }
 
-    fn finish(&mut self, tree: &Tree, pending: Pending, destroyed: &[NodeId]) {
-        let mut retired = pending.retire;
+    fn finish(&mut self, tree: &Tree, mut pending: Pending, destroyed: &[NodeId]) {
+        let mut retired = std::mem::take(&mut pending.retire);
         // Spans and raw strings own no derived state.
         retired.extend(destroyed.iter().filter_map(|&id| self.nodes.slot(id)));
         // Detach before attaching anything: a child can move out of a parent that is
@@ -316,7 +359,23 @@ impl Renderer {
             let layout = self.nodes.get(slot).layout;
             self.layout.set_children(layout, &[]);
         }
-        self.attach_children(tree, &pending.resync);
+        self.attach_children(tree, &mut pending);
+        let retiring: HashSet<_> = retired.iter().copied().collect();
+        let mut list_parents = HashSet::new();
+        for &slot in &retired {
+            if let Some(parent) = self.nodes.get(slot).parent
+                && self.nodes.occupied(parent)
+                && self.is_list(parent)
+            {
+                list_parents.insert(parent);
+            }
+        }
+        for parent in list_parents {
+            self.nodes
+                .get_mut(parent)
+                .children
+                .retain(|child| !retiring.contains(child));
+        }
         for slot in retired {
             self.retire(slot);
         }
@@ -338,17 +397,17 @@ impl Renderer {
             Role::Paragraph => {
                 let leaf = self.layout.text_leaf();
                 self.layout.set_children(container, &[leaf]);
-                let paragraph = Content::Paragraph(Box::new(ParagraphState::new(leaf, node)));
+                let paragraph = Content::Paragraph(Box::new(ParagraphState::new(leaf)));
                 let slot = self
                     .nodes
                     .insert(NodeState::new(node.id(), paragraph, container));
                 self.layout.bind(leaf, slot);
-                self.counters.paragraphs += 1;
                 slot
             }
             Role::Root => unreachable!("native roots are registered, never created by commits"),
         };
         self.nodes.get_mut(slot).marks.fresh = true;
+        self.nodes.get_mut(slot).hidden = props(node).is_some_and(|props| props.hidden);
         self.queue_restyle(slot);
         slot
     }
@@ -380,8 +439,18 @@ impl Renderer {
         let Some(props) = props(node) else {
             unreachable!("only views and paragraphs are refreshed");
         };
+        if props.list.is_some() {
+            self.lists.insert(node.id());
+        }
         self.refresh_style(slot, node);
+        let preserved_scroll = self.dormant_scroll.remove(&node.id());
         let state = self.nodes.get_mut(slot);
+        if state.scroll.is_none() {
+            state.scroll = preserved_scroll;
+        }
+        if state.scroll.is_some() {
+            self.scrollers.insert(slot);
+        }
         state.interest = nodes::Interest {
             press: props.press,
             hover: props.focusable || overlay::hover_relevant(props),
@@ -390,8 +459,8 @@ impl Renderer {
         state.hidden = props.hidden;
         // Core keeps `scroll` at none on Text.
         debug_assert!(matches!(state.content, Content::View) || props.scroll == Scroll::None);
-        match (state.scroll.as_mut(), ScrollState::new(props.scroll)) {
-            (Some(existing), Some(_)) => existing.set_axes(props.scroll),
+        match (state.scroll.as_mut(), ScrollState::new(scroll_axes(props))) {
+            (Some(existing), Some(_)) => existing.set_axes(scroll_axes(props)),
             (None, Some(fresh)) => {
                 state.scroll = Some(fresh);
                 self.scrollers.insert(slot);
@@ -409,7 +478,9 @@ impl Renderer {
             let Some(parent) = self.nodes.slot(parent.id()) else {
                 unreachable!("the parent of a View or paragraph owns derived state");
             };
-            self.queue_resync(parent, pending);
+            if !self.is_list(parent) {
+                self.queue_resync(parent, pending);
+            }
         }
     }
 
@@ -424,7 +495,8 @@ impl Renderer {
         let state = self.nodes.get_mut(slot);
         state.decoration = decoration(&style);
         // Overflow on a paragraph has no effect.
-        state.clips = matches!(state.content, Content::View) && view_clips(&style, props.scroll);
+        state.clips =
+            matches!(state.content, Content::View) && view_clips(&style, scroll_axes(props));
     }
 
     fn queue_owner(&mut self, node: NodeRef<'_>, pending: &mut Pending) {
@@ -432,7 +504,8 @@ impl Renderer {
         // in full when that Text is attached under a View or the root.
         if let Some(paragraph) = owning_paragraph(node) {
             let Some(slot) = self.nodes.slot(paragraph.id()) else {
-                unreachable!("a Text under a View or the root owns paragraph state");
+                debug_assert!(self.active_role(paragraph).is_none());
+                return;
             };
             self.queue_paragraph(slot, pending);
         }
@@ -473,9 +546,17 @@ impl Renderer {
 
     /// Re-reads each changed parent's children once and attaches the visible ones.
     /// Every child was detached first, so Taffy never searches a previous parent's list.
-    fn attach_children(&mut self, tree: &Tree, parents: &[Slot]) {
+    fn attach_children(&mut self, tree: &Tree, pending: &mut Pending) {
         let mut layout_children = Vec::new();
-        for &parent in parents {
+        let mut cursor = 0;
+        while let Some(&parent) = pending.resync.get(cursor) {
+            cursor += 1;
+            let id = self.nodes.get(parent).id;
+            if self.lists.contains(&id) {
+                debug_assert!(self.list_indices.contains_key(&id));
+                self.nodes.get_mut(parent).marks.children = false;
+                continue;
+            }
             let state = self.nodes.get_mut(parent);
             state.marks.children = false;
             let mut visible = std::mem::take(&mut state.children);
@@ -483,9 +564,10 @@ impl Renderer {
             layout_children.clear();
             for child in live(tree, state.id).children() {
                 self.counters.child_reads += 1;
-                let Some(slot) = self.nodes.slot(child.id()) else {
-                    unreachable!("every child of a View or the root owns derived state");
-                };
+                let slot = self
+                    .nodes
+                    .slot(child.id())
+                    .unwrap_or_else(|| self.queue_realize_row(tree, child.id(), parent, pending));
                 let child_state = self.nodes.get_mut(slot);
                 child_state.parent = Some(parent);
                 if !child_state.hidden {
@@ -527,6 +609,12 @@ impl Renderer {
                     .map_or(1.0, |parent| self.nodes.get(parent).child_growth);
                 let node = live(tree, state.id);
                 let outgoing = match (&state.content, props(node)) {
+                    (Content::View, Some(_))
+                        if !self.lists.is_empty()
+                            && state.parent.is_some_and(|parent| self.is_list(parent)) =>
+                    {
+                        incoming
+                    }
                     (Content::View, Some(props)) => {
                         let style = overlay::effective(props, self.activity(state.id, props));
                         crate::style::bounded_percentages(&style, incoming).1
@@ -545,11 +633,17 @@ impl Renderer {
                     self.queue_restyle(slot);
                 }
                 if changed_out && container {
-                    for child in node.children() {
-                        let Some(child) = self.nodes.slot(child.id()) else {
-                            unreachable!("every child of a View or the root owns derived state");
-                        };
-                        stack.push(child);
+                    if self.is_list(slot) {
+                        // Omitted rows inherit the current growth when realized.
+                        stack.extend_from_slice(&self.nodes.get(slot).children);
+                    } else {
+                        for child in node.children() {
+                            self.counters.growth_child_reads += 1;
+                            let child = self.nodes.slot(child.id()).unwrap_or_else(|| {
+                                unreachable!("ordinary container children own derived state")
+                            });
+                            stack.push(child);
+                        }
                     }
                 }
             }
@@ -577,9 +671,7 @@ impl Renderer {
             activity.focused = self.focus.shows_ring_on(id);
             activity
         }) == Rebuild::Remeasure;
-        if remeasure {
-            let leaf = paragraph.leaf;
-            layout.mark_dirty(leaf);
+        if remeasure && layout.mark_dirty(paragraph.leaf) {
             counters.layout_writes += 1;
         }
         remeasure
@@ -592,40 +684,7 @@ impl Renderer {
         if self.scale.map(f32::to_bits) != Some(scale.to_bits()) {
             self.rescale(scale);
         }
-        for ticket in std::mem::take(&mut self.restyle) {
-            // A node retired after it was queued needs no style.
-            let Some(slot) = self.nodes.redeem(ticket) else {
-                continue;
-            };
-            let id = self.nodes.get(slot).id;
-            let node = live(tree, id);
-            let activity = props(node).map_or(Activity::IDLE, |props| self.activity(id, props));
-            let state = self.nodes.get_mut(slot);
-            state.marks.style = false;
-            let style = match (&state.content, props(node)) {
-                (Content::Root, _) => continue,
-                (Content::View, Some(props)) => layout::container_style(
-                    &overlay::effective(props, activity),
-                    layout::overflow(state.clips, props.scroll),
-                    state.growth,
-                    scale,
-                ),
-                (Content::Paragraph(_), Some(props)) => layout::container_style(
-                    &overlay::effective(props, activity),
-                    layout::overflow(false, Scroll::None),
-                    state.growth,
-                    scale,
-                ),
-                (Content::View | Content::Paragraph(_), None) => {
-                    unreachable!("views and paragraphs have props")
-                }
-            };
-            self.counters.styled += 1;
-            let node = state.layout;
-            if self.layout.set_style(node, style) {
-                self.counters.layout_writes += 1;
-            }
-        }
+        self.convert_styles(tree, scale);
         let root = self.nodes.get(self.root).layout;
         let Self {
             nodes,
@@ -645,9 +704,28 @@ impl Renderer {
                 paragraph.measure(known, available, scale, text, counters)
             },
         );
-        // Content or viewport sizes may have changed; keep every offset reachable.
+        self.layout_lists(tree, scale, window);
+        self.clamp_scrollers(scale);
+        // Focus overlays can resize the target; reveal its newly laid-out border box.
+        if let Some(target) = self.focus.reveal.take() {
+            let moved = self.reveal_focus(tree, target);
+            if !moved.is_empty() {
+                // Their windows were computed for the old offsets; rows that the reveal
+                // brought into view must be laid out in this frame, not the next.
+                self.layout_list_set(tree, moved, scale, window);
+                self.clamp_scrollers(scale);
+            }
+        }
+    }
+
+    /// Content or viewport sizes may have changed; keeps every non-list offset
+    /// reachable. Lists clamp their own offsets from index arithmetic.
+    fn clamp_scrollers(&mut self, scale: f32) {
         for &slot in &self.scrollers {
             let state = self.nodes.get_mut(slot);
+            if self.list_indices.contains_key(&state.id) {
+                continue;
+            }
             let extent = self.layout.scroll_extent(state.layout);
             let Some(scroll) = state.scroll.as_mut() else {
                 unreachable!("registered scrollers hold scroll state");
@@ -657,9 +735,42 @@ impl Renderer {
                 y: extent.height / scale,
             });
         }
-        // Focus overlays can resize the target; reveal its newly laid-out border box.
-        if let Some(target) = self.focus.reveal.take() {
-            self.reveal_focus(target);
+    }
+
+    fn convert_styles(&mut self, tree: &Tree, scale: f32) {
+        for ticket in std::mem::take(&mut self.restyle) {
+            // A node retired after it was queued needs no style.
+            let Some(slot) = self.nodes.redeem(ticket) else {
+                continue;
+            };
+            let id = self.nodes.get(slot).id;
+            let node = live(tree, id);
+            let activity = props(node).map_or(Activity::IDLE, |props| self.activity(id, props));
+            let state = self.nodes.get_mut(slot);
+            state.marks.style = false;
+            let style = match (&state.content, props(node)) {
+                (Content::Root, _) => continue,
+                (Content::View, Some(props)) => layout::container_style(
+                    &overlay::effective(props, activity),
+                    layout::overflow(state.clips, scroll_axes(props)),
+                    state.growth,
+                    scale,
+                ),
+                (Content::Paragraph(_), Some(props)) => layout::container_style(
+                    &overlay::effective(props, activity),
+                    layout::overflow(false, Scroll::None),
+                    state.growth,
+                    scale,
+                ),
+                (Content::View | Content::Paragraph(_), None) => {
+                    unreachable!("views and paragraphs have props")
+                }
+            };
+            self.counters.styled += 1;
+            let node = state.layout;
+            if self.layout.set_style(node, style) {
+                self.counters.layout_writes += 1;
+            }
         }
     }
 
@@ -724,6 +835,49 @@ impl Renderer {
             .map(|painted| painted.bounds)
     }
 
+    #[cfg(test)]
+    pub(crate) fn hit_regions(&self) -> usize {
+        self.hits.region_count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_paragraph(&self, id: NodeId) -> bool {
+        self.nodes
+            .slot(id)
+            .is_some_and(|slot| self.nodes.get(slot).paragraph_ref().is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layout_dirty(&self) -> bool {
+        self.layout.dirty(self.nodes.get(self.root).layout)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn list_window(&self, id: NodeId) -> Vec<NodeId> {
+        let slot = self
+            .nodes
+            .slot(id)
+            .unwrap_or_else(|| unreachable!("test list exists"));
+        self.nodes
+            .get(slot)
+            .children
+            .iter()
+            .map(|&child| self.nodes.get(child).id)
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_layout(&self, id: NodeId) -> Option<Bounds<Pixels>> {
+        let slot = self.nodes.slot(id)?;
+        let placement = self.layout.row_placement(self.nodes.get(slot).layout);
+        Some(layout::snapped(
+            placement.x,
+            placement.y,
+            placement,
+            self.scale.unwrap_or(1.0),
+        ))
+    }
+
     /// Frames painted so far.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn frames(&self) -> u64 {
@@ -769,4 +923,14 @@ fn live(tree: &Tree, id: NodeId) -> NodeRef<'_> {
         Some(node) => node,
         None => unreachable!("change sets and derived state name live nodes only"),
     }
+}
+
+fn scroll_axes(props: &Props) -> Scroll {
+    props
+        .list
+        .as_deref()
+        .map_or(props.scroll, |list| match list.axis {
+            tansy_core::ListAxis::Vertical => Scroll::Vertical,
+            tansy_core::ListAxis::Horizontal => Scroll::Horizontal,
+        })
 }

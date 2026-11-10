@@ -1,5 +1,8 @@
 import type { Color, Length, Style } from "./protocol.js";
 
+/** Maximum supported layout measurement in logical points (2^24). */
+export const MAX_LAYOUT_POINTS = 2 ** 24;
+
 export type Dimension = number | "auto" | `${number}%`;
 interface EdgesStyle {
   padding?: number;
@@ -94,7 +97,7 @@ function numeric(
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
-    Math.abs(value) > 16777216 ||
+    Math.abs(value) > MAX_LAYOUT_POINTS ||
     (!signed && value < 0)
   )
     return invalid(component, key, value);
@@ -112,7 +115,7 @@ function length(value: unknown, component: string, key: string): Length {
       else return invalid(component, key, value);
     }
     const percent = Number(digits);
-    if (!count || !Number.isFinite(percent) || percent > 16777216)
+    if (!count || !Number.isFinite(percent) || percent > MAX_LAYOUT_POINTS)
       return invalid(component, key, value);
     return { percent };
   }

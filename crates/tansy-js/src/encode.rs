@@ -118,6 +118,10 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             object.set("child", child.get())?;
             "not_child"
         }
+        Reason::Conflict { id } => {
+            object.set("id", id.get())?;
+            "conflict"
+        }
         Reason::Revision => "revision",
     };
     object.set("code", code)?;

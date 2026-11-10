@@ -392,3 +392,26 @@ fn keyboard_events_validate_owned_keys_and_exact_payloads() {
     invalid["unknown"] = json!(true);
     assert!(serde_json::from_value::<Event>(invalid).is_err());
 }
+
+#[test]
+fn list_measurements_enforce_every_bound_and_name_the_field() {
+    for value in [
+        0.0,
+        -1.0,
+        f64::NAN,
+        f64::INFINITY,
+        MAX_MAGNITUDE,
+        MAX_MAGNITUDE + 1.0,
+    ] {
+        let extent = ItemExtent::new(value);
+        assert_eq!(extent.is_ok(), value == MAX_MAGNITUDE);
+        if let Err(error) = extent {
+            assert!(error.to_string().contains("item_extent"));
+        }
+        let overscan = Overscan::new(value);
+        assert_eq!(overscan.is_ok(), value == 0.0 || value == MAX_MAGNITUDE);
+        if let Err(error) = overscan {
+            assert!(error.to_string().contains("overscan"));
+        }
+    }
+}

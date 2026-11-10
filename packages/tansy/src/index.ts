@@ -18,3 +18,5 @@ export {
 } from "./renderer.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
+
+export { List, type ListProps } from "./list.js";

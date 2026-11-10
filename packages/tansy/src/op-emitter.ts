@@ -77,6 +77,8 @@ export function createEmitter(
         if (current.props.focusable) props.focusable = true;
         if (current.props.onPress) props.press = true;
         if (current.hidden || current.props.hidden) props.hidden = true;
+        if (current.type === "View" && current.props.list)
+          props.list = current.props.list;
         const scroll = current.props.scroll ?? "none";
         if (current.type === "View" && scroll !== "none") props.scroll = scroll;
       }
@@ -218,6 +220,12 @@ export function createEmitter(
     const hiddenChanged =
       Boolean(props.hidden) !== Boolean(instance.props.hidden);
     const scroll = props.scroll ?? "none";
+    const list = props.list;
+    const previousList = instance.props.list;
+    const listChanged =
+      list?.axis !== previousList?.axis ||
+      list?.item_extent !== previousList?.item_extent ||
+      list?.overscan !== previousList?.overscan;
     const scrollChanged = scroll !== (instance.props.scroll ?? "none");
     instance.props = props;
     instance.style = style;
@@ -233,7 +241,8 @@ export function createEmitter(
         pressedChanged ||
         pressChanged ||
         hiddenChanged ||
-        scrollChanged)
+        scrollChanged ||
+        listChanged)
     ) {
       const patch: PropsPatch = {};
       if (styleChanged)
@@ -254,6 +263,7 @@ export function createEmitter(
       if (pressChanged) patch.press = { set: Boolean(props.onPress) };
       if (hiddenChanged)
         patch.hidden = { set: instance.hidden || Boolean(props.hidden) };
+      if (listChanged) patch.list = list ? { set: list } : "reset";
       if (scrollChanged)
         patch.scroll = scroll === "none" ? "reset" : { set: scroll };
       ops.push({ op: "patch", id: nativeId(instance), props: patch });

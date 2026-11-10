@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 7 as const;
+export const PROTOCOL_VERSION = 8 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -17,6 +17,12 @@ export type Overflow = "visible" | "hidden";
 export type Cursor = "default" | "pointer" | "text";
 /** Scroll axes of a View; the offset is native state, never a prop. */
 export type Scroll = "none" | "vertical" | "horizontal" | "both";
+/** Fixed-extent native list declaration. */
+export interface ListConfig {
+  axis: "vertical" | "horizontal";
+  item_extent: number;
+  overscan?: number;
+}
 export type Length =
   | "auto"
   | { points: number; percent?: never }
@@ -67,9 +73,10 @@ export interface Props {
   focusable?: boolean;
   hidden?: boolean;
   scroll?: Scroll;
+  list?: ListConfig;
 }
 /** Text props: the View shape without `scroll`. */
-export type TextNodeProps = Omit<Props, "scroll">;
+export type TextNodeProps = Omit<Props, "scroll" | "list">;
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
   style?: Patch<Style>;
@@ -81,6 +88,7 @@ export interface PropsPatch {
   hidden?: Patch<boolean>;
   /** Anything but "keep" on a Text target is an apply `kind` error. */
   scroll?: Patch<Scroll>;
+  list?: Patch<ListConfig>;
 }
 export type Kind =
   | { view: Props; text?: never; raw?: never }
@@ -140,7 +148,7 @@ export type Reason =
     }
   | { code: "revision" }
   | { code: "id"; id: NodeId; high_water?: NodeId }
-  | { code: "missing" | "kind"; id: NodeId }
+  | { code: "missing" | "kind" | "conflict"; id: NodeId }
   | { code: "attached"; id: NodeId; parent: NodeId }
   | {
       code: "child_kind" | "cycle" | "not_child";

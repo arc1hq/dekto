@@ -7,10 +7,10 @@ fn session_and_attributes() -> TestResult {
         const descriptor = Object.getOwnPropertyDescriptor(globalThis, '__tansy');
         console.log(descriptor.writable, descriptor.configurable, Object.isFrozen(__tansy.startup), Object.isFrozen(__tansy.startup.roots));
         for (const key of Object.keys(__tansy)) if (Object.getOwnPropertyDescriptor(__tansy,key).writable) throw Error(key);
-        try { __tansy.commit({version:7,ops:[]}); } catch(e) { console.log(e instanceof Error); }
-        __tansy.acknowledge({version:7});
-        try { __tansy.acknowledge({version:7}); } catch(e) { console.log('twice'); }
-        __tansy.commit({version:7,ops:[]});
+        try { __tansy.commit({version:8,ops:[]}); } catch(e) { console.log(e instanceof Error); }
+        __tansy.acknowledge({version:8});
+        try { __tansy.acknowledge({version:8}); } catch(e) { console.log('twice'); }
+        __tansy.commit({version:8,ops:[]});
     ",
     )?;
     assert!(outputs.iter().any(
@@ -73,14 +73,14 @@ fn fatal_shapes_and_throwing_handler() -> TestResult {
             "version",
         ),
         (
-            "__tansy.acknowledge({version:7});__tansy.commit(null)",
+            "__tansy.acknowledge({version:8});__tansy.commit(null)",
             StopReason::Decode,
             "decode",
         ),
     ] {
         let (sender, receiver) = mpsc::channel();
         let source = format!(
-            "__tansy.listen({{event(){{}},fatal(e){{console.log(e.kind);try{{__tansy.commit({{version:7,ops:[]}})}}catch(e){{console.log('stopped')}}throw Error('fatal-handler')}}}});{script}"
+            "__tansy.listen({{event(){{}},fatal(e){{console.log(e.kind);try{{__tansy.commit({{version:8,ops:[]}})}}catch(e){{console.log('stopped')}}throw Error('fatal-handler')}}}});{script}"
         );
         let handle = spawn(options(&source), move |output| {
             let _ = sender.send(output);
@@ -105,7 +105,7 @@ fn fatal_shapes_and_throwing_handler() -> TestResult {
 #[test]
 fn apply_fatal_is_delivered_once_and_stops_events() -> TestResult {
     let outputs = manual(
-        "__tansy.acknowledge({version:7});__tansy.listen({event(){console.log('event')},fatal(e){console.log(e.kind,e.error.level,e.error.reason.code)}})",
+        "__tansy.acknowledge({version:8});__tansy.listen({event(){console.log('event')},fatal(e){console.log(e.kind,e.error.level,e.error.reason.code)}})",
         vec![
             Message::Apply(ApplyError::Batch {
                 reason: tansy_core::Reason::Revision,
@@ -179,7 +179,7 @@ fn console_inspects_value_classes_without_throwing() -> TestResult {
 fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
     let outputs = manual(
         r"
-        __tansy.acknowledge({version:7});
+        __tansy.acknowledge({version:8});
         __tansy.listen({event(){throw Error('replaced')},fatal(){}});
         __tansy.listen({event(e){console.log(e.node)},fatal(){}});
         console = null; setTimeout = null; queueMicrotask = null; performance = null;
@@ -195,7 +195,7 @@ fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
             .any(|output| matches!(output,Output::Exception {message,..} if message != "replaced"))
     );
     let outputs = manual(
-        "__tansy.acknowledge({version:7})",
+        "__tansy.acknowledge({version:8})",
         vec![Message::Event(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,

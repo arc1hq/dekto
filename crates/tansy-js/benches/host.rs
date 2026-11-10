@@ -12,7 +12,7 @@ fn options(source: String) -> Options {
         source,
         name: "bench.js".into(),
         startup: Startup {
-            version: 7,
+            version: 8,
             roots: vec![],
         },
         limits: Limits::default(),
@@ -31,10 +31,10 @@ fn ready(receiver: &mpsc::Receiver<Output>) -> Result<()> {
 }
 fn expression(count: usize) -> String {
     if count == 0 {
-        "({version:7,ops:[{op:'text',id:65536,text:'1'}]})".into()
+        "({version:8,ops:[{op:'text',id:65536,text:'1'}]})".into()
     } else {
         format!(
-            "(()=>{{const ops=[];for(let index=0;index<{count};index++){{const id=65536+index;ops.push({{op:'create',id,kind:{{view:{{style:{{gap:2,width:{{points:20}}}}}}}}}},{{op:'append',parent:0,child:id}})}}return {{version:7,ops}}}})()"
+            "(()=>{{const ops=[];for(let index=0;index<{count};index++){{const id=65536+index;ops.push({{op:'create',id,kind:{{view:{{style:{{gap:2,width:{{points:20}}}}}}}}}},{{op:'append',parent:0,child:id}})}}return {{version:8,ops}}}})()"
         )
     }
 }
@@ -57,7 +57,7 @@ fn measurements() -> Result<()> {
         let context = Context::full(&runtime)?;
         context.with(|ctx| -> Result<()> {
             let keys = decode::Keys::new(&ctx)?;
-            let _ = decode::acknowledgement(ctx.eval("({version:7})")?, &keys)?;
+            let _ = decode::acknowledgement(ctx.eval("({version:8})")?, &keys)?;
             let value: Value = ctx.eval(expression(count))?;
             ctx.globals().set("retainedBatch", value.clone())?;
             std::hint::black_box(decode::batch(value.clone(), &keys)?);
@@ -95,7 +95,7 @@ fn measurements() -> Result<()> {
         let (sender, receiver) = mpsc::channel();
         let handle = spawn(
             options(format!(
-                "__tansy.acknowledge({{version:7}});const batch={};for(let index=0;index<41;index++){{const start=performance.now();__tansy.commit(batch);console.log(performance.now()-start)}}",
+                "__tansy.acknowledge({{version:8}});const batch={};for(let index=0;index<41;index++){{const start=performance.now();__tansy.commit(batch);console.log(performance.now()-start)}}",
                 expression(count)
             )),
             move |output| {

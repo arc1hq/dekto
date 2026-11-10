@@ -29,7 +29,7 @@ fn fatal_slot_survives_full_queue_and_rejects_later_events() -> TestResult {
     handle.apply_error(ApplyError::Batch {
         reason: tansy_core::Reason::Version {
             actual: 1,
-            expected: 7,
+            expected: 8,
         },
     })?;
     assert!(matches!(handle.event(event), Err(Error::Stopped)));
@@ -92,7 +92,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
     let mut reasons = vec![
         Reason::Version {
             actual: 1,
-            expected: 7,
+            expected: 8,
         },
         Reason::Revision,
         Reason::Id {
@@ -163,7 +163,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
             serde_json::to_value(&event)?
         );
         let keys = crate::decode::Keys::new(&ctx)?;
-        let value: Value = ctx.eval("({version:7,ops:[]})")?;
+        let value: Value = ctx.eval("({version:8,ops:[]})")?;
         assert_eq!(
             crate::decode::benchmark_batch::<false>(value.clone(), &keys)?,
             crate::decode::batch(value, &keys)?
@@ -175,7 +175,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
 #[test]
 fn malformed_registration_preserves_session_and_listeners() -> TestResult {
     let outputs = manual(
-        "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:7});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:7,ops:[]})",
+        "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:8});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:8,ops:[]})",
         vec![Message::Event(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
@@ -245,7 +245,7 @@ fn check_envelope_encoders(
     parent: tansy_core::NodeId,
 ) -> TestResult {
     let startup = Startup {
-        version: 7,
+        version: 8,
         roots: vec![parent, id],
     };
     ctx.globals()
@@ -263,9 +263,9 @@ fn check_envelope_encoders(
         (
             encode::Fatal::Version {
                 actual: 2,
-                expected: 7,
+                expected: 8,
             },
-            serde_json::json!({"kind":"version","actual":2,"expected":7}),
+            serde_json::json!({"kind":"version","actual":2,"expected":8}),
         ),
     ] {
         ctx.globals().set("encoded", encode::fatal(ctx, &fatal)?)?;

@@ -84,6 +84,8 @@ struct App {
     viewport: NodeId,
     rows: Vec<NodeId>,
     button: NodeId,
+    list: NodeId,
+    list_rows: Vec<NodeId>,
 }
 
 fn find(tree: &Tree) -> Option<App> {
@@ -92,6 +94,7 @@ fn find(tree: &Tree) -> Option<App> {
     let mut children = column.children();
     let viewport = children.next()?;
     let button = children.next()?;
+    let list = children.next()?;
     let scrolls = matches!(viewport.kind(), NodeKind::Element(Kind::View(props)) if props.scroll == Scroll::Vertical);
     let presses = matches!(button.kind(), NodeKind::Element(Kind::View(props)) if props.press);
     let content = viewport.children().next()?;
@@ -99,6 +102,8 @@ fn find(tree: &Tree) -> Option<App> {
         viewport: viewport.id(),
         rows: content.children().map(NodeRef::id).collect(),
         button: button.id(),
+        list: list.id(),
+        list_rows: list.children().map(NodeRef::id).collect(),
     })
 }
 
@@ -288,6 +293,29 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     assert_eq!(
         native.painted_background(*app.rows.first().ok_or("missing first row")?),
         Some(rgb(0x66, 0xcc, 0x99))
+    );
+    // A far jump realizes the already retained row contents while JS remains blocked.
+    let list_bounds = native
+        .painted_bounds(app.list)
+        .ok_or("native list missing")?;
+    let distant = *app.list_rows.get(400).ok_or("distant list row missing")?;
+    assert!(native.painted_bounds(distant).is_none());
+    native.scroll_at(list_bounds.center(), 0.0, -8_000.0);
+    assert!(native.painted_bounds(distant).is_some());
+    let paragraph = native
+        .inspect(|tree| {
+            tree.get(distant)
+                .and_then(|row| row.children().next())
+                .map(NodeRef::id)
+        })
+        .ok_or("row paragraph missing")?;
+    assert!(
+        native.painted_bounds(paragraph).is_some(),
+        "new row text was painted before JS resumed"
+    );
+    assert_eq!(
+        native.inspect(|tree| label(tree, distant)).as_deref(),
+        Some("Native row 400")
     );
     // None of this reached JS state: no commit was sent, applied or pending.
     assert!(inside.load(Ordering::SeqCst), "JS is still blocked");

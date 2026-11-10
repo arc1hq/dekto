@@ -489,3 +489,37 @@ pub fn hover_list(
         rows: row_ids,
     })
 }
+
+/// Fixed-extent native list with the scroll benchmark's row contents.
+///
+/// # Errors
+/// Returns invalid identity or constant measurement errors.
+pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueError> {
+    let mut shape = scroll_list(rows, root, base)?;
+    let content = shape.content;
+    for batch in &mut shape.batches {
+        batch.ops.retain(|op| {
+            !matches!(op, Op::Create { id, .. } if *id == content)
+                && !matches!(op, Op::Append { child, .. } if *child == content)
+        });
+        for op in &mut batch.ops {
+            match op {
+                Op::Create {
+                    id,
+                    kind: Kind::View(props),
+                } if *id == shape.viewport => {
+                    props.scroll = Scroll::None;
+                    props.list = Some(Box::new(tansy_core::ListConfig {
+                        axis: tansy_core::ListAxis::Vertical,
+                        item_extent: tansy_core::ItemExtent::new(25.0)?,
+                        overscan: None,
+                    }));
+                }
+                Op::Append { parent, .. } if *parent == content => *parent = shape.viewport,
+                _ => {}
+            }
+        }
+    }
+    shape.content = shape.viewport;
+    Ok(shape)
+}

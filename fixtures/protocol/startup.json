@@ -1,10 +1,10 @@
 {
   "startup": {
-    "version": 7,
+    "version": 8,
     "roots": [0, 65535]
   },
   "acknowledgement": {
-    "version": 7
+    "version": 8
   },
   "roots": [],
   "steps": []

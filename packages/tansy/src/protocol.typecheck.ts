@@ -300,3 +300,28 @@ export type FocusTypeChecks = [
       : false
   >,
 ];
+
+import { List, type ListProps } from "./list.js";
+import { createElement } from "react";
+
+const typedRows: ListProps<{ id: string }> = {
+  data: [{ id: "row" }],
+  itemExtent: 40,
+  keyExtractor: (item, index) => `${item.id}-${index}`,
+  renderItem: ({ item, index }) => `${item.id}-${index}`,
+};
+List(typedRows);
+createElement(List<{ id: string }>, typedRows);
+export type ListTypeChecks = [
+  Reject<
+    {
+      data: readonly number[];
+      itemExtent: number;
+      keyExtractor: (item: string) => string;
+      renderItem: () => null;
+    } extends ListProps<number>
+      ? true
+      : false
+  >,
+  Reject<{ list: Wire.ListConfig } extends TextNodeProps ? true : false>,
+];

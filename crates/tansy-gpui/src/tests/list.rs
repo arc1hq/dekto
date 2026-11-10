@@ -1,0 +1,1763 @@
+//! Native list realization and geometry, independently of React mounting.
+use super::{fixtures::*, *};
+use tansy_core::{ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch};
+
+const LIST: u64 = 65_536;
+const FIRST: u64 = 65_537;
+
+fn config(
+    axis: ListAxis,
+    extent: f64,
+    overscan: Option<f64>,
+) -> Result<Box<ListConfig>, Box<dyn Error>> {
+    Ok(Box::new(ListConfig {
+        axis,
+        item_extent: ItemExtent::new(extent)?,
+        overscan: overscan.map(Overscan::new).transpose()?,
+    }))
+}
+
+fn rows(count: u64, axis: ListAxis, overscan: Option<f64>) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = vec![
+        view(
+            LIST,
+            Props {
+                list: Some(config(axis, 20.0, overscan)?),
+                style: Style {
+                    width: Some(points(200.0)),
+                    height: Some(points(100.0)),
+                    ..Style::default()
+                },
+                ..Props::default()
+            },
+        ),
+        append(0, LIST),
+    ];
+    for index in 0..count {
+        ops.extend([
+            view(
+                FIRST + index,
+                Props {
+                    press: true,
+                    focusable: true,
+                    ..Props::default()
+                },
+            ),
+            append(LIST, FIRST + index),
+        ]);
+    }
+    Ok(ops)
+}
+
+fn wheel(cx: &mut gpui::VisualTestContext, distance: f32, horizontal: bool) {
+    let delta = if horizontal {
+        point(px(-distance), px(0.0))
+    } else {
+        point(px(0.0), px(-distance))
+    };
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(50.0), px(50.0)),
+        delta: gpui::ScrollDelta::Pixels(delta),
+        ..Default::default()
+    });
+}
+
+#[::core::prelude::v1::test]
+fn only_the_window_has_derived_state_and_scrolling_realizes_rows() -> TestResult {
+    for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        commit(cx, &entity, rows(500, axis, Some(0.0))?)?;
+        let horizontal = axis == ListAxis::Horizontal;
+        let visible = if horizontal { 10 } else { 5 };
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+            visible + 2
+        );
+        assert!(painted(cx, &entity, id(FIRST)).is_some());
+        assert!(painted(cx, &entity, id(FIRST + 100)).is_none());
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.hit_regions()),
+            visible
+        );
+        wheel(cx, 2_000.0, horizontal);
+        assert!(
+            !cx.update(|_, cx| entity.read(cx).renderer.layout_dirty()),
+            "window changes must not dirty the outer Taffy tree"
+        );
+        assert!(painted(cx, &entity, id(FIRST)).is_none());
+        let bounds = painted(cx, &entity, id(FIRST + 100)).ok_or("entering row missing")?;
+        assert_eq!(
+            if horizontal {
+                bounds.left()
+            } else {
+                bounds.top()
+            },
+            px(0.0)
+        );
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+            visible + 2
+        );
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(LIST),
+                props: PropsPatch {
+                    style: Patch::Set(sized(
+                        if horizontal { 400.0 } else { 200.0 },
+                        if horizontal { 100.0 } else { 200.0 },
+                    )),
+                    ..PropsPatch::default()
+                },
+            }],
+        )?;
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+            visible * 2 + 2
+        );
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn off_window_hidden_toggle_updates_positions_without_reading_siblings() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(500, ListAxis::Vertical, Some(0.0))?)?;
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST + 10),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(after.child_reads, before.child_reads);
+    wheel(cx, 200.0, false);
+    assert!(painted(cx, &entity, id(FIRST + 10)).is_none());
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 11))
+            .ok_or("row missing")?
+            .top(),
+        px(0.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn text_edits_are_lazy_and_scrolling_work_does_not_depend_on_row_count() -> TestResult {
+    let mut visits = Vec::new();
+    for count in [5_000, 20_000] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(count, ListAxis::Vertical, Some(0.0))?;
+        for index in 0..count {
+            ops.extend([
+                text(200_000 + index * 2, Props::default()),
+                raw(200_001 + index * 2, "original"),
+                append(200_000 + index * 2, 200_001 + index * 2),
+                append(FIRST + index, 200_000 + index * 2),
+            ]);
+        }
+        for chunk in ops.chunks(tansy_core::MAX_OPS) {
+            commit(cx, &entity, chunk.to_vec())?;
+        }
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.counters().paragraphs),
+            5,
+            "each entering paragraph is read exactly once"
+        );
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.has_paragraph(id(200_000))));
+        assert!(!cx.update(|_, cx| entity.read(cx).renderer.has_paragraph(id(200_200))));
+        let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        commit(
+            cx,
+            &entity,
+            vec![Op::Text {
+                id: id(200_201),
+                text: "changed off window".into(),
+            }],
+        )?;
+        let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        assert_eq!(after.shapes, before.shapes);
+        assert_eq!(after.paragraphs, before.paragraphs);
+        let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        wheel(cx, 2_000.0, false);
+        let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        assert!(after.shapes > before.shapes);
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.has_paragraph(id(200_200))));
+        assert!(!cx.update(|_, cx| entity.read(cx).renderer.has_paragraph(id(200_000))));
+        assert!(painted(cx, &entity, id(200_200)).is_some());
+        visits.push(after.list_rows - before.list_rows);
+    }
+    assert_eq!(visits.first(), visits.last());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn tab_reveals_off_window_rows_and_focus_survives_scrolling() -> TestResult {
+    use crate::headless::Headless;
+    use tansy_core::{Color, Overlay};
+    let mut native = Headless::new()?;
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            kind: Kind::View(props),
+            id: node,
+        } = op
+            && *node != id(LIST)
+        {
+            props.focus_style = Overlay::new(Style {
+                background: Some(Color::from([255, 0, 0, 255])),
+                ..Style::default()
+            });
+        }
+    }
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    for _ in 0..12 {
+        native.native_key_frame("tab");
+    }
+    let target = id(FIRST + 11);
+    assert_eq!(
+        native.painted_background(target),
+        Some(Color::from([255, 0, 0, 255]))
+    );
+    assert!(native.scroll_offset(id(LIST)).ok_or("no scroll")?.y > 0.0);
+    native.scroll_at((50.0, 50.0), 0.0, -1_000.0);
+    assert!(native.painted_bounds(target).is_none());
+    native.scroll_at((50.0, 50.0), 0.0, 1_000.0);
+    // Return to the focused row without changing focus.
+
+    assert_eq!(
+        native.painted_background(target),
+        Some(Color::from([255, 0, 0, 255]))
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn structural_commit_rebuilds_once_and_moves_rows() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(90_000, Props::default()),
+            Op::Insert {
+                parent: id(LIST),
+                child: id(90_000),
+                before: id(FIRST + 2),
+            },
+            Op::Remove {
+                parent: id(LIST),
+                child: id(FIRST + 1),
+            },
+            Op::Remove {
+                parent: id(LIST),
+                child: id(FIRST),
+            },
+            append(LIST, FIRST),
+        ],
+    )?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(after.list_rebuilds - before.list_rebuilds, 1);
+    assert_eq!(
+        painted(cx, &entity, id(90_000))
+            .ok_or("insert missing")?
+            .top(),
+        px(0.0)
+    );
+    assert!(painted(cx, &entity, id(FIRST)).is_none());
+    Ok(())
+}
+
+fn conflicting_dimensions(style: &mut Style) -> TestResult {
+    style.width = Some(points(1.0));
+    style.height = Some(points(999.0));
+    style.min_width = Some(points(300.0));
+    style.min_height = Some(points(300.0));
+    style.max_width = Some(points(1.0));
+    style.max_height = Some(points(1.0));
+    style.basis = Some(points(100.0));
+    style.grow = Some(NonNegative::new(5.0)?);
+    style.shrink = Some(NonNegative::new(5.0)?);
+    style.margin = Some(tansy_core::Edges::from([tansy_core::Finite::new(2.0)?; 4]));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn full_window_matches_plain_scroll_geometry() -> TestResult {
+    use tansy_core::{Direction, Edges, Finite, Scroll};
+    for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
+        for hidden in [false, true] {
+            let mut app = TestAppContext::single();
+            let (entity, cx) =
+                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let mut ops = rows(8, axis, Some(10_000.0))?;
+            for op in &mut ops {
+                if let Op::Create {
+                    id: node,
+                    kind: Kind::View(props),
+                } = op
+                {
+                    if *node == id(LIST) {
+                        props.style.gap = Some(NonNegative::new(3.0)?);
+                        props.style.padding = Some(Edges::from([NonNegative::new(7.0)?; 4]));
+                        props.style.direction = Some(if axis == ListAxis::Horizontal {
+                            Direction::Row
+                        } else {
+                            Direction::Column
+                        });
+                    } else {
+                        props.hidden = hidden && *node == id(FIRST + 2);
+                        conflicting_dimensions(&mut props.style)?;
+                    }
+                }
+            }
+            // Main-axis margins are ignored by list geometry, so the reference removes them.
+            let mut reference = ops.clone();
+            for op in &mut reference {
+                if let Op::Create {
+                    id: node,
+                    kind: Kind::View(props),
+                } = op
+                {
+                    if *node == id(LIST) {
+                        props.list = None;
+                        props.scroll = if axis == ListAxis::Horizontal {
+                            Scroll::Horizontal
+                        } else {
+                            Scroll::Vertical
+                        };
+                    } else {
+                        props.style.width = None;
+                        props.style.height = None;
+                        props.style.min_width = None;
+                        props.style.min_height = None;
+                        props.style.max_width = None;
+                        props.style.max_height = None;
+                        props.style.basis = None;
+                        props.style.grow = None;
+                        props.style.shrink = Some(NonNegative::new(0.0)?);
+                        if axis == ListAxis::Horizontal {
+                            props.style.width = Some(points(20.0));
+                            props.style.margin = Some(Edges::from([
+                                Finite::new(2.0)?,
+                                Finite::new(0.0)?,
+                                Finite::new(2.0)?,
+                                Finite::new(0.0)?,
+                            ]));
+                        } else {
+                            props.style.height = Some(points(20.0));
+                            props.style.margin = Some(Edges::from([
+                                Finite::new(0.0)?,
+                                Finite::new(2.0)?,
+                                Finite::new(0.0)?,
+                                Finite::new(2.0)?,
+                            ]));
+                        }
+                    }
+                }
+            }
+            commit(cx, &entity, ops)?;
+            let expected: Vec<_> = (0..8)
+                .filter(|&index| !hidden || index != 2)
+                .map(|index| {
+                    cx.update(|_, cx| entity.read(cx).renderer.row_layout(id(FIRST + index)))
+                })
+                .collect();
+            let mut reference_app = TestAppContext::single();
+            let (reference_entity, reference_cx) =
+                reference_app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            commit(reference_cx, &reference_entity, reference)?;
+            let actual: Vec<_> = (0..8)
+                .filter(|&index| !hidden || index != 2)
+                .map(|index| {
+                    reference_cx.update(|_, cx| {
+                        reference_entity
+                            .read(cx)
+                            .renderer
+                            .row_layout(id(FIRST + index))
+                    })
+                })
+                .collect();
+            assert_eq!(actual, expected);
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn default_overscan_and_content_cap_bound_the_window() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(100, ListAxis::Vertical, None)?)?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))),
+        (0..10).map(|index| id(FIRST + index)).collect::<Vec<_>>()
+    );
+    wheel(cx, 200.0, false);
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))),
+        (5..20).map(|index| id(FIRST + index)).collect::<Vec<_>>()
+    );
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Patch::Set(config(
+                    ListAxis::Vertical,
+                    16_777_216.0,
+                    Some(16_777_216.0),
+                )?),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    wheel(cx, 100_000_000.0, false);
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
+            .ok_or("offset missing")?
+            .y,
+        px(16_777_116.0)
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))),
+        vec![id(FIRST)]
+    );
+    Ok(())
+}
+
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, rng_seed: proptest::test_runner::RngSeed::Fixed(0x1157_6e6f), failure_persistence: None, ..ProptestConfig::default() })]
+    #[test]
+    fn geometry_and_membership_match_naive(
+        horizontal in any::<bool>(),
+        viewport in 80_u16..300,
+        hidden in prop::collection::vec(any::<bool>(), 0..100),
+        extent in 1_u16..80,
+        gap in 0_u16..20,
+        padding in 0_u16..30,
+        offset in 0_u16..8000,
+        overscan in prop::option::of(0_u16..300),
+    ) {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let axis = if horizontal { ListAxis::Horizontal } else { ListAxis::Vertical };
+        let mut ops = rows(u64::try_from(hidden.len())?, axis, overscan.map(f64::from)).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        for op in &mut ops {
+            if let Op::Create { id: node, kind: Kind::View(props) } = op {
+                if *node == id(LIST) {
+                    if horizontal { props.style.width = Some(points(f64::from(viewport))); } else { props.style.height = Some(points(f64::from(viewport))); }
+                    props.list = Some(config(axis, f64::from(extent), overscan.map(f64::from)).map_err(|error| TestCaseError::fail(error.to_string()))?);
+                    props.style.gap = Some(NonNegative::new(f64::from(gap))?);
+                    props.style.padding = Some(tansy_core::Edges::from([NonNegative::new(f64::from(padding))?; 4]));
+                } else {
+                    let position = usize::try_from(node.get() - FIRST)?;
+                    props.hidden = *hidden.get(position).ok_or_else(|| TestCaseError::fail("row index"))?;
+                }
+            }
+        }
+        commit(cx, &entity, ops)?;
+        wheel(cx, f32::from(offset), horizontal);
+        let offset = cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST))).ok_or_else(|| TestCaseError::fail("scroll missing"))?;
+        let overscan = f32::from(overscan.unwrap_or(viewport));
+        let offset = if horizontal { f32::from(offset.x) } else { f32::from(offset.y) };
+        let mut expected = Vec::new();
+        let mut position = f32::from(padding);
+        for (index, &hidden) in hidden.iter().enumerate() {
+            if hidden { continue; }
+            let row = id(FIRST + u64::try_from(index)?);
+            if position + f32::from(extent) > offset - overscan && position < offset + f32::from(viewport) + overscan {
+                expected.push(row);
+                let bounds = cx.update(|_, cx| entity.read(cx).renderer.row_layout(row)).ok_or_else(|| TestCaseError::fail("row layout missing"))?;
+                prop_assert_eq!(if horizontal { bounds.left() } else { bounds.top() }, px(position));
+                prop_assert_eq!(if horizontal { bounds.size.width } else { bounds.size.height }, px(f32::from(extent)));
+            }
+            position += f32::from(extent + gap);
+        }
+        prop_assert_eq!(cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))), expected);
+    }
+}
+
+#[::core::prelude::v1::test]
+fn press_is_held_outside_the_window_but_release_cannot_hit_an_absent_row() -> TestResult {
+    use crate::headless::Headless;
+    use tansy_core::{Color, Overlay};
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = events.clone();
+    let mut native = Headless::with_events(move |event| recorded.borrow_mut().push(event))?;
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(FIRST)
+        {
+            props.pressed_style = Overlay::new(Style {
+                background: Some(Color::from([255, 0, 0, 255])),
+                ..Style::default()
+            });
+        }
+    }
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    native.press_down((10.0, 10.0));
+    native.scroll_at((10.0, 10.0), 0.0, -1000.0);
+    assert!(native.painted_bounds(id(FIRST)).is_none());
+    native.scroll_at((10.0, 10.0), 0.0, 1000.0);
+    assert_eq!(
+        native.painted_background(id(FIRST)),
+        Some(Color::from([255, 0, 0, 255]))
+    );
+    native.scroll_at((10.0, 10.0), 0.0, -1000.0);
+    native.release((10.0, 10.0));
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| event.kind == EventKind::Press)
+    );
+    // A fresh click after scrolling hits the new row under the pointer.
+    native.press_down((10.0, 10.0));
+    native.release((10.0, 10.0));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| event.node == id(FIRST + 50) && event.kind == EventKind::Press)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn removing_list_mode_restores_all_children_and_normal_geometry() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Patch::Reset,
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        102
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.row_layout(id(FIRST + 50)))
+            .ok_or("row missing")?
+            .top(),
+        px(0.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn nested_lists_and_scroll_views_chain_wheels_and_release_nested_state() -> TestResult {
+    use crate::headless::Headless;
+    use tansy_core::Scroll;
+    for nested_list in [false, true] {
+        let mut native = Headless::new()?;
+        let mut ops = rows(20, ListAxis::Vertical, Some(0.0))?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+                && *node == id(LIST)
+            {
+                props.list = Some(config(ListAxis::Vertical, 200.0, Some(0.0))?);
+            }
+        }
+        ops.extend([
+            view(
+                300_000,
+                Props {
+                    list: if nested_list {
+                        Some(config(ListAxis::Vertical, 20.0, Some(0.0))?)
+                    } else {
+                        None
+                    },
+                    scroll: if nested_list {
+                        Scroll::None
+                    } else {
+                        Scroll::Vertical
+                    },
+                    style: sized(200.0, 100.0),
+                    ..Props::default()
+                },
+            ),
+            append(FIRST + 10, 300_000),
+        ]);
+        for row in 0..20 {
+            let mut props = styled(sized(200.0, 20.0));
+            props.style.shrink = Some(NonNegative::new(0.0)?);
+            ops.extend([view(300_001 + row, props), append(300_000, 300_001 + row)]);
+        }
+        native.handle().submit(batch(ops))?;
+        native.apply_next()?;
+        native.scroll_at((50.0, 50.0), 0.0, -2_000.0);
+        assert!(native.painted_bounds(id(300_000)).is_some());
+        native.scroll_at((50.0, 50.0), 0.0, -100.0);
+        assert!(
+            (native
+                .scroll_offset(id(300_000))
+                .ok_or("inner scroll missing")?
+                .y
+                - 100.0)
+                .abs()
+                < f32::EPSILON
+        );
+        assert!(
+            (native
+                .scroll_offset(id(LIST))
+                .ok_or("outer scroll missing")?
+                .y
+                - 2_000.0)
+                .abs()
+                < f32::EPSILON
+        );
+        assert!(native.painted_bounds(id(300_006)).is_some());
+        native.scroll_at((50.0, 50.0), 0.0, -1_000.0);
+        assert!(
+            (native
+                .scroll_offset(id(LIST))
+                .ok_or("outer scroll missing")?
+                .y
+                - 2_800.0)
+                .abs()
+                < f32::EPSILON
+        );
+        assert!(native.painted_bounds(id(300_000)).is_none());
+        native.scroll_at((50.0, 50.0), 0.0, 800.0);
+        assert!(
+            (native
+                .scroll_offset(id(300_000))
+                .ok_or("restored inner scroll missing")?
+                .y
+                - 300.0)
+                .abs()
+                < f32::EPSILON
+        );
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn destroying_a_window_row_and_its_text_leaves_no_stale_layout_links() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    ops.extend([
+        text(300_000, Props::default()),
+        raw(300_001, "deleted row"),
+        append(300_000, 300_001),
+        append(FIRST, 300_000),
+    ]);
+    commit(cx, &entity, ops)?;
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Remove {
+                parent: id(LIST),
+                child: id(FIRST),
+            },
+            Op::Destroy { id: id(FIRST) },
+        ],
+    )?;
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 1))
+            .ok_or("next row missing")?
+            .top(),
+        px(0.0)
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        7
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn window_changes_preserve_unrelated_scroll_culling_caches() -> TestResult {
+    use tansy_core::Scroll;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(5_000, ListAxis::Vertical, Some(0.0))?;
+    let content_style = Style {
+        shrink: Some(NonNegative::new(0.0)?),
+        ..Style::default()
+    };
+    ops.extend([
+        view(
+            400_000,
+            Props {
+                scroll: Scroll::Vertical,
+                ..styled(sized(200.0, 100.0))
+            },
+        ),
+        view(400_001, styled(content_style)),
+        append(400_000, 400_001),
+        append(0, 400_000),
+    ]);
+    for row in 0..5_000 {
+        ops.extend([
+            view(400_002 + row, styled(sized(200.0, 20.0))),
+            append(400_001, 400_002 + row),
+        ]);
+    }
+    commit(cx, &entity, ops)?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST)).len()),
+        5
+    );
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    wheel(cx, 2_000.0, false);
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert!(
+        after.extent_reads - before.extent_reads < 200,
+        "a list window change must not rescan 5k unrelated siblings"
+    );
+    assert!(!cx.update(|_, cx| entity.read(cx).renderer.layout_dirty()));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn tab_past_the_content_cap_keeps_native_focus_without_layout_or_panic() -> TestResult {
+    use crate::headless::Headless;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = events.clone();
+    let mut native = Headless::with_events(move |event| recorded.borrow_mut().push(event))?;
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(LIST)
+        {
+            props.list = Some(config(ListAxis::Vertical, 16_777_216.0, Some(0.0))?);
+        }
+    }
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    native.native_key_frame("tab");
+    native.native_key_frame("tab");
+    assert!(native.painted_bounds(id(FIRST + 1)).is_none());
+    assert!(native.scroll_offset(id(LIST)).ok_or("list missing")?.y <= 16_777_116.0);
+    native.native_key_frame("tab");
+    let focused: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter(|event| event.kind == EventKind::Focus)
+        .map(|event| event.node)
+        .collect();
+    assert_eq!(focused, vec![id(FIRST), id(FIRST + 1), id(FIRST + 2)]);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn nested_indices_are_maintained_off_window_and_survive_eviction() -> TestResult {
+    let mut visits = Vec::new();
+    for count in [5_000, 20_000] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+        ops.extend([
+            view(
+                500_000,
+                Props {
+                    list: Some(config(ListAxis::Vertical, 10.0, Some(0.0))?),
+                    style: Style {
+                        width: Some(Length::Percent(NonNegative::new(200.0)?)),
+                        height: Some(points(100.0)),
+                        ..Style::default()
+                    },
+                    ..Props::default()
+                },
+            ),
+            append(FIRST + 50, 500_000),
+        ]);
+        for row in 0..count {
+            ops.extend([
+                view(500_001 + row, Props::default()),
+                append(500_000, 500_001 + row),
+            ]);
+        }
+        commit(cx, &entity, ops)?;
+        let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        assert_eq!(before.list_rebuilds, 2);
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(500_001),
+                props: PropsPatch {
+                    hidden: Patch::Set(true),
+                    ..PropsPatch::default()
+                },
+            }],
+        )?;
+        let hidden = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        assert_eq!(hidden.child_reads, before.child_reads);
+        for _ in 0..2 {
+            wheel(cx, 1_000.0, false);
+            assert!(painted(cx, &entity, id(500_001)).is_none());
+            assert_eq!(
+                painted(cx, &entity, id(500_002))
+                    .ok_or("nested row missing")?
+                    .top(),
+                px(0.0)
+            );
+            wheel(cx, -1_000.0, false);
+        }
+        let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        assert_eq!(after.list_rebuilds, before.list_rebuilds);
+        assert!(after.child_reads - before.child_reads < 50);
+        assert!(after.growth_child_reads - before.growth_child_reads < 50);
+        visits.push(after.list_rows - before.list_rows);
+    }
+    assert_eq!(visits.first(), visits.last());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn tab_in_a_zero_sized_list_keeps_focus_without_requiring_row_layout() -> TestResult {
+    use crate::headless::Headless;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = events.clone();
+    let mut native = Headless::with_events(move |event| recorded.borrow_mut().push(event))?;
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(LIST)
+        {
+            props.style.height = Some(points(0.0));
+        }
+    }
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    native.native_key_frame("tab");
+    assert!(native.painted_bounds(id(FIRST)).is_none());
+    native.native_key_frame("tab");
+    let focused: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter(|event| event.kind == EventKind::Focus)
+        .map(|event| event.node)
+        .collect();
+    assert_eq!(focused, vec![id(FIRST), id(FIRST + 1)]);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn subpixel_extents_do_not_panic_when_focus_reveal_collapses_at_float_precision() -> TestResult {
+    use crate::headless::Headless;
+    let mut native = Headless::new()?;
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(LIST)
+        {
+            props.list = Some(config(ListAxis::Vertical, 1e-300, Some(0.0))?);
+            props.style.gap = Some(NonNegative::new(1000.0)?);
+        }
+    }
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    native.native_key_frame("tab");
+    native.native_key_frame("tab");
+    assert!(native.painted_bounds(id(FIRST + 1)).is_none());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn row_bounds_stay_fixed_when_padding_exceeds_the_declared_extent() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.padding = Some(tansy_core::Edges::from([NonNegative::new(150.0)?; 4]));
+        }
+    }
+    commit(cx, &entity, ops)?;
+    let bounds = painted(cx, &entity, id(FIRST)).ok_or("row missing")?;
+    assert_eq!(bounds.size.height, px(20.0));
+    assert_eq!(bounds.size.width, px(200.0));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn hidden_lists_release_their_window_even_with_explicit_overscan() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(100, ListAxis::Vertical, Some(1000.0))?)?;
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()) > 2);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        2
+    );
+    assert_eq!(cx.update(|_, cx| entity.read(cx).renderer.hit_regions()), 0);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                hidden: Patch::Set(false),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert!(painted(cx, &entity, id(FIRST)).is_some());
+    Ok(())
+}
+
+/// Applies one native Tab and draws its frame; returns the nodes that gained focus.
+fn tab(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> Vec<NodeId> {
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.renderer.key(
+                &surface.tree,
+                "tab",
+                tansy_core::Modifiers::default(),
+                true,
+                false,
+            );
+            cx.notify();
+            surface
+                .renderer
+                .focus_events()
+                .into_iter()
+                .filter(|event| event.kind == EventKind::Focus)
+                .map(|event| event.node)
+                .collect()
+        })
+    })
+}
+
+fn list_offset(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+) -> gpui::Point<gpui::Pixels> {
+    cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
+        .unwrap_or_else(|| unreachable!("test list scrolls"))
+}
+
+#[::core::prelude::v1::test]
+fn ordinary_scroll_view_inside_a_row_keeps_paint_culling() -> TestResult {
+    use tansy_core::Scroll;
+    for inner in [500_u64, 5_000] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+                && *node == id(LIST)
+            {
+                props.list = Some(config(ListAxis::Vertical, 100.0, Some(0.0))?);
+            }
+        }
+        ops.extend([
+            view(
+                800_000,
+                Props {
+                    scroll: Scroll::Vertical,
+                    ..styled(sized(200.0, 100.0))
+                },
+            ),
+            view(
+                800_001,
+                styled(Style {
+                    shrink: Some(NonNegative::new(0.0)?),
+                    ..Style::default()
+                }),
+            ),
+            append(800_000, 800_001),
+            append(FIRST, 800_000),
+        ]);
+        for row in 0..inner {
+            ops.extend([
+                view(810_000 + row, styled(sized(200.0, 20.0))),
+                append(800_001, 810_000 + row),
+            ]);
+        }
+        for chunk in ops.chunks(tansy_core::MAX_OPS) {
+            commit(cx, &entity, chunk.to_vec())?;
+        }
+        wheel(cx, 10.0, false);
+        let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        wheel(cx, 10.0, false);
+        let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        assert!(
+            after.extent_reads - before.extent_reads < 200,
+            "a list layout must not drop culling caches of unchanged rows ({inner} children)"
+        );
+        assert_eq!(
+            after.list_rows - before.list_rows,
+            1,
+            "the window is laid out again"
+        );
+        assert!(painted(cx, &entity, id(810_001)).is_some());
+        assert!(painted(cx, &entity, id(810_010)).is_none());
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_row_longer_than_the_viewport_is_revealed_at_its_start() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(LIST)
+        {
+            props.list = Some(config(ListAxis::Vertical, 150.0, Some(0.0))?);
+        }
+    }
+    commit(cx, &entity, ops)?;
+    assert_eq!(tab(cx, &entity), vec![id(FIRST)]);
+    assert_eq!(tab(cx, &entity), vec![id(FIRST + 1)]);
+    assert_eq!(list_offset(cx, &entity).y, px(150.0));
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(tab(cx, &entity), vec![id(FIRST + 2)]);
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    // Aligning the end (offset 350) would leave the generic reveal to move the list
+    // back to the start and lay its window out a second time.
+    assert_eq!(list_offset(cx, &entity).y, px(300.0));
+    assert_eq!(after.list_rows - before.list_rows, 1);
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 2))
+            .ok_or("revealed row missing")?
+            .top(),
+        px(0.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_reveal_past_the_row_lays_out_the_new_window_in_the_same_frame() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+        {
+            if *node == id(LIST) {
+                props.list = Some(config(ListAxis::Vertical, 50.0, Some(0.0))?);
+            } else {
+                props.focusable = false;
+            }
+        }
+    }
+    // The only focusable node overflows the bottom of the first row.
+    ops.extend([
+        view(
+            900_000,
+            Props {
+                focusable: true,
+                ..styled(Style {
+                    width: Some(points(10.0)),
+                    height: Some(points(40.0)),
+                    shrink: Some(NonNegative::new(0.0)?),
+                    margin: Some(tansy_core::Edges {
+                        top: tansy_core::Finite::new(80.0)?,
+                        right: tansy_core::Finite::new(0.0)?,
+                        bottom: tansy_core::Finite::new(0.0)?,
+                        left: tansy_core::Finite::new(0.0)?,
+                    }),
+                    ..Style::default()
+                })
+            },
+        ),
+        append(FIRST, 900_000),
+    ]);
+    commit(cx, &entity, ops)?;
+    assert!(painted(cx, &entity, id(FIRST + 2)).is_none());
+    assert_eq!(tab(cx, &entity), vec![id(900_000)]);
+    assert_eq!(list_offset(cx, &entity).y, px(20.0));
+    assert_eq!(
+        painted(cx, &entity, id(900_000))
+            .ok_or("focus target missing")?
+            .bottom(),
+        px(100.0)
+    );
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 2))
+            .ok_or("row entering with the reveal missing")?
+            .top(),
+        px(80.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_list_never_sizes_to_its_rows() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
+    ops.retain(|op| !matches!(op, Op::Append { parent, .. } if *parent == id(0)));
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+        {
+            if *node == id(LIST) {
+                props.style = Style {
+                    padding: Some(tansy_core::Edges::from([NonNegative::new(5.0)?; 4])),
+                    ..Style::default()
+                };
+            } else {
+                props.style = sized(50.0, 20.0);
+            }
+        }
+    }
+    // A parent that does not stretch its children leaves both list axes auto.
+    ops.extend([
+        view(
+            700_000,
+            styled(Style {
+                align: Some(tansy_core::Align::Start),
+                ..sized(300.0, 300.0)
+            }),
+        ),
+        append(0, 700_000),
+        append(700_000, LIST),
+    ]);
+    commit(cx, &entity, ops)?;
+    // Neither axis is auto-sized from rows: both collapse to the padding.
+    let bounds = painted(cx, &entity, id(LIST)).ok_or("list missing")?;
+    assert_eq!(bounds.size.width, px(10.0));
+    assert_eq!(bounds.size.height, px(10.0));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn hiding_a_row_inside_the_window_shifts_later_rows_by_one_stride() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(10, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(LIST)
+        {
+            props.style.gap = Some(NonNegative::new(5.0)?);
+        }
+    }
+    commit(cx, &entity, ops)?;
+    let top = |cx: &mut gpui::VisualTestContext, node| {
+        painted(cx, &entity, id(node)).map(|bounds| bounds.top())
+    };
+    assert_eq!(top(cx, FIRST + 2), Some(px(50.0)));
+    assert_eq!(top(cx, FIRST + 3), Some(px(75.0)));
+    assert_eq!(top(cx, FIRST + 4), None);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST + 1),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(top(cx, FIRST), Some(px(0.0)));
+    assert_eq!(top(cx, FIRST + 1), None);
+    assert_eq!(top(cx, FIRST + 2), Some(px(25.0)));
+    assert_eq!(top(cx, FIRST + 3), Some(px(50.0)));
+    assert_eq!(top(cx, FIRST + 4), Some(px(75.0)));
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))),
+        vec![id(FIRST), id(FIRST + 2), id(FIRST + 3), id(FIRST + 4)]
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_scroll_view_becomes_a_list_in_one_patch() -> TestResult {
+    use tansy_core::Scroll;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+        {
+            if *node == id(LIST) {
+                props.list = None;
+                props.scroll = Scroll::Vertical;
+            } else {
+                props.style.height = Some(points(20.0));
+                props.style.shrink = Some(NonNegative::new(0.0)?);
+            }
+        }
+    }
+    commit(cx, &entity, ops)?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        102
+    );
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                scroll: Patch::Set(Scroll::None),
+                list: Patch::Set(config(ListAxis::Vertical, 20.0, Some(0.0))?),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST)).len()),
+        5
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        7
+    );
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 4))
+            .ok_or("row missing")?
+            .top(),
+        px(80.0)
+    );
+    wheel(cx, 1_000.0, false);
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 50))
+            .ok_or("scrolled row missing")?
+            .top(),
+        px(0.0)
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        7
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn an_axis_patch_turns_a_vertical_list_horizontal() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(500, ListAxis::Vertical, Some(0.0))?)?;
+    wheel(cx, 200.0, false);
+    assert_eq!(list_offset(cx, &entity).y, px(200.0));
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Patch::Set(config(ListAxis::Horizontal, 20.0, Some(0.0))?),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(0.0));
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST)).len()),
+        10
+    );
+    let bounds = painted(cx, &entity, id(FIRST + 1)).ok_or("row missing")?;
+    assert_eq!(bounds.left(), px(20.0));
+    assert_eq!(bounds.top(), px(0.0));
+    assert_eq!(bounds.size.width, px(20.0));
+    assert_eq!(bounds.size.height, px(100.0));
+    wheel(cx, 2_000.0, true);
+    assert_eq!(list_offset(cx, &entity).x, px(2_000.0));
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 100))
+            .ok_or("scrolled row missing")?
+            .left(),
+        px(0.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn focus_survives_a_commit_while_the_focused_row_is_off_window() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(100, ListAxis::Vertical, Some(0.0))?)?;
+    assert_eq!(tab(cx, &entity), vec![id(FIRST)]);
+    wheel(cx, 1_000.0, false);
+    assert!(painted(cx, &entity, id(FIRST)).is_none());
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Patch {
+                id: id(FIRST),
+                props: PropsPatch {
+                    style: Patch::Set(sized(10.0, 10.0)),
+                    ..PropsPatch::default()
+                },
+            },
+            view(90_000, Props::default()),
+            Op::Insert {
+                parent: id(LIST),
+                child: id(90_000),
+                before: id(FIRST + 1),
+            },
+        ],
+    )?;
+    assert!(painted(cx, &entity, id(FIRST)).is_none());
+    assert_eq!(tab(cx, &entity), vec![id(FIRST + 1)]);
+    assert_eq!(list_offset(cx, &entity).y, px(40.0));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn reset_with_thousands_of_hidden_rows_is_linear() -> TestResult {
+    let mut previous_reads = None;
+    for count in [300, 600, 2_100] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(count, ListAxis::Vertical, Some(0.0))?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+                && *node != id(LIST)
+            {
+                props.hidden = true;
+            }
+        }
+        for chunk in ops.chunks(tansy_core::MAX_OPS) {
+            commit(cx, &entity, chunk.to_vec())?;
+        }
+        let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(LIST),
+                props: PropsPatch {
+                    list: Patch::Reset,
+                    ..PropsPatch::default()
+                },
+            }],
+        )?;
+        let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        let reads = after.child_reads - before.child_reads;
+        assert!(reads <= count + 2);
+        if count == 600 {
+            assert!(reads <= previous_reads.ok_or("missing smaller workload")? * 2);
+        }
+        previous_reads = Some(reads);
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+            usize::try_from(count)? + 2
+        );
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn ordinary_move_preserves_hidden_children_without_rebuilding() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    ops.extend([
+        view(700_000, Props::default()),
+        append(0, 700_000),
+        view(700_001, Props::default()),
+        append(0, 700_001),
+        view(700_002, Props::default()),
+        append(700_000, 700_002),
+    ]);
+    for child in 0..2_100 {
+        ops.extend([
+            view(
+                710_000 + child,
+                Props {
+                    hidden: true,
+                    ..Props::default()
+                },
+            ),
+            append(700_002, 710_000 + child),
+        ]);
+    }
+    for chunk in ops.chunks(tansy_core::MAX_OPS) {
+        commit(cx, &entity, chunk.to_vec())?;
+    }
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Remove {
+                parent: id(700_000),
+                child: id(700_002),
+            },
+            append(700_001, 700_002),
+        ],
+    )?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert!(after.child_reads - before.child_reads < 10);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn ordinary_move_keeps_shaped_paragraphs_when_a_list_exists() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    ops.extend([
+        view(
+            700_000,
+            Props {
+                style: sized(200.0, 50.0),
+                ..Props::default()
+            },
+        ),
+        append(0, 700_000),
+        view(
+            700_001,
+            Props {
+                style: sized(200.0, 50.0),
+                ..Props::default()
+            },
+        ),
+        append(0, 700_001),
+        view(700_002, Props::default()),
+        append(700_000, 700_002),
+        text(700_003, Props::default()),
+        raw(700_004, "retained paragraph"),
+        append(700_003, 700_004),
+        append(700_002, 700_003),
+    ]);
+    commit(cx, &entity, ops)?;
+    assert!(painted(cx, &entity, id(700_003)).is_some());
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Remove {
+                parent: id(700_000),
+                child: id(700_002),
+            },
+            append(700_001, 700_002),
+        ],
+    )?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(after.paragraphs, before.paragraphs);
+    assert_eq!(after.shapes, before.shapes);
+    assert!(painted(cx, &entity, id(700_003)).is_some());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn moving_a_row_between_lists_in_one_commit_realizes_its_subtree() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(3, ListAxis::Vertical, Some(0.0))?;
+    ops.extend([
+        view(
+            700_000,
+            Props {
+                list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
+                style: sized(200.0, 100.0),
+                ..Props::default()
+            },
+        ),
+        append(0, 700_000),
+        text(700_001, Props::default()),
+        raw(700_002, "moving row"),
+        append(700_001, 700_002),
+        append(FIRST, 700_001),
+    ]);
+    commit(cx, &entity, ops)?;
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Remove {
+                parent: id(LIST),
+                child: id(FIRST),
+            },
+            append(700_000, FIRST),
+        ],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(700_000))),
+        vec![id(FIRST)]
+    );
+    assert!(
+        !cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST)))
+            .contains(&id(FIRST))
+    );
+    assert!(painted(cx, &entity, id(700_001)).is_some());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn moving_hidden_children_into_an_omitted_row_defers_realization() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    ops.extend([view(700_000, Props::default()), append(0, 700_000)]);
+    for child in 0..2_100 {
+        ops.extend([
+            view(
+                710_000 + child,
+                Props {
+                    hidden: true,
+                    ..Props::default()
+                },
+            ),
+            append(700_000, 710_000 + child),
+        ]);
+    }
+    for chunk in ops.chunks(tansy_core::MAX_OPS) {
+        commit(cx, &entity, chunk.to_vec())?;
+    }
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(700_000),
+            },
+            append(FIRST + 50, 700_000),
+        ],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        7
+    );
+    wheel(cx, 1000.0, false);
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        2_108
+    );
+    assert!(painted(cx, &entity, id(FIRST + 50)).is_some());
+    assert!(painted(cx, &entity, id(710_000)).is_none());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn percentage_growth_after_list_switches_matches_fresh_mounts() -> TestResult {
+    for target_list in [true, false] {
+        let mut geometries = Vec::new();
+        for switch in [false, true] {
+            let mut app = TestAppContext::single();
+            let (entity, cx) =
+                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let mut ops = rows(1, ListAxis::Vertical, Some(0.0))?;
+            for op in &mut ops {
+                if let Op::Create {
+                    id: node,
+                    kind: Kind::View(props),
+                } = op
+                {
+                    if *node == id(LIST) && target_list == switch {
+                        props.list = None;
+                    }
+                    if *node == id(FIRST) {
+                        props.style.width = Some(Length::Percent(NonNegative::new(
+                            tansy_core::MAX_MAGNITUDE,
+                        )?));
+                    }
+                }
+            }
+            for child in 0..3 {
+                ops.extend([
+                    view(
+                        700_000 + child,
+                        Props {
+                            style: Style {
+                                width: Some(Length::Percent(NonNegative::new(
+                                    tansy_core::MAX_MAGNITUDE,
+                                )?)),
+                                height: Some(points(1.0)),
+                                ..Style::default()
+                            },
+                            ..Props::default()
+                        },
+                    ),
+                    append(
+                        if child == 0 { FIRST } else { 699_999 + child },
+                        700_000 + child,
+                    ),
+                ]);
+            }
+            commit(cx, &entity, ops)?;
+            if switch {
+                commit(
+                    cx,
+                    &entity,
+                    vec![Op::Patch {
+                        id: id(LIST),
+                        props: PropsPatch {
+                            list: if target_list {
+                                Patch::Set(config(ListAxis::Vertical, 20.0, Some(0.0))?)
+                            } else {
+                                Patch::Reset
+                            },
+                            ..PropsPatch::default()
+                        },
+                    }],
+                )?;
+            }
+            geometries.push(cx.update(|_, cx| {
+                (0..3)
+                    .map(|child| entity.read(cx).renderer.row_layout(id(700_000 + child)))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        assert_eq!(
+            geometries.first(),
+            geometries.get(1),
+            "target list: {target_list}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_view_with_hidden_children_becomes_a_list_without_orphaned_slots() -> TestResult {
+    use tansy_core::Scroll;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+        {
+            if *node == id(LIST) {
+                props.list = None;
+                props.scroll = Scroll::Vertical;
+            } else {
+                props.style.height = Some(points(20.0));
+                props.style.shrink = Some(NonNegative::new(0.0)?);
+                // Hidden children own slots but are absent from stored child lists.
+                props.hidden = (0..100).any(|row| row % 10 == 3 && *node == id(FIRST + row));
+            }
+        }
+    }
+    commit(cx, &entity, ops)?;
+    let switch = |list| {
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                scroll: Patch::Set(if list { Scroll::None } else { Scroll::Vertical }),
+                list: if list {
+                    Patch::Set(
+                        config(ListAxis::Vertical, 20.0, Some(0.0))
+                            .unwrap_or_else(|error| unreachable!("valid list config: {error}")),
+                    )
+                } else {
+                    Patch::Reset
+                },
+                ..PropsPatch::default()
+            },
+        }]
+    };
+    commit(cx, &entity, switch(true))?;
+    // Root, list and a five-row window of visible rows; no slot survives for the ten
+    // hidden former children.
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST)).len()),
+        5
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        7
+    );
+    // Back to ordinary mode and into a list again: still no leak, and hiding the list
+    // releases everything it owns.
+    commit(cx, &entity, switch(false))?;
+    commit(cx, &entity, switch(true))?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        7
+    );
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+        2
+    );
+    Ok(())
+}

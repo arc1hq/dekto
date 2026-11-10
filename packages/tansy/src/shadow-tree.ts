@@ -1,6 +1,6 @@
 import type { FocusProps } from "./focus-props.js";
 import type { ReactNode } from "react";
-import type { Scroll, Style } from "./protocol.js";
+import type { ListConfig, Scroll, Style } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
@@ -14,6 +14,7 @@ export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
   onPress?: () => void;
   /** Set by ScrollView on its viewport View; a Text with it is rejected. */
   scroll?: Scroll;
+  list?: ListConfig;
 }
 
 import { normalizeOverlay, normalizeStyle } from "./style.js";

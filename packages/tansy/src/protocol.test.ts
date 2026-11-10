@@ -114,3 +114,26 @@ test("keyboard event schema enforces exact modifiers and UTF-8 key bounds", () =
     expect(eventSchema.safeParse({ ...event, modifiers }).success).toBe(false);
   expect(eventSchema.safeParse({ ...event, repeat: 1 }).success).toBe(false);
 });
+
+for (const field of ["item_extent", "overscan"]) {
+  for (const value of [NaN, Infinity, -Infinity, undefined]) {
+    test(`list rejects ${field} ${value}`, () => {
+      expect(
+        isBatch({
+          version: 8,
+          ops: [
+            {
+              op: "create",
+              id: 65536,
+              kind: {
+                view: {
+                  list: { axis: "vertical", item_extent: 40, [field]: value },
+                },
+              },
+            },
+          ],
+        }),
+      ).toBe(false);
+    });
+  }
+}

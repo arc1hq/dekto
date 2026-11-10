@@ -164,6 +164,11 @@ pub(super) struct HitIndex {
 }
 
 impl HitIndex {
+    #[cfg(test)]
+    pub(super) fn region_count(&self) -> usize {
+        self.regions.len()
+    }
+
     /// Starts a frame's regions. Pending presses survive, as GPUI keeps them per element.
     pub(super) fn begin(&mut self, viewport: Bounds<Pixels>) {
         self.viewport = viewport;

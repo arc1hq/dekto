@@ -78,6 +78,9 @@ fn difference(before: Counters, after: Counters) -> Counters {
         painted: after.painted - before.painted,
         growth: after.growth - before.growth,
         extent_reads: after.extent_reads - before.extent_reads,
+        list_rebuilds: after.list_rebuilds - before.list_rebuilds,
+        list_rows: after.list_rows - before.list_rows,
+        growth_child_reads: after.growth_child_reads - before.growth_child_reads,
     }
 }
 

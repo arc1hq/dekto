@@ -44,6 +44,9 @@ struct Node {
     next: Option<Slot>,
 }
 
+// Arena nodes are inline; growing each record penalizes mounts even without lists.
+const _: () = assert!(size_of::<Node>() <= 480);
+
 /// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
 #[derive(Clone, Copy)]
 pub struct NodeRef<'a> {
@@ -309,6 +312,8 @@ pub struct NodeChange {
     pub hidden: bool,
     /// Scroll axes changed.
     pub scroll: bool,
+    /// List configuration changed.
+    pub list: bool,
     /// Raw text content changed.
     pub text: bool,
     /// Parent identity changed, including attachment and detachment.
@@ -330,6 +335,7 @@ impl NodeChange {
             focusable: false,
             hidden: false,
             scroll: false,
+            list: false,
             text: false,
             parent: false,
             children: false,
@@ -608,6 +614,7 @@ impl Tree {
                         change.focusable = props.focusable != current.focusable;
                         change.hidden = props.hidden != current.hidden;
                         change.scroll = props.scroll != current.scroll;
+                        change.list = props.list != current.list;
                     });
                 }
                 Undo::Text { slot, text } => {
@@ -646,6 +653,7 @@ impl Tree {
                 || change.focusable
                 || change.hidden
                 || change.scroll
+                || change.list
                 || change.text
                 || change.parent
                 || change.children
@@ -720,6 +728,50 @@ impl Tree {
         Ok(total)
     }
 
+    fn apply_props(
+        &mut self,
+        id: NodeId,
+        props: crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(id)?;
+        let node = self.node_mut(slot);
+        let current = match &mut node.kind {
+            NodeKind::Element(Kind::View(current)) => current,
+            NodeKind::Element(Kind::Text(current))
+                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+            {
+                current
+            }
+            NodeKind::Root | NodeKind::Element(Kind::Text(_) | Kind::Raw(_)) => {
+                return Err(Reason::Kind { id });
+            }
+        };
+        let old = current.clone();
+        patch(&mut current.style, props.style);
+        patch(&mut current.hover_style, props.hover_style);
+        patch(&mut current.focus_style, props.focus_style);
+        patch(&mut current.pressed_style, props.pressed_style);
+        patch(&mut current.press, props.press);
+        patch(&mut current.focusable, props.focusable);
+        patch(&mut current.hidden, props.hidden);
+        patch(&mut current.scroll, props.scroll);
+        match props.list {
+            Patch::Keep => {}
+            Patch::Reset => current.list = None,
+            Patch::Set(value) => current.list = Some(value),
+        }
+        let conflict = current.list.is_some() && current.scroll != Scroll::None;
+        journal.push(Undo::Props {
+            slot,
+            props: Box::new(old),
+        });
+        if conflict {
+            return Err(Reason::Conflict { id });
+        }
+        Ok(())
+    }
+
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
             Op::Create { id, kind } => {
@@ -732,9 +784,15 @@ impl Tree {
                     });
                 }
                 if let Kind::Text(props) = &kind
-                    && props.scroll != Scroll::None
+                    && (props.scroll != Scroll::None || props.list.is_some())
                 {
                     return Err(Reason::Kind { id });
+                }
+                if let Kind::View(props) = &kind
+                    && props.list.is_some()
+                    && props.scroll != Scroll::None
+                {
+                    return Err(Reason::Conflict { id });
                 }
                 limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
                 if let Kind::Raw(text) = &kind {
@@ -752,32 +810,7 @@ impl Tree {
                 journal.push(Undo::Created { slot, reused });
                 self.high_water = Some(id);
             }
-            Op::Patch { id, props } => {
-                let slot = self.slot(id)?;
-                let node = self.node_mut(slot);
-                let current = match &mut node.kind {
-                    NodeKind::Element(Kind::View(current)) => current,
-                    NodeKind::Element(Kind::Text(current)) if props.scroll == Patch::Keep => {
-                        current
-                    }
-                    NodeKind::Root | NodeKind::Element(Kind::Text(_) | Kind::Raw(_)) => {
-                        return Err(Reason::Kind { id });
-                    }
-                };
-                let old = current.clone();
-                patch(&mut current.style, props.style);
-                patch(&mut current.hover_style, props.hover_style);
-                patch(&mut current.focus_style, props.focus_style);
-                patch(&mut current.pressed_style, props.pressed_style);
-                patch(&mut current.press, props.press);
-                patch(&mut current.focusable, props.focusable);
-                patch(&mut current.hidden, props.hidden);
-                patch(&mut current.scroll, props.scroll);
-                journal.push(Undo::Props {
-                    slot,
-                    props: Box::new(old),
-                });
-            }
+            Op::Patch { id, props } => self.apply_props(id, props, journal)?,
             Op::Text { id, text } => {
                 let slot = self.slot(id)?;
                 let NodeKind::Element(Kind::Raw(old)) = &self.node(slot).kind else {

@@ -215,6 +215,11 @@ impl Nodes {
         self.ids.get(&id).copied()
     }
 
+    /// Eviction may retire a destroyed node's parent before commit cleanup reaches it.
+    pub(super) fn occupied(&self, slot: Slot) -> bool {
+        self.entry(slot).state.is_some()
+    }
+
     pub(super) fn get(&self, slot: Slot) -> &NodeState {
         match &self.entry(slot).state {
             Some(state) => state,

@@ -94,7 +94,23 @@ pub struct Props {
     /// Scroll axes of a `View`; always `Scroll::None` on `Text`.
     #[cfg_attr(feature = "serde", serde(default))]
     pub scroll: Scroll,
+    /// Fixed-extent native list configuration, valid only on View.
+    /// Stored out of line so nodes without a list pay only one pointer of storage.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_list"
+        )
+    )]
+    pub list: Option<Box<ListConfig>>,
 }
+
+// These records travel through every mount, including non-list trees. Keep cold list
+// data out of line: larger inline records measurably regress first-mount throughput.
+const _: () = assert!(size_of::<Props>() <= 384);
+const _: () = assert!(size_of::<Op>() <= 424);
 
 /// Patch style as a whole; callers merge individual style fields in JS.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -126,6 +142,10 @@ pub struct PropsPatch {
     /// rejected by `Tree::apply` with a `kind` error.
     #[cfg_attr(feature = "serde", serde(default))]
     pub scroll: Patch<Scroll>,
+    /// Keep, reset or replace the View-only list configuration.
+    /// Replacement data is stored out of line to keep non-list operations compact.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub list: Patch<Box<ListConfig>>,
 }
 
 /// A created node'value content; roots can only be registered by native code.
@@ -269,8 +289,8 @@ mod text_props {
         props: &Props,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        if props.scroll != Scroll::None {
-            return Err(serde::ser::Error::custom("text has no scroll prop"));
+        if props.scroll != Scroll::None || props.list.is_some() {
+            return Err(serde::ser::Error::custom("text has no scroll or list prop"));
         }
         serde::Serialize::serialize(
             &TextPropsRef {
@@ -307,6 +327,7 @@ mod text_props {
             focusable,
             hidden,
             scroll: Scroll::None,
+            list: None,
         })
     }
 }
@@ -488,4 +509,50 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::KeyUp { key, modifiers } => Self::KeyUp { key, modifiers },
         })
     }
+}
+
+/// Main axis of a fixed-extent list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum ListAxis {
+    /// Rows advance downwards.
+    Vertical,
+    /// Rows advance rightwards.
+    Horizontal,
+}
+
+/// Validated fixed-extent list declaration; offsets remain native state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct ListConfig {
+    /// Axis along which rows advance and scroll.
+    pub axis: ListAxis,
+    /// Exact main-axis row size, strictly positive and at most 2^24 points.
+    pub item_extent: crate::ItemExtent,
+    /// Window extension on either side; absent means one viewport length.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_overscan"
+        )
+    )]
+    pub overscan: Option<crate::Overscan>,
+}
+
+#[cfg(feature = "serde")]
+fn decode_list<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Box<ListConfig>>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+#[cfg(feature = "serde")]
+fn decode_overscan<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::Overscan>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
 }

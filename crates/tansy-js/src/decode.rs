@@ -1,8 +1,9 @@
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
-    Acknowledgement, Align, Batch, Color, Cursor, Direction, Edges, Finite, FontWeight, Justify,
-    Kind, Length, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId, NonNegative, Op, Opacity,
-    Overflow, Overlay, Patch, Props, PropsPatch, Scroll, Style, TextAlign, ValueError,
+    Acknowledgement, Align, Batch, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
+    Justify, Kind, Length, ListAxis, ListConfig, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES,
+    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Props, PropsPatch,
+    Scroll, Style, TextAlign, ValueError,
 };
 
 #[derive(Debug)]
@@ -138,6 +139,10 @@ pub(crate) struct Keys {
     pressed_style: Persistent<Atom<'static>>,
     hidden: Persistent<Atom<'static>>,
     press: Persistent<Atom<'static>>,
+    list: Persistent<Atom<'static>>,
+    axis: Persistent<Atom<'static>>,
+    item_extent: Persistent<Atom<'static>>,
+    overscan: Persistent<Atom<'static>>,
     scroll: Persistent<Atom<'static>>,
     set: Persistent<Atom<'static>>,
     points: Persistent<Atom<'static>>,
@@ -200,6 +205,10 @@ impl Keys {
             pressed_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "pressed_style")?),
             hidden: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hidden")?),
             press: Persistent::save(ctx, Atom::from_str(ctx.clone(), "press")?),
+            list: Persistent::save(ctx, Atom::from_str(ctx.clone(), "list")?),
+            axis: Persistent::save(ctx, Atom::from_str(ctx.clone(), "axis")?),
+            item_extent: Persistent::save(ctx, Atom::from_str(ctx.clone(), "item_extent")?),
+            overscan: Persistent::save(ctx, Atom::from_str(ctx.clone(), "overscan")?),
             scroll: Persistent::save(ctx, Atom::from_str(ctx.clone(), "scroll")?),
             set: Persistent::save(ctx, Atom::from_str(ctx.clone(), "set")?),
             points: Persistent::save(ctx, Atom::from_str(ctx.clone(), "points")?),
@@ -549,6 +558,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.focus_style,
             &self.keys.focusable,
             &self.keys.scroll,
+            &self.keys.list,
         ];
         let text_keys = [
             &self.keys.style,
@@ -610,7 +620,48 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.focusable = boolean(self.get(&object, &self.keys.focusable).field("focusable")?)
                 .field("focusable")?;
         }
+        if present & (1 << 8) != 0 {
+            result.list = Some(
+                self.list(self.get(&object, &self.keys.list).field("list")?)
+                    .field("list")?,
+            );
+        }
         Ok(result)
+    }
+    fn list(&self, value: Value<'_>) -> Result<Box<ListConfig>, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[&self.keys.axis, &self.keys.item_extent, &self.keys.overscan],
+        )?;
+        let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
+            "vertical" => ListAxis::Vertical,
+            "horizontal" => ListAxis::Horizontal,
+            _ => return Err(fail(Reason::UnknownVariant)),
+        };
+        let item_extent = ItemExtent::new(number(
+            self.get(&object, &self.keys.item_extent)
+                .field("item_extent")?,
+        )?)
+        .map_err(Reason::from)
+        .map_err(fail)
+        .field("item_extent")?;
+        let overscan = if present & (1 << 2) != 0 {
+            Some(
+                Overscan::new(number(
+                    self.get(&object, &self.keys.overscan).field("overscan")?,
+                )?)
+                .map_err(Reason::from)
+                .map_err(fail)
+                .field("overscan")?,
+            )
+        } else {
+            None
+        };
+        Ok(Box::new(ListConfig {
+            axis,
+            item_extent,
+            overscan,
+        }))
     }
     /// A hover or pressed overlay: the `Style` shape, stored boxed only when non-empty.
     fn overlay(&self, value: Value<'_>) -> Result<Overlay, DecodeError> {
@@ -645,6 +696,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.focus_style,
                 &self.keys.focusable,
                 &self.keys.scroll,
+                &self.keys.list,
             ],
         )?;
         let mut result = PropsPatch::default();
@@ -689,6 +741,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |_, value| boolean(value),
                 )
                 .field("hidden")?;
+        }
+        if present & (1 << 8) != 0 {
+            result.list = self
+                .patch(
+                    self.get(&object, &self.keys.list).field("list")?,
+                    |decoder, value| decoder.list(value),
+                )
+                .field("list")?;
         }
         if present & (1 << 7) != 0 {
             result.scroll = self

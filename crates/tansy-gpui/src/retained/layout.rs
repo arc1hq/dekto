@@ -14,7 +14,7 @@ use taffy::{
 use tansy_core as core;
 
 /// A node in this renderer's Taffy tree. Distinct from wire `NodeId`s and from store slots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct LayoutNode(taffy::NodeId);
 
 /// Measure context of a text leaf: the store slot of the paragraph that owns it.
@@ -45,12 +45,11 @@ pub(super) struct Extent {
 /// with these keys and panics on stale ones, so no other code may create or keep them.
 pub(super) struct LayoutTree {
     taffy: TaffyTree<TextLeaf>,
+    row_bounds: std::collections::HashMap<LayoutNode, Placement>,
     scratch: Vec<taffy::NodeId>,
     /// Bumped by every `compute` that follows a write or runs at a new size, so caches of
     /// laid-out geometry know when they are stale.
     generation: u64,
-    /// A write since the last `compute`.
-    written: bool,
     /// Bit patterns of the available size of the last `compute`.
     computed: Option<taffy::Size<u32>>,
 }
@@ -62,9 +61,9 @@ impl LayoutTree {
         taffy.disable_rounding();
         Self {
             taffy,
+            row_bounds: std::collections::HashMap::new(),
             scratch: Vec::new(),
             generation: 0,
-            written: false,
             computed: None,
         }
     }
@@ -97,6 +96,7 @@ impl LayoutTree {
 
     /// Removes a node that no parent lists any more. Its own children become parentless.
     pub(super) fn remove(&mut self, node: LayoutNode) {
+        self.clear_row_bounds(node);
         debug_assert!(
             self.taffy.parent(node.0).is_none(),
             "detach before removal so Taffy never scans a sibling list"
@@ -104,7 +104,6 @@ impl LayoutTree {
         if let Err(error) = self.taffy.remove(node.0) {
             unreachable!("live layout node removal: {error}");
         }
-        self.written = true;
     }
 
     /// Replaces the ordered child list. Callers detach every child from its previous
@@ -122,7 +121,6 @@ impl LayoutTree {
         if let Err(error) = self.taffy.set_children(parent.0, &self.scratch) {
             unreachable!("live layout parent: {error}");
         }
-        self.written = true;
     }
 
     /// Stores a style, dirtying the node only when it changed. Returns whether it did.
@@ -133,18 +131,90 @@ impl LayoutTree {
                 if let Err(error) = self.taffy.set_style(node.0, style) {
                     unreachable!("live layout node style: {error}");
                 }
-                self.written = true;
                 true
             }
             Err(error) => unreachable!("live layout node style: {error}"),
         }
     }
 
-    pub(super) fn mark_dirty(&mut self, node: LayoutNode) {
-        if let Err(error) = self.taffy.mark_dirty(node.0) {
-            unreachable!("live layout node: {error}");
+    /// Invalidates a live node only when its cache was not already empty.
+    pub(super) fn mark_dirty(&mut self, node: LayoutNode) -> bool {
+        match self.taffy.dirty(node.0) {
+            // Newly allocated text leaves already require measurement.
+            Ok(true) => false,
+            Ok(false) => {
+                if let Err(error) = self.taffy.mark_dirty(node.0) {
+                    unreachable!("live layout node: {error}");
+                }
+                true
+            }
+            Err(error) => unreachable!("live layout node: {error}"),
         }
-        self.written = true;
+    }
+
+    /// Whether the next compute that reaches `node` must lay it out again: a style,
+    /// child list or measure below it changed since its last layout, or it never had one.
+    pub(super) fn dirty(&self, node: LayoutNode) -> bool {
+        self.taffy
+            .dirty(node.0)
+            .unwrap_or_else(|error| unreachable!("live layout node: {error}"))
+    }
+
+    /// Device-pixel padding widths from the last layout of `node`.
+    pub(super) fn padding(&self, node: LayoutNode) -> taffy::Rect<f32> {
+        self.taffy.unrounded_layout(node.0).padding
+    }
+
+    /// Makes `row_placement` report exactly `width` by `height` device pixels for row
+    /// root `node`, at its laid-out origin, even where Taffy grew the root to fit its
+    /// padding and border. Overrides only that minimum; row subtrees still lay out
+    /// normally. Stores nothing when the laid-out size already matches.
+    pub(super) fn force_row_bounds(&mut self, node: LayoutNode, width: f32, height: f32) {
+        let actual = self.placement(node);
+        if actual.width.to_bits() != width.to_bits() || actual.height.to_bits() != height.to_bits()
+        {
+            self.row_bounds.insert(
+                node,
+                Placement {
+                    width,
+                    height,
+                    ..actual
+                },
+            );
+        } else {
+            self.clear_row_bounds(node);
+        }
+    }
+
+    /// Drops any `force_row_bounds` override of `node`, so its placement is Taffy's
+    /// again. A no-op for nodes without one.
+    pub(super) fn clear_row_bounds(&mut self, node: LayoutNode) {
+        if !self.row_bounds.is_empty() {
+            self.row_bounds.remove(&node);
+        }
+    }
+
+    /// Whether any node has a `force_row_bounds` override, so paint must consult them.
+    pub(super) fn has_row_bounds(&self) -> bool {
+        !self.row_bounds.is_empty()
+    }
+
+    /// Placement of `node` in device pixels relative to its parent's border box, with
+    /// its `force_row_bounds` override applied when it has one.
+    pub(super) fn row_placement(&self, node: LayoutNode) -> Placement {
+        self.row_bounds
+            .get(&node)
+            .copied()
+            .unwrap_or_else(|| self.placement(node))
+    }
+
+    /// Compile the ordinary paint path without a per-node override lookup.
+    pub(super) fn placed<const OVERRIDES: bool>(&self, node: LayoutNode) -> Placement {
+        if OVERRIDES {
+            self.row_placement(node)
+        } else {
+            self.placement(node)
+        }
     }
 
     pub(super) fn placement(&self, node: LayoutNode) -> Placement {
@@ -196,7 +266,11 @@ impl LayoutTree {
     /// How far a scroll container's content reaches past its padding box, in device
     /// pixels per axis. Taffy includes the container's end padding.
     pub(super) fn scroll_extent(&self, node: LayoutNode) -> taffy::Size<f32> {
-        let layout = self.taffy.unrounded_layout(node.0);
+        let mut layout = *self.taffy.unrounded_layout(node.0);
+        if let Some(bounds) = self.row_bounds.get(&node) {
+            layout.size.width = bounds.width.max(layout.border.left + layout.border.right);
+            layout.size.height = bounds.height.max(layout.border.top + layout.border.bottom);
+        }
         taffy::Size {
             width: layout.scroll_width(),
             height: layout.scroll_height(),
@@ -206,6 +280,33 @@ impl LayoutTree {
     /// Lays out `root` in definite device-pixel space. Taffy reuses every cached result
     /// whose inputs did not change, so the work follows the dirtied paths.
     pub(super) fn compute(
+        &mut self,
+        root: LayoutNode,
+        width: f32,
+        height: f32,
+        measure: impl FnMut(
+            TextLeaf,
+            taffy::Size<Option<f32>>,
+            taffy::Size<AvailableSpace>,
+        ) -> taffy::Size<f32>,
+    ) {
+        let dirty = self
+            .taffy
+            .dirty(root.0)
+            .unwrap_or_else(|error| unreachable!("live root: {error}"));
+        self.compute_island(root, width, height, measure);
+        let size = Some(taffy::Size {
+            width: width.to_bits(),
+            height: height.to_bits(),
+        });
+        if dirty || self.computed != size {
+            self.generation += 1;
+        }
+        self.computed = size;
+    }
+
+    /// An independent row cannot invalidate geometry caches of the outer tree.
+    pub(super) fn compute_island(
         &mut self,
         root: LayoutNode,
         width: f32,
@@ -236,15 +337,6 @@ impl LayoutTree {
         if let Err(error) = result {
             unreachable!("Taffy layout over live nodes: {error}");
         }
-        let size = Some(taffy::Size {
-            width: width.to_bits(),
-            height: height.to_bits(),
-        });
-        if self.written || self.computed != size {
-            self.generation += 1;
-        }
-        self.written = false;
-        self.computed = size;
     }
 }
 

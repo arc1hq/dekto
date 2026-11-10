@@ -6,6 +6,16 @@ pub const MAX_MAGNITUDE: f64 = 16_777_216.0;
 /// Typed construction constraints; decoders add paths at their own boundary.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValueError {
+    /// Invalid list measurement, with the field and its full constraint.
+    #[error("{field}: {value} must be {constraint}")]
+    ListNumber {
+        /// Wire field name.
+        field: &'static str,
+        /// Required numeric constraint.
+        constraint: &'static str,
+        /// Rejected input.
+        value: f64,
+    },
     /// Nonfinite floating-point input.
     #[error("{value} must be finite")]
     NonFinite {
@@ -218,3 +228,68 @@ impl From<Key> for String {
         value.0
     }
 }
+
+macro_rules! list_scalar {
+    ($name:ident, $field:literal, $positive:expr, $constraint:literal) => {
+        #[doc = concat!("Validated ", $field, ": ", $constraint, ".")]
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+        pub struct $name(f64);
+
+        impl $name {
+            /// Validates the named list field before retaining it.
+            ///
+            /// # Errors
+            /// Returns the field and required constraint for invalid input.
+            pub fn new(value: f64) -> Result<Self, ValueError> {
+                if value.is_finite()
+                    && value <= MAX_MAGNITUDE
+                    && if $positive { value > 0.0 } else { value >= 0.0 }
+                {
+                    Ok(Self(value))
+                } else {
+                    Err(ValueError::ListNumber {
+                        field: $field,
+                        constraint: $constraint,
+                        value,
+                    })
+                }
+            }
+
+            /// Returns the validated measurement in points.
+            #[must_use]
+            pub const fn get(self) -> f64 {
+                self.0
+            }
+        }
+
+        impl TryFrom<f64> for $name {
+            type Error = ValueError;
+
+            fn try_from(value: f64) -> Result<Self, Self::Error> {
+                Self::new(value)
+            }
+        }
+
+        impl From<$name> for f64 {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+    };
+}
+
+list_scalar!(
+    ItemExtent,
+    "item_extent",
+    true,
+    "finite, greater than 0 and at most 16777216"
+);
+
+list_scalar!(
+    Overscan,
+    "overscan",
+    false,
+    "finite, at least 0 and at most 16777216"
+);

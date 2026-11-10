@@ -2,10 +2,12 @@ import { z } from "zod";
 /** Every wire change requires a matching native version. */
 import { MAX_KEY_BYTES, PROTOCOL_VERSION } from "./protocol.js";
 
+import { MAX_LAYOUT_POINTS } from "./style.js";
+
 export { PROTOCOL_VERSION };
 export const id = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-export const nonnegative = z.number().min(0).max(16777216);
-export const finite = z.number().min(-16777216).max(16777216);
+export const nonnegative = z.number().min(0).max(MAX_LAYOUT_POINTS);
+export const finite = z.number().min(-MAX_LAYOUT_POINTS).max(MAX_LAYOUT_POINTS);
 export const color = z.tuple([
   z.int().min(0).max(255),
   z.int().min(0).max(255),
@@ -27,6 +29,13 @@ export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "bold"]);
 export const overflow = z.enum(["visible", "hidden"]);
 export const scroll = z.enum(["none", "vertical", "horizontal", "both"]);
+export const list = z
+  .strictObject({
+    axis: z.enum(["vertical", "horizontal"]),
+    item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
+    overscan: nonnegative.optional(),
+  })
+  .refine((value) => !("overscan" in value) || value.overscan !== undefined);
 export const cursor = z.enum(["default", "pointer", "text"]);
 export const length = z.union([
   z.literal("auto"),
@@ -75,6 +84,7 @@ export const props = z
     focusable: z.boolean(),
     hidden: z.boolean(),
     scroll,
+    list,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -107,6 +117,7 @@ export const propsPatch = z
     focusable: patch(z.boolean()),
     hidden: patch(z.boolean()),
     scroll: patch(scroll),
+    list: patch(list),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -193,6 +204,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("id"), id, high_water: id.optional() }),
   z.strictObject({ code: z.literal("missing"), id }),
   z.strictObject({ code: z.literal("kind"), id }),
+  z.strictObject({ code: z.literal("conflict"), id }),
   z.strictObject({ code: z.literal("attached"), id, parent: id }),
   z.strictObject({ code: z.literal("child_kind"), parent: id, child: id }),
   z.strictObject({ code: z.literal("cycle"), parent: id, child: id }),

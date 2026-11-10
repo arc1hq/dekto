@@ -1,0 +1,98 @@
+import { build } from "esbuild";
+import { Children, isValidElement, type ReactNode } from "react";
+import { expect, test } from "vitest";
+import { List } from "./list.js";
+
+const props = {
+  data: ["a", "b"],
+  keyExtractor: (item: string) => item,
+  renderItem: ({ item }: { item: string; index: number }) => item,
+  itemExtent: 40,
+};
+
+test("List reports duplicate keys in development", () => {
+  expect(() => List({ ...props, data: ["a", "a"] })).toThrow(
+    /duplicate key: a/,
+  );
+});
+
+for (const value of [0, -1, NaN, Infinity, 16777217]) {
+  test(`itemExtent rejects ${value} with its prop name`, () => {
+    expect(() => List({ ...props, itemExtent: value })).toThrow(/itemExtent/);
+  });
+}
+for (const value of [-1, NaN, Infinity, 16777217]) {
+  test(`overscan rejects ${value} with its prop name`, () => {
+    expect(() => List({ ...props, overscan: value })).toThrow(/overscan/);
+  });
+}
+test("List accepts inclusive maxima and zero overscan", () => {
+  expect(() =>
+    List({ ...props, itemExtent: 16777216, overscan: 0 }),
+  ).not.toThrow();
+  expect(() =>
+    List({ ...props, overscan: 16777216, horizontal: true }),
+  ).not.toThrow();
+});
+
+test("List wraps every result in a keyed host View and carries viewport props", () => {
+  const calls: { item: string; index: number }[] = [];
+  const element = List({
+    ...props,
+    horizontal: true,
+    overscan: 24,
+    hidden: true,
+    style: { gap: 2 },
+    renderItem(info) {
+      calls.push(info);
+      return info.index === 0 ? null : [null, null];
+    },
+  });
+  if (
+    !isValidElement<{
+      list: unknown;
+      scroll: string;
+      hidden: boolean;
+      style: unknown;
+      children: ReactNode;
+    }>(element)
+  )
+    throw Error("Missing list View");
+  expect(element.type).toBe("View");
+  expect(element.props.list).toEqual({
+    axis: "horizontal",
+    item_extent: 40,
+    overscan: 24,
+  });
+  expect(element.props.scroll).toBe("none");
+  expect(element.props.hidden).toBe(true);
+  expect(element.props.style).toEqual({ gap: 2 });
+  const rows = Children.toArray(element.props.children);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    if (!isValidElement(row)) throw Error("Missing row View");
+    expect(row.type).toBe("View");
+    expect(row.key).toBeTruthy();
+  }
+  expect(calls).toEqual([
+    { item: "a", index: 0 },
+    { item: "b", index: 1 },
+  ]);
+});
+
+test("production List bundles omit duplicate key checks", async () => {
+  const result = await build({
+    stdin: {
+      contents: 'export { List } from "./list.ts";',
+      resolveDir: new URL(".", import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "neutral",
+    define: { "process.env.NODE_ENV": '"production"' },
+    minify: true,
+  });
+  expect(result.outputFiles[0]?.text).not.toContain("duplicate key");
+  expect(result.outputFiles[0]?.text).not.toContain("new Set");
+});

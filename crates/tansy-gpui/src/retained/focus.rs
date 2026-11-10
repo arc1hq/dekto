@@ -1,4 +1,5 @@
 //! Native node focus behind one GPUI surface focus handle.
+use super::nodes::Slot;
 use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
 use std::collections::HashMap;
@@ -134,12 +135,23 @@ impl Renderer {
         }
     }
 
-    pub(super) fn reveal_focus(&mut self, id: NodeId) {
+    /// Scrolls every scroll container around focus target `id`, innermost first, so the
+    /// target's laid-out border box is in view: a box that starts before a viewport or
+    /// is longer than it is aligned to its start, one that ends after it to its end.
+    /// Returns the lists whose offset changed; their windows were computed for the old
+    /// offset. A target that no list can lay out is left alone.
+    pub(super) fn reveal_focus(&mut self, tree: &Tree, id: NodeId) -> Vec<Slot> {
+        let mut moved_lists = Vec::new();
         let Some(slot) = self.nodes.slot(id) else {
-            unreachable!("focus target owns layout state");
+            // A capped or zero-sized viewport (including precision collapse) can
+            // preserve Tab order without admitting any layout for this target.
+            if self.focus_unreachable(tree, id) {
+                return moved_lists;
+            }
+            unreachable!("a reachable focus target owns layout state");
         };
         let scale = self.scale.unwrap_or(1.0);
-        let placement = self.layout.placement(self.nodes.get(slot).layout);
+        let placement = self.layout.row_placement(self.nodes.get(slot).layout);
         let mut left = placement.x / scale;
         let mut top = placement.y / scale;
         let width = placement.width / scale;
@@ -147,8 +159,9 @@ impl Renderer {
         let mut parent = self.nodes.get(slot).parent;
         while let Some(slot) = parent {
             let state = self.nodes.get_mut(slot);
-            let placement = self.layout.placement(state.layout);
+            let placement = self.layout.row_placement(state.layout);
             let border = self.layout.border(state.layout);
+            let mut moved = false;
             if let Some(scroll) = state.scroll.as_mut() {
                 let offset = scroll.offset();
                 let adjustment = |start: f32, length: f32, viewport: f32, offset: f32| {
@@ -174,7 +187,7 @@ impl Renderer {
                         offset.y,
                     ),
                 };
-                scroll.consume(&mut delta);
+                moved = scroll.consume(&mut delta);
                 let offset = scroll.offset();
                 left -= offset.x;
                 top -= offset.y;
@@ -182,7 +195,11 @@ impl Renderer {
             left += placement.x / scale;
             top += placement.y / scale;
             parent = state.parent;
+            if moved && self.is_list(slot) {
+                moved_lists.push(slot);
+            }
         }
+        moved_lists
     }
 
     /// Processes a native keystroke without consulting JS.

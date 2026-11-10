@@ -196,5 +196,27 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
             "cycle {cycle}: {peak} live bytes mounted against {mounted_baseline}"
         );
     }
+    native_list_memory()?;
+    Ok(())
+}
+
+fn native_list_memory() -> TestResult {
+    let mut window = Headless::new()?;
+    let shape = shapes::list(20_000, window.root(), 0)?;
+    for batch in shape.batches {
+        commit(&mut window, batch)?;
+    }
+    let baseline = live_bytes();
+    // Advance by less than one default window, visiting every row in both directions.
+    for direction in [-1.0, 1.0] {
+        for _ in 0..1_168 {
+            window.scroll_at((100.0, 100.0), 0.0, direction * 480.0);
+        }
+    }
+    window.render_pass();
+    window.render_pass();
+    let growth = live_bytes() - baseline;
+    eprintln!("20k native list after end-to-end-and-back scroll: {growth} bytes growth");
+    assert!(growth < 512 * 1024, "derived rows grew by {growth} bytes");
     Ok(())
 }

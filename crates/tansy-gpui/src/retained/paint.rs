@@ -301,6 +301,20 @@ impl Renderer {
         window: &Window,
         text: &WindowTextSystem,
     ) {
+        if self.layout.has_row_bounds() {
+            self.record_tree::<true>(fill, bounds, window, text);
+        } else {
+            self.record_tree::<false>(fill, bounds, window, text);
+        }
+    }
+
+    fn record_tree<const OVERRIDES: bool>(
+        &mut self,
+        fill: Hsla,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        text: &WindowTextSystem,
+    ) {
         let scale = window.scale_factor();
         let Self {
             nodes,
@@ -325,7 +339,7 @@ impl Renderer {
             paint.quad(ClippedQuad { quad, clip: None });
         }
         record(
-            &mut Traversal {
+            &mut Traversal::<OVERRIDES> {
                 nodes,
                 layout,
                 hits,
@@ -344,7 +358,7 @@ impl Renderer {
     }
 }
 
-struct Traversal<'a> {
+struct Traversal<'a, const OVERRIDES: bool> {
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
     hits: &'a mut HitIndex,
@@ -406,13 +420,13 @@ struct Span {
     end: f32,
 }
 
-impl Traversal<'_> {
+impl<const OVERRIDES: bool> Traversal<'_, OVERRIDES> {
     /// Absolute device-pixel extent of `child`'s subtree when its parent's children are
     /// positioned from `origin`.
     fn child_area(&mut self, child: Slot, origin: Origin) -> Area {
         self.counters.extent_reads += 1;
         let state = self.nodes.get(child);
-        let placement = self.layout.placement(state.layout);
+        let placement = self.layout.placed::<OVERRIDES>(state.layout);
         let Extent {
             left,
             top,
@@ -489,7 +503,12 @@ impl Traversal<'_> {
 }
 
 /// Pre-order walk with an explicit stack; untrusted nesting never recurses natively.
-fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
+fn record<const OVERRIDES: bool>(
+    traversal: &mut Traversal<'_, OVERRIDES>,
+    scratch: &mut Scratch,
+    root: Slot,
+    origin: Origin,
+) {
     let mut stack = std::mem::take(&mut scratch.stack);
     stack.clear();
     stack.push(Visit::Enter {
@@ -513,7 +532,7 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         };
         traversal.counters.painted += 1;
         let state = traversal.nodes.get_mut(slot);
-        let placement = traversal.layout.placement(state.layout);
+        let placement = traversal.layout.placed::<OVERRIDES>(state.layout);
         let absolute = Origin {
             x: context.parent.x + placement.x,
             y: context.parent.y + placement.y,
@@ -590,8 +609,8 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
 }
 
 /// Records a paragraph's text op and, when it takes presses or hover, its region.
-fn record_paragraph(
-    traversal: &mut Traversal<'_>,
+fn record_paragraph<const OVERRIDES: bool>(
+    traversal: &mut Traversal<'_, OVERRIDES>,
     scratch: &mut Scratch,
     visited: &Visited,
     viewport: Bounds<Pixels>,
@@ -651,8 +670,8 @@ struct Visited {
 
 /// A `View` that clips, after its background and press region: its clip, its scroll
 /// region and indicators, then its children.
-fn visit_clipping(
-    traversal: &mut Traversal<'_>,
+fn visit_clipping<const OVERRIDES: bool>(
+    traversal: &mut Traversal<'_, OVERRIDES>,
     stack: &mut Vec<Visit>,
     scratch: &mut Scratch,
     visited: &Visited,
@@ -702,8 +721,8 @@ fn visit_clipping(
 
 /// Queues the `children` of `parent` in paint order with `context`, skipping those
 /// whose subtree extent does not touch `clip`.
-fn push_children(
-    traversal: &mut Traversal<'_>,
+fn push_children<const OVERRIDES: bool>(
+    traversal: &mut Traversal<'_, OVERRIDES>,
     stack: &mut Vec<Visit>,
     parent: Slot,
     children: &[Slot],

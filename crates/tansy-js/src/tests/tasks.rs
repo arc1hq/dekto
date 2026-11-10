@@ -47,8 +47,8 @@ fn native_fifo_and_bidirectional_fairness() -> TestResult {
     }
     let outputs = manual(
         r"
-        __tansy.acknowledge({version:7});
-        __tansy.listen({event(e){console.log('event',e.node,e.kind,e.priority); __tansy.commit({version:7,ops:[]})},fatal(){}});
+        __tansy.acknowledge({version:8});
+        __tansy.listen({event(e){console.log('event',e.node,e.kind,e.priority); __tansy.commit({version:8,ops:[]})},fatal(){}});
         let count=0;
         function immediate(){ console.log('immediate',++count); if(count<20)setImmediate(immediate); }
         setImmediate(immediate);

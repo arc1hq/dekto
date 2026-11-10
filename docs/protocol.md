@@ -1,4 +1,4 @@
-# Tansy protocol version 7
+# Tansy protocol version 8
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                     |
 | -------------------------------------- | ------------------------- | --------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":7,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":7}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":8,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":8}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -56,15 +56,15 @@
 | Text   | no   | yes  | yes | no   |
 | Raw    | no   | no   | no  | no   |
 
-| Content    | Shape/example                                                                                                                                                                    | Meaning                                                  |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                |
-| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span |
-| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children            |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown                      |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`; a `scroll` key fails decode |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value        |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                       |
+| Content    | Shape/example                                                                                                                                                                    | Meaning                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                      |
+| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span       |
+| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                  |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown                            |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll` or `list`; either key fails decode |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value              |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                             |
 
 - `hidden` defaults to false on View and Text. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -83,6 +83,66 @@
 - Pressed follows CSS `:active`: a primary-button press-down over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
 - `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow.
 - There are no hover or press-down events. JS receives nothing until a completed press, delivered on release exactly as before. All of this runs on the main thread from native state, so it continues while JS is blocked.
+
+## Lists
+
+`list` is a View-only optional prop. Its exact shape is
+`{"axis":"vertical","item_extent":40,"overscan":120}`. `axis` is required and
+is `"vertical"` or `"horizontal"`. `item_extent` is required, finite, greater
+than zero and at most 2^24 points. `overscan` is optional, finite, at least zero
+and at most 2^24 points; absence selects the native default. Null, undefined,
+missing required fields and unknown keys fail decode. Text has no `list` field.
+A Rust-built Text with a list, or a non-keep list patch on Text, fails apply
+with `kind`. Omitted list means ordinary View; patches use `keep`, `reset`
+(removes the list) or `{"set":CONFIG}`. A real retained change sets the `list`
+change-set flag.
+
+A list View is itself the scroll container along `axis`. Combining it with
+`scroll` other than `"none"` is an apply `conflict` error with payload `{id}`.
+The check runs after all fields of each create or patch, so replacing one
+mode with the other in one patch is legal. Separate ops cannot temporarily
+violate this rule, even if a later op would fix it. Failure rolls back the
+whole batch.
+
+The native windowing contract for stage A2 is:
+
+- Each direct child is one row, in child order. Rows lie back to back along
+  `axis`, separated by the list's `gap`, inside its padding box.
+- Every row's main-axis size is exactly `item_extent`. Its own main-axis size,
+  min/max, basis, grow, shrink and main-axis margins are ignored.
+- Rows stretch across the list's content box. Their cross-axis size styles
+  are ignored; cross-axis margins still apply. Layout inside a row is ordinary.
+- A list never sizes to its rows, on either axis. Its size comes from its own
+  size styles, from flex, or from a parent's cross-axis stretch. Where all of
+  these leave an axis `auto`, that axis collapses to the list's padding and
+  border, where a ScrollView would size to its content.
+- Hidden rows take no space and no gap. Gaps occur only between visible rows.
+- Offset is native and clamped as for any scroll container. There is no scroll
+  anchoring: inserting above the viewport moves content as in ScrollView.
+- Content main-axis length is start/end padding plus the sum of visible row
+  extents plus gaps. Compute in f64 and cap at 2^24 points. Rows starting beyond
+  the cap are not laid out, painted or hit-tested, and scrolling cannot reach
+  them. This is a content-length limit.
+- Only rows intersecting the viewport extended by `overscan` points on both
+  sides are laid out, shaped, painted and hit-tested. Default overscan is one
+  viewport length on each side. Outside rows retain core nodes, props and
+  events, and remain in Tab order. Keyboard focus scrolls them into view by
+  index arithmetic, with the rule for any scroll container: a row that starts
+  before the viewport or is longer than it is aligned to its start, and a row
+  that ends after it is aligned to its end. The focus target's own box is then
+  revealed as in any scroll container, and the window follows the resulting
+  offset in the same frame. A focused row leaving the window keeps focus.
+
+Stage A retains every React row in the core tree; stage A2 realizes only the
+native window described above. Leaving that window is not a hide or detach:
+focus and a held press survive, but release can complete a press only on a
+currently hit-tested target. Nested native scroll offsets survive window eviction;
+layout and shaped text are released and rebuilt on re-entry. Rows beyond the
+content cap, or in a zero-sized viewport, remain in Tab order and may hold
+focus, but cannot be revealed or draw a focus ring.
+JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
+itemExtent, optional horizontal, overscan (points), style and hidden. It emits
+one list View with scroll none and one keyed host View wrapper per item.
 
 ## Focus and keyboard
 
@@ -143,7 +203,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":7,"ops":[]}`. Both fields are required.
+A Batch is `{"version":8,"ops":[]}`. Both fields are required.
 
 | Op      | Exact example                                              | Semantics                                    |
 | ------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -163,7 +223,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 7,
+  "version": 8,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -271,22 +331,23 @@ Initial mount example:
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":7}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":8}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code       | Level           | Additional reason payload                                                                       | Trigger                                                                       |
-| ---------- | --------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| version    | batch           | actual:u32, expected:u32                                                                        | Unsupported batch version                                                     |
-| limit      | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes, limit:usize, value:usize | Named resource exceeds cap                                                    |
-| revision   | batch/native    | none                                                                                            | Revision cannot increment                                                     |
-| id         | op/native       | id:ID, high_water?:ID                                                                           | Create reserved/not increasing; root registration non-root/duplicate          |
-| missing    | op              | id:ID                                                                                           | Reference absent, including retired ID                                        |
-| kind       | op              | id:ID                                                                                           | Patch root/raw, scroll on Text, text non-raw, destroy root, attach root child |
-| attached   | op              | id:ID, parent:ID                                                                                | Attach/destroy requires detached target                                       |
-| child_kind | op              | parent:ID, child:ID                                                                             | Matrix violation                                                              |
-| cycle      | op              | parent:ID, child:ID                                                                             | Attachment creates cycle                                                      |
-| not_child  | op              | parent:ID, child:ID                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)       |
+| code       | Level           | Additional reason payload                                                                       | Trigger                                                                            |
+| ---------- | --------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| version    | batch           | actual:u32, expected:u32                                                                        | Unsupported batch version                                                          |
+| limit      | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes, limit:usize, value:usize | Named resource exceeds cap                                                         |
+| revision   | batch/native    | none                                                                                            | Revision cannot increment                                                          |
+| id         | op/native       | id:ID, high_water?:ID                                                                           | Create reserved/not increasing; root registration non-root/duplicate               |
+| missing    | op              | id:ID                                                                                           | Reference absent, including retired ID                                             |
+| kind       | op              | id:ID                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child |
+| conflict   | op              | id:ID                                                                                           | View has both list and non-none scroll after a create or patch                     |
+| attached   | op              | id:ID, parent:ID                                                                                | Attach/destroy requires detached target                                            |
+| child_kind | op              | parent:ID, child:ID                                                                             | Matrix violation                                                                   |
+| cycle      | op              | parent:ID, child:ID                                                                             | Attachment creates cycle                                                           |
+| not_child  | op              | parent:ID, child:ID                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)            |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 Invalid scalar/style values are decode/construction failures, never ApplyError.
@@ -294,8 +355,8 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 ### Check order
 
 - Batch: version → op count → aggregate text bytes → revision → ordered ops.
-- Create: ID/range/high-water → Text carrying scroll (`kind`) → node cap → raw string size → retained text cap.
-- Patch: target existence → target kind, including a scroll patch on Text (style already valid).
+- Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap.
+- Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`).
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix → cycle → insertion anchor → depth.
 - Remove: child existence → child's parent matches supplied parent.
@@ -324,3 +385,5 @@ Version 5 changes add the View-only `scroll` prop with native, Rust-owned scroll
 Version 6 changes add the `hover_style` and `pressed_style` overlays on View and Text with native hover and pressed state, the `cursor` style field, and the `hover_style` and `pressed_style` change-set flags.
 
 Version 7 changes add focusable and focus_style props and change-set flags, bounded owned key payloads, and discrete focus, blur and key events. Focus and keyboard behavior is native.
+
+Version 8 changes add the View-only `list` declaration and change-set flag, the `conflict` apply error, and the fixed-extent row/window contract.

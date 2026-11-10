@@ -156,7 +156,7 @@ fn wrong_version_is_batch_error() {
         Err(ApplyError::Batch {
             reason: Reason::Version {
                 actual: 1,
-                expected: 7
+                expected: 8
             }
         })
     );
@@ -578,4 +578,60 @@ fn text_wire_shape_has_no_scroll() {
         ..Props::default()
     });
     assert!(serde_json::to_value(invalid).is_err());
+}
+
+#[test]
+fn rust_text_cannot_carry_or_patch_list() {
+    let node = id(65536);
+    let config = ListConfig {
+        axis: ListAxis::Vertical,
+        item_extent: ItemExtent::new(40.0).unwrap(),
+        overscan: None,
+    };
+    let mut tree = Tree::new();
+    let result = tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![Op::Create {
+            id: node,
+            kind: Kind::Text(Props {
+                list: Some(Box::new(config)),
+                ..Props::default()
+            }),
+        }],
+    });
+    assert_eq!(
+        result,
+        Err(ApplyError::Op {
+            op: 0,
+            reason: Reason::Kind { id: node }
+        })
+    );
+    tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![Op::Create {
+            id: node,
+            kind: Kind::Text(Props::default()),
+        }],
+    })
+    .unwrap();
+    for list in [Patch::Set(Box::new(config)), Patch::Reset] {
+        let before = tree.clone();
+        assert_eq!(
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![Op::Patch {
+                    id: node,
+                    props: PropsPatch {
+                        list,
+                        ..PropsPatch::default()
+                    }
+                }]
+            }),
+            Err(ApplyError::Op {
+                op: 0,
+                reason: Reason::Kind { id: node }
+            })
+        );
+        assert_eq!(tree, before);
+    }
 }

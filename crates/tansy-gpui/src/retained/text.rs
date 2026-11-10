@@ -252,8 +252,8 @@ fn props(node: NodeRef<'_>) -> &tansy_core::Props {
 }
 
 impl ParagraphState {
-    pub(super) fn new(leaf: layout::LayoutNode, node: NodeRef<'_>) -> Self {
-        let mut state = Self {
+    pub(super) fn new(leaf: layout::LayoutNode) -> Self {
+        Self {
             leaf,
             content: SharedString::default(),
             runs: Vec::new(),
@@ -275,9 +275,7 @@ impl ParagraphState {
             wrapped: None,
             #[cfg(test)]
             painted: None,
-        };
-        state.rebuild(node, |_| Activity::IDLE);
-        state
+        }
     }
 
     /// Re-reads the paragraph rooted at `node`, drawing the root and its spans with the

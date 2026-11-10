@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import {
+  List,
   Pressable,
   render,
   ScrollView,
@@ -843,6 +844,38 @@ function FocusSection(): ReactNode {
   );
 }
 
+const nativeRows = Array.from({ length: 5000 }, (_, index) => index);
+
+function NativeListSection(): ReactNode {
+  const [lastPressed, setLastPressed] = useState("none");
+  return (
+    <Card number={13} title="List: 5,000 rows" accent={accents.focus}>
+      <Text style={styles.caption}>{`Last pressed row: ${lastPressed}`}</Text>
+      <List
+        data={nativeRows}
+        itemExtent={48}
+        keyExtractor={(item) => String(item)}
+        style={{ height: 240 }}
+        renderItem={({ item }) => (
+          <Pressable
+            onPress={() => setLastPressed(String(item + 1))}
+            style={{
+              height: 48,
+              paddingHorizontal: 6,
+              justifyContent: "center",
+            }}
+            hoverStyle={{ backgroundColor: "#e7f5ff" }}
+            focusStyle={{ borderWidth: 2, borderColor: "#4263eb" }}
+          >
+            <Text style={{ fontSize: 13 }}>{`Row ${item + 1}`}</Text>
+            <Text style={styles.caption}>Native fixed-extent windowing</Text>
+          </Pressable>
+        )}
+      />
+    </Card>
+  );
+}
+
 function Gallery(): ReactNode {
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
@@ -872,6 +905,7 @@ function Gallery(): ReactNode {
           <HiddenSection />
           <ListSection />
           <FocusSection />
+          <NativeListSection />
         </View>
       </View>
     </ScrollView>

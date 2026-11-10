@@ -86,6 +86,12 @@ pub enum Reason {
         /// Target identity.
         id: NodeId,
     },
+    /// A View cannot combine list with non-none scroll.
+    #[error("list and scroll conflict at {id:?}")]
+    Conflict {
+        /// Conflicting View identity.
+        id: NodeId,
+    },
     /// Structural mutation requires a detached subtree.
     #[error("{id:?} attached to {parent:?}")]
     Attached {

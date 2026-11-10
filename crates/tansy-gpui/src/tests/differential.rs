@@ -425,6 +425,7 @@ fn intend(model: &Tree, action: &Action, next_id: &mut u64) -> Option<Vec<Op>> {
                 press: press.map_or(Patch::Keep, Patch::Set),
                 hidden: hidden.map_or(Patch::Keep, Patch::Set),
                 scroll: Patch::Keep,
+                list: Patch::Keep,
             },
         }]),
         Action::Toggle { node } => toggle(model, node),

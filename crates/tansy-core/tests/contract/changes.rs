@@ -47,6 +47,7 @@ impl Mirror {
                 || change.press
                 || change.hidden
                 || change.scroll
+                || change.list
             {
                 let NodeKind::Element(Kind::View(old) | Kind::Text(old)) = &mut target.kind else {
                     unreachable!()
@@ -74,6 +75,9 @@ impl Mirror {
                 }
                 if change.hidden {
                     old.hidden = new.hidden;
+                }
+                if change.list {
+                    old.list.clone_from(&new.list);
                 }
                 if change.scroll {
                     old.scroll = new.scroll;
@@ -154,13 +158,9 @@ fn reports_final_fields_and_omits_reverted_and_equal_content() {
                 id: view,
                 props: PropsPatch {
                     style: Patch::Set(style),
-                    hover_style: Patch::Keep,
-                    focus_style: Patch::Keep,
-                    focusable: Patch::Keep,
-                    pressed_style: Patch::Keep,
                     press: Patch::Set(true),
                     hidden: Patch::Set(true),
-                    scroll: Patch::Keep,
+                    ..PropsPatch::default()
                 },
             },
             Op::Text {
@@ -625,7 +625,7 @@ fn text_only_commits_and_reused_marks_survive_empty_failed_and_root_commits() {
 fn focus_props_decode_change_reset_keep_and_rollback() {
     for kind in ["view", "text"] {
         let mut tree = Tree::new();
-        let create: Batch = serde_json::from_value(json!({"version":7,"ops":[{"op":"create","id":65536,"kind":{kind:{"focusable":true,"focus_style":{"opacity":0.5}}}}]})).unwrap();
+        let create: Batch = serde_json::from_value(json!({"version":8,"ops":[{"op":"create","id":65536,"kind":{kind:{"focusable":true,"focus_style":{"opacity":0.5}}}}]})).unwrap();
         tree.apply(create).unwrap();
         for (props, changed) in [
             (json!({"focusable":"keep","focus_style":"keep"}), false),
@@ -641,7 +641,7 @@ fn focus_props_decode_change_reset_keep_and_rollback() {
             ),
         ] {
             let decoded: Batch = serde_json::from_value(
-                json!({"version":7,"ops":[{"op":"patch","id":65536,"props":props}]}),
+                json!({"version":8,"ops":[{"op":"patch","id":65536,"props":props}]}),
             )
             .unwrap();
             let before = tree.clone();
@@ -697,5 +697,34 @@ fn focus_change_flags_are_independent() {
             .unwrap();
         let change = changes.live.first().unwrap();
         assert_eq!([change.focusable, change.focus_style], expected);
+    }
+}
+
+#[test]
+fn list_changes_only_when_retained_configuration_changes() {
+    let mut tree = Tree::new();
+    let node = id(65536);
+    tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![Op::Create {
+            id: node,
+            kind: Kind::View(Props::default()),
+        }],
+    })
+    .unwrap();
+    for (value, changed) in [
+        (json!({"set":{"axis":"vertical","item_extent":40}}), true),
+        (json!("keep"), false),
+        (json!({"set":{"axis":"vertical","item_extent":40}}), false),
+        (json!("reset"), true),
+        (json!("reset"), false),
+    ] {
+        let batch = serde_json::from_value(
+            json!({"version":8,"ops":[{"op":"patch","id":65536,"props":{"list":value}}]}),
+        )
+        .unwrap();
+        let report = tree.apply(batch).unwrap();
+        assert_eq!(report.live.iter().any(|change| change.list), changed);
+        assert_eq!(report.live.is_empty(), !changed);
     }
 }

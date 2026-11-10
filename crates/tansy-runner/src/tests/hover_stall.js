@@ -4,6 +4,7 @@
 // the window scrolls, hovers and presses.
 import { createElement as h, useEffect, useState } from "react";
 import {
+  List,
   Pressable,
   render,
   ScrollView,
@@ -73,6 +74,13 @@ function App() {
       },
       h(Text, { style: styles.label }, `presses ${presses}`),
     ),
+    h(List, {
+      data: Array.from({ length: 500 }, (_, index) => index),
+      keyExtractor: (item) => String(item),
+      itemExtent: 20,
+      style: { height: 120 },
+      renderItem: ({ item }) => h(Text, null, `Native row ${item}`),
+    }),
   );
 }
 

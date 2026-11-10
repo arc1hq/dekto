@@ -9,7 +9,7 @@ import type { Batch } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
-import {createRoot, View, Text, ScrollView, Pressable} from './src/index.ts';
+import {createRoot, View, Text, ScrollView, Pressable, List} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 class Boundary extends React.Component { state = {failed:false}; static getDerivedStateFromError(){return {failed:true}} render(){return this.state.failed ? h(Text,null,'error') : this.props.children} }
@@ -18,6 +18,7 @@ let ready = false; const pending = new Promise(()=>{});
 function Suspend(){if(!ready) throw pending; return h(Text,null,'ready')}
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ virtualList(values,extent=40){root.render(h(List,{data:values,itemExtent:extent,keyExtractor:item=>item,renderItem:({item})=>h(Text,null,item)}))},
  show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
  text(value){root.render(h(Text,null,value))},
  list(values){root.render(h(View,null,values.map(value=>h(Text,{key:value},value))))},
@@ -56,6 +57,7 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  virtualList(values: string[], extent?: number): void;
   rawActivity(mode: string, value: string): void;
   hiddenProp(hidden: boolean): void;
   second(): void;
@@ -90,9 +92,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 7, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 8, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(7);
+      expect(ack.version).toBe(8);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -650,7 +652,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(12);
+  ).toHaveLength(17);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -759,4 +761,46 @@ scenario("focus-keyboard", (runtime) => {
     priority: "discrete",
   });
   expect(calls).toHaveLength(5);
+});
+
+scenario("list-mount", (runtime) => {
+  runtime.api.virtualList(["a", "b", "c"]);
+  runtime.drain();
+});
+scenario("list-insert", (runtime) => {
+  runtime.api.virtualList(["a", "c"]);
+  runtime.drain();
+  runtime.api.virtualList(["a", "b", "c"]);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops.some((op) => op.op === "insert")).toBe(true);
+});
+scenario("list-remove", (runtime) => {
+  runtime.api.virtualList(["a", "b", "c"]);
+  runtime.drain();
+  runtime.api.virtualList(["a", "c"]);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops.some((op) => op.op === "remove")).toBe(true);
+});
+scenario("list-move", (runtime) => {
+  runtime.api.virtualList(["a", "b", "c", "d"]);
+  runtime.drain();
+  runtime.api.virtualList(["a", "c", "b", "d"]);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops.map((op) => op.op)).toEqual([
+    "remove",
+    "insert",
+  ]);
+});
+scenario("list-extent", (runtime) => {
+  runtime.api.virtualList(["a"]);
+  runtime.drain();
+  runtime.api.virtualList(["a"], 50);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { list: { set: { axis: "vertical", item_extent: 50 } } },
+    },
+  ]);
 });
