@@ -176,7 +176,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
 fn malformed_registration_preserves_session_and_listeners() -> TestResult {
     let outputs = manual(
         "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:8});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:8,ops:[]})",
-        vec![Message::Event(Event {
+        vec![Step::Ordered(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
         })],

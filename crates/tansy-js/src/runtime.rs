@@ -4,6 +4,14 @@ use super::{
     checked, decode, deliver, drain, encode, install,
 };
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum RunError {
+    #[error(transparent)]
+    Engine(#[from] rquickjs::Error),
+    #[error(transparent)]
+    Transport(#[from] super::Error),
+}
+
 pub(super) fn run(
     options: Options,
     receiver: &Receiver<Message>,
@@ -11,7 +19,8 @@ pub(super) fn run(
     sink: &Rc<dyn Fn(Output)>,
     clock: &Rc<dyn Clock>,
     fatal_receiver: &Receiver<ApplyError>,
-) -> rquickjs::Result<StopReason> {
+    inbox: &super::transport::Inbox,
+) -> Result<StopReason, RunError> {
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(options.limits.memory_bytes);
     runtime.set_max_stack_size(options.limits.stack_bytes);
@@ -52,20 +61,23 @@ pub(super) fn run(
         }
         let mut worked = false;
         if source == Source::Native {
-            let message = pending.take().or_else(|| receiver.try_recv().ok());
-            if let Some(message) = message {
-                worked = true;
+            while let Some(message) = pending.take().or_else(|| receiver.try_recv().ok()) {
                 match message {
-                    Message::Event(event) => context.with(|ctx| {
-                        let data = encode::event(&ctx, &event);
-                        checked(&ctx, deliver(&ctx, &control, "event", data), sink.as_ref());
-                    }),
                     #[cfg(test)]
                     Message::Apply(error) => {
                         state.stop(StopReason::Apply, encode::Fatal::Apply(error));
                     }
                     Message::Wake => {}
                 }
+            }
+            if !state.stopped()
+                && let Some(event) = inbox.pop()?
+            {
+                worked = true;
+                context.with(|ctx| {
+                    let data = encode::event(&ctx, &event);
+                    checked(&ctx, deliver(&ctx, &control, "event", data), sink.as_ref());
+                });
             }
         } else {
             let callback = scheduler.borrow_mut().take(source, clock.now());
@@ -84,7 +96,11 @@ pub(super) fn run(
         source = source.next();
         if !worked && source == Source::Native && !state.stopped() {
             let timeout = scheduler.borrow().delay(clock.now());
-            pending = clock.wait(receiver, timeout);
+            // Recheck after the other sources: a post may have raced with the native turn.
+            // The empty check and idle flag share the same lock as every post.
+            if inbox.park()? {
+                pending = clock.wait(receiver, timeout);
+            }
         }
     }
     drop(control);

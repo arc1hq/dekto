@@ -14,17 +14,9 @@ use tansy_core::Event;
 ///
 /// Positions grow by one per push and are never reused, so a position recorded before
 /// any number of pops still compares correctly against every later position.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Position(u64);
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 impl Position {
     fn next(self) -> Self {
         // Exhausting u64 at one push per nanosecond takes 584 years, so this cannot
@@ -34,10 +26,6 @@ impl Position {
 }
 
 /// One logged event. The variant is its delivery class.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 enum Entry {
     /// FIFO event, counted against the ordered capacity.
     Ordered(Event),
@@ -48,19 +36,11 @@ enum Entry {
 /// Invariant: the front entry has position `base` and each later entry is one position
 /// further, so the held positions are exactly `base..end()`. Only `push` and `pop_front`
 /// change the deque, and each keeps `base` in step with it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 struct Entries {
     entries: VecDeque<Entry>,
     base: Position,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 impl Entries {
     fn new(capacity: usize) -> Self {
         let mut entries = VecDeque::new();
@@ -105,21 +85,14 @@ impl Entries {
 ///   log exactly as it was;
 /// - the seal line is the position of the newest admitted ordered entry. It survives the
 ///   pop of that entry, and it never moves backwards.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 pub(crate) struct EventLog {
     entries: Entries,
     newest_ordered: Option<Position>,
     ordered_count: usize,
     capacity: usize,
+    idle: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "D2 wires the log into the transport")
-)]
 impl EventLog {
     /// Creates an empty log that holds at most `capacity` ordered entries.
     pub(crate) fn new(capacity: usize) -> Self {
@@ -128,6 +101,7 @@ impl EventLog {
             newest_ordered: None,
             ordered_count: 0,
             capacity,
+            idle: false,
         }
     }
 
@@ -154,6 +128,20 @@ impl EventLog {
                 Some(event)
             }
         }
+    }
+
+    /// Arms a wake only if the log is still empty under the caller's lock.
+    pub(crate) fn park(&mut self) -> bool {
+        if self.ordered_count != 0 {
+            return false;
+        }
+        self.idle = true;
+        true
+    }
+
+    /// Consumes the idle flag after a successful post, allowing one wake per park.
+    pub(crate) fn take_idle(&mut self) -> bool {
+        std::mem::take(&mut self.idle)
     }
 
     /// Current seal line, for tests that check positions are absolute.

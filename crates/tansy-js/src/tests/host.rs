@@ -107,13 +107,13 @@ fn apply_fatal_is_delivered_once_and_stops_events() -> TestResult {
     let outputs = manual(
         "__tansy.acknowledge({version:8});__tansy.listen({event(){console.log('event')},fatal(e){console.log(e.kind,e.error.level,e.error.reason.code)}})",
         vec![
-            Message::Apply(ApplyError::Batch {
+            Step::Apply(ApplyError::Batch {
                 reason: tansy_core::Reason::Revision,
             }),
-            Message::Apply(ApplyError::Batch {
+            Step::Apply(ApplyError::Batch {
                 reason: tansy_core::Reason::Revision,
             }),
-            Message::Event(Event {
+            Step::Ordered(Event {
                 node: tansy_core::NodeId::new(0)?,
                 kind: tansy_core::EventKind::Press,
             }),
@@ -184,7 +184,7 @@ fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
         __tansy.listen({event(e){console.log(e.node)},fatal(){}});
         console = null; setTimeout = null; queueMicrotask = null; performance = null;
     ",
-        vec![Message::Event(Event {
+        vec![Step::Ordered(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
         })],
@@ -196,7 +196,7 @@ fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
     );
     let outputs = manual(
         "__tansy.acknowledge({version:8})",
-        vec![Message::Event(Event {
+        vec![Step::Ordered(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
         })],
@@ -206,5 +206,59 @@ fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
             .iter()
             .any(|output| matches!(output, Output::Exception { .. }))
     );
+    Ok(())
+}
+
+#[test]
+fn fatal_receiver_is_checked_before_the_log_is_popped() -> TestResult {
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let inbox = Arc::new(transport::Inbox::new(1));
+    let event = Event {
+        node: tansy_core::NodeId::new(0)?,
+        kind: tansy_core::EventKind::Press,
+    };
+    inbox.post(event.clone(), &sender)?;
+    let (fatal_sender, fatal_receiver) = mpsc::sync_channel(1);
+    fatal_sender.send(ApplyError::Batch {
+        reason: tansy_core::Reason::Revision,
+    })?;
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let clock: Rc<dyn Clock> = Rc::new(ManualClock {
+        inbox: inbox.clone(),
+        sender,
+        steps: RefCell::default(),
+        wakes: Cell::new(0),
+        milliseconds: Cell::new(0.0),
+        shutdown: shutdown.clone(),
+    });
+    let outputs = Rc::new(RefCell::new(Vec::new()));
+    let collected = outputs.clone();
+    let sink: Rc<dyn Fn(Output)> = Rc::new(move |output| collected.borrow_mut().push(output));
+    let reason = run(
+        options("__tansy.listen({event(){console.log('event')},fatal(e){console.log(e.kind)}})"),
+        &receiver,
+        &shutdown,
+        &sink,
+        &clock,
+        &fatal_receiver,
+        &inbox,
+    )?;
+    assert_eq!(reason, StopReason::Apply);
+    assert_eq!(console_text(&outputs.borrow()), ["apply"]);
+    assert_eq!(inbox.pop()?, Some(event));
+    Ok(())
+}
+
+#[test]
+fn events_after_runtime_exit_are_stopped() -> TestResult {
+    let handle = spawn(options("__tansy.acknowledge({version:2})"), |_| {})?;
+    handle.join()?;
+    assert!(matches!(
+        handle.event(Event {
+            node: tansy_core::NodeId::new(0)?,
+            kind: tansy_core::EventKind::Press,
+        }),
+        Err(Error::Stopped)
+    ));
     Ok(())
 }

@@ -39,7 +39,28 @@ fn evaluate_options(options: Options) -> Result<Vec<Output>, Box<dyn StdError>> 
     Ok(outputs)
 }
 
+enum Step {
+    Ordered(Event),
+    Apply(ApplyError),
+    Wake,
+}
+
+impl Step {
+    fn apply(self, inbox: &transport::Inbox, sender: &SyncSender<Message>) -> TestResult {
+        match self {
+            Self::Ordered(event) => inbox.post(event, sender)?,
+            Self::Apply(error) => sender.try_send(Message::Apply(error))?,
+            Self::Wake => sender.try_send(Message::Wake)?,
+        }
+        Ok(())
+    }
+}
+
 struct ManualClock {
+    inbox: Arc<transport::Inbox>,
+    sender: SyncSender<Message>,
+    steps: RefCell<std::collections::VecDeque<Step>>,
+    wakes: Cell<usize>,
     milliseconds: Cell<f64>,
     shutdown: Arc<AtomicBool>,
 }
@@ -49,7 +70,15 @@ impl Clock for ManualClock {
         self.milliseconds.get()
     }
     fn wait(&self, receiver: &Receiver<Message>, delay: Option<Duration>) -> Option<Message> {
+        if let Some(step) = self.steps.borrow_mut().pop_front() {
+            // This runs exactly after the runtime arms idle and before it receives.
+            let result = step.apply(&self.inbox, &self.sender);
+            assert!(result.is_ok(), "scripted step failed: {result:?}");
+        }
         if let Ok(message) = receiver.try_recv() {
+            if matches!(message, Message::Wake) {
+                self.wakes.set(self.wakes.get() + 1);
+            }
             return Some(message);
         }
         if let Some(delay) = delay {
@@ -62,13 +91,18 @@ impl Clock for ManualClock {
     }
 }
 
-fn manual(source: &str, messages: Vec<Message>) -> Result<Vec<Output>, Box<dyn StdError>> {
-    let (sender, receiver) = mpsc::sync_channel(1024);
+fn manual(source: &str, messages: Vec<Step>) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let inbox = Arc::new(transport::Inbox::new(1024));
     for message in messages {
-        sender.try_send(message)?;
+        message.apply(&inbox, &sender)?;
     }
     let shutdown = Arc::new(AtomicBool::new(false));
     let clock: Rc<dyn Clock> = Rc::new(ManualClock {
+        inbox: inbox.clone(),
+        sender,
+        steps: RefCell::default(),
+        wakes: Cell::new(0),
         milliseconds: Cell::new(0.0),
         shutdown: shutdown.clone(),
     });
@@ -82,6 +116,7 @@ fn manual(source: &str, messages: Vec<Message>) -> Result<Vec<Output>, Box<dyn S
         &sink,
         &clock,
         &mpsc::sync_channel(1).1,
+        &inbox,
     )?;
     drop(sink);
     Ok(outputs.take())

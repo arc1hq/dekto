@@ -1,10 +1,9 @@
 use super::{
     ApplyError, Arc, AtomicBool, Duration, Error, Event, Instant, JoinHandle, Mutex, Options,
-    Ordering, Output, Rc, Receiver, StopReason, SyncSender, TrySendError, mpsc, run, thread,
+    Ordering, Output, Rc, Receiver, StopReason, SyncSender, mpsc, run, thread,
 };
 
 pub(super) enum Message {
-    Event(Event),
     #[cfg(test)]
     Apply(ApplyError),
     Wake,
@@ -15,7 +14,43 @@ pub(super) struct FatalSlot {
     accepted: AtomicBool,
 }
 
+/// Wake slots. Every message on the channel is equivalent ("look again"), so a full
+/// channel already guarantees that JS will re-check the log; a few slots absorb wakes
+/// from shutdown and fatal delivery without ever refusing an event.
+const WAKE_CAPACITY: usize = 4;
+
+/// One mutex protects both admission and the empty-to-idle transition.
+pub(super) struct Inbox(Mutex<crate::log::EventLog>);
+
+impl Inbox {
+    pub(super) fn new(capacity: usize) -> Self {
+        Self(Mutex::new(crate::log::EventLog::new(capacity)))
+    }
+
+    pub(super) fn post(&self, event: Event, sender: &SyncSender<Message>) -> Result<(), Error> {
+        let wake = {
+            let mut log = self.0.lock().map_err(|_| Error::Thread)?;
+            log.post_ordered(event)?;
+            log.take_idle()
+        };
+        if wake {
+            // Full means a wake is already pending. Never nest the channel lock with the log.
+            let _ = sender.try_send(Message::Wake);
+        }
+        Ok(())
+    }
+
+    pub(super) fn pop(&self) -> Result<Option<Event>, Error> {
+        Ok(self.0.lock().map_err(|_| Error::Thread)?.pop())
+    }
+
+    pub(super) fn park(&self) -> Result<bool, Error> {
+        Ok(self.0.lock().map_err(|_| Error::Thread)?.park())
+    }
+}
+
 struct Shared {
+    inbox: Arc<Inbox>,
     fatal: Arc<FatalSlot>,
     sender: SyncSender<Message>,
     shutdown: Arc<AtomicBool>,
@@ -42,12 +77,18 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Queues a native event without blocking.
+    /// Queues a native event without waiting for JS execution.
     ///
     /// # Errors
-    /// Returns `QueueFull` without queuing the event, or Stopped after shutdown.
+    /// Returns `QueueFull` without queuing the event, `Stopped` after shutdown or a fatal,
+    /// or `Thread` if an unexpected Rust failure poisoned the log mutex.
     pub fn event(&self, event: Event) -> Result<(), Error> {
-        self.send(Message::Event(event))
+        if self.shared.shutdown.load(Ordering::Acquire)
+            || self.shared.fatal.accepted.load(Ordering::Acquire)
+        {
+            return Err(Error::Stopped);
+        }
+        self.shared.inbox.post(event, &self.shared.sender)
     }
 
     /// Latches the first fatal rejection independently of the bounded event queue.
@@ -74,22 +115,6 @@ impl Handle {
         }
         let _ = self.shared.sender.try_send(Message::Wake);
         Ok(())
-    }
-
-    fn send(&self, message: Message) -> Result<(), Error> {
-        if self.shared.shutdown.load(Ordering::Acquire) {
-            return Err(Error::Stopped);
-        }
-        if self.shared.fatal.accepted.load(Ordering::Acquire) {
-            return Err(Error::Stopped);
-        }
-        self.shared
-            .sender
-            .try_send(message)
-            .map_err(|error| match error {
-                TrySendError::Full(_) => Error::QueueFull,
-                TrySendError::Disconnected(_) => Error::Stopped,
-            })
     }
 
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
@@ -129,7 +154,9 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     if options.startup.version != tansy_core::PROTOCOL_VERSION {
         return Err(Error::StartupVersion(options.startup.version));
     }
-    let (sender, receiver) = mpsc::sync_channel(options.limits.message_capacity);
+    let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+    let inbox = Arc::new(Inbox::new(options.limits.message_capacity));
+    let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();
     let (fatal_sender, fatal_receiver) = mpsc::sync_channel(1);
@@ -150,7 +177,9 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
                 &sink,
                 &clock,
                 &fatal_receiver,
+                &thread_inbox,
             );
+            interrupt.store(true, Ordering::Release);
             match result {
                 Ok(reason) => sink(Output::Stopped(reason)),
                 Err(error) => {
@@ -165,6 +194,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
         })?;
     Ok(Handle {
         shared: Arc::new(Shared {
+            inbox,
             fatal,
             sender,
             shutdown,
@@ -195,5 +225,54 @@ impl Clock for RealClock {
             Some(delay) => receiver.recv_timeout(delay).ok(),
             None => receiver.recv().ok(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event() -> Result<Event, tansy_core::ValueError> {
+        Ok(Event {
+            node: tansy_core::NodeId::new(0)?,
+            kind: tansy_core::EventKind::Press,
+        })
+    }
+
+    #[test]
+    fn post_before_park_prevents_wait_and_only_idle_posts_wake()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let inbox = Inbox::new(3);
+        let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+        assert!(inbox.pop()?.is_none());
+        inbox.post(event()?, &sender)?;
+        assert!(!inbox.park()?);
+        assert!(receiver.try_recv().is_err());
+        assert!(inbox.pop()?.is_some());
+        assert!(inbox.park()?);
+        inbox.post(event()?, &sender)?;
+        inbox.post(event()?, &sender)?;
+        assert!(matches!(receiver.try_recv()?, Message::Wake));
+        assert!(receiver.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn poisoned_log_returns_typed_errors() -> Result<(), Box<dyn std::error::Error>> {
+        let inbox = Inbox::new(1);
+        let poisoned = std::panic::catch_unwind(|| -> Result<(), Error> {
+            let _guard = inbox.0.lock().map_err(|_| Error::Thread)?;
+            // Deliberately unwind while locked to test the poison error path.
+            #[allow(clippy::panic)]
+            {
+                panic!("test poison");
+            }
+        });
+        assert!(poisoned.is_err());
+        let (sender, _) = mpsc::sync_channel(4);
+        assert!(matches!(inbox.post(event()?, &sender), Err(Error::Thread)));
+        assert!(matches!(inbox.pop(), Err(Error::Thread)));
+        assert!(matches!(inbox.park(), Err(Error::Thread)));
+        Ok(())
     }
 }
