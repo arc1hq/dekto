@@ -6,6 +6,7 @@ use scheduler::{Scheduler, Source};
 
 mod diagnostics;
 mod host;
+mod log;
 mod runtime;
 mod session;
 mod transport;

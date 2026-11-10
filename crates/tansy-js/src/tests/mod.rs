@@ -99,5 +99,6 @@ fn console_text(outputs: &[Output]) -> Vec<&str> {
 
 mod decode;
 mod host;
+mod log;
 mod regression;
 mod tasks;
