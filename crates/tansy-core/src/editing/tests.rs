@@ -1,0 +1,432 @@
+use super::*;
+
+fn units(start: usize, end: usize) -> Range<Utf16Offset> {
+    Utf16Offset(start)..Utf16Offset(end)
+}
+
+#[test]
+fn conversions_round_forward_sort_and_clamp() {
+    let text = "a😀é";
+    for (input, expected) in [(0, 0), (1, 1), (2, 5), (3, 5), (4, 7), (usize::MAX, 7)] {
+        assert_eq!(
+            utf16_to_utf8(text, Utf16Offset(input)),
+            ByteOffset(expected)
+        );
+    }
+    for (input, expected) in [
+        (0, 0),
+        (1, 1),
+        (2, 3),
+        (4, 3),
+        (5, 3),
+        (6, 4),
+        (usize::MAX, 4),
+    ] {
+        assert_eq!(
+            utf8_to_utf16(text, ByteOffset(input)),
+            Utf16Offset(expected)
+        );
+    }
+    assert_eq!(
+        utf16_range_to_utf8(text, units(usize::MAX, 2)),
+        ByteOffset(5)..ByteOffset(7)
+    );
+    assert_eq!(
+        utf16_range_to_utf8(text, units(2, 2)),
+        ByteOffset(5)..ByteOffset(5)
+    );
+    assert_eq!(
+        utf8_range_to_utf16(text, ByteOffset(6)..ByteOffset(1)),
+        units(1, 4)
+    );
+    assert_eq!(
+        utf16_range_to_utf8("", units(5, 0)),
+        ByteOffset(0)..ByteOffset(0)
+    );
+}
+
+#[test]
+fn replacement_precedence_composition_commit_and_cancel() -> Result<(), EditError> {
+    let mut state = EditState::new("abcd", None)?;
+    state.replace_and_mark_text_in_range(Some(units(1, 3)), "XY", Some(units(0, 1)))?;
+    assert_eq!(state.text(), "aXYd");
+    assert_eq!(
+        state.selection(),
+        Selection {
+            anchor: ByteOffset(1),
+            head: ByteOffset(2)
+        }
+    );
+    // Mark wins over the smaller selection.
+    state.replace_text_in_range(None, "Z")?;
+    assert_eq!(state.text(), "aZd");
+    assert_eq!(state.marked_range(), None);
+    state.replace_and_mark_text_in_range(Some(units(1, 2)), "pre", None)?;
+    // Explicit range wins over the mark.
+    state.replace_text_in_range(Some(units(0, 1)), "A")?;
+    assert_eq!(state.text(), "Apred");
+    state.select_all()?;
+    state.replace_and_mark_text_in_range(None, "cancel", None)?;
+    state.replace_text_in_range(None, "")?;
+    assert_eq!(state.text(), "");
+    assert_eq!(state.marked_range(), None);
+    state.replace_and_mark_text_in_range(None, "commit", None)?;
+    let before = state.text().to_owned();
+    assert_eq!(
+        state.unmark_text()?,
+        EditEffect::Changed {
+            text: false,
+            selection: false,
+            mark: true
+        }
+    );
+    assert_eq!(state.text(), before);
+    Ok(())
+}
+
+#[test]
+fn relative_selection_is_local_normalized_and_scalar_safe() -> Result<(), EditError> {
+    let mut state = EditState::new("prefix", None)?;
+    state.replace_and_mark_text_in_range(None, "😀\r\ne\u{301}", Some(units(usize::MAX, 1)))?;
+    assert_eq!(state.text(), "prefix😀 e\u{301}");
+    assert_eq!(
+        state.selection(),
+        Selection {
+            anchor: ByteOffset(10),
+            head: ByteOffset(14)
+        }
+    );
+    assert_eq!(state.marked_range(), Some(ByteOffset(6)..ByteOffset(14)));
+    state.replace_and_mark_text_in_range(None, "", Some(units(usize::MAX, 0)))?;
+    assert_eq!(state.text(), "prefix");
+    assert_eq!(state.selection(), Selection::caret(6));
+    assert_eq!(state.marked_range(), None);
+    Ok(())
+}
+
+#[test]
+fn grapheme_moves_shift_crossing_and_deletion() -> Result<(), EditError> {
+    let graphemes = ["a", "e\u{301}", "👨‍👩‍👧‍👦", "🇺🇸", "😀"];
+    let text = graphemes.concat();
+    let mut state = EditState::new(&text, None)?;
+    let mut offset = text.len();
+    for grapheme in graphemes.iter().rev() {
+        offset -= grapheme.len();
+        state.move_left(false)?;
+        assert_eq!(state.selection(), Selection::caret(offset));
+    }
+    for grapheme in graphemes {
+        offset += grapheme.len();
+        state.move_right(false)?;
+        assert_eq!(state.selection(), Selection::caret(offset));
+    }
+    state.home(false)?;
+    state.move_right(true)?;
+    state.move_left(true)?;
+    state.move_left(true)?;
+    assert_eq!(state.selection(), Selection::caret(0));
+    state.end(false)?;
+    state.move_left(true)?;
+    state.move_left(false)?;
+    assert_eq!(state.selection(), Selection::caret(text.len() - "😀".len()));
+    state.move_left(true)?;
+    state.move_right(false)?;
+    assert_eq!(state.selection(), Selection::caret(text.len() - "😀".len()));
+    state.end(true)?;
+    state.backspace()?;
+    assert_eq!(state.text(), graphemes[..4].concat());
+    state.home(false)?;
+    state.delete()?;
+    assert_eq!(state.text(), graphemes[1..4].concat());
+    state.end(false)?;
+    state.backspace()?;
+    assert_eq!(state.text(), graphemes[1..3].concat());
+    state.select_all()?;
+    state.delete()?;
+    assert_eq!(state.text(), "");
+    Ok(())
+}
+
+#[test]
+fn native_commands_snap_ime_scalar_interiors() -> Result<(), EditError> {
+    for right in [false, true] {
+        let mut state = EditState::new("e\u{301}x", None)?;
+        state.replace_and_mark_text_in_range(Some(units(0, 2)), "e\u{301}", Some(units(1, 1)))?;
+        if right {
+            state.move_right(true)?;
+        } else {
+            state.move_left(true)?;
+        }
+        assert_eq!(state.selection().anchor, ByteOffset(0));
+        assert_eq!(
+            state.selection().head,
+            ByteOffset(if right { 3 } else { 0 })
+        );
+    }
+    for backward in [false, true] {
+        let mut state = EditState::new("e\u{301}x", None)?;
+        state.replace_and_mark_text_in_range(Some(units(0, 2)), "e\u{301}", Some(units(1, 1)))?;
+        if backward {
+            state.backspace()?;
+        } else {
+            state.delete()?;
+        }
+        assert_eq!(state.text(), "x");
+    }
+    Ok(())
+}
+
+#[test]
+fn newline_policy_is_shared_by_initialization_and_both_insertions() -> Result<(), EditError> {
+    let source = "a\r\nb\rc\nd\u{2028}e\u{2029}f";
+    let expected = "a b c d e f";
+    assert_eq!(EditState::new(source, None)?.text(), expected);
+    let mut state = EditState::new("", Some(11))?;
+    state.replace_text_in_range(None, source)?;
+    assert_eq!(state.text(), expected);
+    state.select_all()?;
+    state.replace_and_mark_text_in_range(None, source, None)?;
+    assert_eq!(state.text(), expected);
+    Ok(())
+}
+
+#[test]
+fn limits_reject_whole_edits_without_changing_any_state() -> Result<(), EditError> {
+    assert_eq!(
+        EditState::new("😀", Some(1)),
+        Err(EditError::MaxLengthExceeded { limit: 1 })
+    );
+    let oversized = "x".repeat(MAX_TEXT_BYTES + 1);
+    assert_eq!(
+        EditState::new(&oversized, None),
+        Err(EditError::TextTooLong)
+    );
+    let mut state = EditState::new("a", Some(3))?;
+    state.replace_and_mark_text_in_range(None, "😀", None)?;
+    let before = state.clone();
+    assert_eq!(
+        state.replace_and_mark_text_in_range(None, "🇺🇸", Some(units(0, 1))),
+        Err(EditError::MaxLengthExceeded { limit: 3 })
+    );
+    assert_eq!(state, before);
+    assert_eq!(
+        state.replace_text_in_range(None, &oversized),
+        Err(EditError::TextTooLong)
+    );
+    assert_eq!(state, before);
+    let mut state = EditState::new(&"x".repeat(MAX_TEXT_BYTES - 4), None)?;
+    state.replace_text_in_range(None, "😀")?;
+    let before = state.clone();
+    assert_eq!(
+        state.replace_text_in_range(None, "a"),
+        Err(EditError::TextTooLong)
+    );
+    assert_eq!(state, before);
+    Ok(())
+}
+
+#[test]
+fn revision_effects_noops_and_exhaustion_are_atomic() -> Result<(), EditError> {
+    let mut state = EditState::new("", None)?;
+    for effect in [
+        state.move_left(false)?,
+        state.move_right(false)?,
+        state.home(true)?,
+        state.end(false)?,
+        state.select_all()?,
+        state.backspace()?,
+        state.delete()?,
+        state.unmark_text()?,
+        state.replace_text_in_range(None, "")?,
+    ] {
+        assert_eq!(effect, EditEffect::Unchanged);
+    }
+    assert_eq!(state.revision(), 0);
+    assert_eq!(
+        state.replace_text_in_range(None, "a")?,
+        EditEffect::Changed {
+            text: true,
+            selection: true,
+            mark: false
+        }
+    );
+    assert_eq!(state.revision(), 1);
+    assert_eq!(
+        state.replace_text_in_range(Some(units(0, 1)), "a")?,
+        EditEffect::Unchanged
+    );
+    assert_eq!(
+        state.home(false)?,
+        EditEffect::Changed {
+            text: false,
+            selection: true,
+            mark: false
+        }
+    );
+    assert_eq!(state.revision(), 2);
+    state.revision = MAX_EDIT_REVISION - 1;
+    state.replace_and_mark_text_in_range(None, "b", None)?;
+    assert_eq!(state.revision(), MAX_EDIT_REVISION);
+    let before = state.clone();
+    assert_eq!(state.unmark_text(), Err(EditError::RevisionExhausted));
+    assert_eq!(state, before);
+    assert_eq!(
+        state.replace_text_in_range(None, "c"),
+        Err(EditError::RevisionExhausted)
+    );
+    assert_eq!(state, before);
+    assert_eq!(state.home(false), Err(EditError::RevisionExhausted));
+    assert_eq!(state, before);
+    assert_eq!(state.move_left(true), Err(EditError::RevisionExhausted));
+    assert_eq!(state, before);
+    assert_eq!(
+        state.replace_and_mark_text_in_range(None, "b", None)?,
+        EditEffect::Unchanged
+    );
+    Ok(())
+}
+
+#[test]
+fn seeded_operation_sequences_preserve_invariants() -> Result<(), EditError> {
+    let mut seed = 0x71a5_912d_u64;
+    let mut state = EditState::new("", Some(64))?;
+    for _ in 0..5000 {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let start = usize::try_from((seed >> 16) % 90).unwrap_or(0);
+        let end = usize::try_from((seed >> 32) % 90).unwrap_or(0);
+        let insertion = match (seed >> 8) % 5 {
+            0 => "😀",
+            1 => "e\u{301}",
+            2 => "👨‍👩‍👧‍👦",
+            3 => "\r\n",
+            _ => "🇺🇸",
+        };
+        let before = state.clone();
+        let effect = match seed % 12 {
+            0 => state.move_left(true),
+            1 => state.move_right(false),
+            2 => state.home(false),
+            3 => state.end(true),
+            4 => state.select_all(),
+            5 => state.backspace(),
+            6 => state.delete(),
+            7 => state.unmark_text(),
+            8 => state.replace_text_in_range(None, insertion),
+            9 => state.replace_text_in_range(Some(units(start, end)), insertion),
+            _ => state.replace_and_mark_text_in_range(
+                Some(units(start, end)),
+                insertion,
+                Some(units(end, start)),
+            ),
+        };
+        match effect {
+            Err(_) | Ok(EditEffect::Unchanged) => assert_eq!(state, before),
+            Ok(EditEffect::Changed {
+                text,
+                selection,
+                mark,
+            }) => {
+                assert_eq!(state.revision(), before.revision() + 1);
+                assert_eq!(text, state.text != before.text);
+                assert_eq!(selection, state.selection != before.selection);
+                assert_eq!(mark, state.marked != before.marked);
+            }
+        }
+        for offset in [state.selection.anchor, state.selection.head] {
+            assert!(state.text.is_char_boundary(offset.0));
+            assert!(offset.0 <= state.text.len());
+        }
+        if let Some(marked) = state.marked_range() {
+            assert!(marked.start <= marked.end);
+            assert!(state.text.is_char_boundary(marked.start.0));
+            assert!(state.text.is_char_boundary(marked.end.0));
+            assert!(marked.end.0 <= state.text.len());
+        }
+        assert!(state.text.len() <= MAX_TEXT_BYTES);
+        assert!(state.text.encode_utf16().count() <= 64);
+    }
+    Ok(())
+}
+
+#[test]
+fn replacement_normalizes_hostile_ranges_and_shift_crosses_anchor() -> Result<(), EditError> {
+    let mut state = EditState::new("a😀b", None)?;
+    state.replace_text_in_range(Some(units(2, 2)), "X")?;
+    assert_eq!(state.text(), "a😀Xb");
+    state.replace_text_in_range(Some(units(usize::MAX, 3)), "Y")?;
+    assert_eq!(state.text(), "a😀Y");
+    state.replace_text_in_range(Some(units(usize::MAX, usize::MAX)), "Z")?;
+    assert_eq!(state.text(), "a😀YZ");
+    state.home(false)?;
+    state.move_right(false)?;
+    state.move_left(true)?;
+    assert_eq!(
+        state.selection(),
+        Selection {
+            anchor: ByteOffset(1),
+            head: ByteOffset(0)
+        }
+    );
+    state.move_right(true)?;
+    assert_eq!(state.selection(), Selection::caret(1));
+    state.move_right(true)?;
+    assert_eq!(
+        state.selection(),
+        Selection {
+            anchor: ByteOffset(1),
+            head: ByteOffset(5)
+        }
+    );
+    state.home(true)?;
+    assert_eq!(
+        state.selection(),
+        Selection {
+            anchor: ByteOffset(1),
+            head: ByteOffset(0)
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn local_boundary_queries_match_a_full_segmentation_scan() -> Result<(), EditError> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let state = EditState::new("a🇺🇸🇫🇷e\u{301}👨‍👩‍👧‍👦 x😀🇯", None)?;
+    let text = state.text();
+    let boundaries: Vec<usize> = text
+        .grapheme_indices(true)
+        .map(|(byte, _)| byte)
+        .chain([text.len()])
+        .collect();
+    for offset in (0..=text.len()).filter(|&offset| text.is_char_boundary(offset)) {
+        let before = boundaries
+            .iter()
+            .copied()
+            .filter(|&byte| byte < offset)
+            .max();
+        let after = boundaries.iter().copied().find(|&byte| byte > offset);
+        assert_eq!(
+            state.previous_boundary(offset),
+            before.unwrap_or(0),
+            "{offset}"
+        );
+        assert_eq!(
+            state.next_boundary(offset),
+            after.unwrap_or(text.len()),
+            "{offset}"
+        );
+        let floor = boundaries
+            .iter()
+            .copied()
+            .filter(|&byte| byte <= offset)
+            .max();
+        let ceil = boundaries.iter().copied().find(|&byte| byte >= offset);
+        assert_eq!(state.floor_boundary(offset), floor.unwrap_or(0), "{offset}");
+        assert_eq!(
+            state.ceil_boundary(offset),
+            ceil.unwrap_or(text.len()),
+            "{offset}"
+        );
+    }
+    Ok(())
+}

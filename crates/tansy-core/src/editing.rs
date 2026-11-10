@@ -1,0 +1,497 @@
+//! Bounded, single-line native editing with scalar-safe IME ranges and grapheme moves.
+
+use std::ops::Range;
+
+use thiserror::Error;
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
+
+use crate::MAX_TEXT_BYTES;
+
+/// Maximum editing revision, exactly representable by a JavaScript number.
+pub const MAX_EDIT_REVISION: u64 = 9_007_199_254_740_991;
+
+/// An offset measured in UTF-8 bytes; conversions normalize arbitrary input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ByteOffset(pub usize);
+
+/// An offset measured in UTF-16 code units; conversions normalize arbitrary input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Utf16Offset(pub usize);
+
+/// Direction-preserving selection whose stored endpoints are scalar boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    /// Fixed end of an extended selection, in UTF-8 bytes.
+    pub anchor: ByteOffset,
+    /// Active end of a selection, in UTF-8 bytes.
+    pub head: ByteOffset,
+}
+
+impl Selection {
+    fn caret(offset: usize) -> Self {
+        Self {
+            anchor: ByteOffset(offset),
+            head: ByteOffset(offset),
+        }
+    }
+
+    fn range(self) -> Range<usize> {
+        self.anchor.0.min(self.head.0)..self.anchor.0.max(self.head.0)
+    }
+}
+
+/// Reports exactly which observable state changed in one transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditEffect {
+    /// Text, selection and composition metadata were identical.
+    Unchanged,
+    /// At least one flag is true; the revision advanced exactly once.
+    Changed {
+        /// The UTF-8 text changed.
+        text: bool,
+        /// The anchor or head changed.
+        selection: bool,
+        /// The optional marked range changed.
+        mark: bool,
+    },
+}
+
+/// Rejected edits leave the complete state unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum EditError {
+    /// The resulting text exceeds the per-field native byte budget.
+    #[error("text exceeds {MAX_TEXT_BYTES} UTF-8 bytes")]
+    TextTooLong,
+    /// The resulting text exceeds the configured UTF-16 budget.
+    #[error("text exceeds the field's {limit} UTF-16 code unit limit")]
+    MaxLengthExceeded {
+        /// Configured inclusive UTF-16 length limit.
+        limit: usize,
+    },
+    /// No further changed state can be represented by a safe-integer revision.
+    #[error("editing revision exhausted")]
+    RevisionExhausted,
+}
+
+/// Converts an arbitrary UTF-16 offset to a scalar-safe byte offset in linear time.
+/// Surrogate interiors round forward to the scalar's end; excess offsets clamp to EOF.
+#[must_use]
+pub fn utf16_to_utf8(text: &str, offset: Utf16Offset) -> ByteOffset {
+    let mut units = 0;
+    let mut bytes = 0;
+    for character in text.chars() {
+        if units >= offset.0 {
+            break;
+        }
+        units += character.len_utf16();
+        bytes += character.len_utf8();
+    }
+    ByteOffset(bytes)
+}
+
+/// Converts an arbitrary byte offset to UTF-16 in linear time.
+/// Scalar interiors round forward to the scalar's end; excess offsets clamp to EOF.
+#[must_use]
+pub fn utf8_to_utf16(text: &str, offset: ByteOffset) -> Utf16Offset {
+    let mut units = 0;
+    let mut bytes = 0;
+    for character in text.chars() {
+        if bytes >= offset.0 {
+            break;
+        }
+        units += character.len_utf16();
+        bytes += character.len_utf8();
+    }
+    Utf16Offset(units)
+}
+
+/// Sorts endpoints, then converts each with [`utf16_to_utf8`], including empty ranges.
+#[must_use]
+pub fn utf16_range_to_utf8(text: &str, range: Range<Utf16Offset>) -> Range<ByteOffset> {
+    utf16_to_utf8(text, range.start.min(range.end))..utf16_to_utf8(text, range.start.max(range.end))
+}
+
+/// Sorts endpoints, then converts each with [`utf8_to_utf16`], including empty ranges.
+#[must_use]
+pub fn utf8_range_to_utf16(text: &str, range: Range<ByteOffset>) -> Range<Utf16Offset> {
+    utf8_to_utf16(text, range.start.min(range.end))..utf8_to_utf16(text, range.start.max(range.end))
+}
+
+/// Owned single-line text; all mutations are atomic and revisioned.
+/// IME endpoints may be scalar boundaries inside a grapheme. Native moves snap both
+/// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditState {
+    text: String,
+    selection: Selection,
+    marked: Option<Range<ByteOffset>>,
+    revision: u64,
+    max_length_utf16: Option<usize>,
+}
+
+impl EditState {
+    /// Initializes normalized text with a caret at EOF, no mark and revision zero.
+    /// CRLF becomes one space; CR, LF, U+2028 and U+2029 each become one space.
+    /// Returns an error if normalized text exceeds either inclusive length limit.
+    ///
+    /// # Errors
+    /// Returns a length error if normalized text exceeds either limit.
+    pub fn new(text: &str, max_length_utf16: Option<usize>) -> Result<Self, EditError> {
+        let text = normalize(text)?;
+        validate_length(&text, max_length_utf16)?;
+        Ok(Self {
+            selection: Selection::caret(text.len()),
+            text,
+            marked: None,
+            revision: 0,
+            max_length_utf16,
+        })
+    }
+
+    /// Returns the current normalized text without copying it.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Returns direction-preserving, scalar-safe byte endpoints.
+    #[must_use]
+    pub fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    /// Returns the composition byte range, always ordered and within the text.
+    #[must_use]
+    pub fn marked_range(&self) -> Option<Range<ByteOffset>> {
+        self.marked.clone()
+    }
+
+    /// Returns the monotonic revision, bounded by [`MAX_EDIT_REVISION`].
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Replaces explicit UTF-16 range, else mark, else ordered selection.
+    /// Normalizes line separators, clears the mark and places the caret after insertion.
+    /// Ranges use [`utf16_range_to_utf8`]; limit/exhaustion errors change nothing.
+    ///
+    /// # Errors
+    /// Returns a length error if the edit exceeds either limit, or
+    /// [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<Utf16Offset>>,
+        text: &str,
+    ) -> Result<EditEffect, EditError> {
+        self.replace(range, text, None, false)
+    }
+
+    /// Uses the same precedence and atomic normalization as `replace_text_in_range`.
+    /// Marks nonempty inserted text; empty insertion clears the mark. Selection is
+    /// relative to the *normalized* insertion, sorted/clamped/rounded by the conversion
+    /// rule. `None` places a caret after insertion. Errors leave all state unchanged.
+    ///
+    /// # Errors
+    /// Returns a length error if the edit exceeds either limit, or
+    /// [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<Utf16Offset>>,
+        text: &str,
+        new_selected_range_relative: Option<Range<Utf16Offset>>,
+    ) -> Result<EditEffect, EditError> {
+        self.replace(range, text, new_selected_range_relative, true)
+    }
+
+    /// Clears composition metadata without changing text or selection.
+    /// An absent mark is a no-op, even at the revision limit.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn unmark_text(&mut self) -> Result<EditEffect, EditError> {
+        self.publish(None, self.selection, None)
+    }
+
+    /// Moves left by one grapheme; without extension a nonempty selection collapses
+    /// to its left edge (rounded backward). Extension retains the anchor, rounded
+    /// backward if IME left it inside a grapheme. Composition metadata is retained.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn move_left(&mut self, extend: bool) -> Result<EditEffect, EditError> {
+        let target = if !extend && self.selection.anchor != self.selection.head {
+            self.floor_boundary(self.selection.range().start)
+        } else {
+            self.previous_boundary(self.selection.head.0)
+        };
+        self.move_to(target, extend)
+    }
+
+    /// Moves right by one grapheme; without extension a nonempty selection collapses
+    /// to its right edge (rounded forward). Extension uses the same anchor rule as left.
+    /// Composition metadata is retained.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn move_right(&mut self, extend: bool) -> Result<EditEffect, EditError> {
+        let target = if !extend && self.selection.anchor != self.selection.head {
+            self.ceil_boundary(self.selection.range().end)
+        } else {
+            self.next_boundary(self.selection.head.0)
+        };
+        self.move_to(target, extend)
+    }
+
+    /// Moves to byte zero, retaining the grapheme-snapped anchor only when extending.
+    /// Text and composition metadata are retained; errors leave state unchanged.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn home(&mut self, extend: bool) -> Result<EditEffect, EditError> {
+        self.move_to(0, extend)
+    }
+
+    /// Moves to EOF, retaining the grapheme-snapped anchor only when extending.
+    /// Text and composition metadata are retained; errors leave state unchanged.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn end(&mut self, extend: bool) -> Result<EditEffect, EditError> {
+        self.move_to(self.text.len(), extend)
+    }
+
+    /// Selects the entire text with anchor zero and head EOF, retaining the mark.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn select_all(&mut self) -> Result<EditEffect, EditError> {
+        self.publish(
+            None,
+            Selection {
+                anchor: ByteOffset(0),
+                head: ByteOffset(self.text.len()),
+            },
+            self.marked.clone(),
+        )
+    }
+
+    /// Deletes the selection, or the grapheme containing/preceding a collapsed caret.
+    /// Uses explicit replacement precedence, clears the mark and never partially edits.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn backspace(&mut self) -> Result<EditEffect, EditError> {
+        let range = self.selection.range();
+        let range = if range.is_empty() {
+            self.previous_boundary(range.start)..self.ceil_boundary(range.end)
+        } else {
+            range
+        };
+        self.delete_range(range)
+    }
+
+    /// Deletes the selection, or the grapheme containing/following a collapsed caret.
+    /// Uses explicit replacement precedence, clears the mark and never partially edits.
+    ///
+    /// # Errors
+    /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
+    pub fn delete(&mut self) -> Result<EditEffect, EditError> {
+        let range = self.selection.range();
+        let range = if range.is_empty() {
+            self.floor_boundary(range.start)..self.next_boundary(range.end)
+        } else {
+            range
+        };
+        self.delete_range(range)
+    }
+
+    fn delete_range(&mut self, range: Range<usize>) -> Result<EditEffect, EditError> {
+        self.replace_text_in_range(
+            Some(utf8_range_to_utf16(
+                &self.text,
+                ByteOffset(range.start)..ByteOffset(range.end),
+            )),
+            "",
+        )
+    }
+
+    fn move_to(&mut self, target: usize, extend: bool) -> Result<EditEffect, EditError> {
+        let selection = Selection {
+            anchor: ByteOffset(if extend {
+                self.floor_boundary(self.selection.anchor.0)
+            } else {
+                target
+            }),
+            head: ByteOffset(target),
+        };
+        self.publish(None, selection, self.marked.clone())
+    }
+
+    /// Last grapheme boundary strictly before `offset`, or zero.
+    fn previous_boundary(&self, offset: usize) -> usize {
+        grapheme_query(
+            GraphemeCursor::new(offset, self.text.len(), true).prev_boundary(&self.text, 0),
+        )
+        .unwrap_or(0)
+    }
+
+    /// First grapheme boundary strictly after `offset`, or EOF.
+    fn next_boundary(&self, offset: usize) -> usize {
+        grapheme_query(
+            GraphemeCursor::new(offset, self.text.len(), true).next_boundary(&self.text, 0),
+        )
+        .unwrap_or(self.text.len())
+    }
+
+    /// `offset` when it is a grapheme boundary, else the boundary before it.
+    fn floor_boundary(&self, offset: usize) -> usize {
+        if self.is_boundary(offset) {
+            offset
+        } else {
+            self.previous_boundary(offset)
+        }
+    }
+
+    /// `offset` when it is a grapheme boundary, else the boundary after it.
+    fn ceil_boundary(&self, offset: usize) -> usize {
+        if self.is_boundary(offset) {
+            offset
+        } else {
+            self.next_boundary(offset)
+        }
+    }
+
+    fn is_boundary(&self, offset: usize) -> bool {
+        grapheme_query(
+            GraphemeCursor::new(offset, self.text.len(), true).is_boundary(&self.text, 0),
+        )
+    }
+
+    fn replace(
+        &mut self,
+        range: Option<Range<Utf16Offset>>,
+        text: &str,
+        relative: Option<Range<Utf16Offset>>,
+        mark: bool,
+    ) -> Result<EditEffect, EditError> {
+        let range = range
+            .map(|range| utf16_range_to_utf8(&self.text, range))
+            .or_else(|| self.marked.clone())
+            .unwrap_or_else(|| {
+                let range = self.selection.range();
+                ByteOffset(range.start)..ByteOffset(range.end)
+            });
+        // Private state and normalized explicit ranges guarantee safe replacement bounds.
+        debug_assert!(range.start <= range.end);
+        debug_assert!(self.text.is_char_boundary(range.start.0));
+        debug_assert!(self.text.is_char_boundary(range.end.0));
+        let insertion = normalize(text)?;
+        let resulting_length = self.text.len() - (range.end.0 - range.start.0) + insertion.len();
+        if resulting_length > MAX_TEXT_BYTES {
+            return Err(EditError::TextTooLong);
+        }
+        let mut candidate = self.text.clone();
+        candidate.replace_range(range.start.0..range.end.0, &insertion);
+        validate_length(&candidate, self.max_length_utf16)?;
+        let selection = relative.map_or_else(
+            || Selection::caret(range.start.0 + insertion.len()),
+            |relative| {
+                let selected = utf16_range_to_utf8(&insertion, relative);
+                Selection {
+                    anchor: ByteOffset(range.start.0 + selected.start.0),
+                    head: ByteOffset(range.start.0 + selected.end.0),
+                }
+            },
+        );
+        let marked = (mark && !insertion.is_empty())
+            .then(|| range.start..ByteOffset(range.start.0 + insertion.len()));
+        self.publish(Some(candidate), selection, marked)
+    }
+
+    /// Commits a candidate state; `None` text means the text is unchanged, so moves
+    /// neither copy nor compare the (up to 1 MiB) buffer.
+    fn publish(
+        &mut self,
+        text: Option<String>,
+        selection: Selection,
+        marked: Option<Range<ByteOffset>>,
+    ) -> Result<EditEffect, EditError> {
+        let text = text.filter(|text| *text != self.text);
+        let resulting = text.as_deref().unwrap_or(&self.text);
+        debug_assert!(resulting.is_char_boundary(selection.anchor.0));
+        debug_assert!(resulting.is_char_boundary(selection.head.0));
+        debug_assert!(marked.as_ref().is_none_or(|range| range.start <= range.end
+            && resulting.is_char_boundary(range.start.0)
+            && resulting.is_char_boundary(range.end.0)));
+        let effect = EditEffect::Changed {
+            text: text.is_some(),
+            selection: self.selection != selection,
+            mark: self.marked != marked,
+        };
+        if effect
+            == (EditEffect::Changed {
+                text: false,
+                selection: false,
+                mark: false,
+            })
+        {
+            return Ok(EditEffect::Unchanged);
+        }
+        if self.revision >= MAX_EDIT_REVISION {
+            return Err(EditError::RevisionExhausted);
+        }
+        if let Some(text) = text {
+            self.text = text;
+        }
+        self.selection = selection;
+        self.marked = marked;
+        self.revision += 1;
+        Ok(effect)
+    }
+}
+
+/// The whole text is always the chunk at offset zero, so the cursor never needs more
+/// context.
+fn grapheme_query<T>(answer: Result<T, GraphemeIncomplete>) -> T {
+    answer.unwrap_or_else(|incomplete| {
+        unreachable!("a whole-text chunk at offset zero is complete: {incomplete:?}")
+    })
+}
+
+fn validate_length(text: &str, limit: Option<usize>) -> Result<(), EditError> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(EditError::TextTooLong);
+    }
+    if let Some(limit) = limit
+        && text.encode_utf16().count() > limit
+    {
+        return Err(EditError::MaxLengthExceeded { limit });
+    }
+    Ok(())
+}
+
+fn normalize(text: &str) -> Result<String, EditError> {
+    let mut normalized = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let character = match character {
+            '\r' => {
+                if characters.peek() == Some(&'\n') {
+                    characters.next();
+                }
+                ' '
+            }
+            '\n' | '\u{2028}' | '\u{2029}' => ' ',
+            character => character,
+        };
+        if normalized.len() + character.len_utf8() > MAX_TEXT_BYTES {
+            return Err(EditError::TextTooLong);
+        }
+        normalized.push(character);
+    }
+    Ok(normalized)
+}
+
+#[cfg(test)]
+mod tests;

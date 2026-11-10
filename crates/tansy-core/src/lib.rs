@@ -1,4 +1,6 @@
 //! Owned engine-independent protocol, validated values and transactional retained tree.
+pub mod editing;
+
 mod error;
 
 mod protocol;
