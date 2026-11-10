@@ -1,3 +1,4 @@
+import type { FocusProps } from "./focus-props.js";
 import { createElement, type ReactNode } from "react";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
@@ -15,7 +16,7 @@ import {
   type ViewStyle,
 } from "./style.js";
 
-export interface ViewProps {
+export interface ViewProps extends FocusProps<ViewStyle> {
   children?: ReactNode;
   style?: StyleInput<ViewStyle>;
   /**
@@ -34,7 +35,7 @@ export interface ViewProps {
   hidden?: boolean;
   onPress?: () => void;
 }
-export interface TextProps {
+export interface TextProps extends FocusProps<TextStyle> {
   children?: ReactNode;
   style?: StyleInput<TextStyle>;
   /** As `ViewProps.hoverStyle`; on a nested Text it applies to that span only. */
@@ -50,7 +51,7 @@ export interface TextProps {
  * `{ pressed }`: that form needs a JS render per state change, and these states are
  * evaluated natively so they stay live while JS is busy.
  */
-export interface PressableProps {
+export interface PressableProps extends FocusProps<ViewStyle> {
   children?: ReactNode;
   onPress?: () => void;
   style?: StyleInput<ViewStyle>;
@@ -112,7 +113,10 @@ export function Text(props: TextProps): ReactNode {
 }
 /** A View that presses; see `PressableProps`. */
 export function Pressable(props: PressableProps): ReactNode {
-  return createElement("View", props);
+  return createElement("View", {
+    ...props,
+    focusable: props.focusable ?? true,
+  });
 }
 /** Per-runtime state is instantiated lazily so importing the package needs no host. */
 function session(host: Host) {
@@ -146,13 +150,44 @@ function session(host: Host) {
         ancestor = ancestor.type === "Root" ? null : ancestor.parent
       )
         if (
+          event.kind !== "blur" &&
           ancestor.type !== "Root" &&
           (ancestor.hidden ||
             (ancestor.type !== "Raw" && ancestor.props.hidden))
         )
           return;
-      const handler =
-        instance.type === "Raw" ? undefined : instance.props.onPress;
+      if (instance.type === "Raw") return;
+      const props = instance.props;
+      let handler: (() => void) | undefined;
+      switch (event.kind) {
+        case "press":
+          handler = props.onPress;
+          break;
+        case "focus":
+          handler = props.onFocus;
+          break;
+        case "blur":
+          handler = props.onBlur;
+          break;
+        case "key_down": {
+          const callback = props.onKeyDown;
+          if (callback)
+            handler = () =>
+              callback({
+                key: event.key,
+                modifiers: event.modifiers,
+                repeat: event.repeat,
+              });
+          break;
+        }
+        case "key_up": {
+          const callback = props.onKeyUp;
+          if (callback)
+            handler = () =>
+              callback({ key: event.key, modifiers: event.modifiers });
+          break;
+        }
+      }
       if (!handler) return;
       dispatchAtPriority(event.priority, priority, handler, (callback) =>
         reconciler.flushSyncFromReconciler(callback),

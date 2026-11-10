@@ -23,6 +23,10 @@
 //! or a release on the hovered row; `hover_scroll_frame` times the wheel events of
 //! `scroll_frame` with the pointer resting over the list, so each also moves hover to
 //! the row now under the pointer. The harness checks each input drew exactly one frame.
+//! The `focus_siblings` rows isolate a native Tab transition or focus-visible style
+//! change and exactly one drawn frame, excluding GPUI key dispatch. Behavior tests
+//! exercise actual platform key dispatch separately.
+//! `focus_siblings` is unculled, so every paint-only frame visits all N siblings; Tab restyles two nodes.
 use std::time::{Duration, Instant};
 use tansy_gpui::{
     headless::Headless,
@@ -164,7 +168,11 @@ fn input_frame(window: &mut Headless, input: impl FnOnce(&mut Headless)) -> Resu
     input(window);
     let elapsed = start.elapsed();
     if window.frames() != before + 1 {
-        return Err("an input must draw exactly one frame".into());
+        return Err(format!(
+            "an input must draw exactly one frame: before {before}, after {}",
+            window.frames()
+        )
+        .into());
     }
     Ok(elapsed)
 }
@@ -207,7 +215,169 @@ fn measure_hover(rows: usize) -> Result<HoverSamples> {
     Ok(samples)
 }
 
+fn measure_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
+    use tansy_core::{Batch, Kind, NodeId, Op, Overlay, PROTOCOL_VERSION, Props, Style};
+    let mut tab = Vec::new();
+    let mut visible = Vec::new();
+    for _ in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let mut operations = Vec::new();
+        for index in 0..rows {
+            let id = NodeId::new(65536 + u64::try_from(index)?)?;
+            operations.push(Op::Create {
+                id,
+                kind: Kind::View(Props {
+                    focusable: true,
+                    style: Style {
+                        height: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                            1.0,
+                        )?)),
+                        shrink: Some(tansy_core::NonNegative::new(0.0)?),
+                        ..Style::default()
+                    },
+                    focus_style: Overlay::new(Style {
+                        background: Some(tansy_core::Color::from([255, 0, 0, 255])),
+                        ..Style::default()
+                    }),
+                    ..Props::default()
+                }),
+            });
+            operations.push(Op::Append {
+                parent: window.root(),
+                child: id,
+            });
+        }
+        window.handle().submit(Batch {
+            version: PROTOCOL_VERSION,
+            ops: operations,
+        })?;
+        window.apply_next()?;
+        window.render_pass();
+        for _ in 0..UPDATES {
+            window.key("tab", tansy_core::Modifiers::default(), false, false);
+            tab.push(input_frame(&mut window, |window| {
+                window.native_key_frame("tab");
+            })?);
+            window.press_down((0.5, 0.5));
+            window.release((0.5, 0.5));
+            window.render_pass();
+            visible.push(input_frame(&mut window, |window| {
+                window.native_key_frame("a");
+            })?);
+        }
+    }
+    Ok((tab, visible))
+}
+
+/// Uses the scroll benchmark's geometry, adding only focusability and a paint overlay.
+fn measure_scroll_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
+    use std::collections::HashSet;
+    use tansy_core::{Color, Kind, Op, Overlay, Style};
+    let mut tab = Vec::new();
+    let mut visible = Vec::new();
+    for sample in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let mut list = shapes::scroll_list(rows, window.root(), 0)?;
+        let row_ids: HashSet<_> = list.rows.iter().copied().collect();
+        for batch in &mut list.batches {
+            for operation in &mut batch.ops {
+                if let Op::Create {
+                    id,
+                    kind: Kind::View(props),
+                } = operation
+                    && row_ids.contains(id)
+                {
+                    props.focusable = true;
+                    props.focus_style = Overlay::new(Style {
+                        background: Some(Color::from([255, 0, 0, 255])),
+                        ..Style::default()
+                    });
+                }
+            }
+            window.handle().submit(batch.clone())?;
+            window.apply_next()?;
+        }
+        window.native_key_frame("tab");
+        // Include both transitions inside the viewport and reveals beyond its edge.
+        for update in 0..4 * UPDATES {
+            let elapsed = input_frame(&mut window, |window| window.native_key_frame("tab"))?;
+            let row = *list.rows.get(update + 1).ok_or("missing focus row")?;
+            let bounds = window
+                .painted_bounds(row)
+                .ok_or("focused row was not revealed")?;
+            let point = (bounds.x + 2.0, bounds.y + bounds.height - 2.0);
+            window.press_down(point);
+            window.release((639.0, 479.0));
+            let ring = input_frame(&mut window, |window| window.native_key_frame("a"))?;
+            if sample >= MOUNT_WARMUP && update >= UPDATE_WARMUP {
+                tab.push(elapsed);
+                visible.push(ring);
+            }
+        }
+        if window
+            .scroll_offset(list.viewport)
+            .is_none_or(|offset| offset.y <= 0.0)
+        {
+            return Err("Tab must reveal rows beyond the viewport".into());
+        }
+    }
+    Ok((tab, visible))
+}
+
+fn report_scroll_and_hover() -> Result<()> {
+    for rows in [5_000, 20_000] {
+        let (mut tab, mut visible) = measure_scroll_focus(rows)?;
+        for (metric, values) in [
+            ("tab_frame", &mut tab),
+            ("focus_visible_frame", &mut visible),
+        ] {
+            let (median, p95) = quantiles(values)?;
+            println!(
+                "test,{rows},scroll_list,distinct,{metric},{median:.3},{p95:.3},{}",
+                values.len()
+            );
+        }
+        let mut samples = measure_scroll(rows)?;
+        let (median, p95) = quantiles(&mut samples)?;
+        println!(
+            "test,{rows},scroll_list,distinct,scroll_frame,{median:.3},{p95:.3},{}",
+            samples.len()
+        );
+    }
+    for rows in [5_000, 20_000] {
+        let mut samples = measure_hover(rows)?;
+        for (metric, values) in [
+            ("hover_frame", &mut samples.hover),
+            ("press_frame", &mut samples.press),
+            ("hover_scroll_frame", &mut samples.scroll),
+        ] {
+            let (median, p95) = quantiles(values)?;
+            println!(
+                "test,{rows},hover_list,distinct,{metric},{median:.3},{p95:.3},{}",
+                values.len()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--focus-only") {
+        for rows in [5_000, 20_000] {
+            let (mut tab, mut visible) = measure_focus(rows)?;
+            for (metric, values) in [
+                ("tab_frame", &mut tab),
+                ("focus_visible_frame", &mut visible),
+            ] {
+                let (median, p95) = quantiles(values)?;
+                println!(
+                    "test,{rows},focus_siblings,repeated,{metric},{median:.3},{p95:.3},{}",
+                    values.len()
+                );
+            }
+        }
+        return Ok(());
+    }
     let platform_text = std::env::args().any(|argument| argument == "--platform-text");
     println!("text,nodes,shape,labels,metric,median_ms,p95_ms,samples");
     let configurations: Vec<(usize, Shape, Labels)> = if platform_text {
@@ -252,24 +422,18 @@ fn main() -> Result<()> {
         }
     }
     if !platform_text {
+        report_scroll_and_hover()?;
+    }
+    if !platform_text {
         for rows in [5_000, 20_000] {
-            let mut samples = measure_scroll(rows)?;
-            let (median, p95) = quantiles(&mut samples)?;
-            println!(
-                "test,{rows},scroll_list,distinct,scroll_frame,{median:.3},{p95:.3},{}",
-                samples.len()
-            );
-        }
-        for rows in [5_000, 20_000] {
-            let mut samples = measure_hover(rows)?;
+            let (mut tab, mut visible) = measure_focus(rows)?;
             for (metric, values) in [
-                ("hover_frame", &mut samples.hover),
-                ("press_frame", &mut samples.press),
-                ("hover_scroll_frame", &mut samples.scroll),
+                ("tab_frame", &mut tab),
+                ("focus_visible_frame", &mut visible),
             ] {
                 let (median, p95) = quantiles(values)?;
                 println!(
-                    "test,{rows},hover_list,distinct,{metric},{median:.3},{p95:.3},{}",
+                    "test,{rows},focus_siblings,repeated,{metric},{median:.3},{p95:.3},{}",
                     values.len()
                 );
             }

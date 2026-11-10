@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn sibling_handles_follow_moves_detaches_and_rollback() {
+    let mut tree = Tree::new();
+    tree.add_root(id(0)).unwrap();
+    let first = id(FIRST_NODE_ID);
+    let middle = id(FIRST_NODE_ID + 1);
+    let last = id(FIRST_NODE_ID + 2);
+    let mut ops = Vec::new();
+    for child in [first, middle, last] {
+        ops.push(Op::Create {
+            id: child,
+            kind: Kind::View(Props::default()),
+        });
+        ops.push(Op::Append {
+            parent: id(0),
+            child,
+        });
+    }
+    tree.apply(batch(ops)).unwrap();
+    let neighbours = |tree: &Tree, node| {
+        let node = tree.get(node).unwrap();
+        (
+            node.previous_sibling().map(NodeRef::id),
+            node.next_sibling().map(NodeRef::id),
+        )
+    };
+    assert_eq!(neighbours(&tree, first), (None, Some(middle)));
+    assert_eq!(neighbours(&tree, middle), (Some(first), Some(last)));
+    assert_eq!(neighbours(&tree, last), (Some(middle), None));
+    let before = tree.clone();
+    assert!(
+        tree.apply(batch(vec![
+            Op::Remove {
+                parent: id(0),
+                child: middle,
+            },
+            Op::Insert {
+                parent: id(0),
+                child: middle,
+                before: first,
+            },
+            Op::Destroy { id: id(0) },
+        ]))
+        .is_err()
+    );
+    assert_eq!(tree, before);
+    assert_eq!(neighbours(&tree, middle), (Some(first), Some(last)));
+    tree.apply(batch(vec![Op::Remove {
+        parent: id(0),
+        child: middle,
+    }]))
+    .unwrap();
+    assert_eq!(neighbours(&tree, middle), (None, None));
+    assert_eq!(neighbours(&tree, first), (None, Some(last)));
+    assert_eq!(neighbours(&tree, last), (Some(first), None));
+    tree.apply(batch(vec![Op::Insert {
+        parent: id(0),
+        child: middle,
+        before: first,
+    }]))
+    .unwrap();
+    assert_eq!(neighbours(&tree, middle), (None, Some(first)));
+    assert_eq!(neighbours(&tree, first), (Some(middle), Some(last)));
+    invariants(&tree);
+}
+
+#[test]
 fn unchanged_text_storage_survives_commit() {
     let mut tree = Tree::new();
     tree.apply(batch(vec![
@@ -90,7 +156,7 @@ fn wrong_version_is_batch_error() {
         Err(ApplyError::Batch {
             reason: Reason::Version {
                 actual: 1,
-                expected: 6
+                expected: 7
             }
         })
     );
@@ -505,7 +571,7 @@ fn text_wire_shape_has_no_scroll() {
     assert!(serde_json::from_value::<Kind>(json!({"text": {"scroll": "none"}})).is_err());
     assert_eq!(
         json!(Kind::Text(Props::default())),
-        json!({"text": {"style": {}, "press": false, "hidden": false}})
+        json!({"text": {"style": {}, "press": false, "focusable": false, "hidden": false}})
     );
     let invalid = Kind::Text(Props {
         scroll: Scroll::Horizontal,

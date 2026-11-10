@@ -109,7 +109,7 @@ fn detach_and_destroy(parent: u64, nodes: impl IntoIterator<Item = u64>) -> Vec<
 #[::core::prelude::v1::test]
 fn offsets_clamp_persist_and_reclamp_when_content_shrinks() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, list(200.0, 50, 20.0, false))?;
     // Before any input the offset is zero.
     assert_eq!(offset(cx, &entity, VIEWPORT), Some(point(0.0, 0.0)));
@@ -180,7 +180,7 @@ fn offsets_clamp_persist_and_reclamp_when_content_shrinks() -> TestResult {
 #[::core::prelude::v1::test]
 fn commits_below_the_viewport_do_not_move_visible_content() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, list(200.0, 50, 20.0, false))?;
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     wheel(cx, viewport.center(), pixels(0.0, -300.0));
@@ -219,7 +219,7 @@ fn commits_below_the_viewport_do_not_move_visible_content() -> TestResult {
 #[::core::prelude::v1::test]
 fn axis_changes_keep_reset_drops_and_destroy_frees_the_offset() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, list(200.0, 50, 20.0, false))?;
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     wheel(cx, viewport.center(), pixels(0.0, -300.0));
@@ -312,7 +312,7 @@ fn nested(inner: Scroll) -> Vec<Op> {
 #[::core::prelude::v1::test]
 fn wheel_input_goes_to_the_innermost_container_and_chains_at_edges() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, nested(Scroll::Horizontal))?;
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     // Over the inner container, near the viewport's top-left corner.
@@ -340,7 +340,7 @@ fn wheel_input_goes_to_the_innermost_container_and_chains_at_edges() -> TestResu
 #[::core::prelude::v1::test]
 fn nested_containers_on_one_axis_chain_the_remainder() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, nested(Scroll::Vertical))?;
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     let over_inner = viewport.origin + point(px(10.0), px(10.0));
@@ -361,7 +361,7 @@ fn nested_containers_on_one_axis_chain_the_remainder() -> TestResult {
 #[::core::prelude::v1::test]
 fn line_deltas_use_gpuis_line_height_and_pixels_are_exact() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, list(200.0, 50, 20.0, false))?;
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     // What GPUI's scrollable `div` multiplies line deltas by in this window.
@@ -386,8 +386,12 @@ fn hits_honour_scroll_offsets_and_clips() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(move |_, _| {
-        surface(Rc::new(move |event| emitted.borrow_mut().push(event.node)))
+    let (entity, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event.node)),
+            window,
+            cx,
+        )
     });
     let mut ops = list(200.0, 20, 20.0, true);
     ops.push(view(HEADER, pressable(sized_height(50.0))));
@@ -423,8 +427,12 @@ fn overflow_hidden_clips_paint_and_hits_to_the_padding_box() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(move |_, _| {
-        surface(Rc::new(move |event| emitted.borrow_mut().push(event.node)))
+    let (entity, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event.node)),
+            window,
+            cx,
+        )
     });
     let child_color = tansy_core::Color::from([10, 200, 30, 255]);
     commit(
@@ -483,7 +491,7 @@ fn overflow_hidden_clips_paint_and_hits_to_the_padding_box() -> TestResult {
 #[::core::prelude::v1::test]
 fn indicator_tracks_the_offset_and_appears_only_on_overflow() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, list(200.0, 50, 20.0, false))?;
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     let scale = cx.update(|window, _| window.scale_factor());
@@ -531,7 +539,7 @@ fn indicator_tracks_the_offset_and_appears_only_on_overflow() -> TestResult {
 /// Counters spent by one wheel event on a mounted `rows`-row list, and the rows painted.
 fn scroll_frame(rows: usize) -> Result<(Counters, Vec<usize>, u64), Box<dyn Error>> {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let list = crate::shapes::scroll_list(rows, id(0), 0)?;
     for batch in &list.batches {
         commit(cx, &entity, batch.ops.clone())?;
@@ -627,7 +635,7 @@ fn a_scroll_frame_paints_visible_rows_only_and_does_no_layout() -> TestResult {
 #[::core::prelude::v1::test]
 fn out_of_order_children_fall_back_to_testing_every_child() -> TestResult {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut ops = list(100.0, 40, 20.0, false);
     // The last row moves up into view with a negative margin, ahead of rows 5..38.
     let last = FIRST_ROW + 39;
@@ -713,8 +721,12 @@ fn presses_on_aligned_text_resolve_where_the_glyphs_are_painted() -> TestResult 
         let events = Rc::new(RefCell::new(Vec::new()));
         let emitted = events.clone();
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(move |_, _| {
-            surface(Rc::new(move |event| emitted.borrow_mut().push(event.node)))
+        let (entity, cx) = app.add_window_view(move |window, cx| {
+            surface(
+                Rc::new(move |event| emitted.borrow_mut().push(event.node)),
+                window,
+                cx,
+            )
         });
         commit(cx, &entity, aligned(align))?;
         let paragraph = bounds_of(cx, &entity, 65537)?;
@@ -741,8 +753,12 @@ fn each_wrapped_row_of_aligned_text_has_its_own_shift() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(move |_, _| {
-        surface(Rc::new(move |event| emitted.borrow_mut().push(event.node)))
+    let (entity, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event.node)),
+            window,
+            cx,
+        )
     });
     // 60pt fits ten 6pt glyphs: "aaaa bbbb " fills row one, "cc" is centred on row two.
     commit(

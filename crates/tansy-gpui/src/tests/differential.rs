@@ -419,6 +419,8 @@ fn intend(model: &Tree, action: &Action, next_id: &mut u64) -> Option<Vec<Op>> {
                 style: style.map_or(Patch::Keep, Patch::Set),
                 // The element renderer predates overlays.
                 hover_style: Patch::Keep,
+                focus_style: Patch::Keep,
+                focusable: Patch::Keep,
                 pressed_style: Patch::Keep,
                 press: press.map_or(Patch::Keep, Patch::Set),
                 hidden: hidden.map_or(Patch::Keep, Patch::Set),

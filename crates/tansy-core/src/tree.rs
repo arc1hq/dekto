@@ -70,6 +70,20 @@ impl<'a> NodeRef<'a> {
         self.node.parent.map(|slot| self.tree.handle(slot))
     }
 
+    /// Next child of the same parent in tree order, in constant time without an ID
+    /// lookup. Returns None for the last child, roots and detached subtree roots.
+    #[must_use]
+    pub fn next_sibling(self) -> Option<Self> {
+        self.node.next.map(|slot| self.tree.handle(slot))
+    }
+
+    /// Previous child of the same parent in tree order, in constant time without an
+    /// ID lookup. Returns None for the first child, roots and detached subtree roots.
+    #[must_use]
+    pub fn previous_sibling(self) -> Option<Self> {
+        self.node.previous.map(|slot| self.tree.handle(slot))
+    }
+
     /// Ordered layout/paint children; resolves slots directly without hashing.
     #[must_use]
     pub fn children(self) -> impl DoubleEndedIterator<Item = Self> + 'a {
@@ -283,10 +297,14 @@ pub struct NodeChange {
     pub style: bool,
     /// The hover overlay changed.
     pub hover_style: bool,
+    /// Whether focus-visible styling changed.
+    pub focus_style: bool,
     /// The pressed overlay changed.
     pub pressed_style: bool,
     /// Native press interest changed.
     pub press: bool,
+    /// Whether focus eligibility changed.
+    pub focusable: bool,
     /// Hidden state changed.
     pub hidden: bool,
     /// Scroll axes changed.
@@ -306,8 +324,10 @@ impl NodeChange {
             created: false,
             style: false,
             hover_style: false,
+            focus_style: false,
             pressed_style: false,
             press: false,
+            focusable: false,
             hidden: false,
             scroll: false,
             text: false,
@@ -582,8 +602,10 @@ impl Tree {
                         };
                         change.style = props.style != current.style;
                         change.hover_style = props.hover_style != current.hover_style;
+                        change.focus_style = props.focus_style != current.focus_style;
                         change.pressed_style = props.pressed_style != current.pressed_style;
                         change.press = props.press != current.press;
+                        change.focusable = props.focusable != current.focusable;
                         change.hidden = props.hidden != current.hidden;
                         change.scroll = props.scroll != current.scroll;
                     });
@@ -618,8 +640,10 @@ impl Tree {
             change.created
                 || change.style
                 || change.hover_style
+                || change.focus_style
                 || change.pressed_style
                 || change.press
+                || change.focusable
                 || change.hidden
                 || change.scroll
                 || change.text
@@ -743,8 +767,10 @@ impl Tree {
                 let old = current.clone();
                 patch(&mut current.style, props.style);
                 patch(&mut current.hover_style, props.hover_style);
+                patch(&mut current.focus_style, props.focus_style);
                 patch(&mut current.pressed_style, props.pressed_style);
                 patch(&mut current.press, props.press);
+                patch(&mut current.focusable, props.focusable);
                 patch(&mut current.hidden, props.hidden);
                 patch(&mut current.scroll, props.scroll);
                 journal.push(Undo::Props {
@@ -1026,6 +1052,55 @@ fn patch<T: Default>(target: &mut T, update: Patch<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sibling_navigation_is_linear_in_both_directions() -> Result<(), Box<dyn std::error::Error>> {
+        let mut tree = Tree::new();
+        let root = NodeId::new(0)?;
+        tree.add_root(root)?;
+        let count = 20_000;
+        let mut ops = Vec::new();
+        for offset in 0..count {
+            let child = NodeId::new(FIRST_NODE_ID + offset)?;
+            ops.push(Op::Create {
+                id: child,
+                kind: Kind::View(Props::default()),
+            });
+            ops.push(Op::Append {
+                parent: root,
+                child,
+            });
+        }
+        tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        })?;
+        let root = tree.get(root).ok_or("root missing")?;
+        assert!(root.next_sibling().is_none());
+        assert!(root.previous_sibling().is_none());
+        STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+        let mut cursor = root.children().next();
+        for offset in 0..count {
+            let node = cursor.ok_or("forward traversal ended early")?;
+            assert_eq!(node.id(), NodeId::new(FIRST_NODE_ID + offset)?);
+            cursor = node.next_sibling();
+        }
+        assert!(cursor.is_none());
+        let forward = STORAGE_ACCESSES.with(std::cell::Cell::get);
+        assert_eq!(forward, usize::try_from(count)?);
+        STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+        cursor = root.children().next_back();
+        for offset in (0..count).rev() {
+            let node = cursor.ok_or("reverse traversal ended early")?;
+            assert_eq!(node.id(), NodeId::new(FIRST_NODE_ID + offset)?);
+            cursor = node.previous_sibling();
+        }
+        assert!(cursor.is_none());
+        let reverse = STORAGE_ACCESSES.with(std::cell::Cell::get);
+        assert_eq!(reverse, usize::try_from(count)?);
+        Ok(())
+    }
+
     fn empty() -> Batch {
         Batch {
             version: PROTOCOL_VERSION,

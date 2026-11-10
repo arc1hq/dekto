@@ -67,12 +67,28 @@ pub(super) fn invariants(tree: &Tree) {
                 .rev()
                 .collect::<Vec<_>>()
         );
+        let children: Vec<_> = node.children().map(NodeRef::id).collect();
+        let forward: Vec<_> =
+            std::iter::successors(node.children().next(), |child| child.next_sibling())
+                .map(NodeRef::id)
+                .collect();
+        let reverse: Vec<_> = std::iter::successors(node.children().next_back(), |child| {
+            child.previous_sibling()
+        })
+        .map(NodeRef::id)
+        .collect();
+        assert_eq!(forward, children);
+        assert_eq!(reverse, children.into_iter().rev().collect::<Vec<_>>());
     }
     for node in tree.nodes() {
         assert_eq!(
             owners.get(&node.id()).copied(),
             node.parent().map(NodeRef::id)
         );
+        if node.parent().is_none() {
+            assert!(node.next_sibling().is_none());
+            assert!(node.previous_sibling().is_none());
+        }
     }
     let walked: BTreeSet<_> = tree
         .roots()

@@ -26,7 +26,11 @@ working around it.
 6. **Input from JS is untrusted.** A malformed or hostile bundle must produce a reported
    error, never a panic, a hang or memory unsafety.
 7. **Hover, pressed and focus styles, animation, scrolling and list virtualisation run in
-   Rust** from data declared once by JS. No per-frame JS.
+   Rust** from data declared once by JS. No per-frame JS. One bounded exception: a
+   virtualised list may ask JS, through coarse and coalesced native range requests (never
+   one per frame), to mount rows ahead of the viewport. Scrolling, the layout window and
+   placeholder space for unmounted rows stay in Rust and never wait on JS; while JS is
+   blocked, rows it has not mounted show as native placeholders.
 
 ## Layout
 

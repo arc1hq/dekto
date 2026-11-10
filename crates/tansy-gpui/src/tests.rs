@@ -33,8 +33,19 @@ fn rooted_tree() -> Tree {
     tree
 }
 
-fn surface(event: Rc<dyn Fn(Event)>) -> Surface {
-    Surface::new(rooted_tree(), id(0), Options::default().background, event)
+fn surface(
+    event: Rc<dyn Fn(Event)>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<Surface>,
+) -> Surface {
+    Surface::new(
+        rooted_tree(),
+        id(0),
+        Options::default().background,
+        event,
+        window,
+        cx,
+    )
 }
 
 /// Applies one batch through the production surface path; GPUI's test harness then
@@ -98,3 +109,5 @@ mod scroll;
 mod hover;
 
 pub(crate) mod probe;
+
+mod focus;

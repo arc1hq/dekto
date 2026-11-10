@@ -272,3 +272,31 @@ export type SchemaAgreement = [
       : false
   >,
 ];
+
+// These constraints guard public focus props and callback payloads independently of the wire mirror.
+export type FocusTypeChecks = [
+  Reject<{ focusable: number } extends Props ? true : false>,
+  Reject<{ focus_style: null } extends Props ? true : false>,
+  Reject<{ focus_style: { set: null } } extends PropsPatch ? true : false>,
+  Reject<
+    "repeat" extends keyof import("./protocol.js").KeyUpEvent ? true : false
+  >,
+  Assert<
+    {
+      focusable: false;
+      focusStyle: { paddingTop: number };
+      onKeyDown: (event: import("./protocol.js").KeyEvent) => void;
+    } extends import("./renderer.js").PressableProps
+      ? true
+      : false
+  >,
+  Assert<
+    {
+      onFocus: () => void;
+      onBlur: () => void;
+      onKeyUp: (event: import("./protocol.js").KeyUpEvent) => void;
+    } extends import("./renderer.js").TextProps
+      ? true
+      : false
+  >,
+];

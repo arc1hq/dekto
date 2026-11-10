@@ -78,7 +78,7 @@ impl Chain {
     }
 
     /// Re-derives every entry's cursor after the cursors nodes declare changed.
-    fn recompute_cursors(&mut self, own: impl Fn(NodeId) -> Option<Cursor>) {
+    pub(super) fn recompute_cursors(&mut self, own: impl Fn(NodeId) -> Option<Cursor>) {
         let mut inherited = None;
         for entry in &mut self.entries {
             inherited = own(entry.id).or(inherited);
@@ -108,6 +108,7 @@ impl Interaction {
     /// Whether `id` is hovered and whether it is pressed.
     pub(super) fn activity(&self, id: NodeId) -> Activity {
         Activity {
+            focused: false,
             hovered: self.hovered.contains(id),
             pressed: self.pressed.contains(id),
         }
@@ -160,7 +161,10 @@ impl Renderer {
     /// whether a frame must be drawn.
     pub(crate) fn press(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
         self.interaction.pointer = Some(position);
+        let hit = self.hits.hover_target(position);
+        self.pointer_focus(tree, hit);
         let target = self.hits.press(position);
+        self.focus.pointer_press = target;
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.set_pressed(tree, target, &mut pending, &mut effect);
@@ -180,7 +184,8 @@ impl Renderer {
         let target = self.hits.release(position, primary);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
-        self.set_pressed(tree, None, &mut pending, &mut effect);
+        self.focus.pointer_press = None;
+        self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
         Release {
             target,
@@ -284,12 +289,14 @@ impl Renderer {
 
     fn push_hovered(&mut self, node: NodeRef<'_>) {
         let pressed = self.interaction.pressed.contains(node.id());
-        let own = props(node).and_then(|props| overlay::own_cursor(props, pressed));
+        let own = props(node).and_then(|props| {
+            overlay::own_cursor(props, pressed, self.focus.shows_ring_on(node.id()))
+        });
         self.interaction.hovered.push(node.id(), own);
     }
 
     /// Presses `target` and its ancestors, or releases when `None`. O(depth).
-    fn set_pressed(
+    pub(super) fn set_pressed(
         &mut self,
         tree: &Tree,
         target: Option<NodeId>,
@@ -299,8 +306,20 @@ impl Renderer {
         let mut old = Vec::new();
         self.interaction.pressed.truncate(0, &mut old);
         let target = target.and_then(|id| tree.get(id));
-        for node in target.map(path).unwrap_or_default() {
-            self.interaction.pressed.push(node.id(), None);
+        let space = self
+            .focus
+            .space
+            .filter(|&id| self.shown(tree, id))
+            .and_then(|id| tree.get(id));
+        for node in target
+            .map(path)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(space.map(path).unwrap_or_default())
+        {
+            if !self.interaction.pressed.contains(node.id()) {
+                self.interaction.pressed.push(node.id(), None);
+            }
         }
         let pressed = &self.interaction.pressed;
         let mut changed: Vec<NodeId> = old
@@ -322,7 +341,7 @@ impl Renderer {
     }
 
     /// Restyles node `id`, whose `state` just changed, by that state's overlay.
-    fn restyle_state(
+    pub(super) fn restyle_state(
         &mut self,
         tree: &Tree,
         id: NodeId,
@@ -362,7 +381,7 @@ impl Renderer {
     }
 
     /// Runs the growth propagation and paragraph rebuilds an overlay change queued.
-    fn settle(&mut self, tree: &Tree, pending: &Pending, effect: &mut Effect) {
+    pub(super) fn settle(&mut self, tree: &Tree, pending: &Pending, effect: &mut Effect) {
         debug_assert!(pending.fresh.is_empty() && pending.retire.is_empty());
         debug_assert!(
             pending.resync.is_empty(),
@@ -374,19 +393,19 @@ impl Renderer {
         }
     }
 
-    fn recompute_cursors(&mut self, tree: &Tree) {
+    pub(super) fn recompute_cursors(&mut self, tree: &Tree) {
         let Interaction {
             hovered, pressed, ..
         } = &mut self.interaction;
         hovered.recompute_cursors(|id| {
-            tree.get(id)
-                .and_then(props)
-                .and_then(|props| overlay::own_cursor(props, pressed.contains(id)))
+            tree.get(id).and_then(props).and_then(|props| {
+                overlay::own_cursor(props, pressed.contains(id), self.focus.shows_ring_on(id))
+            })
         });
     }
 
     /// Stores the cursor the hovered chain resolves to; returns whether it changed.
-    fn update_cursor(&mut self) -> bool {
+    pub(super) fn update_cursor(&mut self) -> bool {
         let cursor = self.interaction.hovered.cursor();
         let changed = cursor != self.interaction.cursor;
         self.interaction.cursor = cursor;
@@ -413,7 +432,10 @@ impl Renderer {
                 press_moved |= pressed;
             }
             cursors |= (hovered || pressed)
-                && (change.style || change.hover_style || change.pressed_style);
+                && (change.style
+                    || change.focus_style
+                    || change.hover_style
+                    || change.pressed_style);
         }
         for &id in &changes.destroyed {
             self.interaction.stale |= self.interaction.hovered.contains(id);
@@ -437,7 +459,7 @@ impl Renderer {
 
     /// Whether `id` is live, attached under this surface's root and has no hidden
     /// ancestor, itself included.
-    fn shown(&self, tree: &Tree, id: NodeId) -> bool {
+    pub(super) fn shown(&self, tree: &Tree, id: NodeId) -> bool {
         let root = self.nodes.get(self.root).id;
         let mut cursor = tree.get(id);
         while let Some(node) = cursor {

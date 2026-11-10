@@ -9,6 +9,8 @@ use tansy_core::{ApplyError, Batch, Event, EventKind, Kind, NodeId, NodeKind, Tr
 pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 
 pub(crate) struct Surface {
+    pub(crate) focus_handle: gpui::FocusHandle,
+    _activation_subscription: gpui::Subscription,
     pub(crate) tree: Tree,
     pub(crate) renderer: Renderer,
     pub(crate) root: NodeId,
@@ -24,9 +26,22 @@ impl Surface {
         root: NodeId,
         background: tansy_core::Color,
         event: EventCallback,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
         let renderer = Renderer::new(&tree, root);
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        let activation_subscription =
+            cx.observe_window_activation(window, |surface, window, cx| {
+                surface
+                    .renderer
+                    .window_active(&surface.tree, window.is_window_active());
+                cx.notify();
+            });
         Self {
+            focus_handle,
+            _activation_subscription: activation_subscription,
             tree,
             renderer,
             root,
@@ -56,6 +71,15 @@ impl Surface {
                     self.failed = true;
                     return Err(error);
                 }
+            }
+            let events = self.renderer.focus_events();
+            if !events.is_empty() {
+                let callback = self.event.clone();
+                cx.defer(move |_| {
+                    for event in events {
+                        callback(event);
+                    }
+                });
             }
             cx.notify();
         }
@@ -114,7 +138,7 @@ impl Surface {
 }
 
 impl Render for Surface {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::retained::SurfaceElement::new(cx.entity())
     }
 }
@@ -160,7 +184,9 @@ pub fn run(
                 }),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Surface::new(tree, root, options.background, event)),
+            |window, cx| {
+                cx.new(|cx| Surface::new(tree, root, options.background, event, window, cx))
+            },
         );
         let window = match window {
             Ok(window) => window,

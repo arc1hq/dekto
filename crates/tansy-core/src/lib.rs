@@ -20,10 +20,13 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;
 
 /// First JS allocation; lower IDs are reserved for native roots.
 pub const FIRST_NODE_ID: u64 = 65_536;
+
+/// Maximum UTF-8 byte length of an owned native key name.
+pub const MAX_KEY_BYTES: usize = 32;

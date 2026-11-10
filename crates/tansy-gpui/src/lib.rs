@@ -12,7 +12,7 @@ pub use transport::*;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod headless;
 
 #[cfg(any(test, feature = "test-support"))]

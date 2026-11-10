@@ -70,8 +70,11 @@ export function createEmitter(
         if (Object.keys(current.style).length) props.style = current.style;
         if (Object.keys(current.hoverStyle).length)
           props.hover_style = current.hoverStyle;
+        if (Object.keys(current.focusStyle).length)
+          props.focus_style = current.focusStyle;
         if (Object.keys(current.pressedStyle).length)
           props.pressed_style = current.pressedStyle;
+        if (current.props.focusable) props.focusable = true;
         if (current.props.onPress) props.press = true;
         if (current.hidden || current.props.hidden) props.hidden = true;
         const scroll = current.props.scroll ?? "none";
@@ -179,6 +182,15 @@ export function createEmitter(
             "hoverStyle",
           )
         : instance.hoverStyle;
+    const focusStyle =
+      baseChanged || instance.props.focusStyle !== props.focusStyle
+        ? normalizeOverlay(
+            props.style,
+            props.focusStyle,
+            instance.type,
+            "focusStyle",
+          )
+        : instance.focusStyle;
     const pressedStyle =
       baseChanged || instance.props.pressedStyle !== props.pressedStyle
         ? normalizeOverlay(
@@ -193,9 +205,14 @@ export function createEmitter(
     const hoverChanged =
       hoverStyle !== instance.hoverStyle &&
       !stylesEqual(hoverStyle, instance.hoverStyle);
+    const focusChanged =
+      focusStyle !== instance.focusStyle &&
+      !stylesEqual(focusStyle, instance.focusStyle);
     const pressedChanged =
       pressedStyle !== instance.pressedStyle &&
       !stylesEqual(pressedStyle, instance.pressedStyle);
+    const focusableChanged =
+      Boolean(props.focusable) !== Boolean(instance.props.focusable);
     const pressChanged =
       Boolean(props.onPress) !== Boolean(instance.props.onPress);
     const hiddenChanged =
@@ -205,11 +222,14 @@ export function createEmitter(
     instance.props = props;
     instance.style = style;
     instance.hoverStyle = hoverStyle;
+    instance.focusStyle = focusStyle;
     instance.pressedStyle = pressedStyle;
     if (
       instance.id !== null &&
       (styleChanged ||
         hoverChanged ||
+        focusChanged ||
+        focusableChanged ||
         pressedChanged ||
         pressChanged ||
         hiddenChanged ||
@@ -222,6 +242,11 @@ export function createEmitter(
         patch.hover_style = Object.keys(hoverStyle).length
           ? { set: hoverStyle }
           : "reset";
+      if (focusChanged)
+        patch.focus_style = Object.keys(focusStyle).length
+          ? { set: focusStyle }
+          : "reset";
+      if (focusableChanged) patch.focusable = { set: Boolean(props.focusable) };
       if (pressedChanged)
         patch.pressed_style = Object.keys(pressedStyle).length
           ? { set: pressedStyle }

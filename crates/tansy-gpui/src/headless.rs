@@ -117,15 +117,19 @@ impl Headless {
         let root = NodeId::new(0)?;
         let mut tree = Tree::default();
         tree.add_root(root)?;
-        let window =
-            context.open_window(gpui::size(gpui::px(640.0), gpui::px(480.0)), move |_, _| {
+        let window = context.open_window(
+            gpui::size(gpui::px(640.0), gpui::px(480.0)),
+            move |window, cx| {
                 Surface::new(
                     tree,
                     root,
                     super::Options::default().background,
                     Rc::new(event),
+                    window,
+                    cx,
                 )
-            });
+            },
+        );
         let view = window
             .root(&mut context)
             .unwrap_or_else(|_| unreachable!("new test window has a root"));
@@ -240,6 +244,97 @@ impl Headless {
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(delta_x), gpui::px(delta_y))),
             ..Default::default()
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layout_writes(&mut self) -> u64 {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.counters().layout_writes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_steps(&mut self, steps: usize, reverse: bool) {
+        self.context.update(|_, cx| {
+            self.view.update(cx, |surface, _| {
+                for _ in 0..steps {
+                    surface.renderer.key(
+                        &surface.tree,
+                        "tab",
+                        tansy_core::Modifiers {
+                            shift: reverse,
+                            ..Default::default()
+                        },
+                        true,
+                        false,
+                    );
+                    surface.renderer.focus_events();
+                }
+            });
+        });
+    }
+
+    /// Activates the native test window through the platform activation path.
+    pub fn activate(&mut self) {
+        self.context.update(|window, _| window.activate_window());
+        self.context.run_until_parked();
+    }
+
+    /// Deactivates the native test window without changing node focus.
+    pub fn deactivate(&mut self) {
+        self.context.deactivate_window();
+    }
+
+    /// Nodes examined by native Tab traversal since this window was created.
+    pub fn focus_visits(&mut self) -> u64 {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.focus_visits())
+    }
+
+    /// Applies a native key transition and draws its frame, excluding GPUI dispatch.
+    /// This isolates renderer work for benchmarks; behavior tests should use `key`.
+    pub fn native_key_frame(&mut self, name: &str) {
+        let (events, callback) = self.context.update(|_, cx| {
+            self.view.update(cx, |surface, cx| {
+                surface.renderer.key(
+                    &surface.tree,
+                    name,
+                    tansy_core::Modifiers::default(),
+                    true,
+                    false,
+                );
+                cx.notify();
+                (surface.renderer.focus_events(), surface.event.clone())
+            })
+        });
+        for event in events {
+            callback(event);
+        }
+    }
+
+    /// Dispatches a native key event through GPUI's test platform.
+    pub fn key(&mut self, name: &str, modifiers: tansy_core::Modifiers, down: bool, repeat: bool) {
+        let keystroke = gpui::Keystroke {
+            key: name.to_owned(),
+            modifiers: gpui::Modifiers {
+                control: modifiers.control,
+                alt: modifiers.alt,
+                shift: modifiers.shift,
+                platform: modifiers.platform,
+                function: modifiers.function,
+            },
+            ..Default::default()
+        };
+        if down {
+            self.context.simulate_event(gpui::KeyDownEvent {
+                keystroke,
+                is_held: repeat,
+                prefer_character_input: false,
+            });
+        } else {
+            self.context.simulate_event(gpui::KeyUpEvent { keystroke });
+        }
+        // Flush entity notifications before returning, as pointer helpers do.
+        self.context.update(|_, _| {});
     }
 
     /// Moves the pointer to window point `(x, y)` with no button held, through GPUI's

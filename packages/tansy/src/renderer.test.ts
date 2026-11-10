@@ -90,9 +90,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 6, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 7, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(6);
+      expect(ack.version).toBe(7);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -162,6 +162,9 @@ function realm(
     errors,
     missing,
     drain,
+    event(event: Parameters<Parameters<Host["listen"]>[0]["event"]>[0]) {
+      receivers?.event(event);
+    },
     press(node: number) {
       receivers?.event({ node, kind: "press", priority: "discrete" });
     },
@@ -413,6 +416,7 @@ scenario("hover-press", (runtime) => {
       id: 65536,
       kind: {
         view: {
+          focusable: true,
           style: { padding: [4, 4, 4, 4], background: [255, 255, 255, 255] },
           hover_style: { background: [238, 238, 238, 255] },
           pressed_style: {
@@ -646,7 +650,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(11);
+  ).toHaveLength(12);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -665,4 +669,94 @@ test("dependency probe folding preserves application globals", async () => {
   const globals: { result?: number[] } = {};
   runInNewContext(code, globals);
   expect(globals.result).toEqual([1, 2, 3, 4, 5]);
+});
+
+scenario("focus-keyboard", (runtime) => {
+  const modifiers = {
+    control: false,
+    alt: false,
+    shift: true,
+    platform: false,
+    function: false,
+  };
+  const calls: unknown[] = [];
+  runtime.api.pressable({
+    style: { padding: 4 },
+    focusStyle: { paddingTop: 8 },
+    onFocus: () => calls.push("old"),
+    onBlur: () => calls.push("old"),
+    onKeyDown: () => calls.push("old"),
+    onKeyUp: () => calls.push("old"),
+  });
+  runtime.drain();
+  expect(runtime.batches[0]?.ops[0]).toEqual({
+    op: "create",
+    id: 65536,
+    kind: {
+      view: {
+        style: { padding: [4, 4, 4, 4] },
+        focus_style: { padding: [8, 4, 4, 4] },
+        focusable: true,
+      },
+    },
+  });
+  const props = {
+    style: { padding: 4 },
+    focusStyle: { paddingTop: 10 },
+    onFocus: () => calls.push("focus"),
+    onBlur: () => calls.push("blur"),
+    onKeyDown: (event: unknown) => calls.push(event),
+    onKeyUp: (event: unknown) => calls.push(event),
+  };
+  runtime.api.pressable(props);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { focus_style: { set: { padding: [10, 4, 4, 4] } } },
+    },
+  ]);
+  for (const kind of ["focus", "blur"] as const)
+    runtime.event({ node: 65536, kind, priority: "discrete" });
+  runtime.event({
+    node: 65536,
+    kind: "key_down",
+    key: "a",
+    modifiers,
+    repeat: true,
+    priority: "discrete",
+  });
+  runtime.event({
+    node: 65536,
+    kind: "key_up",
+    key: "a",
+    modifiers,
+    priority: "discrete",
+  });
+  expect(calls).toEqual([
+    "focus",
+    "blur",
+    { key: "a", modifiers, repeat: true },
+    { key: "a", modifiers },
+  ]);
+  runtime.api.pressable({ ...props, hidden: true });
+  runtime.drain();
+  runtime.event({ node: 65536, kind: "blur", priority: "discrete" });
+  expect(calls).toHaveLength(5);
+  runtime.api.pressable({ focusable: false });
+  runtime.drain();
+  runtime.event({ node: 65536, kind: "focus", priority: "discrete" });
+  runtime.api.unmount();
+  runtime.drain();
+  runtime.event({ node: 65536, kind: "blur", priority: "discrete" });
+  runtime.event({
+    node: 65536,
+    kind: "key_down",
+    key: "a",
+    modifiers,
+    repeat: false,
+    priority: "discrete",
+  });
+  expect(calls).toHaveLength(5);
 });

@@ -5,8 +5,12 @@ fn layout_click_detach_and_fatal_apply() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(move |_, _| {
-        surface(Rc::new(move |event| emitted.borrow_mut().push(event)))
+    let (view, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
     });
     let mut fixture = fixtures::click().into_iter();
     commit(cx, &view, fixture.next().ok_or("mount")?)?;
@@ -38,7 +42,7 @@ fn layout_click_detach_and_fatal_apply() -> TestResult {
 #[::core::prelude::v1::test]
 fn row_padding_gap_and_percent_bounds() -> TestResult {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(cx, &view, fixtures::row())?;
     assert_eq!(
         painted(cx, &view, id(65537)),
@@ -62,8 +66,12 @@ fn right_click_and_pointer_release_outside_do_not_activate() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(move |_, _| {
-        surface(Rc::new(move |event| emitted.borrow_mut().push(event)))
+    let (view, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
     });
     mount(cx, &view, fixtures::button())?;
     cx.simulate_mouse_down(
@@ -107,8 +115,12 @@ fn inline_span_click_wins_and_text_resets_view_text_style() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(move |_, _| {
-        surface(Rc::new(move |event| emitted.borrow_mut().push(event)))
+    let (view, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
     });
     mount(cx, &view, fixtures::inline_spans())?;
     // NoopTextSystem advances each BMP glyph by 0.6 * font_size (verified in pinned source).

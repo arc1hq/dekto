@@ -23,8 +23,25 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
     object.set("node", event.node.get())?;
     object.set(
         "kind",
-        match event.kind {
+        match &event.kind {
             EventKind::Press => "press",
+            EventKind::Focus => "focus",
+            EventKind::Blur => "blur",
+            EventKind::KeyDown {
+                key,
+                modifiers,
+                repeat,
+            } => {
+                object.set("key", key.as_str())?;
+                object.set("modifiers", encode_modifiers(ctx, *modifiers)?)?;
+                object.set("repeat", *repeat)?;
+                "key_down"
+            }
+            EventKind::KeyUp { key, modifiers } => {
+                object.set("key", key.as_str())?;
+                object.set("modifiers", encode_modifiers(ctx, *modifiers)?)?;
+                "key_up"
+            }
         },
     )?;
     object.set(
@@ -140,4 +157,17 @@ pub(crate) fn fatal<'js>(ctx: &Ctx<'js>, fatal: &Fatal) -> rquickjs::Result<Valu
     };
     object.set("kind", kind)?;
     Ok(object.into_value())
+}
+
+fn encode_modifiers<'js>(
+    ctx: &Ctx<'js>,
+    modifiers: tansy_core::Modifiers,
+) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    object.set("control", modifiers.control)?;
+    object.set("alt", modifiers.alt)?;
+    object.set("shift", modifiers.shift)?;
+    object.set("platform", modifiers.platform)?;
+    object.set("function", modifiers.function)?;
+    Ok(object)
 }

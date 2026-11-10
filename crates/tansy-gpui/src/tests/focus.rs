@@ -1,0 +1,535 @@
+//! Keyboard input exercises the production element through GPUI's test platform.
+use super::{fixtures::*, *};
+use crate::headless::Headless;
+use tansy_core::{Color, Modifiers, Overlay, Patch, PropsPatch};
+
+fn focusable() -> Props {
+    Props {
+        focusable: true,
+        press: true,
+        style: sized(100.0, 40.0),
+        ..Props::default()
+    }
+}
+
+fn mounted(events: Rc<RefCell<Vec<Event>>>, ops: Vec<Op>) -> Result<Headless, Box<dyn Error>> {
+    let mut native = Headless::with_events(move |event| events.borrow_mut().push(event))?;
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    native.render_pass();
+    Ok(native)
+}
+
+fn key(native: &mut Headless, name: &str, shift: bool) {
+    let modifiers = Modifiers {
+        shift,
+        ..Modifiers::default()
+    };
+    native.key(name, modifiers, true, false);
+    native.key(name, modifiers, false, false);
+}
+
+#[test]
+fn tab_wraps_skips_hidden_inline_and_false_and_routes_release_to_old_target() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut hidden = focusable();
+    hidden.hidden = true;
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            view(65536, focusable()),
+            append(0, 65536),
+            view(65537, Props::default()),
+            append(0, 65537),
+            view(65538, hidden),
+            append(0, 65538),
+            view(65539, focusable()),
+            append(65538, 65539),
+            text(65540, focusable()),
+            append(0, 65540),
+            text(65541, focusable()),
+            append(65540, 65541),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    key(&mut native, "tab", false);
+    key(&mut native, "tab", false);
+    key(&mut native, "tab", true);
+    let recorded = events.borrow();
+    let focused: Vec<_> = recorded
+        .iter()
+        .filter(|event| event.kind == EventKind::Focus)
+        .map(|event| event.node)
+        .collect();
+    assert_eq!(focused, vec![id(65536), id(65540), id(65536), id(65540)]);
+    let releases: Vec<_> = recorded
+        .iter()
+        .filter(|event| matches!(event.kind, EventKind::KeyUp { .. }))
+        .map(|event| event.node)
+        .collect();
+    assert_eq!(releases, vec![id(65536), id(65540), id(65536)]);
+    Ok(())
+}
+
+#[test]
+fn pointer_keyboard_visibility_activation_and_focus_loss() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let red = Color::from([255, 0, 0, 255]);
+    let blue = Color::from([0, 0, 255, 255]);
+    let mut props = focusable();
+    props.focus_style = Overlay::new(Style {
+        background: Some(red),
+        ..Style::default()
+    });
+    props.pressed_style = Overlay::new(Style {
+        background: Some(blue),
+        ..Style::default()
+    });
+    let mut native = mounted(events.clone(), vec![view(65536, props), append(0, 65536)])?;
+    native.press_down((10.0, 10.0));
+    native.release((200.0, 200.0));
+    assert_eq!(native.painted_background(id(65536)), None);
+    let writes = native.layout_writes();
+    key(&mut native, "a", false);
+    assert_eq!(native.layout_writes(), writes);
+    assert_eq!(native.painted_background(id(65536)), Some(red));
+    key(&mut native, "enter", false);
+    native.key("space", Modifiers::default(), true, false);
+    assert_eq!(native.painted_background(id(65536)), Some(blue));
+    native.press_down((10.0, 10.0));
+    native.release((200.0, 200.0));
+    assert_eq!(native.painted_background(id(65536)), Some(blue));
+    native.key("space", Modifiers::default(), false, false);
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|event| event.kind == EventKind::Press)
+            .count(),
+        2
+    );
+    native.handle().submit(batch(vec![Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            focusable: Patch::Reset,
+            ..PropsPatch::default()
+        },
+    }]))?;
+    native.apply_next()?;
+    assert_eq!(
+        events.borrow().last().map(|event| &event.kind),
+        Some(&EventKind::Blur)
+    );
+    let count = events.borrow().len();
+    key(&mut native, "a", false);
+    assert_eq!(events.borrow().len(), count);
+    Ok(())
+}
+
+#[test]
+fn focus_loss_self_ancestor_detach_destroy_and_space_cancellation() -> TestResult {
+    for loss in 0..4 {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut native = mounted(
+            events.clone(),
+            vec![
+                view(65536, Props::default()),
+                append(0, 65536),
+                view(65537, focusable()),
+                append(65536, 65537),
+            ],
+        )?;
+        key(&mut native, "tab", false);
+        native.key("space", Modifiers::default(), true, false);
+        events.borrow_mut().clear();
+        let operations = match loss {
+            0 | 1 => vec![Op::Patch {
+                id: id(if loss == 0 { 65537 } else { 65536 }),
+                props: PropsPatch {
+                    hidden: Patch::Set(true),
+                    ..PropsPatch::default()
+                },
+            }],
+            2 => vec![Op::Remove {
+                parent: id(65536),
+                child: id(65537),
+            }],
+            _ => vec![
+                Op::Remove {
+                    parent: id(65536),
+                    child: id(65537),
+                },
+                Op::Destroy { id: id(65537) },
+            ],
+        };
+        native.handle().submit(batch(operations))?;
+        native.apply_next()?;
+        native.key("space", Modifiers::default(), false, false);
+        assert!(native.pressed().is_empty());
+        assert_eq!(
+            events
+                .borrow()
+                .iter()
+                .map(|event| &event.kind)
+                .collect::<Vec<_>>(),
+            if loss == 3 {
+                vec![]
+            } else {
+                vec![&EventKind::Blur]
+            }
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_scroll_reveals_minimally_in_both_directions() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut outer = styled(sized(200.0, 100.0));
+    outer.scroll = tansy_core::Scroll::Vertical;
+    let mut inner = styled(sized(150.0, 80.0));
+    inner.scroll = tansy_core::Scroll::Vertical;
+    inner.style.shrink = Some(NonNegative::new(0.0)?);
+    let mut row = focusable();
+    row.style.height = Some(points(200.0));
+    row.style.shrink = Some(NonNegative::new(0.0)?);
+    let mut spacer = styled(sized(100.0, 150.0));
+    spacer.style.shrink = Some(NonNegative::new(0.0)?);
+    let mut native = mounted(
+        events,
+        vec![
+            view(65536, outer),
+            append(0, 65536),
+            view(65537, spacer),
+            append(65536, 65537),
+            view(65538, inner),
+            append(65536, 65538),
+            view(65539, row.clone()),
+            append(65538, 65539),
+            view(65540, row),
+            append(65538, 65540),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    assert_eq!(
+        native.scroll_offset(id(65538)).map(|offset| offset.y),
+        Some(0.0)
+    );
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(130.0)
+    );
+    key(&mut native, "tab", false);
+    assert_eq!(
+        native.scroll_offset(id(65538)).map(|offset| offset.y),
+        Some(200.0)
+    );
+    key(&mut native, "tab", true);
+    assert_eq!(
+        native.scroll_offset(id(65538)).map(|offset| offset.y),
+        Some(0.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn twenty_thousand_siblings_use_linear_visits() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut operations = Vec::new();
+    for index in 0..20_000 {
+        operations.push(view(65536 + index, focusable()));
+        operations.push(append(0, 65536 + index));
+    }
+    let mut native = mounted(events, operations)?;
+    native.focus_steps(20_000, false);
+    assert_eq!(native.focus_visits(), 20_000);
+    native.focus_steps(20_000, true);
+    assert_eq!(native.focus_visits(), 40_001);
+    Ok(())
+}
+
+#[test]
+fn key_payload_preserves_modifiers_and_repeat_and_empty_pointer_blurs() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            view(65536, focusable()),
+            append(0, 65536),
+            view(65537, styled(sized(10.0, 10.0))),
+            append(65536, 65537),
+        ],
+    )?;
+    native.press_down((5.0, 5.0));
+    assert_eq!(
+        events.borrow().last().map(|event| event.node),
+        Some(id(65536))
+    );
+    let modifiers = Modifiers {
+        control: true,
+        alt: true,
+        shift: true,
+        platform: true,
+        function: true,
+    };
+    native.key("left", modifiers, true, false);
+    native.key("left", modifiers, true, true);
+    native.key("left", modifiers, false, false);
+    let expected = tansy_core::Modifiers {
+        control: true,
+        alt: true,
+        shift: true,
+        platform: true,
+        function: true,
+    };
+    assert_eq!(
+        events.borrow().last().map(|event| &event.kind),
+        Some(&EventKind::KeyUp {
+            key: tansy_core::Key::new("left".into())?,
+            modifiers: expected
+        })
+    );
+    assert!(events.borrow().iter().any(|event| matches!(&event.kind, EventKind::KeyDown { modifiers, repeat: true, .. } if *modifiers == expected)));
+    native.press_down((500.0, 400.0));
+    assert_eq!(
+        events.borrow().last().map(|event| &event.kind),
+        Some(&EventKind::Blur)
+    );
+    Ok(())
+}
+
+#[test]
+fn overlay_order_is_base_focus_hover_pressed_and_focus_change_cancels_space() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let colors = [
+        Color::from([1, 0, 0, 255]),
+        Color::from([2, 0, 0, 255]),
+        Color::from([3, 0, 0, 255]),
+        Color::from([4, 0, 0, 255]),
+    ];
+    let mut props = focusable();
+    props.style.background = Some(*colors.first().ok_or("missing base color")?);
+    props.focus_style = Overlay::new(Style {
+        background: Some(*colors.get(1).ok_or("missing focus color")?),
+        ..Style::default()
+    });
+    props.hover_style = Overlay::new(Style {
+        background: Some(*colors.get(2).ok_or("missing hover color")?),
+        ..Style::default()
+    });
+    props.pressed_style = Overlay::new(Style {
+        background: Some(*colors.get(3).ok_or("missing pressed color")?),
+        ..Style::default()
+    });
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            view(65536, props),
+            append(0, 65536),
+            view(65537, focusable()),
+            append(0, 65537),
+        ],
+    )?;
+    assert_eq!(
+        native.painted_background(id(65536)),
+        Some(*colors.first().ok_or("missing base color")?)
+    );
+    key(&mut native, "tab", false);
+    assert_eq!(
+        native.painted_background(id(65536)),
+        Some(*colors.get(1).ok_or("missing focus color")?)
+    );
+    native.move_pointer((10.0, 10.0));
+    assert_eq!(
+        native.painted_background(id(65536)),
+        Some(*colors.get(2).ok_or("missing hover color")?)
+    );
+    native.key("space", Modifiers::default(), true, false);
+    assert_eq!(
+        native.painted_background(id(65536)),
+        Some(*colors.get(3).ok_or("missing pressed color")?)
+    );
+    key(&mut native, "tab", false);
+    native.key("space", Modifiers::default(), false, false);
+    assert_eq!(
+        native.painted_background(id(65536)),
+        Some(*colors.get(2).ok_or("missing hover color")?)
+    );
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| event.kind == EventKind::Press)
+    );
+    Ok(())
+}
+
+#[test]
+fn deactivation_hides_focus_visible_without_events() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let color = Color::from([10, 20, 30, 255]);
+    let mut props = focusable();
+    props.focus_style = Overlay::new(Style {
+        background: Some(color),
+        ..Style::default()
+    });
+    let mut native = mounted(events.clone(), vec![view(65536, props), append(0, 65536)])?;
+    key(&mut native, "tab", false);
+    native.activate();
+    events.borrow_mut().clear();
+    native.deactivate();
+    native.render_pass();
+    assert!(events.borrow().is_empty());
+    assert_eq!(native.painted_background(id(65536)), None);
+    native.activate();
+    native.render_pass();
+    assert_eq!(native.painted_background(id(65536)), Some(color));
+    assert!(events.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn normal_size_targets_use_minimum_scroll_offset() -> TestResult {
+    let mut container = styled(sized(100.0, 80.0));
+    container.scroll = tansy_core::Scroll::Vertical;
+    let mut row = focusable();
+    row.style.shrink = Some(NonNegative::new(0.0)?);
+    let mut native = mounted(
+        Rc::new(RefCell::new(Vec::new())),
+        vec![
+            view(65536, container),
+            append(0, 65536),
+            view(65537, row.clone()),
+            append(65536, 65537),
+            view(65538, row.clone()),
+            append(65536, 65538),
+            view(65539, row),
+            append(65536, 65539),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    key(&mut native, "tab", false);
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(0.0)
+    );
+    key(&mut native, "tab", false);
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(40.0)
+    );
+    key(&mut native, "tab", true);
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(40.0)
+    );
+    key(&mut native, "tab", true);
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(0.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn traversal_reveals_geometry_after_focus_overlay_layout() -> TestResult {
+    let mut container = styled(sized(100.0, 80.0));
+    container.scroll = tansy_core::Scroll::Vertical;
+    let mut row = focusable();
+    row.style.shrink = Some(NonNegative::new(0.0)?);
+    let mut growing = row.clone();
+    growing.focus_style = Overlay::new(Style {
+        height: Some(points(80.0)),
+        ..Style::default()
+    });
+    let mut native = mounted(
+        Rc::new(RefCell::new(Vec::new())),
+        vec![
+            view(65536, container),
+            append(0, 65536),
+            view(65537, row),
+            append(65536, 65537),
+            view(65538, growing),
+            append(65536, 65538),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    key(&mut native, "tab", false);
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(40.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn pointer_focus_does_not_scroll_a_partially_visible_target() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut container = styled(sized(100.0, 80.0));
+    container.scroll = tansy_core::Scroll::Vertical;
+    let mut row = focusable();
+    row.style.height = Some(points(60.0));
+    row.style.shrink = Some(NonNegative::new(0.0)?);
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            view(65536, container),
+            append(0, 65536),
+            view(65537, row.clone()),
+            append(65536, 65537),
+            view(65538, row),
+            append(65536, 65538),
+        ],
+    )?;
+    native.press_down((20.0, 70.0));
+    assert_eq!(
+        events.borrow().last(),
+        Some(&Event {
+            node: id(65538),
+            kind: EventKind::Focus
+        })
+    );
+    assert_eq!(
+        native.scroll_offset(id(65536)).map(|offset| offset.y),
+        Some(0.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn oversized_key_keeps_native_focus_visible_and_subsequent_navigation() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let color = Color::from([10, 20, 30, 255]);
+    let mut props = focusable();
+    props.focus_style = Overlay::new(Style {
+        background: Some(color),
+        ..Style::default()
+    });
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            view(65536, props.clone()),
+            append(0, 65536),
+            view(65537, props),
+            append(0, 65537),
+        ],
+    )?;
+    native.press_down((10.0, 10.0));
+    native.release((200.0, 200.0));
+    events.borrow_mut().clear();
+    let oversized = "x".repeat(tansy_core::MAX_KEY_BYTES + 1);
+    key(&mut native, &oversized, false);
+    assert!(events.borrow().is_empty());
+    assert_eq!(native.painted_background(id(65536)), Some(color));
+    key(&mut native, "tab", false);
+    key(&mut native, "enter", false);
+    assert!(events.borrow().contains(&Event {
+        node: id(65537),
+        kind: EventKind::Focus
+    }));
+    assert!(events.borrow().contains(&Event {
+        node: id(65537),
+        kind: EventKind::Press
+    }));
+    Ok(())
+}

@@ -68,7 +68,8 @@ impl Element for SurfaceElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.surface.update(cx, |surface, _| {
+        self.surface.update(cx, |surface, cx| {
+            window.set_focus_handle(&surface.focus_handle, cx);
             let Surface { tree, renderer, .. } = surface;
             renderer.layout(tree, bounds, window);
         });
@@ -100,6 +101,47 @@ impl Element for SurfaceElement {
         // `Window::line_height()`; this element pushes no text style, so it is GPUI's
         // default text line height, exactly what a `div` here would use.
         let line_height = window.line_height();
+        for down in [true, false] {
+            let surface = self.surface.downgrade();
+            let listener = move |keystroke: &gpui::Keystroke, repeat: bool, cx: &mut App| {
+                let delivery = surface.update(cx, |surface, cx| {
+                    let modifiers = keystroke.modifiers;
+                    surface.renderer.key(
+                        &surface.tree,
+                        &keystroke.key,
+                        tansy_core::Modifiers {
+                            control: modifiers.control,
+                            alt: modifiers.alt,
+                            shift: modifiers.shift,
+                            platform: modifiers.platform,
+                            function: modifiers.function,
+                        },
+                        down,
+                        repeat,
+                    );
+                    cx.notify();
+                    (surface.renderer.focus_events(), surface.event.clone())
+                });
+                if let Ok((events, callback)) = delivery {
+                    for event in events {
+                        callback(event);
+                    }
+                }
+            };
+            if down {
+                window.on_key_event(move |event: &gpui::KeyDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        listener(&event.keystroke, event.is_held, cx);
+                    }
+                });
+            } else {
+                window.on_key_event(move |event: &gpui::KeyUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        listener(&event.keystroke, false, cx);
+                    }
+                });
+            }
+        }
         window.on_mouse_event({
             let surface = surface.clone();
             move |event: &ScrollEvent, phase, _, cx| {
@@ -148,12 +190,16 @@ impl Element for SurfaceElement {
             let surface = surface.clone();
             move |event: &MouseDownEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-                    let _ = surface.update(cx, |surface, cx| {
-                        let Surface { tree, renderer, .. } = surface;
-                        if renderer.press(tree, event.position) {
-                            cx.notify();
-                        }
+                    let delivery = surface.update(cx, |surface, cx| {
+                        surface.renderer.press(&surface.tree, event.position);
+                        cx.notify();
+                        (surface.renderer.focus_events(), surface.event.clone())
                     });
+                    if let Ok((events, callback)) = delivery {
+                        for event in events {
+                            callback(event);
+                        }
+                    }
                 }
             }
         });

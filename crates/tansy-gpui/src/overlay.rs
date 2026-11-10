@@ -9,6 +9,7 @@ use tansy_core::{Cursor, Props, Style};
 /// Whether a node is currently hovered and whether it is currently pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Activity {
+    pub(crate) focused: bool,
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
 }
@@ -16,6 +17,7 @@ pub(crate) struct Activity {
 impl Activity {
     /// Neither hovered nor pressed: the base style alone.
     pub(crate) const IDLE: Self = Self {
+        focused: false,
         hovered: false,
         pressed: false,
     };
@@ -24,6 +26,7 @@ impl Activity {
 /// Which of a node's two overlays a state change concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
+    Focused,
     Hovered,
     Pressed,
 }
@@ -32,6 +35,7 @@ impl State {
     /// The overlay this state applies.
     pub(crate) fn overlay(self, props: &Props) -> Option<&Style> {
         match self {
+            Self::Focused => props.focus_style.style(),
             Self::Hovered => props.hover_style.style(),
             Self::Pressed => props.pressed_style.style(),
         }
@@ -40,19 +44,22 @@ impl State {
 
 /// Whether `props` declares any overlay, so its activity can matter at all.
 pub(crate) fn has_overlays(props: &Props) -> bool {
-    !props.hover_style.is_empty() || !props.pressed_style.is_empty()
+    !props.focus_style.is_empty()
+        || !props.hover_style.is_empty()
+        || !props.pressed_style.is_empty()
 }
 
 /// The style a node with `props` is drawn with in `activity`. Borrowed, with no
 /// allocation, unless an active overlay sets a field.
 pub(crate) fn effective(props: &Props, activity: Activity) -> Cow<'_, Style> {
+    let focus = props.focus_style.style().filter(|_| activity.focused);
     let hover = props.hover_style.style().filter(|_| activity.hovered);
     let pressed = props.pressed_style.style().filter(|_| activity.pressed);
-    if hover.is_none() && pressed.is_none() {
+    if focus.is_none() && hover.is_none() && pressed.is_none() {
         return Cow::Borrowed(&props.style);
     }
     let mut style = props.style.clone();
-    for overlay in [hover, pressed].into_iter().flatten() {
+    for overlay in [focus, hover, pressed].into_iter().flatten() {
         style.overlay(overlay);
     }
     Cow::Owned(style)
@@ -76,7 +83,16 @@ pub(crate) fn field<T: Copy>(
             .filter(|_| activity.hovered)
             .and_then(&read)
     };
-    pressed.or_else(hovered).or_else(|| read(&props.style))
+    pressed
+        .or_else(hovered)
+        .or_else(|| {
+            props
+                .focus_style
+                .style()
+                .filter(|_| activity.focused)
+                .and_then(&read)
+        })
+        .or_else(|| read(&props.style))
 }
 
 /// Whether the hover chain must reach this node to show it correctly: it has a hover
@@ -91,10 +107,11 @@ pub(crate) fn hover_relevant(props: &Props) -> bool {
 }
 
 /// The cursor a hovered node with `props` declares itself, given whether it is pressed.
-pub(crate) fn own_cursor(props: &Props, pressed: bool) -> Option<Cursor> {
+pub(crate) fn own_cursor(props: &Props, pressed: bool, focused: bool) -> Option<Cursor> {
     field(
         props,
         Activity {
+            focused,
             hovered: true,
             pressed,
         },

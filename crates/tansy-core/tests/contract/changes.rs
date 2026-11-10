@@ -40,6 +40,8 @@ impl Mirror {
             }
             let target = self.0.get_mut(&change.id).unwrap();
             if change.style
+                || change.focusable
+                || change.focus_style
                 || change.hover_style
                 || change.pressed_style
                 || change.press
@@ -54,6 +56,12 @@ impl Mirror {
                 };
                 if change.style {
                     old.style.clone_from(&new.style);
+                }
+                if change.focusable {
+                    old.focusable = new.focusable;
+                }
+                if change.focus_style {
+                    old.focus_style.clone_from(&new.focus_style);
                 }
                 if change.hover_style {
                     old.hover_style.clone_from(&new.hover_style);
@@ -147,6 +155,8 @@ fn reports_final_fields_and_omits_reverted_and_equal_content() {
                 props: PropsPatch {
                     style: Patch::Set(style),
                     hover_style: Patch::Keep,
+                    focus_style: Patch::Keep,
+                    focusable: Patch::Keep,
                     pressed_style: Patch::Keep,
                     press: Patch::Set(true),
                     hidden: Patch::Set(true),
@@ -608,5 +618,84 @@ fn text_only_commits_and_reused_marks_survive_empty_failed_and_root_commits() {
         assert_eq!(report.live.len(), 1);
         assert!(report.live[0].children);
         assert!(!report.live[0].parent);
+    }
+}
+
+#[test]
+fn focus_props_decode_change_reset_keep_and_rollback() {
+    for kind in ["view", "text"] {
+        let mut tree = Tree::new();
+        let create: Batch = serde_json::from_value(json!({"version":7,"ops":[{"op":"create","id":65536,"kind":{kind:{"focusable":true,"focus_style":{"opacity":0.5}}}}]})).unwrap();
+        tree.apply(create).unwrap();
+        for (props, changed) in [
+            (json!({"focusable":"keep","focus_style":"keep"}), false),
+            (
+                json!({"focusable":{"set":true},"focus_style":{"set":{"opacity":0.5}}}),
+                false,
+            ),
+            (json!({"focusable":"reset","focus_style":"reset"}), true),
+            (json!({"focus_style":{"set":{}}}), false),
+            (
+                json!({"focusable":{"set":true},"focus_style":{"set":{"opacity":0.5}}}),
+                true,
+            ),
+        ] {
+            let decoded: Batch = serde_json::from_value(
+                json!({"version":7,"ops":[{"op":"patch","id":65536,"props":props}]}),
+            )
+            .unwrap();
+            let before = tree.clone();
+            let mut rejected = decoded.clone();
+            rejected.ops.push(Op::Destroy { id: id(99999) });
+            assert!(tree.apply(rejected).is_err());
+            assert_eq!(tree, before);
+            let changes = tree.apply(decoded).unwrap();
+            assert_eq!(!changes.live.is_empty(), changed);
+            if changed {
+                let change = changes.live.first().unwrap();
+                assert!(change.focusable && change.focus_style);
+                assert!(
+                    !change.style && !change.hover_style && !change.pressed_style && !change.press
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn focus_change_flags_are_independent() {
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![Op::Create {
+        id: id(65536),
+        kind: Kind::View(Props::default()),
+    }]))
+    .unwrap();
+    for (props, expected) in [
+        (
+            PropsPatch {
+                focusable: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+            [true, false],
+        ),
+        (
+            PropsPatch {
+                focus_style: Patch::Set(Overlay::new(Style {
+                    opacity: Some(Opacity::new(0.5).unwrap()),
+                    ..Style::default()
+                })),
+                ..PropsPatch::default()
+            },
+            [false, true],
+        ),
+    ] {
+        let changes = tree
+            .apply(batch(vec![Op::Patch {
+                id: id(65536),
+                props,
+            }]))
+            .unwrap();
+        let change = changes.live.first().unwrap();
+        assert_eq!([change.focusable, change.focus_style], expected);
     }
 }

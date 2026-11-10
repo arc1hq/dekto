@@ -47,9 +47,9 @@ impl Scroll {
 
 /// Initial view or paragraph properties. Raw text has no properties.
 ///
-/// The effective style is `style`, then `hover_style` while the node is hovered, then
-/// `pressed_style` while it is pressed, each field overriding the one before. Both
-/// states are native and evaluated by the renderer; they never reach JS.
+/// The effective style is `style`, then `focus_style` while focus-visible, then
+/// `hover_style` while hovered, then `pressed_style` while pressed. Each field
+/// overrides the one before; the renderer evaluates these states without JS.
 ///
 /// `scroll` is valid on `View` only. A `Text` carrying anything but `Scroll::None` is
 /// rejected: by decoders, whose Text shape has no `scroll` field, and by `Tree::apply`
@@ -68,6 +68,13 @@ pub struct Props {
         serde(default, skip_serializing_if = "Overlay::is_empty")
     )]
     pub hover_style: Overlay,
+    /// Fields applied over `style` while the node is focus-visible.
+    /// Omitted from serialized output when empty.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Overlay::is_empty")
+    )]
+    pub focus_style: Overlay,
     /// Fields applied over `style` and `hover_style` while a primary press that began on
     /// this node, or on a pressable descendant, is held. Omitted when empty.
     #[cfg_attr(
@@ -78,6 +85,9 @@ pub struct Props {
     /// Whether native press events should be delivered.
     #[cfg_attr(feature = "serde", serde(default))]
     pub press: bool,
+    /// Whether this node participates in native focus navigation.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub focusable: bool,
     /// Hide this node and its subtree from layout, paint and input.
     #[cfg_attr(feature = "serde", serde(default))]
     pub hidden: bool,
@@ -97,12 +107,18 @@ pub struct PropsPatch {
     /// Keep, reset or replace the complete hover overlay.
     #[cfg_attr(feature = "serde", serde(default))]
     pub hover_style: Patch<Overlay>,
+    /// Keep, reset or replace the complete focus overlay.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub focus_style: Patch<Overlay>,
     /// Keep, reset or replace the complete pressed overlay.
     #[cfg_attr(feature = "serde", serde(default))]
     pub pressed_style: Patch<Overlay>,
     /// Keep, reset or replace press interest.
     #[cfg_attr(feature = "serde", serde(default))]
     pub press: Patch<bool>,
+    /// Keep, reset or replace focus eligibility.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub focusable: Patch<bool>,
     /// Hide this node and its subtree from layout, paint and input.
     #[cfg_attr(feature = "serde", serde(default))]
     pub hidden: Patch<bool>,
@@ -218,9 +234,13 @@ mod text_props {
         #[serde(default)]
         hover_style: Overlay,
         #[serde(default)]
+        focus_style: Overlay,
+        #[serde(default)]
         pressed_style: Overlay,
         #[serde(default)]
         press: bool,
+        #[serde(default)]
+        focusable: bool,
         #[serde(default)]
         hidden: bool,
     }
@@ -231,8 +251,11 @@ mod text_props {
         #[serde(skip_serializing_if = "empty")]
         hover_style: &'a Overlay,
         #[serde(skip_serializing_if = "empty")]
+        focus_style: &'a Overlay,
+        #[serde(skip_serializing_if = "empty")]
         pressed_style: &'a Overlay,
         press: bool,
+        focusable: bool,
         hidden: bool,
     }
 
@@ -253,8 +276,10 @@ mod text_props {
             &TextPropsRef {
                 style: &props.style,
                 hover_style: &props.hover_style,
+                focus_style: &props.focus_style,
                 pressed_style: &props.pressed_style,
                 press: props.press,
+                focusable: props.focusable,
                 hidden: props.hidden,
             },
             serializer,
@@ -267,15 +292,19 @@ mod text_props {
         let TextProps {
             style,
             hover_style,
+            focus_style,
             pressed_style,
             press,
+            focusable,
             hidden,
         } = serde::Deserialize::deserialize(deserializer)?;
         Ok(Props {
             style,
             hover_style,
+            focus_style,
             pressed_style,
             press,
+            focusable,
             hidden,
             scroll: Scroll::None,
         })
@@ -315,21 +344,65 @@ pub enum Priority {
     Default,
 }
 
-/// Native activation; future variants own their payload data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Exact modifier state carried with native key events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+// Each physical modifier is independent; the exact wire shape requires five booleans.
+#[allow(clippy::struct_excessive_bools)]
+pub struct Modifiers {
+    /// Control key state.
+    pub control: bool,
+    /// Alt key state.
+    pub alt: bool,
+    /// Shift key state.
+    pub shift: bool,
+    /// Platform command key state.
+    pub platform: bool,
+    /// Function key state.
+    pub function: bool,
+}
+
+/// Native input with owned, validated payload data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum EventKind {
     /// Pointer or keyboard activation of an interested target.
     Press,
+    /// Target gained focus.
+    Focus,
+    /// Target lost focus.
+    Blur,
+    /// Key pressed while the target was focused.
+    KeyDown {
+        /// Bounded native key name.
+        key: crate::Key,
+        /// Modifier snapshot.
+        modifiers: Modifiers,
+        /// Whether this is an auto-repeat.
+        repeat: bool,
+    },
+    /// Key released while the target was focused.
+    KeyUp {
+        /// Bounded native key name.
+        key: crate::Key,
+        /// Modifier snapshot.
+        modifiers: Modifiers,
+    },
 }
 
 impl EventKind {
     /// Authoritative priority mapping shared by constructors and wire encoding.
     #[must_use]
-    pub const fn priority(self) -> Priority {
+    pub const fn priority(&self) -> Priority {
         match self {
-            Self::Press => Priority::Discrete,
+            Self::Press | Self::Focus | Self::Blur | Self::KeyDown { .. } | Self::KeyUp { .. } => {
+                Priority::Discrete
+            }
         }
     }
 }
@@ -347,9 +420,9 @@ pub struct Event {
 
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct EventWire {
     node: NodeId,
+    #[serde(flatten)]
     kind: EventKind,
     priority: Priority,
 }
@@ -359,8 +432,8 @@ impl From<Event> for EventWire {
     fn from(error: Event) -> Self {
         Self {
             node: error.node,
-            kind: error.kind,
             priority: error.kind.priority(),
+            kind: error.kind,
         }
     }
 }
@@ -375,6 +448,44 @@ impl TryFrom<EventWire> for Event {
         Ok(Self {
             node: error.node,
             kind: error.kind,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for EventKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Empty struct variants reject surplus payload fields, unlike serde unit variants.
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+        enum Input {
+            Press {},
+            Focus {},
+            Blur {},
+            KeyDown {
+                key: crate::Key,
+                modifiers: Modifiers,
+                repeat: bool,
+            },
+            KeyUp {
+                key: crate::Key,
+                modifiers: Modifiers,
+            },
+        }
+        Ok(match Input::deserialize(deserializer)? {
+            Input::Press {} => Self::Press,
+            Input::Focus {} => Self::Focus,
+            Input::Blur {} => Self::Blur,
+            Input::KeyDown {
+                key,
+                modifiers,
+                repeat,
+            } => Self::KeyDown {
+                key,
+                modifiers,
+                repeat,
+            },
+            Input::KeyUp { key, modifiers } => Self::KeyUp { key, modifiers },
         })
     }
 }

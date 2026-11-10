@@ -2,16 +2,11 @@ use super::*;
 
 #[::core::prelude::v1::test]
 fn nested_utf8_runs_and_interest() -> TestResult {
-    let mut surface = surface(Rc::new(|_| {}));
+    let mut tree = rooted_tree();
     for ops in fixtures::nested_utf8() {
-        surface.tree.apply(batch(ops))?;
+        tree.apply(batch(ops))?;
     }
-    let paragraph = paragraph(
-        surface
-            .tree
-            .get(id(65536))
-            .ok_or("missing test paragraph")?,
-    );
+    let paragraph = paragraph(tree.get(id(65536)).ok_or("missing test paragraph")?);
     assert_eq!(paragraph.content, "é猫!");
     assert_eq!(
         paragraph.runs.iter().map(|run| run.len).collect::<Vec<_>>(),
@@ -32,11 +27,11 @@ fn nested_utf8_runs_and_interest() -> TestResult {
 
 #[::core::prelude::v1::test]
 fn paragraph_defaults_partial_styles_and_opacity() -> TestResult {
-    let mut surface = surface(Rc::new(|_| {}));
+    let mut tree = rooted_tree();
     for ops in fixtures::span_styles() {
-        surface.tree.apply(batch(ops))?;
+        tree.apply(batch(ops))?;
     }
-    let paragraph = paragraph(surface.tree.get(id(65536)).ok_or("paragraph missing")?);
+    let paragraph = paragraph(tree.get(id(65536)).ok_or("paragraph missing")?);
     let colors: Vec<_> = paragraph.runs.iter().map(|run| run.color).collect();
     assert_eq!(
         colors,
@@ -50,7 +45,7 @@ fn paragraph_defaults_partial_styles_and_opacity() -> TestResult {
 fn ancestor_opacity_multiplies_text_paint() -> TestResult {
     let _probe = probe::enable();
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     mount(cx, &view, fixtures::opacity_chain())?;
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let mut colors: Vec<_> = cx
@@ -77,7 +72,7 @@ fn a_row_label_wraps_only_without_its_min_content_floor() -> TestResult {
     let long = "Row 0, edited, now long enough to wrap onto another line and push rows down";
     for (floor, expect_wrap) in [(None, false), (Some(points(0.0)), true)] {
         let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let label = tansy_core::Style {
             min_width: floor,
             ..Style::default()

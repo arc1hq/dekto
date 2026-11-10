@@ -19,6 +19,7 @@
 //! A pointer move costs one grid query, plus the nodes entering and leaving hover and a
 //! frame only when hover changes.
 mod element;
+mod focus;
 mod hit;
 mod interaction;
 mod layout;
@@ -177,6 +178,7 @@ pub(crate) struct Renderer {
     scrollers: HashSet<Slot>,
     interaction: Interaction,
     counters: Counters,
+    focus: focus::Focus,
 }
 
 impl Renderer {
@@ -199,6 +201,7 @@ impl Renderer {
             scrollers: HashSet::new(),
             interaction: Interaction::default(),
             counters: Counters::default(),
+            focus: focus::Focus::default(),
         };
         debug_assert!(
             tree.get(root)
@@ -254,16 +257,26 @@ impl Renderer {
             };
             // An overlay change is a style change while that overlay applies. Only an
             // overlay change needs the activity lookup.
-            let overlays = change.hover_style || change.pressed_style;
+            let overlays = change.focus_style || change.hover_style || change.pressed_style;
             let activity = if overlays {
-                self.interaction.activity(change.id)
+                self.activity(
+                    change.id,
+                    props(node).unwrap_or_else(|| unreachable!("styled node has props")),
+                )
             } else {
                 Activity::IDLE
             };
             let restyled = change.style
+                || (change.focus_style && activity.focused)
                 || (change.hover_style && activity.hovered)
                 || (change.pressed_style && activity.pressed);
-            if restyled || overlays || change.press || change.hidden || change.scroll {
+            if restyled
+                || overlays
+                || change.focusable
+                || change.press
+                || change.hidden
+                || change.scroll
+            {
                 self.refresh_props(slot, node, restyled || change.scroll, &mut pending);
             }
             if restyled || change.parent {
@@ -272,7 +285,9 @@ impl Renderer {
             let paragraph = matches!(self.nodes.get(slot).content, Content::Paragraph(_));
             // `paragraph::paragraph` omits a hidden root, so visibility is content too,
             // and overlays decide its hover targets.
-            if paragraph && (restyled || overlays || change.press || change.hidden) {
+            if paragraph
+                && (restyled || overlays || change.focusable || change.press || change.hidden)
+            {
                 self.queue_paragraph(slot, &mut pending);
             }
             if change.children {
@@ -288,6 +303,7 @@ impl Renderer {
         }
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
+        self.validate_focus(tree);
     }
 
     fn finish(&mut self, tree: &Tree, pending: Pending, destroyed: &[NodeId]) {
@@ -341,7 +357,9 @@ impl Renderer {
     /// with no lookup, for a node that declares none.
     fn activity(&self, id: NodeId, props: &Props) -> Activity {
         if overlay::has_overlays(props) {
-            self.interaction.activity(id)
+            let mut activity = self.interaction.activity(id);
+            activity.focused = self.focus.shows_ring_on(id);
+            activity
         } else {
             Activity::IDLE
         }
@@ -366,7 +384,7 @@ impl Renderer {
         let state = self.nodes.get_mut(slot);
         state.interest = nodes::Interest {
             press: props.press,
-            hover: overlay::hover_relevant(props),
+            hover: props.focusable || overlay::hover_relevant(props),
         };
         let hidden_changed = state.hidden != props.hidden;
         state.hidden = props.hidden;
@@ -554,8 +572,11 @@ impl Renderer {
             unreachable!("only paragraphs are queued for rebuilds");
         };
         counters.paragraphs += 1;
-        let remeasure =
-            paragraph.rebuild(node, |id| interaction.activity(id)) == Rebuild::Remeasure;
+        let remeasure = paragraph.rebuild(node, |id| {
+            let mut activity = interaction.activity(id);
+            activity.focused = self.focus.shows_ring_on(id);
+            activity
+        }) == Rebuild::Remeasure;
         if remeasure {
             let leaf = paragraph.leaf;
             layout.mark_dirty(leaf);
@@ -635,6 +656,10 @@ impl Renderer {
                 x: extent.width / scale,
                 y: extent.height / scale,
             });
+        }
+        // Focus overlays can resize the target; reveal its newly laid-out border box.
+        if let Some(target) = self.focus.reveal.take() {
+            self.reveal_focus(target);
         }
     }
 

@@ -132,6 +132,8 @@ pub(crate) struct Keys {
     view: Persistent<Atom<'static>>,
     raw: Persistent<Atom<'static>>,
     style: Persistent<Atom<'static>>,
+    focus_style: Persistent<Atom<'static>>,
+    focusable: Persistent<Atom<'static>>,
     hover_style: Persistent<Atom<'static>>,
     pressed_style: Persistent<Atom<'static>>,
     hidden: Persistent<Atom<'static>>,
@@ -192,6 +194,8 @@ impl Keys {
             view: Persistent::save(ctx, Atom::from_str(ctx.clone(), "view")?),
             raw: Persistent::save(ctx, Atom::from_str(ctx.clone(), "raw")?),
             style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "style")?),
+            focus_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "focus_style")?),
+            focusable: Persistent::save(ctx, Atom::from_str(ctx.clone(), "focusable")?),
             hover_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hover_style")?),
             pressed_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "pressed_style")?),
             hidden: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hidden")?),
@@ -314,14 +318,20 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .get(key.clone().restore(object.ctx()).map_err(engine)?)
             .map_err(engine)
     }
-    // The STRICT const selects schema enforcement without runtime branching.
-    #[allow(clippy::unused_self)]
     fn scan<'js>(
         &self,
         value: Value<'js>,
         allowed: &[&Persistent<Atom<'static>>],
     ) -> Result<(Object<'js>, u32), DecodeError> {
-        let object = object(value)?;
+        self.scan_object(object(value)?, allowed)
+    }
+    // The STRICT const selects schema enforcement without runtime branching.
+    #[allow(clippy::unused_self)]
+    fn scan_object<'js>(
+        &self,
+        object: Object<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<(Object<'js>, u32), DecodeError> {
         let mut present = 0;
         for key in object.own_keys::<Atom>(rquickjs::Filter::new().string().symbol()) {
             let key = Persistent::save(object.ctx(), key.map_err(engine)?);
@@ -342,10 +352,17 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         value: Value<'js>,
         allowed: &[&Persistent<Atom<'static>>],
     ) -> Result<Object<'js>, DecodeError> {
+        self.fields_object(object(value)?, allowed)
+    }
+    fn fields_object<'js>(
+        &self,
+        object: Object<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Object<'js>, DecodeError> {
         if !STRICT {
-            return object(value);
+            return Ok(object);
         }
-        let (object, present) = self.scan(value, allowed)?;
+        let (object, present) = self.scan_object(object, allowed)?;
         if let Some((index, key)) = allowed
             .iter()
             .enumerate()
@@ -401,7 +418,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(text)
     }
     fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
-        let object = object(value.clone())?;
+        let object = object(value)?;
         let tag_value = self.get(&object, &self.keys.op).field("op")?;
         if !tag_value.is_string() {
             return Err(fail(Reason::Type("string")));
@@ -413,7 +430,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         match tag {
             tag if tag == self.keys.create => {
                 let object =
-                    self.fields(value, &[&self.keys.op, &self.keys.id, &self.keys.kind])?;
+                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.kind])?;
                 Ok(Op::Create {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                     kind: self
@@ -423,7 +440,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             }
             tag if tag == self.keys.patch => {
                 let object =
-                    self.fields(value, &[&self.keys.op, &self.keys.id, &self.keys.props])?;
+                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.props])?;
                 Ok(Op::Patch {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                     props: self
@@ -433,7 +450,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             }
             tag if tag == self.keys.text => {
                 let object =
-                    self.fields(value, &[&self.keys.op, &self.keys.id, &self.keys.text])?;
+                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.text])?;
                 Ok(Op::Text {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                     text: self
@@ -442,8 +459,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 })
             }
             tag if tag == self.keys.append => {
-                let object =
-                    self.fields(value, &[&self.keys.op, &self.keys.parent, &self.keys.child])?;
+                let object = self.fields_object(
+                    object,
+                    &[&self.keys.op, &self.keys.parent, &self.keys.child],
+                )?;
                 Ok(Op::Append {
                     parent: id(self.get(&object, &self.keys.parent).field("parent")?)
                         .field("parent")?,
@@ -452,8 +471,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 })
             }
             tag if tag == self.keys.insert => {
-                let object = self.fields(
-                    value,
+                let object = self.fields_object(
+                    object,
                     &[
                         &self.keys.op,
                         &self.keys.parent,
@@ -471,8 +490,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 })
             }
             tag if tag == self.keys.remove => {
-                let object =
-                    self.fields(value, &[&self.keys.op, &self.keys.parent, &self.keys.child])?;
+                let object = self.fields_object(
+                    object,
+                    &[&self.keys.op, &self.keys.parent, &self.keys.child],
+                )?;
                 Ok(Op::Remove {
                     parent: id(self.get(&object, &self.keys.parent).field("parent")?)
                         .field("parent")?,
@@ -481,7 +502,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 })
             }
             tag if tag == self.keys.destroy => {
-                let object = self.fields(value, &[&self.keys.op, &self.keys.id])?;
+                let object = self.fields_object(object, &[&self.keys.op, &self.keys.id])?;
                 Ok(Op::Destroy {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                 })
@@ -525,6 +546,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.pressed_style,
             &self.keys.press,
             &self.keys.hidden,
+            &self.keys.focus_style,
+            &self.keys.focusable,
             &self.keys.scroll,
         ];
         let text_keys = [
@@ -533,6 +556,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.pressed_style,
             &self.keys.press,
             &self.keys.hidden,
+            &self.keys.focus_style,
+            &self.keys.focusable,
         ];
         let allowed: &[&Persistent<Atom<'static>>] = match scrollable {
             Scrollable::Yes => &view_keys,
@@ -569,9 +594,21 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.hidden =
                 boolean(self.get(&object, &self.keys.hidden).field("hidden")?).field("hidden")?;
         }
-        if present & (1 << 5) != 0 {
+        if present & (1 << 7) != 0 {
             result.scroll =
                 scroll(self.get(&object, &self.keys.scroll).field("scroll")?).field("scroll")?;
+        }
+        if present & (1 << 5) != 0 {
+            result.focus_style = self
+                .overlay(
+                    self.get(&object, &self.keys.focus_style)
+                        .field("focus_style")?,
+                )
+                .field("focus_style")?;
+        }
+        if present & (1 << 6) != 0 {
+            result.focusable = boolean(self.get(&object, &self.keys.focusable).field("focusable")?)
+                .field("focusable")?;
         }
         Ok(result)
     }
@@ -605,6 +642,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.pressed_style,
                 &self.keys.press,
                 &self.keys.hidden,
+                &self.keys.focus_style,
+                &self.keys.focusable,
                 &self.keys.scroll,
             ],
         )?;
@@ -651,13 +690,30 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("hidden")?;
         }
-        if present & (1 << 5) != 0 {
+        if present & (1 << 7) != 0 {
             result.scroll = self
                 .patch(
                     self.get(&object, &self.keys.scroll).field("scroll")?,
                     |_, value| scroll(value),
                 )
                 .field("scroll")?;
+        }
+        if present & (1 << 5) != 0 {
+            result.focus_style = self
+                .patch(
+                    self.get(&object, &self.keys.focus_style)
+                        .field("focus_style")?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("focus_style")?;
+        }
+        if present & (1 << 6) != 0 {
+            result.focusable = self
+                .patch(
+                    self.get(&object, &self.keys.focusable).field("focusable")?,
+                    |_, value| boolean(value),
+                )
+                .field("focusable")?;
         }
         Ok(result)
     }

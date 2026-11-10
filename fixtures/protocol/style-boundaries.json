@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -48,6 +48,7 @@
                   "text_align": "end"
                 },
                 "press": true,
+                "focusable": false,
                 "hidden": false
               }
             }
@@ -97,6 +98,7 @@
                 "text_align": "end"
               },
               "press": true,
+              "focusable": false,
               "hidden": false,
               "scroll": "none"
             }

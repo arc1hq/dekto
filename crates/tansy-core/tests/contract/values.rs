@@ -269,7 +269,7 @@ fn overlays_have_one_empty_representation_and_the_style_wire_shape() {
     // Props omit empty overlays when serialized, on View and Text alike.
     assert_eq!(
         json!(Kind::View(Props::default())),
-        json!({"view": {"style": {}, "press": false, "hidden": false, "scroll": "none"}})
+        json!({"view": {"style": {}, "press": false, "focusable": false, "hidden": false, "scroll": "none"}})
     );
     let text = Kind::Text(Props {
         hover_style: overlay.clone(),
@@ -283,7 +283,7 @@ fn overlays_have_one_empty_representation_and_the_style_wire_shape() {
         "style": {},
         "hover_style": {"background": [2, 0, 0, 255], "cursor": "text"},
         "pressed_style": {"opacity": 0.5},
-        "press": false,
+        "press": false, "focusable": false,
         "hidden": false
     }});
     assert_eq!(json!(&text), wire);
@@ -316,4 +316,79 @@ fn overlays_have_one_empty_representation_and_the_style_wire_shape() {
             ..PropsPatch::default()
         }
     );
+}
+
+#[test]
+fn keyboard_events_validate_owned_keys_and_exact_payloads() {
+    for value in [
+        "a".repeat(tansy_core::MAX_KEY_BYTES),
+        "é".repeat(tansy_core::MAX_KEY_BYTES / 2),
+    ] {
+        let key = Key::new(value.clone()).unwrap();
+        assert_eq!(key.as_str(), value);
+        for kind in [
+            EventKind::Focus,
+            EventKind::Blur,
+            EventKind::KeyDown {
+                key: key.clone(),
+                modifiers: Modifiers::default(),
+                repeat: true,
+            },
+            EventKind::KeyUp {
+                key,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            assert_eq!(kind.priority(), Priority::Discrete);
+            let event = Event {
+                node: id(65536),
+                kind,
+            };
+            let wire = json!(&event);
+            assert_eq!(
+                serde_json::from_value::<Event>(wire.clone()).unwrap(),
+                event
+            );
+            let mut extra = wire.clone();
+            extra["unknown"] = json!(false);
+            assert!(serde_json::from_value::<Event>(extra).is_err());
+            let mut invalid = wire;
+            invalid["priority"] = json!("default");
+            assert!(serde_json::from_value::<Event>(invalid).is_err());
+        }
+    }
+    for value in [
+        String::new(),
+        "a".repeat(tansy_core::MAX_KEY_BYTES + 1),
+        format!("{}a", "é".repeat(tansy_core::MAX_KEY_BYTES / 2)),
+    ] {
+        assert!(matches!(
+            Key::new(value.clone()),
+            Err(ValueError::KeyLength { .. })
+        ));
+        assert!(serde_json::from_value::<Key>(json!(value)).is_err());
+    }
+    let valid = json!({"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"});
+    assert!(serde_json::from_value::<Event>(valid.clone()).is_ok());
+    for (field, value) in [
+        ("repeat", json!(1)),
+        ("modifiers", Value::Null),
+        ("key", json!("")),
+        ("key", json!("a".repeat(tansy_core::MAX_KEY_BYTES + 1))),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        assert!(serde_json::from_value::<Event>(invalid).is_err());
+    }
+    for field in ["control", "alt", "shift", "platform", "function"] {
+        let mut invalid = valid.clone();
+        invalid["modifiers"].as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<Event>(invalid).is_err());
+    }
+    let mut invalid = valid.clone();
+    invalid["modifiers"]["unknown"] = json!(false);
+    assert!(serde_json::from_value::<Event>(invalid).is_err());
+    let mut invalid = valid;
+    invalid["unknown"] = json!(true);
+    assert!(serde_json::from_value::<Event>(invalid).is_err());
 }

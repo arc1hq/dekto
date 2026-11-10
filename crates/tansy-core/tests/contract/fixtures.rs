@@ -17,6 +17,15 @@ fn shared_fixture_outcomes() {
             let _: Acknowledgement =
                 serde_json::from_value(fixture["acknowledgement"].clone()).unwrap();
         }
+        if let Some(events) = fixture.get("events") {
+            for entry in events.as_array().unwrap() {
+                assert_eq!(
+                    serde_json::from_value::<Event>(entry["event"].clone()).is_err(),
+                    entry.get("decode_error") == Some(&json!(true)),
+                    "{path:?}: {entry}"
+                );
+            }
+        }
         for root in fixture["roots"].as_array().unwrap() {
             tree.add_root(id(root.as_u64().unwrap())).unwrap();
         }

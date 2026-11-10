@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 6 as const;
+export const PROTOCOL_VERSION = 7 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -55,14 +55,16 @@ export interface Style {
 }
 /**
  * View props. `scroll` is View-only. The effective style is `style`, then
- * `hover_style` while hovered, then `pressed_style` while pressed, each field
+ * `focus_style` while focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed, each field
  * overriding the one before; native evaluates both states, JS is never told.
  */
 export interface Props {
   style?: Style;
   hover_style?: Style;
+  focus_style?: Style;
   pressed_style?: Style;
   press?: boolean;
+  focusable?: boolean;
   hidden?: boolean;
   scroll?: Scroll;
 }
@@ -72,8 +74,10 @@ export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
   style?: Patch<Style>;
   hover_style?: Patch<Style>;
+  focus_style?: Patch<Style>;
   pressed_style?: Patch<Style>;
   press?: Patch<boolean>;
+  focusable?: Patch<boolean>;
   hidden?: Patch<boolean>;
   /** Anything but "keep" on a Text target is an apply `kind` error. */
   scroll?: Patch<Scroll>;
@@ -101,11 +105,25 @@ export interface Startup {
 export interface Acknowledgement {
   version: number;
 }
-export interface Event {
-  node: NodeId;
-  kind: "press";
-  priority: "discrete";
+export interface Modifiers {
+  control: boolean;
+  alt: boolean;
+  shift: boolean;
+  platform: boolean;
+  function: boolean;
 }
+export interface KeyUpEvent {
+  key: string;
+  modifiers: Modifiers;
+}
+export interface KeyEvent extends KeyUpEvent {
+  repeat: boolean;
+}
+export type Event = { node: NodeId; priority: "discrete" } & (
+  | { kind: "press" | "focus" | "blur" }
+  | ({ kind: "key_down" } & KeyEvent)
+  | ({ kind: "key_up" } & KeyUpEvent)
+);
 export type Reason =
   | { code: "version"; actual: number; expected: number }
   | {
@@ -132,3 +150,6 @@ export type Reason =
 export type ApplyError =
   | { level: "batch"; reason: Reason }
   | { level: "op"; op: number; reason: Reason };
+
+/** Maximum UTF-8 byte length of a native key name; mirrors tansy-core. */
+export const MAX_KEY_BYTES = 32;

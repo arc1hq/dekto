@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -21,7 +21,8 @@
                   "background": [214, 51, 108, 255],
                   "padding": [8.0, 8.0, 8.0, 8.0]
                 },
-                "press": true
+                "press": true,
+                "focusable": false
               }
             }
           },
@@ -106,6 +107,7 @@
                 "background": [214, 51, 108, 255]
               },
               "press": true,
+              "focusable": false,
               "hidden": false,
               "scroll": "none"
             }
@@ -125,6 +127,7 @@
                 "opacity": 0.5
               },
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -143,6 +146,7 @@
                 "cursor": "default"
               },
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -161,7 +165,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",
@@ -218,6 +222,7 @@
                 "border_color": [0, 0, 0, 255]
               },
               "press": true,
+              "focusable": false,
               "hidden": false,
               "scroll": "none"
             }
@@ -239,6 +244,7 @@
                 "opacity": 0.5
               },
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -253,6 +259,7 @@
                 "cursor": "text"
               },
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -271,7 +278,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",
@@ -307,6 +314,7 @@
                 "border_color": [0, 0, 0, 255]
               },
               "press": true,
+              "focusable": false,
               "hidden": false,
               "scroll": "none"
             }
@@ -322,6 +330,7 @@
                 "cursor": "default"
               },
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -336,6 +345,7 @@
                 "cursor": "text"
               },
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -354,7 +364,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",
@@ -380,7 +390,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",
@@ -402,7 +412,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -419,7 +429,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -438,7 +448,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -457,7 +467,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -476,7 +486,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -495,7 +505,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -515,7 +525,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",
@@ -532,7 +542,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",
@@ -547,7 +557,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "patch",

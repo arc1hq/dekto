@@ -1,0 +1,325 @@
+//! Native node focus behind one GPUI surface focus handle.
+use super::{Pending, Renderer, interaction::Effect, props, role};
+use crate::overlay::State;
+use std::collections::HashMap;
+use tansy_core::{Event, EventKind, Key, Modifiers, NodeId, NodeRef, Tree};
+
+#[derive(Default)]
+pub(super) struct Focus {
+    pub(super) target: Option<NodeId>,
+    pub(super) visible: bool,
+    pub(super) inactive: bool,
+    pub(super) reveal: Option<NodeId>,
+    pub(super) space: Option<NodeId>,
+    pub(super) pointer_press: Option<NodeId>,
+    keys: HashMap<String, NodeId>,
+    events: Vec<Event>,
+    pub(super) visits: u64,
+}
+
+impl Focus {
+    /// True only for the keyboard-visible target in an active window.
+    pub(super) fn shows_ring_on(&self, id: NodeId) -> bool {
+        self.target == Some(id) && self.visible && !self.inactive
+    }
+}
+
+impl Renderer {
+    pub(crate) fn window_active(&mut self, tree: &Tree, active: bool) {
+        if self.focus.inactive != active {
+            return;
+        }
+        self.focus.inactive = !active;
+        if let Some(id) = self.focus.target.filter(|_| self.focus.visible) {
+            let mut pending = Pending::default();
+            let mut effect = Effect::default();
+            self.restyle_state(tree, id, State::Focused, &mut pending, &mut effect);
+            self.recompute_cursors(tree);
+            self.update_cursor();
+            self.settle(tree, &pending, &mut effect);
+        }
+    }
+
+    fn eligible(&self, tree: &Tree, id: NodeId) -> bool {
+        tree.get(id).is_some_and(can_focus) && self.shown(tree, id)
+    }
+
+    pub(super) fn validate_focus(&mut self, tree: &Tree) {
+        if self
+            .focus
+            .pointer_press
+            .is_some_and(|id| !self.shown(tree, id))
+        {
+            self.focus.pointer_press = None;
+        }
+        if self.focus.target.is_some_and(|id| !self.eligible(tree, id)) {
+            self.change_focus(tree, None, false);
+        }
+    }
+
+    pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
+        self.focus.reveal = None;
+        let mut cursor = hit.and_then(|id| tree.get(id));
+        let mut target = None;
+        while let Some(node) = cursor {
+            if self.eligible(tree, node.id()) {
+                target = Some(node.id());
+                break;
+            }
+            cursor = node.parent();
+        }
+        self.change_focus(tree, target, false);
+    }
+
+    fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
+        let previous = self.focus.target;
+        let was_visible = self.focus.visible;
+        self.focus.target = target;
+        self.focus.visible = visible;
+        let mut pending = Pending::default();
+        let mut effect = Effect::default();
+        if previous != target {
+            self.focus.reveal = None;
+            self.focus.space = None;
+            self.set_pressed(tree, self.focus.pointer_press, &mut pending, &mut effect);
+            if let Some(node) = previous.filter(|&id| tree.get(id).is_some()) {
+                self.focus.events.push(Event {
+                    node,
+                    kind: EventKind::Blur,
+                });
+            }
+            if let Some(node) = target {
+                self.focus.events.push(Event {
+                    node,
+                    kind: EventKind::Focus,
+                });
+            }
+        }
+        if previous != target || was_visible != visible {
+            self.recompute_cursors(tree);
+            self.update_cursor();
+            for id in previous.into_iter().chain(target) {
+                self.restyle_state(tree, id, State::Focused, &mut pending, &mut effect);
+            }
+        }
+        self.settle(tree, &pending, &mut effect);
+    }
+
+    fn tab(&mut self, tree: &Tree, reverse: bool) {
+        let root_id = self.nodes.get(self.root).id;
+        let Some(root) = tree.get(root_id) else {
+            unreachable!("surface root remains registered");
+        };
+        let start = self
+            .focus
+            .target
+            .and_then(|id| tree.get(id))
+            .unwrap_or(root);
+        let mut cursor = start;
+        loop {
+            self.focus.visits += 1;
+            cursor = if reverse {
+                previous(cursor, root)
+            } else {
+                next(cursor, root)
+            };
+            if can_focus(cursor) {
+                self.change_focus(tree, Some(cursor.id()), true);
+                self.focus.reveal = Some(cursor.id());
+                return;
+            }
+            if cursor.id() == start.id() {
+                return;
+            }
+        }
+    }
+
+    pub(super) fn reveal_focus(&mut self, id: NodeId) {
+        let Some(slot) = self.nodes.slot(id) else {
+            unreachable!("focus target owns layout state");
+        };
+        let scale = self.scale.unwrap_or(1.0);
+        let placement = self.layout.placement(self.nodes.get(slot).layout);
+        let mut left = placement.x / scale;
+        let mut top = placement.y / scale;
+        let width = placement.width / scale;
+        let height = placement.height / scale;
+        let mut parent = self.nodes.get(slot).parent;
+        while let Some(slot) = parent {
+            let state = self.nodes.get_mut(slot);
+            let placement = self.layout.placement(state.layout);
+            let border = self.layout.border(state.layout);
+            if let Some(scroll) = state.scroll.as_mut() {
+                let offset = scroll.offset();
+                let adjustment = |start: f32, length: f32, viewport: f32, offset: f32| {
+                    if start < offset || length > viewport {
+                        offset - start
+                    } else if start + length > offset + viewport {
+                        offset + viewport - start - length
+                    } else {
+                        0.0
+                    }
+                };
+                let mut delta = super::Axes {
+                    x: adjustment(
+                        left - border.left / scale,
+                        width,
+                        (placement.width - border.left - border.right) / scale,
+                        offset.x,
+                    ),
+                    y: adjustment(
+                        top - border.top / scale,
+                        height,
+                        (placement.height - border.top - border.bottom) / scale,
+                        offset.y,
+                    ),
+                };
+                scroll.consume(&mut delta);
+                let offset = scroll.offset();
+                left -= offset.x;
+                top -= offset.y;
+            }
+            left += placement.x / scale;
+            top += placement.y / scale;
+            parent = state.parent;
+        }
+    }
+
+    /// Processes a native keystroke without consulting JS.
+    pub(crate) fn key(
+        &mut self,
+        tree: &Tree,
+        name: &str,
+        modifiers: Modifiers,
+        down: bool,
+        repeat: bool,
+    ) {
+        let key = Key::new(name.to_owned()).ok();
+        if down {
+            let target = self.focus.target;
+            if key.is_some()
+                && !repeat
+                && let Some(node) = target
+            {
+                self.focus.keys.insert(name.to_owned(), node);
+            }
+            if let Some(node) = target {
+                self.change_focus(tree, target, true);
+                if let Some(key) = key {
+                    self.focus.events.push(Event {
+                        node,
+                        kind: EventKind::KeyDown {
+                            key,
+                            modifiers,
+                            repeat,
+                        },
+                    });
+                }
+            }
+            if name == "tab" {
+                self.tab(tree, modifiers.shift);
+            } else if let Some(node) = target.filter(|&id| {
+                tree.get(id)
+                    .and_then(props)
+                    .is_some_and(|props| props.press)
+            }) {
+                if name == "enter" {
+                    self.focus.events.push(Event {
+                        node,
+                        kind: EventKind::Press,
+                    });
+                } else if name == "space" && !repeat {
+                    self.focus.space = Some(node);
+                    self.keyboard_pressed(tree);
+                }
+            }
+        } else {
+            if let Some(key) = key
+                && let Some(node) = self
+                    .focus
+                    .keys
+                    .remove(name)
+                    .filter(|&id| self.eligible(tree, id))
+            {
+                self.focus.events.push(Event {
+                    node,
+                    kind: EventKind::KeyUp { key, modifiers },
+                });
+            }
+            if name == "space" {
+                if let Some(node) = self.focus.space.take().filter(|&id| {
+                    self.focus.target == Some(id)
+                        && tree
+                            .get(id)
+                            .and_then(props)
+                            .is_some_and(|props| props.press)
+                }) {
+                    self.focus.events.push(Event {
+                        node,
+                        kind: EventKind::Press,
+                    });
+                }
+                self.keyboard_pressed(tree);
+            }
+        }
+    }
+
+    fn keyboard_pressed(&mut self, tree: &Tree) {
+        let mut pending = Pending::default();
+        let mut effect = Effect::default();
+        self.set_pressed(
+            tree,
+            self.focus.pointer_press.or(self.focus.space),
+            &mut pending,
+            &mut effect,
+        );
+        self.settle(tree, &pending, &mut effect);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn focus_visits(&self) -> u64 {
+        self.focus.visits
+    }
+
+    pub(crate) fn focus_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.focus.events)
+    }
+}
+
+fn next<'tree>(mut node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree> {
+    if !props(node).is_some_and(|props| props.hidden)
+        && let Some(child) = node.children().next()
+    {
+        return child;
+    }
+    loop {
+        if let Some(sibling) = node.next_sibling() {
+            return sibling;
+        }
+        let Some(parent) = node.parent() else {
+            return root;
+        };
+        node = parent;
+    }
+}
+
+fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree> {
+    let mut cursor = if node.id() == root.id() {
+        root
+    } else if let Some(sibling) = node.previous_sibling() {
+        sibling
+    } else {
+        return node.parent().unwrap_or(root);
+    };
+    while !props(cursor).is_some_and(|props| props.hidden) {
+        let Some(child) = cursor.children().next_back() else {
+            break;
+        };
+        cursor = child;
+    }
+    cursor
+}
+
+fn can_focus(node: NodeRef<'_>) -> bool {
+    role(node).is_some() && props(node).is_some_and(|props| props.focusable && !props.hidden)
+}

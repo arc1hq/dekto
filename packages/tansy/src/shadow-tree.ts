@@ -1,8 +1,9 @@
+import type { FocusProps } from "./focus-props.js";
 import type { ReactNode } from "react";
 import type { Scroll, Style } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 /** Host props share a wire-compatible style input; component validation enforces kind. */
-export interface HostProps {
+export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
   children?: ReactNode;
   style?: StyleInput<ViewStyle | TextStyle>;
   /** Applied natively over `style` while hovered; JS is never told. */
@@ -37,6 +38,7 @@ export interface RootNode extends Children {
 interface Styles {
   style: Style;
   hoverStyle: Style;
+  focusStyle: Style;
   pressedStyle: Style;
 }
 export interface ViewNode extends ChildLinks, Children, Styles {
@@ -67,6 +69,12 @@ export function makeElement(
       props.hoverStyle,
       type,
       "hoverStyle",
+    ),
+    focusStyle: normalizeOverlay(
+      props.style,
+      props.focusStyle,
+      type,
+      "focusStyle",
     ),
     pressedStyle: normalizeOverlay(
       props.style,

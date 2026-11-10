@@ -1,4 +1,4 @@
-# Tansy protocol version 6
+# Tansy protocol version 7
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                     |
 | -------------------------------------- | ------------------------- | --------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":6,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":6}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":7,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":7}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -56,15 +56,15 @@
 | Text   | no   | yes  | yes | no   |
 | Raw    | no   | no   | no  | no   |
 
-| Content    | Shape/example                                                                                                                     | Meaning                                                  |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| View       | `{"view":{}}`                                                                                                                     | Container with View Props                                |
-| Text       | `{"text":{}}`                                                                                                                     | Paragraph with Text Props; nested Text is an inline span |
-| Raw        | `{"raw":"hello"}`                                                                                                                 | React text instance; no props/events/children            |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"hidden":false,"scroll":"none"}`                                   | All fields optional; defaults shown                      |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"hidden":false}`                                                   | View Props without `scroll`; a `scroll` key fails decode |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value        |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                              | Preserve, restore default, replace                       |
+| Content    | Shape/example                                                                                                                                                                    | Meaning                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                |
+| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span |
+| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children            |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown                      |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`; a `scroll` key fails decode |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value        |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                       |
 
 - `hidden` defaults to false on View and Text. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -77,16 +77,73 @@
 ### Hover, pressed and cursor
 
 - `hover_style` and `pressed_style` are partial Style overlays on View and Text, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change.
-- The effective style is `style`, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
-- Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; without absolute positioning, siblings overlap only through negative margins or overflowing content.
+- The effective style is `style`, then `focus_style` while focus-visible, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
+- Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, `focusable`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; without absolute positioning, siblings overlap only through negative margins or overflowing content.
 - Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
 - Pressed follows CSS `:active`: a primary-button press-down over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
 - `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow.
 - There are no hover or press-down events. JS receives nothing until a completed press, delivered on release exactly as before. All of this runs on the main thread from native state, so it continues while JS is blocked.
 
+## Focus and keyboard
+
+Version 7 adds retained `focusable` (boolean, default false) and `focus_style`
+(partial Style, default empty) to View and Text. Both are patchable and resettable;
+empty focus overlays equal none. Inline Text stores `focusable` without effect.
+JS completes focus overlay padding, margin and flex from `style`, just as for hover.
+The effective order is `style`, `focus_style` while focus-visible, `hover_style`,
+then `pressed_style`. Pressable is focusable by default, with an explicit false opt-out.
+
+Native focus and keyboard behavior follows these rules.
+
+- **Focus target:** at most one focused node per window: a live, attached,
+  non-hidden View or non-inline Text with `focusable`.
+- **Pointer:** primary press-down focuses the innermost focusable node containing
+  the hit target, including its nearest focusable ancestor. Press-down on nothing
+  focusable clears focus.
+- **Tab order:** Tab and Shift+Tab traverse tree pre-order across the window's
+  roots, skip hidden subtrees and wrap. There is no tab-index prop. Traversal
+  scrolls the target into view in every scroll ancestor using the minimal offset
+  change, clamped to the available range.
+- **Activation:** on a focused node with `press`, Enter delivers press on key-down.
+  Space applies pressed state on key-down and delivers press on key-up only if
+  focus has not moved.
+- **Focus-visible:** keyboard focus applies `focus_style`; any key press on a node
+  with pointer focus also makes it focus-visible. Pointer focus alone does not.
+- **Focus loss:** hiding the node or an ancestor, detachment, destruction, or loss
+  of `focusable` clears focus. The target receives blur if it still lives.
+- **Events:** focus and blur fire for every change. Key events go only to the
+  focused node; no focused node means no key events. JS cannot prevent native
+  defaults because the main thread never waits on JS. A key name exceeding
+  `MAX_KEY_BYTES` omits only the JS key event; native focus-visible, navigation
+  and activation handling still runs. Repeat key-down events are
+  dropped when the event queue is full; other events follow `QueueFull`.
+- **Key-up routing:** each initial key-down records its target. Key-up goes to that
+  target if it is still live, shown, attached and focusable, even if focus moved.
+  Tab therefore sends both key events to the old focus target. A key-down with no
+  focus records no target. Repeat key-down does not replace the recorded target.
+- **Combined presses:** pointer and Space are independent sources of pressed state;
+  their targets and ancestors receive the overlay until both sources release.
+- **Window deactivation:** keeps focus and sends no events. The focus-visible overlay
+  is suppressed while inactive and restored on activation, preserving keyboard
+  modality. This follows Chromium's `MatchesFocusVisiblePseudoClass`, which
+  requires `IsFrameFocused` (focused and active frame), verified in
+  `third_party/blink/renderer/core/css/selector_checker.cc`.
+- **Off the JS thread:** all focus, navigation, activation and style resolution
+  runs on the main thread and keeps working while JS is blocked.
+- **Out of scope:** imperative focus()/blur(), autoFocus, tab order props, focus
+  scopes, arrow keys and window-level shortcuts.
+
+`Modifiers` is exactly `{control, alt, shift, platform, function}`, with every field
+required and boolean. Key names are native strings such as `a`, `enter`, `tab`,
+`space` and `left`, containing 1 through 32 UTF-8 bytes. Key-down carries a required
+boolean `repeat`; key-up has no repeat field. All focus and key events are discrete.
+The JS API exposes `onFocus`, `onBlur`, `onKeyDown(KeyEvent)` and
+`onKeyUp(KeyUpEvent)` on View, Text and Pressable. Dispatch uses the latest
+committed handler and discards absent handlers and unmounted targets.
+
 ## Ordered operations
 
-A Batch is `{"version":6,"ops":[]}`. Both fields are required.
+A Batch is `{"version":7,"ops":[]}`. Both fields are required.
 
 | Op      | Exact example                                              | Semantics                                    |
 | ------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -106,7 +163,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 6,
+  "version": 7,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -167,13 +224,17 @@ Initial mount example:
 
 ## Events
 
-| Message | Exact example                                         |
-| ------- | ----------------------------------------------------- |
-| Event   | `{"node":65536,"kind":"press","priority":"discrete"}` |
+| Message  | Exact example                                                                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event    | `{"node":65536,"kind":"press","priority":"discrete"}`                                                                                                                           |
+| Focus    | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
+| Blur     | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
+| Key down | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
+| Key up   | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press events use discrete only.
+- Priority classes are discrete, continuous and default; current press, focus, blur and key events use discrete only.
 - Future event variants own their payload data; press has no payload field.
 - Native emits press for a live interested View/Text on keyboard/pointer activation; no native bubbling.
 - JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers.
@@ -210,7 +271,7 @@ Initial mount example:
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":6}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":7}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -248,6 +309,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - `Tree::get(NodeId)` is the explicit identity lookup, including detached content.
 - `Tree::roots()` returns borrowed native roots in registration order.
 - `NodeRef` exposes identity, explicit kind, parent and ordered children via borrowed slot handles.
+- `NodeRef::next_sibling()` and `previous_sibling()` navigate within one parent's ordered children in O(1), without scanning the child list or looking up an identity. Roots and detached subtree roots have neither sibling.
 - `NodeRef::walk()` performs pre-order DFS confined to that subtree, with constant auxiliary space, no allocation and no identity map lookups.
 - `Tree::nodes()` includes detached nodes in storage order for diagnostics; it is not a draw list.
 - Handles cannot outlive their immutable borrow; mutation therefore cannot invalidate a live handle.
@@ -260,3 +322,5 @@ Version 4 changes add retained hidden props, a rooted depth budget of 256, and a
 Version 5 changes add the View-only `scroll` prop with native, Rust-owned scroll offsets, the `overflow` style field, and the `scroll` change-set flag.
 
 Version 6 changes add the `hover_style` and `pressed_style` overlays on View and Text with native hover and pressed state, the `cursor` style field, and the `hover_style` and `pressed_style` change-set flags.
+
+Version 7 changes add focusable and focus_style props and change-set flags, bounded owned key payloads, and discrete focus, blur and key events. Focus and keyboard behavior is native.

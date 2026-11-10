@@ -372,7 +372,7 @@ const edgeKeys = new Set([
   "marginLeft",
 ]);
 /** The props that take a style; errors name the prop that held the bad value. */
-export type StyleProp = "style" | "hoverStyle" | "pressedStyle";
+export type StyleProp = "style" | "focusStyle" | "hoverStyle" | "pressedStyle";
 /** Inline objects take one own-key pass; registered objects reuse per-kind results. */
 export function normalizeStyle(
   input: StyleInput<ViewStyle | TextStyle>,
@@ -493,7 +493,7 @@ export function normalizeOverlay(
   base: StyleInput<ViewStyle | TextStyle>,
   overlay: StyleInput<ViewStyle | TextStyle>,
   component: string,
-  prop: "hoverStyle" | "pressedStyle",
+  prop: "focusStyle" | "hoverStyle" | "pressedStyle",
 ): Style {
   const own = normalizeStyle(overlay, component, prop);
   if (

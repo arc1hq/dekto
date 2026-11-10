@@ -16,7 +16,7 @@ use std::{
     thread::{self, ThreadId},
     time::{Duration, Instant},
 };
-use tansy_core::{Color, Kind, NodeId, NodeKind, NodeRef, Scroll, Tree};
+use tansy_core::{Color, Kind, Modifiers, NodeId, NodeKind, NodeRef, Scroll, Tree};
 use tansy_gpui::headless::Headless;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -152,7 +152,11 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     let inside = Arc::new(AtomicBool::new(false));
     let blocked = inside.clone();
     let handler = session.borrow().output_handler(native.handle());
+    let (logged, logs) = mpsc::channel();
     let output = move |output: Output| {
+        if let Output::Console { text, .. } = &output {
+            logged.send(text.clone()).unwrap();
+        }
         let stall = matches!(&output, Output::Console { text, .. } if text == "stall");
         let batch = matches!(output, Output::Batch(_));
         handler(output);
@@ -268,6 +272,23 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     // Releasing on it completes the press: the overlay goes, the event is queued.
     frame(&mut native, &|native| native.release(button))?;
     assert_eq!(native.painted_background(app.button), Some(BUTTON_HOVER));
+    native.exit_pointer();
+    native.key("tab", Modifiers::default(), true, false);
+    native.key("tab", Modifiers::default(), false, false);
+    assert_eq!(
+        native.painted_background(*app.rows.first().ok_or("missing first row")?),
+        Some(rgb(0x66, 0xcc, 0x99))
+    );
+    native.key("space", Modifiers::default(), true, false);
+    assert_eq!(
+        native.painted_background(*app.rows.first().ok_or("missing first row")?),
+        Some(BUTTON_PRESSED)
+    );
+    native.key("space", Modifiers::default(), false, false);
+    assert_eq!(
+        native.painted_background(*app.rows.first().ok_or("missing first row")?),
+        Some(rgb(0x66, 0xcc, 0x99))
+    );
     // None of this reached JS state: no commit was sent, applied or pending.
     assert!(inside.load(Ordering::SeqCst), "JS is still blocked");
     assert_eq!(frozen(&mut native), before);
@@ -281,6 +302,20 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
 
     // Unblock: JS receives the press, commits, and the commit is applied.
     release.send(())?;
+    for expected in [
+        "stall",
+        "button:focus",
+        "button:press",
+        "button:down:tab",
+        "button:blur",
+        "row:focus",
+        "button:up:tab",
+        "row:down:space",
+        "row:up:space",
+        "row:press",
+    ] {
+        assert_eq!(logs.recv_timeout(WATCHDOG)?, expected);
+    }
     batches.recv_timeout(WATCHDOG)?;
     native.apply_next()?;
     assert!(!inside.load(Ordering::SeqCst));
@@ -288,7 +323,7 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     assert_eq!(after.revision, before.revision + 1);
     assert_eq!(after.label.as_deref(), Some("presses 1"));
     // The hovered button keeps its hover across the commit that relabelled it.
-    assert_eq!(native.painted_background(app.button), Some(BUTTON_HOVER));
+    assert_eq!(native.painted_background(app.button), Some(BUTTON));
     assert_eq!(session.borrow_mut().finish(Ok(())), Outcome::Success);
     Ok(())
 }

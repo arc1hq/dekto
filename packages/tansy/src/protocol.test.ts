@@ -1,3 +1,4 @@
+import { MAX_KEY_BYTES } from "./protocol.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
@@ -15,6 +16,7 @@ describe("shared decode outcomes", () => {
   for (const name of files) {
     const fixture: {
       steps: { batch: unknown; decode_error?: boolean; error?: unknown }[];
+      events?: { event: unknown; decode_error?: boolean }[];
       startup?: unknown;
       acknowledgement?: unknown;
     } = JSON.parse(readFileSync(new URL(name, directory), "utf8"));
@@ -24,6 +26,12 @@ describe("shared decode outcomes", () => {
           expect(applyErrorSchema.safeParse(step.error).success).toBe(true));
       test(`${name} step ${index}`, () =>
         expect(isBatch(step.batch)).toBe(step.decode_error !== true));
+    }
+    for (const [index, entry] of (fixture.events ?? []).entries()) {
+      test(`${name} event ${index}`, () =>
+        expect(eventSchema.safeParse(entry.event).success).toBe(
+          entry.decode_error !== true,
+        ));
     }
     if (fixture.startup)
       test("startup round trip", () =>
@@ -74,3 +82,35 @@ for (const value of [
       }),
     ).toBe(false));
 }
+
+test("keyboard event schema enforces exact modifiers and UTF-8 key bounds", () => {
+  const event = {
+    node: 65536,
+    kind: "key_down",
+    priority: "discrete",
+    key: "é".repeat(16),
+    modifiers: {
+      control: false,
+      alt: false,
+      shift: false,
+      platform: false,
+      function: false,
+    },
+    repeat: false,
+  };
+  expect(eventSchema.safeParse(event).success).toBe(true);
+  for (const key of [
+    "",
+    "a".repeat(MAX_KEY_BYTES + 1),
+    "é".repeat(MAX_KEY_BYTES / 2) + "a",
+  ])
+    expect(eventSchema.safeParse({ ...event, key }).success).toBe(false);
+  for (const modifiers of [
+    null,
+    undefined,
+    { ...event.modifiers, unknown: false },
+    { control: false },
+  ])
+    expect(eventSchema.safeParse({ ...event, modifiers }).success).toBe(false);
+  expect(eventSchema.safeParse({ ...event, repeat: 1 }).success).toBe(false);
+});

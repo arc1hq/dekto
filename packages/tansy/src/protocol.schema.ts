@@ -1,6 +1,6 @@
 import { z } from "zod";
 /** Every wire change requires a matching native version. */
-import { PROTOCOL_VERSION } from "./protocol.js";
+import { MAX_KEY_BYTES, PROTOCOL_VERSION } from "./protocol.js";
 
 export { PROTOCOL_VERSION };
 export const id = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -69,8 +69,10 @@ export const props = z
   .strictObject({
     style: styleSchema,
     hover_style: styleSchema,
+    focus_style: styleSchema,
     pressed_style: styleSchema,
     press: z.boolean(),
+    focusable: z.boolean(),
     hidden: z.boolean(),
     scroll,
   })
@@ -81,8 +83,10 @@ export const textProps = z
   .strictObject({
     style: styleSchema,
     hover_style: styleSchema,
+    focus_style: styleSchema,
     pressed_style: styleSchema,
     press: z.boolean(),
+    focusable: z.boolean(),
     hidden: z.boolean(),
   })
   .partial()
@@ -97,8 +101,10 @@ export const propsPatch = z
   .strictObject({
     style: patch(styleSchema),
     hover_style: patch(styleSchema),
+    focus_style: patch(styleSchema),
     pressed_style: patch(styleSchema),
     press: patch(z.boolean()),
+    focusable: patch(z.boolean()),
     hidden: patch(z.boolean()),
     scroll: patch(scroll),
   })
@@ -133,11 +139,37 @@ export const startupSchema = z.strictObject({
   roots: z.array(id),
 });
 export const acknowledgementSchema = startupSchema.omit({ roots: true });
-export const eventSchema = z.strictObject({
-  node: id,
-  kind: z.literal("press"),
-  priority: z.literal("discrete"),
+export const modifiersSchema = z.strictObject({
+  control: z.boolean(),
+  alt: z.boolean(),
+  shift: z.boolean(),
+  platform: z.boolean(),
+  function: z.boolean(),
 });
+const key = z
+  .string()
+  .refine(
+    (value) =>
+      value.length > 0 &&
+      new TextEncoder().encode(value).length <= MAX_KEY_BYTES,
+  );
+const eventBase = { node: id, priority: z.literal("discrete") };
+export const eventSchema = z.union([
+  z.strictObject({ ...eventBase, kind: z.enum(["press", "focus", "blur"]) }),
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("key_down"),
+    key,
+    modifiers: modifiersSchema,
+    repeat: z.boolean(),
+  }),
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("key_up"),
+    key,
+    modifiers: modifiersSchema,
+  }),
+]);
 export const reasonSchema = z.union([
   z.strictObject({
     code: z.literal("version"),

@@ -49,6 +49,12 @@ pub enum ValueError {
     /// Event priority contradicts its kind.
     #[error("priority contradicts event kind")]
     EventPriority,
+    /// Key strings must contain one through 32 UTF-8 bytes.
+    #[error("key length {bytes} must be in 1..=32 UTF-8 bytes")]
+    KeyLength {
+        /// Rejected byte length.
+        bytes: usize,
+    },
 }
 
 macro_rules! scalar {
@@ -171,6 +177,44 @@ impl TryFrom<u64> for NodeId {
 
 impl From<NodeId> for u64 {
     fn from(value: NodeId) -> Self {
+        value.0
+    }
+}
+
+/// Owned key name containing one through 32 UTF-8 bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
+pub struct Key(String);
+
+impl Key {
+    /// Validates the UTF-8 byte bound before retaining a key name.
+    ///
+    /// # Errors
+    /// Returns `KeyLength` for an empty name or more than 32 bytes.
+    pub fn new(value: String) -> Result<Self, ValueError> {
+        if value.is_empty() || value.len() > crate::MAX_KEY_BYTES {
+            return Err(ValueError::KeyLength { bytes: value.len() });
+        }
+        Ok(Self(value))
+    }
+
+    /// Returns the validated key name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Key {
+    type Error = ValueError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<Key> for String {
+    fn from(value: Key) -> Self {
         value.0
     }
 }

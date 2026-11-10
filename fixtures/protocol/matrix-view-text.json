@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "create",
@@ -34,6 +34,7 @@
             "view": {
               "style": {},
               "press": false,
+              "focusable": false,
               "hidden": false,
               "scroll": "none"
             }
@@ -47,6 +48,7 @@
             "text": {
               "style": {},
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },
@@ -57,7 +59,7 @@
     },
     {
       "batch": {
-        "version": 6,
+        "version": 7,
         "ops": [
           {
             "op": "append",
@@ -79,6 +81,7 @@
             "view": {
               "style": {},
               "press": false,
+              "focusable": false,
               "hidden": false,
               "scroll": "none"
             }
@@ -92,6 +95,7 @@
             "text": {
               "style": {},
               "press": false,
+              "focusable": false,
               "hidden": false
             }
           },

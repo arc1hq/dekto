@@ -39,7 +39,19 @@ function App() {
       Array.from({ length: ROWS }, (_, index) =>
         h(
           View,
-          { key: index, style: styles.row, hoverStyle: styles.rowHover },
+          {
+            key: index,
+            style: styles.row,
+            hoverStyle: styles.rowHover,
+            focusable: index === 0,
+            focusStyle: { backgroundColor: "#66cc99" },
+            pressedStyle: styles.buttonPressed,
+            onFocus: () => console.log("row:focus"),
+            onBlur: () => console.log("row:blur"),
+            onKeyDown: (event) => console.log(`row:down:${event.key}`),
+            onKeyUp: (event) => console.log(`row:up:${event.key}`),
+            onPress: () => console.log("row:press"),
+          },
           h(Text, null, `Row ${index}`),
         ),
       ),
@@ -50,7 +62,14 @@ function App() {
         style: styles.button,
         hoverStyle: styles.buttonHover,
         pressedStyle: styles.buttonPressed,
-        onPress: () => setPresses((value) => value + 1),
+        onFocus: () => console.log("button:focus"),
+        onBlur: () => console.log("button:blur"),
+        onKeyDown: (event) => console.log(`button:down:${event.key}`),
+        onKeyUp: (event) => console.log(`button:up:${event.key}`),
+        onPress: () => {
+          console.log("button:press");
+          setPresses((value) => value + 1);
+        },
       },
       h(Text, { style: styles.label }, `presses ${presses}`),
     ),

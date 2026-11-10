@@ -148,10 +148,12 @@ pub(super) struct Oracle {
 }
 
 fn window<V: 'static + gpui::Render>(
-    build: impl FnOnce() -> V + 'static,
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V + 'static,
 ) -> (VisualTestContext, Entity<V>) {
     let mut app = TestAppContext::single();
-    let window = app.open_window(size(px(640.0), px(480.0)), move |_, _| build());
+    let window = app.open_window(size(px(640.0), px(480.0)), move |window, cx| {
+        build(window, cx)
+    });
     let view = window
         .root(&mut app)
         .unwrap_or_else(|error| unreachable!("test window root: {error}"));
@@ -162,8 +164,8 @@ impl Oracle {
     pub(super) fn new() -> Self {
         let probe = probe::enable();
         Self {
-            retained: window(|| surface(Rc::new(|_| {}))),
-            legacy: window(|| LegacySurface {
+            retained: window(|window, cx| surface(Rc::new(|_| {}), window, cx)),
+            legacy: window(|_, _| LegacySurface {
                 tree: rooted_tree(),
                 root: id(0),
                 background: Options::default().background,

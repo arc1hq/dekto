@@ -64,7 +64,7 @@ fn usage_and_bounded_bundle() -> TestResult {
 #[test]
 fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult {
     for source in [
-        "__tansy.acknowledge({version:6});__tansy.commit({bad:true})",
+        "__tansy.acknowledge({version:7});__tansy.commit({bad:true})",
         "__tansy.acknowledge({version:3})",
         "throw Error('evaluation failed')",
     ] {
@@ -117,7 +117,7 @@ fn apply_failure_reaches_runtime_and_stops_it() -> TestResult {
     let (sender, outputs) = mpsc::channel();
     let runtime = tansy_js::spawn(
         options(
-            "__tansy.acknowledge({version:6});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
+            "__tansy.acknowledge({version:7});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
         ),
         move |output| {
             let _ = sender.send(output);
@@ -158,7 +158,7 @@ fn shutdown_interrupts_busy_engine_and_releases_full_renderer_queue() -> TestRes
         let (sender, outputs) = mpsc::channel();
         let runtime = tansy_js::spawn(
             options(if full {
-                "__tansy.acknowledge({version:6});__tansy.commit({version:6,ops:[]})"
+                "__tansy.acknowledge({version:7});__tansy.commit({version:7,ops:[]})"
             } else {
                 "console.log('entering loop');while(true){}"
             }),
@@ -206,6 +206,20 @@ fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
     forward_event(&runtime, event.clone(), &warning);
     assert!(warning.load(Ordering::Relaxed));
     forward_event(&runtime, event.clone(), &warning);
+    let repeat = tansy_core::Event {
+        node: event.node,
+        kind: tansy_core::EventKind::KeyDown {
+            key: tansy_core::Key::new("space".into())?,
+            modifiers: tansy_core::Modifiers::default(),
+            repeat: true,
+        },
+    };
+    assert!(matches!(
+        runtime.event(repeat.clone()),
+        Err(tansy_js::Error::QueueFull)
+    ));
+    forward_event(&runtime, repeat, &warning);
+    assert!(warning.load(Ordering::Relaxed));
     runtime.shutdown();
     resume.wait();
     runtime.join()?;
@@ -276,11 +290,11 @@ fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
         }
     };
     let source = r"
-        __tansy.acknowledge({version:6});
+        __tansy.acknowledge({version:7});
         __tansy.listen({event(){
-            __tansy.commit({version:6,ops:[]});
+            __tansy.commit({version:7,ops:[]});
         },fatal(){}});
-        __tansy.commit({version:6,ops:[
+        __tansy.commit({version:7,ops:[
             {op:'create',id:65536,kind:{view:{
                 press:true,style:{width:{percent:100},height:{percent:100}}
             }}},
@@ -316,7 +330,7 @@ mod stall;
 fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish() -> TestResult {
     let native = Headless::new()?;
     let mut session = Session::new(None);
-    session.start(options("__tansy.acknowledge({version:6})"), native.handle());
+    session.start(options("__tansy.acknowledge({version:7})"), native.handle());
     session.apply_error(ApplyError::Batch {
         reason: Reason::Revision,
     });

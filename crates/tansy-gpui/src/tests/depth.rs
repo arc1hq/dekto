@@ -14,7 +14,7 @@ fn guaranteed_depth_draw_and_drop_on_required_stack() -> TestResult {
 
 fn draw_chain(depth: u64, paragraph: bool) {
     let mut app = TestAppContext::single();
-    let (view, cx) = app.add_window_view(|_, _| surface(Rc::new(|_| {})));
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     assert!(mount(cx, &view, fixtures::chain(depth, paragraph)).is_ok());
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(painted(cx, &view, id(65536)).is_some());

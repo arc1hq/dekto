@@ -1,0 +1,223 @@
+{
+  "roots": [],
+  "steps": [],
+  "events": [
+    {
+      "event": {
+        "node": 65536,
+        "kind": "focus",
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "blur",
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "enter",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_up",
+        "priority": "discrete",
+        "key": "enter",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        }
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9a",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "enter",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": 1
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "default",
+        "key": "enter",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false
+        },
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "enter",
+        "modifiers": null,
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "enter",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false,
+          "function": false,
+          "unknown": false
+        },
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "enter",
+        "modifiers": {
+          "control": false,
+          "alt": false,
+          "shift": false,
+          "platform": false
+        },
+        "repeat": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "key_down",
+        "priority": "discrete",
+        "key": "enter",
+        "repeat": false
+      },
+      "decode_error": true
+    }
+  ]
+}
