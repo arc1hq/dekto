@@ -82,17 +82,20 @@ impl Surface {
     }
 
     fn start_image(&mut self, job: crate::image_loading::Job, cx: &mut Context<Self>) {
-        self.image_events(
-            job.event(
-                &self.tree,
-                EventKind::ImageLoadStart {
-                    request: job.source.request,
-                },
-            )
+        let events = self
+            .images
+            .started(&job)
             .into_iter()
-            .collect(),
-            cx,
-        );
+            .filter_map(|request| {
+                request.event(
+                    &self.tree,
+                    EventKind::ImageLoadStart {
+                        request: request.source.request,
+                    },
+                )
+            })
+            .collect();
+        self.image_events(events, cx);
         #[cfg(test)]
         if let Some(jobs) = &mut self.controlled_images {
             jobs.push(job);
@@ -116,43 +119,81 @@ impl Surface {
         result: Result<tansy_assets::DecodedImage, tansy_assets::LoadError>,
         cx: &mut Context<Self>,
     ) {
-        if !self.failed && job.current(&self.tree).is_some() {
-            let request = job.source.request;
-            let kind = match result {
-                Ok(decoded) => {
-                    let width = decoded.width;
-                    let height = decoded.height;
-                    match crate::retained::image::ReadyImage::from_bgra(width, height, decoded.bgra)
-                    {
-                        Ok(ready) => {
-                            self.renderer.set_ready_image(job.node, ready);
-                            cx.notify();
-                            EventKind::ImageLoad {
-                                request,
-                                width: width.try_into().unwrap_or_else(|_| {
-                                    unreachable!("bitmap seam validates dimensions")
-                                }),
-                                height: height.try_into().unwrap_or_else(|_| {
-                                    unreachable!("bitmap seam validates dimensions")
-                                }),
-                            }
-                        }
-                        Err(_) => EventKind::ImageError {
-                            request,
-                            code: tansy_core::ImageErrorCode::Decode,
-                        },
-                    }
-                }
-                Err(error) => EventKind::ImageError {
-                    request,
-                    code: crate::image_loading::error_code(&error),
-                },
-            };
-            self.image_events(job.event(&self.tree, kind).into_iter().collect(), cx);
+        let result = result
+            .map_err(|error| crate::image_loading::error_code(&error))
+            .and_then(|decoded| {
+                let width = tansy_core::ImageDimension::try_from(decoded.width)
+                    .map_err(|_| tansy_core::ImageErrorCode::Decode)?;
+                let height = tansy_core::ImageDimension::try_from(decoded.height)
+                    .map_err(|_| tansy_core::ImageErrorCode::Decode)?;
+                crate::retained::image::ReadyImage::from_bgra(
+                    decoded.width,
+                    decoded.height,
+                    decoded.bgra,
+                )
+                .map(|ready| crate::image_loading::CachedImage {
+                    ready,
+                    width,
+                    height,
+                })
+                .map_err(|_| tansy_core::ImageErrorCode::Decode)
+            });
+        let deliveries = self.images.finish(job, result);
+        self.clear_evicted_images(cx);
+        for (request, result) in deliveries {
+            self.deliver_image(&request, result, cx);
         }
         if let Some(next) = self.images.complete() {
             self.start_image(next, cx);
         }
+    }
+
+    fn clear_evicted_images(&mut self, cx: &mut Context<Self>) {
+        for node in self.images.cleared.drain(..) {
+            self.renderer.reset_image(node);
+        }
+        let retired = std::mem::take(&mut self.images.retired);
+        if !retired.is_empty() {
+            let window = self.window;
+            #[cfg(test)]
+            let drops = self.images.drops.clone();
+            // Deferred effects run after the outer GPUI update, including any paint
+            // it assembles. No sprite in the frame being assembled can be evicted.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    for ready in retired {
+                        cx.drop_image(ready.bitmap, Some(window));
+                        #[cfg(test)]
+                        drops.set(drops.get() + 1);
+                    }
+                });
+            });
+        }
+    }
+
+    fn deliver_image(
+        &mut self,
+        job: &crate::image_loading::Job,
+        result: crate::image_loading::Outcome,
+        cx: &mut Context<Self>,
+    ) {
+        if self.failed || job.current(&self.tree).is_none() {
+            return;
+        }
+        let request = job.source.request;
+        let kind = match result {
+            Ok(image) => {
+                self.renderer.set_ready_image(job.node, image.ready);
+                cx.notify();
+                EventKind::ImageLoad {
+                    request,
+                    width: image.width,
+                    height: image.height,
+                }
+            }
+            Err(code) => EventKind::ImageError { request, code },
+        };
+        self.image_events(job.event(&self.tree, kind).into_iter().collect(), cx);
     }
 
     pub(crate) fn apply_observed(
@@ -174,7 +215,11 @@ impl Surface {
                     }
                     let mut jobs = Vec::new();
                     let mut events = Vec::new();
-                    for change in &changes.live {
+                    for change in changes
+                        .live
+                        .iter()
+                        .filter(|change| change.created || change.image)
+                    {
                         if let NodeKind::Element(Kind::Image(props)) = self
                             .tree
                             .get(change.id)
@@ -188,8 +233,32 @@ impl Surface {
                         {
                             self.renderer.reset_image(change.id);
                             match self.images.admit(job) {
-                                Ok(Some(job)) => jobs.push(job),
-                                Ok(None) => {}
+                                Ok(crate::image_loading::Admission::Work(job)) => jobs.push(job),
+                                Ok(crate::image_loading::Admission::Waiting) => {}
+                                Ok(crate::image_loading::Admission::Started(job)) => {
+                                    if let Some(event) = job.event(
+                                        &self.tree,
+                                        EventKind::ImageLoadStart {
+                                            request: job.source.request,
+                                        },
+                                    ) {
+                                        events.push(event);
+                                    }
+                                }
+                                Ok(crate::image_loading::Admission::Hit(job, result)) => {
+                                    self.image_events(
+                                        job.event(
+                                            &self.tree,
+                                            EventKind::ImageLoadStart {
+                                                request: job.source.request,
+                                            },
+                                        )
+                                        .into_iter()
+                                        .collect(),
+                                        cx,
+                                    );
+                                    self.deliver_image(&job, result, cx);
+                                }
                                 Err(job) => {
                                     if let Some(event) = job.event(
                                         &self.tree,
@@ -204,6 +273,7 @@ impl Surface {
                             }
                         }
                     }
+                    self.clear_evicted_images(cx);
                     self.renderer.apply(&self.tree, &changes);
                     self.image_events(events, cx);
                     for job in jobs {

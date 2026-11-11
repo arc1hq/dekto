@@ -218,21 +218,17 @@ fn superseded_destroyed_unsubscribed_and_failed_commits() -> TestResult {
     assert!(take(cx, &view).is_empty());
     events.borrow_mut().clear();
     finish(cx, &view, &first, Ok(decoded()));
-    let third = take(cx, &view)
-        .pop()
-        .ok_or("third request must start after a slot releases")?;
-    finish(cx, &view, &second, Ok(decoded()));
-    assert!(
-        !events
-            .borrow()
-            .iter()
-            .any(|event| matches!(event.kind, EventKind::ImageLoad { .. }))
-    );
-    finish(cx, &view, &third, Ok(decoded()));
+    assert!(take(cx, &view).is_empty());
+    // Request 3 joined the original A decode; its identity, rather than the
+    // original leader's obsolete request, receives the completion.
     assert!(
         matches!(events.borrow().last().map(|event| &event.kind), Some(EventKind::ImageLoad { request, .. }) if request.get() == 3)
     );
-    commit(cx, &view, vec![replace(4, "b.png")])?;
+    finish(cx, &view, &second, Ok(decoded()));
+    assert!(
+        matches!(events.borrow().last().map(|event| &event.kind), Some(EventKind::ImageLoad { request, .. }) if request.get() == 3)
+    );
+    commit(cx, &view, vec![replace(4, "c.png")])?;
     let destroyed = take(cx, &view).pop().ok_or("missing fourth request")?;
     commit(
         cx,
@@ -253,10 +249,10 @@ fn superseded_destroyed_unsubscribed_and_failed_commits() -> TestResult {
         &view,
         vec![create(65537, ImageSource::Bundle("a.png".into()), false)],
     )?;
-    let unsubscribed = take(cx, &view)
-        .pop()
-        .ok_or("unsubscribed image still loads")?;
-    finish(cx, &view, &unsubscribed, Ok(decoded()));
+    assert!(
+        take(cx, &view).is_empty(),
+        "unsubscribed remount hits cached A"
+    );
     assert!(events.borrow().is_empty());
     assert!(
         commit(
@@ -293,7 +289,11 @@ fn two_active_sixty_four_pending_fifo_and_newest_rejected() -> TestResult {
         commit(
             cx,
             &view,
-            vec![create(node, ImageSource::Bundle("a.png".into()), true)],
+            vec![create(
+                node,
+                ImageSource::Bundle(format!("{node}.png")),
+                true,
+            )],
         )?;
     }
     let jobs = take(cx, &view);
@@ -444,5 +444,277 @@ fn production_executor_without_asset_grant_decodes_data_and_denies_paths() -> Te
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn dedup_and_cache_hits_have_independent_lifecycle_sequences() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.controlled_images = Some(Vec::new());
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            create(65536, ImageSource::Bundle("shared".into()), true),
+            append(0, 65536),
+            create(65537, ImageSource::Bundle("shared".into()), true),
+            append(0, 65537),
+        ],
+    )?;
+    let jobs = take(cx, &view);
+    assert_eq!(jobs.len(), 1);
+    finish(
+        cx,
+        &view,
+        jobs.first().ok_or("shared decode")?,
+        Ok(decoded()),
+    );
+    for node in [65536, 65537] {
+        let kinds: Vec<_> = events
+            .borrow()
+            .iter()
+            .filter(|event| event.node == id(node))
+            .map(|event| event.kind.clone())
+            .collect();
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                EventKind::ImageLoadStart { .. },
+                EventKind::ImageLoad { .. }
+            ]
+        ));
+        commit(
+            cx,
+            &view,
+            vec![
+                Op::Remove {
+                    parent: id(0),
+                    child: id(node),
+                },
+                Op::Destroy { id: id(node) },
+            ],
+        )?;
+    }
+    events.borrow_mut().clear();
+    commit(
+        cx,
+        &view,
+        vec![
+            create(65538, ImageSource::Bundle("shared".into()), true),
+            append(0, 65538),
+        ],
+    )?;
+    assert!(take(cx, &view).is_empty());
+    let kinds: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.kind.clone())
+        .collect();
+    assert!(matches!(
+        kinds.as_slice(),
+        [
+            EventKind::ImageLoadStart { .. },
+            EventKind::ImageLoad { .. }
+        ]
+    ));
+    Ok(())
+}
+
+#[test]
+fn eviction_defers_actual_atlas_drop_until_after_current_update() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.controlled_images = Some(Vec::new());
+        surface.images.set_budget(4);
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            super::fixtures::view(65536, styled(sized(32.0, 32.0))),
+            create(65537, ImageSource::Bundle("a".into()), true),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+    )?;
+    let first = take(cx, &view).pop().ok_or("first decode")?;
+    finish(cx, &view, &first, Ok(decoded()));
+    let bitmap = cx.update(|window, cx| {
+        let ready = view.read(cx).renderer.ready_images_for_test(id(65537));
+        assert!(window.has_image_atlas_entry(&ready));
+        ready
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(65536),
+            },
+            Op::Destroy { id: id(65536) },
+        ],
+    )?;
+    commit(
+        cx,
+        &view,
+        vec![
+            create(65538, ImageSource::Bundle("b".into()), true),
+            append(0, 65538),
+        ],
+    )?;
+    let second = take(cx, &view).pop().ok_or("second decode")?;
+    cx.update(|window, cx| {
+        view.update(cx, |surface, cx| {
+            surface.finish_image(&second, Ok(decoded()), cx);
+            assert_eq!(
+                surface.images.drops.get(),
+                0,
+                "drop cannot run inside assembly update"
+            );
+        });
+        assert!(window.has_image_atlas_entry(&bitmap));
+    });
+    cx.update(|window, cx| {
+        assert_eq!(view.read(cx).images.drops.get(), 1);
+        assert!(!window.has_image_atlas_entry(&bitmap));
+        assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1);
+    });
+    Ok(())
+}
+
+#[test]
+fn negative_hit_skips_worker_and_reports_same_error() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.controlled_images = Some(Vec::new());
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![create(65536, ImageSource::Bundle("missing".into()), true)],
+    )?;
+    let first = take(cx, &view).pop().ok_or("first decode")?;
+    finish(cx, &view, &first, Err(LoadError::BundleDenied));
+    events.borrow_mut().clear();
+    commit(
+        cx,
+        &view,
+        vec![create(65537, ImageSource::Bundle("missing".into()), true)],
+    )?;
+    assert!(take(cx, &view).is_empty());
+    let kinds: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.kind.clone())
+        .collect();
+    assert!(matches!(
+        kinds.as_slice(),
+        [
+            EventKind::ImageLoadStart { .. },
+            EventKind::ImageError {
+                code: tansy_core::ImageErrorCode::Denied,
+                ..
+            }
+        ]
+    ));
+    Ok(())
+}
+
+#[test]
+fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(Rc::new(|_| {}), window, cx);
+        surface.controlled_images = Some(Vec::new());
+        surface.images.set_budget(4);
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            super::fixtures::view(65536, styled(sized(32.0, 32.0))),
+            create(65537, ImageSource::Bundle("a".into()), true),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+    )?;
+    let first = take(cx, &view).pop().ok_or("first decode")?;
+    finish(cx, &view, &first, Ok(decoded()));
+    let (bitmap, bookkeeping) = cx.update(|_, cx| {
+        let surface = view.read(cx);
+        (
+            surface.renderer.ready_images_for_test(id(65537)),
+            surface.images.bookkeeping,
+        )
+    });
+    commit(
+        cx,
+        &view,
+        vec![Op::Remove {
+            parent: id(0),
+            child: id(65536),
+        }],
+    )?;
+    cx.update(|_, cx| assert_eq!(view.read(cx).images.bookkeeping, bookkeeping));
+    // A detached live source still consumes the entire resident budget.
+    commit(
+        cx,
+        &view,
+        vec![create(65538, ImageSource::Bundle("b".into()), true)],
+    )?;
+    let second = take(cx, &view).pop().ok_or("second decode")?;
+    finish(cx, &view, &second, Ok(decoded()));
+    let before_reattach = cx.update(|_, cx| view.read(cx).images.bookkeeping);
+    assert!(before_reattach > bookkeeping);
+    commit(cx, &view, vec![append(0, 65536)])?;
+    assert!(take(cx, &view).is_empty());
+    cx.update(|window, cx| {
+        let surface = view.read(cx);
+        assert_eq!(surface.images.bookkeeping, before_reattach);
+        assert_eq!(surface.images.drops.get(), 0);
+        assert!(Arc::ptr_eq(
+            &bitmap,
+            &surface.renderer.ready_images_for_test(id(65537))
+        ));
+        assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1);
+    });
+    // A View-only mount exercises creation and structural changes without Image work.
+    commit(
+        cx,
+        &view,
+        vec![
+            super::fixtures::view(65539, Props::default()),
+            append(0, 65539),
+        ],
+    )?;
+    cx.update(|_, cx| assert_eq!(view.read(cx).images.bookkeeping, before_reattach));
     Ok(())
 }

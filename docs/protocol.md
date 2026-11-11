@@ -492,7 +492,8 @@ Successful creation or a new committed source/request schedules `tansy-assets` l
 on the GPUI background executor. At most two loads execute and 64 wait in FIFO order;
 a newest request beyond that pending bound receives `resource_limit`. A superseded
 or destroyed queued request is removed; an executing obsolete request keeps its slot
-until it exits, and its completion is discarded. Hidden, detached and culled Images
+until it exits. Its result may enter the bounded cache, but only current requests
+receive pixels or events. Hidden, detached and culled Images
 still load, independent of layout size. Completion installs validated BGRA on the main
 thread and requests repaint. No layout or paint path waits on loading.
 
@@ -503,9 +504,39 @@ directory does not prevent startup: the runner supplies roots with no bundle gra
 and bundle sources emit `image_error` with code `denied`. The runner grants no file
 root. Embedders without configured roots also deny bundle and file sources. Data
 URIs always use the bounded PNG/JPEG loader, even without any roots or grants.
-There is no cache or deduplication: equal sources on different nodes, remounts and
-A→B→A source changes each load again. Ready data survives visibility/culling changes
-until source replacement or destruction. Loading does not add intrinsic sizing.
+The native surface owns an equality-checked cache keyed by the exact tagged source
+value, under its fixed native root grants (no path normalization, timestamp or file
+content revalidation). Equal concurrent sources share one decode, including A→B→A
+while A still executes. Every new committed request gets its own subscribed start
+and terminal states, including hits; latest-value transport may still coalesce them.
+
+Decoded entries charge `width * height * 4` once per shared bitmap, with a 128 MiB
+resident cache budget. Every live Image's current request pins its entry, including
+hidden, culled and detached nodes. Destruction and source replacement release pins;
+detachment and reattachment preserve pixels without a new load. Entries with no
+users are evicted least recently used; when live pins prevent admission, the new
+image receives `resource_limit` rather than exceeding the decoded byte budget.
+
+Only unused cached results are limited to 1,024 entries and 64 MiB of exact
+source-key bytes. Exceeding either bound evicts unused entries in LRU order;
+entry count and key bytes never refuse a live request. Live users and source keys
+are bounded by core's retained node and source budgets. Deterministic errors
+(`not_found`, `denied`, `unsupported_format`, `decode`, `too_large`) are reusable;
+the unused negative subset is limited to 256 LRU entries within the unused-cache
+bounds. Negative results stay pinned while in use, just like positive results.
+Negative hits perform no I/O; `resource_limit` is never cached. Image commit
+bookkeeping follows changed Image declarations and destroyed current requests;
+structural edits do not traverse subtrees or ancestors for image pinning.
+
+Eviction removes retained node bitmap references and defers
+`App::drop_image(image, Some(window))` until the enclosing GPUI update ends, after
+any paint it assembled and before a subsequent frame. The call removes all frame
+atlas keys in every window; cache bitmaps are private to their surface. Eviction
+never removes an atlas entry while its frame is being assembled. Decodes and
+bounded retirement batches temporarily retain data outside the resident cache
+budget. GPU atlas slack, driver allocations, encoded input and decoder scratch are
+not covered by the 128 MiB decoded-cache budget; it is not a total RSS/VRAM limit.
+Loading does not add intrinsic sizing.
 
 `load_start`, `load`, `error` are independent booleans, default false, patchable and
 resettable. Native emits only subscribed lifecycle states, using interests at posting

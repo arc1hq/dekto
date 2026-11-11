@@ -230,8 +230,23 @@ impl ImageState {
 }
 
 impl super::Renderer {
+    #[cfg(test)]
+    pub(crate) fn ready_images_for_test(&self, id: tansy_core::NodeId) -> Arc<RenderImage> {
+        self.ready_images
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("test bitmap installed"))
+            .bitmap
+            .clone()
+    }
+
     pub(crate) fn reset_image(&mut self, id: tansy_core::NodeId) {
         self.ready_images.remove(&id);
+        if let Some(slot) = self.nodes.slot(id)
+            && let Some(image) = self.nodes.get_mut(slot).image_mut()
+        {
+            image.ready = None;
+            image.error = None;
+        }
     }
 
     #[cfg(test)]
