@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 use tansy_core::editing::Utf16Offset;
 use tansy_core::{EventKind, MAX_TEXT_BYTES, NodeId, TextChange, TextRange, TextSelection};
 
@@ -149,5 +150,227 @@ fn change_text_encodes_exactly_through_the_live_engine() -> TestResult {
         assert!(null);
         Ok(())
     })?;
+    Ok(())
+}
+
+/// Ordered capacity for the saturation test; small so the queue fills quickly, the same
+/// code path as the default 1,024.
+const SATURATED_CAPACITY: usize = 64;
+
+/// Nodes that type while JS is stalled.
+const TYPING_NODES: u64 = 4;
+
+/// Presses are posted on nodes from here up, one node per press, so each is identifiable.
+const FIRST_PRESS_NODE: u64 = 10_000;
+
+/// The press JS is handling while the test saturates the log.
+const STALL_NODE: u64 = 9_999;
+
+/// What the saturation posted while JS was stalled.
+#[derive(Default)]
+struct Saturation {
+    /// Admitted presses in post order, each with every node's newest revision at its post.
+    admitted: Vec<(u64, BTreeMap<u64, u64>)>,
+    refused: usize,
+    newest: BTreeMap<u64, u64>,
+    texts: usize,
+    failure: Option<String>,
+}
+
+impl Saturation {
+    fn post(&mut self, inbox: &transport::Inbox, sender: &SyncSender<Message>) -> TestResult {
+        let mut revision = 0;
+        let mut text_round = |saturation: &mut Self| -> TestResult {
+            for node in 1..=TYPING_NODES {
+                revision += 1;
+                inbox.post(
+                    text(node, revision, &format!("n{node}r{revision}"))?,
+                    sender,
+                )?;
+                saturation.newest.insert(node, revision);
+                saturation.texts += 1;
+            }
+            Ok(())
+        };
+        // Interleave typing with presses until well past the ordered capacity.
+        for press_index in 0..3 * SATURATED_CAPACITY as u64 {
+            text_round(self)?;
+            let node = FIRST_PRESS_NODE + press_index;
+            match inbox.post(press(node)?, sender) {
+                Ok(()) => self.admitted.push((node, self.newest.clone())),
+                Err(Error::QueueFull {
+                    reason: crate::QueueFullReason::Capacity,
+                }) => self.refused += 1,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        // The queue is full; typing must keep being admitted, coalescing in place.
+        for _ in 0..1_000 {
+            text_round(self)?;
+        }
+        Ok(())
+    }
+}
+
+/// Parses `LOGGER` lines into `(node, Some(revision))` for text and `(node, None)` for
+/// presses.
+fn logged(line: &str) -> Result<(u64, Option<u64>), Box<dyn StdError>> {
+    if let Some(node) = line.strip_prefix("press:") {
+        return Ok((node.parse()?, None));
+    }
+    let (node, rest) = line.split_once(':').ok_or("unparsed line")?;
+    let (_, revision) = rest.split_once('@').ok_or("unparsed line")?;
+    Ok((node.parse()?, Some(revision.parse()?)))
+}
+
+#[test]
+fn saturation_while_javascript_is_stalled_delivers_newest_text_and_causal_order() -> TestResult {
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let inbox = Arc::new(transport::Inbox::new(SATURATED_CAPACITY));
+    inbox.post(press(STALL_NODE)?, &sender)?;
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let clock = Rc::new(ManualClock {
+        inbox: inbox.clone(),
+        sender: sender.clone(),
+        steps: RefCell::default(),
+        wakes: Cell::new(0),
+        milliseconds: Cell::new(0.0),
+        shutdown: shutdown.clone(),
+    });
+    let saturation = Rc::new(RefCell::new(Saturation::default()));
+    let outputs = Rc::new(RefCell::new(Vec::new()));
+    let sink: Rc<dyn Fn(Output)> = {
+        let (inbox, saturation, outputs) = (inbox.clone(), saturation.clone(), outputs.clone());
+        Rc::new(move |output| {
+            let stalled = matches!(&output, Output::Console { text, .. } if *text == format!("press:{STALL_NODE}"));
+            outputs.borrow_mut().push(output);
+            if stalled {
+                // The sink runs on the JS thread inside the press handler, so JS cannot
+                // pop anything until every post below has returned.
+                let mut saturation = saturation.borrow_mut();
+                if let Err(error) = saturation.post(&inbox, &sender) {
+                    saturation.failure = Some(error.to_string());
+                }
+            }
+        })
+    };
+    let runtime_clock: Rc<dyn Clock> = clock.clone();
+    run(
+        options(LOGGER),
+        &receiver,
+        &shutdown,
+        &sink,
+        &runtime_clock,
+        &mpsc::sync_channel(1).1,
+        &inbox,
+    )?;
+    let saturation = saturation.take();
+    assert_eq!(saturation.failure, None);
+    assert_eq!(saturation.admitted.len(), SATURATED_CAPACITY);
+    assert_eq!(saturation.refused, 2 * SATURATED_CAPACITY);
+    assert!(saturation.texts > 4_000);
+
+    let outputs = outputs.take();
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. })),
+        "{outputs:?}"
+    );
+    let lines = console_text(&outputs);
+    assert_eq!(lines.first(), Some(&format!("press:{STALL_NODE}").as_str()));
+    let mut seen: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut presses = saturation.admitted.iter();
+    let mut text_deliveries = 0;
+    for line in lines.iter().skip(1) {
+        match logged(line)? {
+            (node, Some(revision)) => {
+                let previous = seen.insert(node, revision);
+                assert!(
+                    previous.is_none_or(|previous| previous < revision),
+                    "node {node} went from {previous:?} back to {revision}"
+                );
+                text_deliveries += 1;
+            }
+            (node, None) => {
+                let (expected, snapshot) = presses.next().ok_or("an unadmitted press arrived")?;
+                assert_eq!(node, *expected, "presses out of order");
+                // Each press follows exactly the text every node had when it was posted.
+                assert_eq!(&seen, snapshot, "press {node} overtook the text before it");
+            }
+        }
+    }
+    assert!(presses.next().is_none(), "an admitted press never arrived");
+    // JS drained with no further input and received every node's newest text.
+    assert_eq!(seen, saturation.newest);
+    // Coalescing held: at most one value per node between consecutive presses.
+    let bound = usize::try_from(TYPING_NODES)? * (SATURATED_CAPACITY + 1);
+    assert!(text_deliveries <= bound, "{text_deliveries} > {bound}");
+    // Nothing woke JS: it drained on its own native turns, then parked on an empty log.
+    assert_eq!(clock.wakes.get(), 0);
+    assert_eq!(inbox.pop()?, None);
+    Ok(())
+}
+
+/// Failure bound only: a correct runtime answers in milliseconds, and nothing waits for
+/// this to elapse.
+const WATCHDOG: Duration = Duration::from_secs(60);
+
+#[test]
+fn fatal_overtakes_pending_text_and_later_posts_are_stopped() -> TestResult {
+    let (sender, receiver) = mpsc::channel();
+    let (resume, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let source = format!(
+        "{};__tansy.listen({{event(e){{console.log(e.kind === 'change_text' ? `${{e.node}}:${{e.text}}@${{e.revision}}` : `${{e.kind}}:${{e.node}}`)}},fatal(f){{console.log(`fatal:${{f.kind}}`)}}}})",
+        "__tansy.acknowledge({version:9})"
+    );
+    let handle = spawn(options(&source), move |output| {
+        let stalled = matches!(&output, Output::Console { text, .. } if text == "press:1");
+        let _ = sender.send(output);
+        if stalled {
+            let _ = held.lock().map(|held| held.recv_timeout(WATCHDOG));
+        }
+    })?;
+    // Rebound after `handle` so a failing assertion drops it first: unwinding then
+    // releases the held JS thread before `handle`'s drop joins it.
+    let resume = resume;
+    handle.event(press(1)?)?;
+    let mut outputs = Vec::new();
+    while !matches!(outputs.last(), Some(Output::Console { text, .. }) if text == "press:1") {
+        outputs.push(receiver.recv_timeout(WATCHDOG)?);
+    }
+    // JS is held inside the press handler: Text, then the fatal, then Text.
+    handle.event(text(1, 1, "before")?)?;
+    handle.apply_error(ApplyError::Batch {
+        reason: tansy_core::Reason::Revision,
+    })?;
+    assert!(matches!(
+        handle.event(text(1, 2, "after")?),
+        Err(Error::Stopped)
+    ));
+    assert!(matches!(handle.event(press(2)?), Err(Error::Stopped)));
+    resume.send(())?;
+    let stopped = loop {
+        let output = receiver.recv_timeout(WATCHDOG)?;
+        if let Output::Stopped(reason) = output {
+            break reason;
+        }
+        outputs.push(output);
+    };
+    handle.join()?;
+    assert_eq!(stopped, StopReason::Apply);
+    let lines = console_text(&outputs);
+    let held_at = lines
+        .iter()
+        .position(|line| *line == "press:1")
+        .ok_or("press never logged")?;
+    // The fatal handler is the first thing JS runs after the stall, and nothing follows.
+    assert_eq!(lines.get(held_at + 1..), Some(&["fatal:apply"][..]));
+    assert!(!lines.iter().any(|line| line.contains("after")));
+    assert!(matches!(
+        handle.event(text(1, 3, "late")?),
+        Err(Error::Stopped)
+    ));
     Ok(())
 }

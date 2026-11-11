@@ -137,5 +137,6 @@ mod decode;
 mod delivery;
 mod host;
 mod log;
+mod log_fuzz;
 mod regression;
 mod tasks;

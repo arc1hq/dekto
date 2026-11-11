@@ -46,7 +46,11 @@ impl Inbox {
                 !matches!(posted, Err(Error::StateFull { .. })),
                 "latest-value backstop reached: {posted:?}"
             );
-            (log.take_idle(), posted?)
+            // Only an admitted post may claim the idle flag: a refused one has nothing
+            // to wake JS for, and claiming the flag would leave the next admitted post
+            // without a wake while JS stays parked.
+            let displaced = posted?;
+            (log.take_idle(), displaced)
         };
         // A displaced value may be a large string; free it after the lock is released.
         drop(displaced);
@@ -351,6 +355,24 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         assert!(inbox.pop()?.is_none());
         assert!(inbox.park()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_post_leaves_the_wake_for_the_next_admitted_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Capacity 0 refuses every ordered post even while the log is empty; latest
+        // posts are not counted against it.
+        let inbox = Inbox::new(0);
+        let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+        assert!(inbox.park()?);
+        assert!(matches!(
+            inbox.post(event()?, &sender),
+            Err(Error::QueueFull { .. })
+        ));
+        assert!(receiver.try_recv().is_err());
+        inbox.post(text(1, 1)?, &sender)?;
+        assert!(matches!(receiver.try_recv()?, Message::Wake));
         Ok(())
     }
 
