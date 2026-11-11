@@ -355,7 +355,7 @@ impl Renderer {
             .as_deref()
             .unwrap_or_else(|| unreachable!("list state has configuration"));
         let horizontal = config.axis == ListAxis::Horizontal;
-        let placement = self.layout.row_placement(state.layout);
+        let placement = self.placement(slot);
         let padding = self.layout.padding(state.layout);
         let border = self.layout.border(state.layout);
         let viewport = (if horizontal {
@@ -409,7 +409,7 @@ impl Renderer {
     /// Whether some list on the path from `target` to the root cannot lay out the row
     /// that holds `target`, so that a focus reveal must leave `target` without layout:
     /// the row starts beyond the content cap, the viewport is empty, or float
-    /// precision collapses the viewport or the row to nothing at its position.
+    /// precision collapses the viewport or a subnormal row extent to nothing.
     pub(super) fn focus_unreachable(&self, tree: &Tree, target: NodeId) -> bool {
         let mut child = live(tree, target);
         while let Some(parent) = child.parent() {
@@ -431,14 +431,13 @@ impl Renderer {
                 } else {
                     scroll.logical_offset().y
                 };
-                // Row placement still uses absolute f32 coordinates until the local
-                // placement integration. Tiny rows can therefore collapse even
-                // though the logical scroll offset itself retains precision.
+                // Subnormal extents can still disappear in f64 range selection or
+                // narrow to zero even though large f32 prefix cancellation is gone.
                 if position >= geometry.length
                     || geometry.viewport <= 0.0
                     || offset + f64::from(geometry.viewport) <= offset
-                    || crate::style::number(position + geometry.extent)
-                        <= crate::style::number(position)
+                    || position + geometry.extent <= position
+                    || crate::style::number(geometry.extent) == 0.0
                 {
                     return true;
                 }
@@ -446,6 +445,20 @@ impl Renderer {
             child = parent;
         }
         false
+    }
+
+    /// Precise logical start and axis for a direct row crossing a list boundary.
+    pub(super) fn logical_row_start(&self, tree: &Tree, list: Slot, row: Slot) -> (bool, f64) {
+        let geometry = self.list_geometry(tree, list, self.scale.unwrap_or(1.0));
+        let index = self
+            .list_indices
+            .get(&self.nodes.get(list).id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        (
+            geometry.horizontal,
+            f64::from(geometry.start)
+                + count_points(index.rank(self.nodes.get(row).id)) * geometry.stride,
+        )
     }
 
     /// Scrolls list `slot` by index arithmetic so the row holding the pending focus
@@ -564,18 +577,21 @@ impl Renderer {
         let mut desired = Vec::new();
         // Finite nonnegative ranks are bounded by the number of core children.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        for (offset, id) in index
+        for (rank_offset, id) in index
             .range(
                 first as usize,
                 (last as usize).saturating_sub(first as usize),
             )
             .enumerate()
         {
-            let position = f64::from(start) + (first + count_points(offset)) * stride;
+            let position = f64::from(start) + (first + count_points(rank_offset)) * stride;
             if position >= length {
                 break;
             }
-            desired.push((id, crate::style::number(position)));
+            desired.push((
+                id,
+                crate::style::number((position - offset) * f64::from(scale)),
+            ));
         }
         let wanted: HashSet<NodeId> = desired.iter().map(|&(id, _)| id).collect();
         let previous = std::mem::take(&mut self.nodes.get_mut(slot).children);
@@ -594,8 +610,8 @@ impl Renderer {
         }
     }
 
-    /// Lays out `row` as an independent Taffy root at `position` along the list's main
-    /// axis, with exactly the declared extent and the list's cross size. The row's
+    /// Lays out `row` at origin zero with the declared extent and list cross size.
+    /// `position` is its viewport-relative main-axis placement in device pixels. The row's
     /// island is recomputed only when Taffy has it dirty, and only then are the paint
     /// order caches inside it invalidated.
     fn layout_row(
@@ -657,34 +673,32 @@ impl Renderer {
         row_style.max_size = row_style.min_size;
         row_style.margin = taffy::Rect::zero();
         let cross_start = crate::style::number(before) * scale;
-        // Pinned Taffy applies a relative root's insets after laying out its subtree.
-        // These index-computed offsets leave the ordinary placement read unchanged.
+        // Placement is independent of the island's style so wheel input preserves
+        // Taffy's cached layout even at large logical prefixes.
         row_style.position = taffy::Position::Relative;
-        row_style.inset = taffy::Rect {
-            left: taffy::LengthPercentageAuto::length(
-                border.left
-                    + if horizontal {
-                        position * scale
-                    } else {
-                        padding.left + cross_start
-                    },
-            ),
-            top: taffy::LengthPercentageAuto::length(
-                border.top
-                    + if horizontal {
-                        padding.top + cross_start
-                    } else {
-                        position * scale
-                    },
-            ),
-            right: taffy::LengthPercentageAuto::auto(),
-            bottom: taffy::LengthPercentageAuto::auto(),
+        row_style.inset = taffy::Rect::auto();
+        let local = layout::Placement {
+            x: border.left
+                + if horizontal {
+                    position
+                } else {
+                    padding.left + cross_start
+                },
+            y: border.top
+                + if horizontal {
+                    padding.top + cross_start
+                } else {
+                    position
+                },
+            width,
+            height,
         };
         let node = row_state.layout;
         self.layout.set_style(node, row_style);
         // The row's style fixes its available size, so a clean root's cached layout is
         // already the result: a new style, child list or text measure dirties it.
         if self.layout.dirty(node) {
+            self.counters.layout_writes += 1;
             self.layout
                 .compute_island(node, width, height, |TextLeaf(owner), known, available| {
                     self.nodes.get_mut(owner).measure(
@@ -697,7 +711,7 @@ impl Renderer {
                 });
             self.invalidate_island_order(row);
         }
-        self.layout.force_row_bounds(node, width, height);
+        self.layout.force_row_bounds(node, local);
     }
 
     /// Drops the paint-order caches of `row` and its realized descendants. They are

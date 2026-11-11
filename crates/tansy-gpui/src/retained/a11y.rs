@@ -41,6 +41,24 @@ impl SharedSnapshot {
     }
 }
 
+#[cfg(test)]
+impl Renderer {
+    /// Physical snapshot bounds for checking the shared paint geometry in native tests.
+    pub(crate) fn accessibility_bounds(
+        &self,
+        tree: &Tree,
+        node: NodeId,
+        viewport: Bounds<Pixels>,
+        scale: f32,
+    ) -> Option<accesskit::Rect> {
+        Snapshot::build(tree, self, viewport, scale)
+            .entries
+            .into_iter()
+            .find(|entry| entry.id == node)
+            .and_then(|entry| entry.node.bounds())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Index(usize);
 
@@ -107,10 +125,14 @@ impl Snapshot {
             let node = tree
                 .get(state.id)
                 .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
-            let placement = renderer.layout.row_placement(state.layout);
+            let placement = renderer.placement(slot);
             let (absolute, bounds) = origin.place(placement, scale);
             let child_origin = state.scroll.as_deref().map_or(absolute, |scroll| {
-                absolute.scrolled(scroll.drawing_offset(), scale)
+                if matches!(scroll, super::scroll::ScrollState::List { .. }) {
+                    absolute
+                } else {
+                    absolute.scrolled(scroll.drawing_offset(), scale)
+                }
             });
             let properties = props(node);
             let semantic = match &state.content {

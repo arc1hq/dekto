@@ -74,6 +74,8 @@ pub(super) struct LayoutTree {
     root: LayoutNode,
     row_bounds: std::collections::HashMap<LayoutNode, Placement>,
     scratch: Vec<taffy::NodeId>,
+    #[cfg(test)]
+    row_reads: std::cell::RefCell<std::collections::HashMap<LayoutNode, usize>>,
     /// Bumped by every `compute` that follows a write or runs at a new size, so caches of
     /// laid-out geometry know when they are stale.
     generation: u64,
@@ -90,6 +92,8 @@ impl LayoutTree {
             root,
             row_bounds: std::collections::HashMap::new(),
             scratch: Vec::new(),
+            #[cfg(test)]
+            row_reads: std::cell::RefCell::default(),
             generation: 0,
             computed: None,
         }
@@ -227,25 +231,11 @@ impl LayoutTree {
         self.taffy.unrounded_layout(node.0).padding
     }
 
-    /// Makes `row_placement` report exactly `width` by `height` device pixels for row
-    /// root `node`, at its laid-out origin, even where Taffy grew the root to fit its
-    /// padding and border. Overrides only that minimum; row subtrees still lay out
-    /// normally. Stores nothing when the laid-out size already matches.
-    pub(super) fn force_row_bounds(&mut self, node: LayoutNode, width: f32, height: f32) {
-        let actual = self.placement(node);
-        if actual.width.to_bits() != width.to_bits() || actual.height.to_bits() != height.to_bits()
-        {
-            self.row_bounds.insert(
-                node,
-                Placement {
-                    width,
-                    height,
-                    ..actual
-                },
-            );
-        } else {
-            self.clear_row_bounds(node);
-        }
+    /// Overrides a row's viewport-relative placement without changing its Taffy
+    /// origin or invalidating its cached layout. Also enforces the declared size
+    /// when padding and border would otherwise grow the island root.
+    pub(super) fn force_row_bounds(&mut self, node: LayoutNode, placement: Placement) {
+        self.row_bounds.insert(node, placement);
     }
 
     /// Drops any `force_row_bounds` override of `node`, so its placement is Taffy's
@@ -256,27 +246,31 @@ impl LayoutTree {
         }
     }
 
-    /// Whether any node has a `force_row_bounds` override, so paint must consult them.
-    pub(super) fn has_row_bounds(&self) -> bool {
-        !self.row_bounds.is_empty()
-    }
-
     /// Placement of `node` in device pixels relative to its parent's border box, with
     /// its `force_row_bounds` override applied when it has one.
     pub(super) fn row_placement(&self, node: LayoutNode) -> Placement {
+        #[cfg(test)]
+        {
+            *self.row_reads.borrow_mut().entry(node).or_default() += 1;
+        }
         self.row_bounds
             .get(&node)
             .copied()
             .unwrap_or_else(|| self.placement(node))
     }
 
-    /// Compile the ordinary paint path without a per-node override lookup.
-    pub(super) fn placed<const OVERRIDES: bool>(&self, node: LayoutNode) -> Placement {
-        if OVERRIDES {
+    /// Consult row storage only when crossing a list boundary.
+    pub(super) fn placed(&self, node: LayoutNode, row_root: bool) -> Placement {
+        if row_root {
             self.row_placement(node)
         } else {
             self.placement(node)
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn row_reads(&self, node: LayoutNode) -> usize {
+        self.row_reads.borrow().get(&node).copied().unwrap_or(0)
     }
 
     pub(super) fn placement(&self, node: LayoutNode) -> Placement {
@@ -327,9 +321,10 @@ impl LayoutTree {
 
     /// How far a scroll container's content reaches past its padding box, in device
     /// pixels per axis. Taffy includes the container's end padding.
-    pub(super) fn scroll_extent(&self, node: LayoutNode) -> taffy::Size<f32> {
+    pub(super) fn scroll_extent(&self, node: LayoutNode, row_root: bool) -> taffy::Size<f32> {
         let mut layout = *self.taffy.unrounded_layout(node.0);
-        if let Some(bounds) = self.row_bounds.get(&node) {
+        if row_root {
+            let bounds = self.row_placement(node);
             layout.size.width = bounds.width.max(layout.border.left + layout.border.right);
             layout.size.height = bounds.height.max(layout.border.top + layout.border.bottom);
         }

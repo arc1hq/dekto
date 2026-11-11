@@ -156,20 +156,35 @@ impl Renderer {
             unreachable!("a reachable focus target owns layout state");
         };
         let scale = self.scale.unwrap_or(1.0);
-        let placement = self.layout.row_placement(self.nodes.get(slot).layout);
-        let mut left = placement.x / scale;
-        let mut top = placement.y / scale;
-        let width = placement.width / scale;
-        let height = placement.height / scale;
+        let placement = self.placement(slot);
+        let logical = |device: f32| f64::from(device) / f64::from(scale);
+        let mut left = logical(placement.x);
+        let mut top = logical(placement.y);
+        let width = logical(placement.width);
+        let height = logical(placement.height);
+        let mut child = slot;
         let mut parent = self.nodes.get(slot).parent;
         while let Some(slot) = parent {
+            let list = self.is_list(slot);
+            if list {
+                let (horizontal, start) = self.logical_row_start(tree, slot, child);
+                let row = self.layout.row_placement(self.nodes.get(child).layout);
+                let border = self.layout.border(self.nodes.get(slot).layout);
+                // Replace the row's small drawing translation with its exact logical
+                // prefix before comparing against the precise scroll offset.
+                if horizontal {
+                    left += start + logical(border.left) - logical(row.x);
+                } else {
+                    top += start + logical(border.top) - logical(row.y);
+                }
+            }
+            let placement = self.placement(slot);
             let state = self.nodes.get_mut(slot);
-            let placement = self.layout.row_placement(state.layout);
             let border = self.layout.border(state.layout);
             let mut moved = false;
             if let Some(scroll) = state.scroll.as_mut() {
-                let offset = scroll.drawing_offset();
-                let adjustment = |start: f32, length: f32, viewport: f32, offset: f32| {
+                let offset = scroll.logical_offset();
+                let adjustment = |start: f64, length: f64, viewport: f64, offset: f64| {
                     if start < offset || length > viewport {
                         offset - start
                     } else if start + length > offset + viewport {
@@ -178,29 +193,37 @@ impl Renderer {
                         0.0
                     }
                 };
-                let delta = super::Axes {
+                let mut delta = super::scroll::LogicalAxes {
                     x: adjustment(
-                        left - border.left / scale,
+                        left - logical(border.left),
                         width,
-                        (placement.width - border.left - border.right) / scale,
+                        logical(placement.width - border.left - border.right),
                         offset.x,
                     ),
                     y: adjustment(
-                        top - border.top / scale,
+                        top - logical(border.top),
                         height,
-                        (placement.height - border.top - border.bottom) / scale,
+                        logical(placement.height - border.top - border.bottom),
                         offset.y,
                     ),
                 };
-                moved = scroll.consume_drawing(delta);
-                let offset = scroll.drawing_offset();
+                moved = if list {
+                    scroll.consume(&mut delta)
+                } else {
+                    scroll.consume_drawing(super::Axes {
+                        x: crate::style::number(delta.x),
+                        y: crate::style::number(delta.y),
+                    })
+                };
+                let offset = scroll.logical_offset();
                 left -= offset.x;
                 top -= offset.y;
             }
-            left += placement.x / scale;
-            top += placement.y / scale;
+            left += logical(placement.x);
+            top += logical(placement.y);
             parent = state.parent;
-            if moved && self.is_list(slot) {
+            child = slot;
+            if moved && list {
                 moved_lists.push(slot);
             }
         }

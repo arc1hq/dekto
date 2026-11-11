@@ -252,3 +252,8 @@ fn reserve_leaves_other_trees_alone() {
     let placed = tree.placement(child);
     assert_eq!((placed.width, placed.height), (30.0, 10.0));
 }
+
+#[test]
+fn node_state_keeps_its_compact_size_with_list_placement() {
+    assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 208);
+}

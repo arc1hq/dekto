@@ -837,11 +837,12 @@ impl Renderer {
     /// reachable. Lists clamp their own offsets from index arithmetic.
     fn clamp_scrollers(&mut self, scale: f32) {
         for &slot in &self.scrollers {
+            let row_root = self.is_row_root(slot);
             let state = self.nodes.get_mut(slot);
             if self.list_indices.contains_key(&state.id) {
                 continue;
             }
-            let extent = self.layout.scroll_extent(state.layout);
+            let extent = self.layout.scroll_extent(state.layout, row_root);
             let Some(scroll) = state.scroll.as_mut() else {
                 unreachable!("registered scrollers hold scroll state");
             };
@@ -1005,10 +1006,32 @@ impl Renderer {
             .collect()
     }
 
+    /// Whether this node crosses a list boundary; descendants retain Taffy placement.
+    fn is_row_root(&self, slot: Slot) -> bool {
+        self.nodes.get(slot).parent.is_some_and(|parent| {
+            matches!(
+                self.nodes.get(parent).scroll.as_deref(),
+                Some(scroll::ScrollState::List { .. })
+            )
+        })
+    }
+
+    fn placement(&self, slot: Slot) -> layout::Placement {
+        self.layout
+            .placed(self.nodes.get(slot).layout, self.is_row_root(slot))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_placement_reads(&self, id: NodeId) -> usize {
+        self.nodes
+            .slot(id)
+            .map_or(0, |slot| self.layout.row_reads(self.nodes.get(slot).layout))
+    }
+
     #[cfg(test)]
     pub(crate) fn row_layout(&self, id: NodeId) -> Option<Bounds<Pixels>> {
         let slot = self.nodes.slot(id)?;
-        let placement = self.layout.row_placement(self.nodes.get(slot).layout);
+        let placement = self.placement(slot);
         Some(layout::snapped(
             placement.x,
             placement.y,
