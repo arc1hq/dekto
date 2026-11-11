@@ -71,6 +71,105 @@ pub enum EditError {
     /// No further changed state can be represented by a safe-integer revision.
     #[error("editing revision exhausted")]
     RevisionExhausted,
+    /// The resulting text would push the tree past its combined retained-text budget.
+    #[error("text exceeds the tree's combined text budget")]
+    TreeTextBudget,
+}
+
+/// One native editing command for a live input, applied atomically by
+/// [`crate::Tree::edit_input`]. UTF-16 ranges and offsets are normalized by the
+/// conversion rules above, so no value can split a scalar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditCommand<'a> {
+    /// Typed or committed text, as [`EditState::replace_text_in_range`].
+    Replace {
+        /// Explicit replacement range; `None` uses the mark, else the selection.
+        range: Option<Range<Utf16Offset>>,
+        /// Inserted text, line separators normalized to spaces.
+        text: &'a str,
+    },
+    /// Input-method composition, as [`EditState::replace_and_mark_text_in_range`].
+    ReplaceAndMark {
+        /// Explicit replacement range; `None` uses the mark, else the selection.
+        range: Option<Range<Utf16Offset>>,
+        /// Marked text, line separators normalized to spaces.
+        text: &'a str,
+        /// New selection relative to the inserted text; `None` is a caret after it.
+        selected: Option<Range<Utf16Offset>>,
+    },
+    /// Ends composition and keeps the marked text, as [`EditState::unmark_text`].
+    Unmark,
+    /// Replaces anchor and head (platform text services); retains text and mark.
+    Select {
+        /// Fixed end, rounded forward out of a surrogate pair and clamped to EOF.
+        anchor: Utf16Offset,
+        /// Active end, rounded forward out of a surrogate pair and clamped to EOF.
+        head: Utf16Offset,
+    },
+    /// One grapheme left, as [`EditState::move_left`].
+    MoveLeft {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// One grapheme right, as [`EditState::move_right`].
+    MoveRight {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// To the start of the line, as [`EditState::home`].
+    Home {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// To the end of the line, as [`EditState::end`].
+    End {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// As [`EditState::select_all`].
+    SelectAll,
+    /// As [`EditState::backspace`].
+    Backspace,
+    /// As [`EditState::delete`].
+    Delete,
+}
+
+impl EditCommand<'_> {
+    /// Whether the command can change text; a read-only input rejects exactly these.
+    /// Unmarking keeps the text, so it is not one.
+    #[must_use]
+    pub const fn edits_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Replace { .. } | Self::ReplaceAndMark { .. } | Self::Backspace | Self::Delete
+        )
+    }
+}
+
+/// A rejected native edit of a live input; the tree is left unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum InputEditError {
+    /// No live node has this identity.
+    #[error("node {} does not exist", id.get())]
+    UnknownNode {
+        /// The requested node.
+        id: crate::NodeId,
+    },
+    /// The node exists but is not a text input.
+    #[error("node {} is not a text input", id.get())]
+    NotInput {
+        /// The requested node.
+        id: crate::NodeId,
+    },
+    /// The input has `editable: false`; only selection commands apply.
+    #[error("text input {} is read-only", id.get())]
+    ReadOnly {
+        /// The requested node.
+        id: crate::NodeId,
+    },
+    /// The edit state refused the command.
+    #[error(transparent)]
+    Edit(#[from] EditError),
 }
 
 /// A rejected native selection change; the state is left unchanged.
@@ -241,7 +340,7 @@ impl EditState {
         range: Option<Range<Utf16Offset>>,
         text: &str,
     ) -> Result<EditEffect, EditError> {
-        self.replace(range, text, None, false)
+        self.replace(range, text, None, false, MAX_TEXT_BYTES)
     }
 
     /// Uses the same precedence and atomic normalization as `replace_text_in_range`.
@@ -258,7 +357,13 @@ impl EditState {
         text: &str,
         new_selected_range_relative: Option<Range<Utf16Offset>>,
     ) -> Result<EditEffect, EditError> {
-        self.replace(range, text, new_selected_range_relative, true)
+        self.replace(
+            range,
+            text,
+            new_selected_range_relative,
+            true,
+            MAX_TEXT_BYTES,
+        )
     }
 
     /// Clears composition metadata without changing text or selection.
@@ -339,10 +444,49 @@ impl EditState {
         self.publish(None, selection, self.marked.clone())
             .map_err(|error| match error {
                 EditError::RevisionExhausted => SelectionError::RevisionExhausted,
-                EditError::TextTooLong | EditError::MaxLengthExceeded { .. } => {
+                EditError::TextTooLong
+                | EditError::MaxLengthExceeded { .. }
+                | EditError::TreeTextBudget => {
                     unreachable!("a selection change never edits text")
                 }
             })
+    }
+
+    /// Applies one native command; the resulting text may hold at most `max_bytes`
+    /// UTF-8 bytes: the caller's share of a wider budget, at least the current length
+    /// (so deletion always fits) and at most `MAX_TEXT_BYTES`. An error changes nothing.
+    pub(crate) fn apply(
+        &mut self,
+        command: EditCommand<'_>,
+        max_bytes: usize,
+    ) -> Result<EditEffect, EditError> {
+        debug_assert!((self.text.len()..=MAX_TEXT_BYTES).contains(&max_bytes));
+        match command {
+            EditCommand::Replace { range, text } => {
+                self.replace(range, text, None, false, max_bytes)
+            }
+            EditCommand::ReplaceAndMark {
+                range,
+                text,
+                selected,
+            } => self.replace(range, text, selected, true, max_bytes),
+            EditCommand::Unmark => self.unmark_text(),
+            EditCommand::Select { anchor, head } => {
+                let selection = Selection {
+                    anchor: utf16_to_utf8(&self.text, anchor),
+                    head: utf16_to_utf8(&self.text, head),
+                };
+                self.publish(None, selection, self.marked.clone())
+            }
+            EditCommand::MoveLeft { extend } => self.move_left(extend),
+            EditCommand::MoveRight { extend } => self.move_right(extend),
+            EditCommand::Home { extend } => self.home(extend),
+            EditCommand::End { extend } => self.end(extend),
+            EditCommand::SelectAll => self.select_all(),
+            // Deletion only shrinks the text, so no byte budget can refuse it.
+            EditCommand::Backspace => self.backspace(),
+            EditCommand::Delete => self.delete(),
+        }
     }
 
     /// Selects the entire text with anchor zero and head EOF, retaining the mark.
@@ -458,6 +602,7 @@ impl EditState {
         text: &str,
         relative: Option<Range<Utf16Offset>>,
         mark: bool,
+        max_bytes: usize,
     ) -> Result<EditEffect, EditError> {
         let range = range
             .map(|range| utf16_range_to_utf8(&self.text, range))
@@ -474,6 +619,9 @@ impl EditState {
         let resulting_length = self.text.len() - (range.end.0 - range.start.0) + insertion.len();
         if resulting_length > MAX_TEXT_BYTES {
             return Err(EditError::TextTooLong);
+        }
+        if resulting_length > max_bytes {
+            return Err(EditError::TreeTextBudget);
         }
         let mut candidate = self.text.clone();
         candidate.replace_range(range.start.0..range.end.0, &insertion);

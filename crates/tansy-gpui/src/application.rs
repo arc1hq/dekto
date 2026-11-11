@@ -4,8 +4,11 @@ use gpui::{
     Pixels, Point, Render, StatefulInteractiveElement, Styled, TitlebarOptions, WeakEntity, Window,
     WindowBounds, WindowOptions, div, px, size,
 };
-use std::rc::Rc;
-use tansy_core::{ApplyError, Batch, Event, EventKind, Kind, NodeId, NodeKind, Tree};
+use std::{ops::Range, rc::Rc};
+use tansy_core::{
+    ApplyError, Batch, Event, EventKind, Kind, NodeId, NodeKind, Tree,
+    editing::{self, EditCommand, EditEffect, InputEditError, Utf16Offset},
+};
 
 pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 
@@ -118,6 +121,108 @@ impl Surface {
         (press, release.repaint)
     }
 
+    /// Applies `command` to input `id` through core's single native edit path, which
+    /// enforces read-only, length and budget rules for every route. On a change it
+    /// queues the input's snapshot, schedules a frame and moves the IME candidate
+    /// window. A refused command (read-only, over a limit) is a native no-op.
+    fn edit_input(
+        &mut self,
+        id: NodeId,
+        command: EditCommand<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> EditEffect {
+        let effect = match self.tree.edit_input(id, command) {
+            Ok(effect) => effect,
+            Err(refusal) => {
+                // Callers route only to the live focused input, so just the field's own
+                // rules (read-only, length, budget, revision) can refuse.
+                debug_assert!(
+                    !matches!(
+                        refusal,
+                        InputEditError::UnknownNode { .. } | InputEditError::NotInput { .. }
+                    ),
+                    "{refusal}"
+                );
+                EditEffect::Unchanged
+            }
+        };
+        if effect != EditEffect::Unchanged {
+            self.renderer.post_text_change(&self.tree, id);
+            window.invalidate_character_coordinates();
+            cx.notify();
+        }
+        effect
+    }
+
+    /// Runs a key-down's editing meaning on focused input `id`. Returns whether the
+    /// key was consumed, so GPUI stops propagating it to platform text input.
+    fn input_key(
+        &mut self,
+        id: NodeId,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(action) = crate::retained::key_action(&keystroke.key, keystroke.modifiers) else {
+            return false;
+        };
+        match action {
+            crate::retained::KeyAction::Edit(command) => {
+                // These edits come from the app, not the platform text system, so
+                // tell it; the macOS backend ignores both notifications today.
+                if let EditEffect::Changed { text, .. } = self.edit_input(id, command, window, cx) {
+                    if text {
+                        window.notify_text_input_changed(&self.focus_handle);
+                    } else {
+                        window.notify_text_selection_changed(&self.focus_handle);
+                    }
+                }
+            }
+            crate::retained::KeyAction::Submit => self.renderer.post_submit(&self.tree, id),
+            crate::retained::KeyAction::Traverse => {}
+        }
+        true
+    }
+
+    /// Queues the renderer's pending events for delivery after the current entity
+    /// lease ends, so a callback may re-enter the surface. Deferred effects run when
+    /// GPUI's current update finishes, before the next platform event.
+    fn deliver_deferred(&mut self, cx: &mut Context<Self>) {
+        let events = self.renderer.focus_events();
+        if !events.is_empty() {
+            let callback = self.event.clone();
+            cx.defer(move |_| {
+                for event in events {
+                    callback(event);
+                }
+            });
+        }
+    }
+
+    /// The edit state of the input the platform handler may address now, if any.
+    fn routed(&self) -> Option<(NodeId, &editing::EditState)> {
+        let id = self.renderer.focused_input(&self.tree)?;
+        Some((id, self.tree.edit_state(id)?))
+    }
+
+    /// Whether focused input `id` accepts text; only called with a routed input.
+    fn editable(&self, id: NodeId) -> bool {
+        matches!(
+            self.tree.get(id).map(tansy_core::NodeRef::kind),
+            Some(NodeKind::Element(Kind::TextInput(input))) if input.editable
+        )
+    }
+
+    /// A platform edit: routed to the focused input, or dropped when none is focused
+    /// (the handler outlives the field it was registered for).
+    fn platform_edit(&mut self, command: EditCommand<'_>, window: &Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.renderer.focused_input(&self.tree) {
+            self.edit_input(id, command, window, cx);
+            self.deliver_deferred(cx);
+        }
+    }
+
     /// A press reaches only a live, interested node that is attached to this surface's
     /// root with no hidden ancestor. Geometry can be a frame older than the tree.
     fn deliverable(&self, node: NodeId) -> bool {
@@ -158,11 +263,18 @@ impl Render for Surface {
             .track_focus(&self.focus_handle)
             .role(gpui::Role::Group)
             // No tab_index: Tansy traverses its own tree behind this one handle.
-            .on_key_down(move |event, _, cx| {
-                dispatch_key(&key_down_surface, &event.keystroke, true, event.is_held, cx);
+            .on_key_down(move |event, window, cx| {
+                dispatch_key(
+                    &key_down_surface,
+                    &event.keystroke,
+                    true,
+                    event.is_held,
+                    window,
+                    cx,
+                );
             })
-            .on_key_up(move |event, _, cx| {
-                dispatch_key(&key_up_surface, &event.keystroke, false, false, cx);
+            .on_key_up(move |event, window, cx| {
+                dispatch_key(&key_up_surface, &event.keystroke, false, false, window, cx);
             })
             .child(crate::retained::SurfaceElement::new(
                 cx.entity(),
@@ -176,15 +288,185 @@ impl Render for Surface {
     }
 }
 
+fn utf16_range(range: Range<usize>) -> Range<Utf16Offset> {
+    Utf16Offset(range.start)..Utf16Offset(range.end)
+}
+
+fn plain_range(range: Range<Utf16Offset>) -> Range<usize> {
+    range.start.0..range.end.0
+}
+
+/// One handler for the whole surface; GPUI registers it each frame only while a
+/// `TextInput` is the focus target (see `SurfaceElement::paint`). Every callback first
+/// re-resolves that target, because the same GPUI focus handle serves every field and
+/// the platform may call after focus moved or the field was destroyed; then it is a
+/// no-op or `None`. All offsets here are UTF-16 and go through core's checked
+/// conversions, which round a surrogate-pair interior forward and clamp to EOF.
+impl gpui::EntityInputHandler for Surface {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let (_, edit) = self.routed()?;
+        let text = edit.text();
+        let bytes = editing::utf16_range_to_utf8(text, utf16_range(range));
+        *adjusted_range = Some(plain_range(editing::utf8_range_to_utf16(
+            text,
+            bytes.clone(),
+        )));
+        text.get(bytes.start.0..bytes.end.0).map(str::to_owned)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        ignore_disabled_input: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<gpui::UTF16Selection> {
+        let (id, edit) = self.routed()?;
+        if !ignore_disabled_input && !self.editable(id) {
+            return None;
+        }
+        let selection = edit.selection();
+        let anchor = editing::utf8_to_utf16(edit.text(), selection.anchor).0;
+        let head = editing::utf8_to_utf16(edit.text(), selection.head).0;
+        Some(gpui::UTF16Selection {
+            range: anchor.min(head)..anchor.max(head),
+            reversed: head < anchor,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let (_, edit) = self.routed()?;
+        let marked = edit.marked_range()?;
+        Some(plain_range(editing::utf8_range_to_utf16(
+            edit.text(),
+            marked,
+        )))
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.platform_edit(EditCommand::Unmark, window, cx);
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range.map(utf16_range);
+        self.platform_edit(EditCommand::Replace { range, text }, window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range.map(utf16_range);
+        let selected = new_selected_range.map(utf16_range);
+        self.platform_edit(
+            EditCommand::ReplaceAndMark {
+                range,
+                text: new_text,
+                selected,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let (id, _) = self.routed()?;
+        self.renderer
+            .input_range_bounds(&self.tree, id, utf16_range(range_utf16))
+    }
+
+    fn selection_bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Vec<Bounds<Pixels>> {
+        // A single line has one fragment; an empty range selects nothing.
+        if range_utf16.is_empty() {
+            return Vec::new();
+        }
+        self.routed()
+            .and_then(|(id, _)| {
+                self.renderer
+                    .input_range_bounds(&self.tree, id, utf16_range(range_utf16))
+            })
+            .filter(|bounds| bounds.size.width > Pixels::ZERO)
+            .into_iter()
+            .collect()
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let (id, _) = self.routed()?;
+        self.renderer
+            .input_index_for_point(&self.tree, id, point)
+            .map(|offset| offset.0)
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = EditCommand::Select {
+            anchor: Utf16Offset(range_utf16.start),
+            head: Utf16Offset(range_utf16.end),
+        };
+        self.platform_edit(command, window, cx);
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        let (_, edit) = self.routed()?;
+        Some(edit.text().encode_utf16().count())
+    }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.routed().is_some_and(|(id, _)| self.editable(id))
+    }
+}
+
 /// Delivers after the entity lease ends so callbacks may re-enter the surface.
 fn dispatch_key(
     surface: &WeakEntity<Surface>,
     keystroke: &Keystroke,
     down: bool,
     repeat: bool,
+    window: &Window,
     cx: &mut App,
 ) {
     let delivery = surface.update(cx, |surface, cx| {
+        // The input focused when the key went down owns its editing meaning, even
+        // when the key (Tab) moves focus away.
+        let input = down
+            .then(|| surface.renderer.focused_input(&surface.tree))
+            .flatten();
         let modifiers = keystroke.modifiers;
         surface.renderer.key(
             &surface.tree,
@@ -199,10 +481,18 @@ fn dispatch_key(
             down,
             repeat,
         );
+        let consumed = input.is_some_and(|id| surface.input_key(id, keystroke, window, cx));
         cx.notify();
-        (surface.renderer.focus_events(), surface.event.clone())
+        (
+            surface.renderer.focus_events(),
+            surface.event.clone(),
+            consumed,
+        )
     });
-    if let Ok((events, callback)) = delivery {
+    if let Ok((events, callback, consumed)) = delivery {
+        if consumed {
+            cx.stop_propagation();
+        }
         for event in events {
             callback(event);
         }

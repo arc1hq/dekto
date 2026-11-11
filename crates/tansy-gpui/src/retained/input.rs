@@ -22,8 +22,8 @@ use gpui::{
 };
 use std::ops::Range;
 use tansy_core::{
-    NodeId, Props, Tree,
-    editing::{self, ByteOffset, EditState, Selection, Utf16Offset},
+    Event, EventKind, NodeId, Props, TextChange, TextRange, TextSelection, Tree,
+    editing::{self, ByteOffset, EditCommand, EditState, Selection, Utf16Offset},
 };
 
 /// Logical width of the caret bar.
@@ -98,6 +98,8 @@ struct ScrollKey {
 #[derive(Clone, Debug)]
 struct Placement {
     frame: u64,
+    /// The content box (border box minus border and padding), unclipped.
+    content: Bounds<Pixels>,
     /// The content box (border box minus border and padding) intersected with every clip around the input.
     clip: Bounds<Pixels>,
     /// Device-snapped origin of the line's top-left, scroll offset applied.
@@ -235,6 +237,7 @@ impl InputState {
         });
         self.placement = Some(Placement {
             frame: frame.number,
+            content: frame.content,
             clip: frame.clip,
             origin: gpui::point(snap(frame.content.origin.x - self.scroll), snap(top)),
             line_height,
@@ -375,7 +378,6 @@ impl InputState {
     }
 
     /// The UTF-16 offset of the grapheme boundary closest to window x `x`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "stage 2b's input handler"))]
     pub(super) fn utf16_for_x(
         &self,
         edit: &EditState,
@@ -385,6 +387,43 @@ impl InputState {
         let (placement, shaped) = self.current(edit, frame)?;
         let bytes = Self::byte_for_x(placement, shaped, edit, x);
         Some(editing::utf8_to_utf16(edit.text(), ByteOffset(bytes)))
+    }
+
+    /// Window-space bounds of UTF-16 `range` on the line, after the conversion rule
+    /// rounds both ends out of surrogate pairs: the caret bar for an empty range.
+    /// `None` when the latest frame did not paint the current text.
+    fn range_bounds(
+        &self,
+        edit: &EditState,
+        frame: u64,
+        range: Range<Utf16Offset>,
+    ) -> Option<Bounds<Pixels>> {
+        let (placement, shaped) = self.current(edit, frame)?;
+        let bytes = editing::utf16_range_to_utf8(edit.text(), range);
+        if bytes.start == bytes.end {
+            return Some(Self::caret_rect(placement, shaped, bytes.start.0));
+        }
+        let left = Self::x_for_byte(placement, shaped, bytes.start.0);
+        let right = Self::x_for_byte(placement, shaped, bytes.end.0);
+        Some(Bounds {
+            origin: gpui::point(left, placement.origin.y),
+            size: gpui::size(right - left, placement.line_height),
+        })
+    }
+
+    /// The UTF-16 offset of the grapheme boundary nearest `point`, when the point is
+    /// inside the visible content of the latest frame that painted the current text.
+    fn index_for_point(
+        &self,
+        edit: &EditState,
+        frame: u64,
+        point: Point<Pixels>,
+    ) -> Option<Utf16Offset> {
+        let (placement, _) = self.current(edit, frame)?;
+        if !placement.clip.contains(&point) {
+            return None;
+        }
+        self.utf16_for_x(edit, frame, point.x)
     }
 
     /// The caret bar at the selection head in window coordinates, for IME candidate
@@ -494,6 +533,78 @@ impl Renderer {
         }
     }
 
+    /// The focus target when it is a live, shown `TextInput`: the only node the shared
+    /// GPUI input handler may route to. Callers re-check this on every callback,
+    /// because one GPUI focus handle serves every field.
+    pub(crate) fn focused_input(&self, tree: &Tree) -> Option<NodeId> {
+        self.focus
+            .target
+            .filter(|&id| tree.edit_state(id).is_some() && self.eligible(tree, id))
+    }
+
+    /// The content box input `id` was last recorded with, possibly from an older
+    /// frame; `None` before its first recording.
+    pub(crate) fn input_content_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        Some(state.placement.as_ref()?.content)
+    }
+
+    /// `InputState::range_bounds` of input `id` against the latest frame.
+    pub(crate) fn input_range_bounds(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        range: Range<Utf16Offset>,
+    ) -> Option<Bounds<Pixels>> {
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        state.range_bounds(tree.edit_state(id)?, self.frame, range)
+    }
+
+    /// `InputState::index_for_point` of input `id` against the latest frame.
+    pub(crate) fn input_index_for_point(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        point: Point<Pixels>,
+    ) -> Option<Utf16Offset> {
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        state.index_for_point(tree.edit_state(id)?, self.frame, point)
+    }
+
+    /// Queues a `change_text` snapshot of input `id` when it subscribes. Call after
+    /// any change of its text, selection or mark; the event joins the same queue as
+    /// focus and key events, so post order is preserved.
+    pub(crate) fn post_text_change(&mut self, tree: &Tree, id: NodeId) {
+        let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
+            tree.get(id).map(tansy_core::NodeRef::kind)
+        else {
+            unreachable!("snapshots are posted only after an edit of a live input");
+        };
+        if !input.change_text {
+            return;
+        }
+        let Some(edit) = tree.edit_state(id) else {
+            unreachable!("a TextInput owns edit state");
+        };
+        self.focus.post(Event {
+            node: id,
+            kind: EventKind::ChangeText(snapshot(edit)),
+        });
+    }
+
+    /// Queues `submit` for input `id` when it subscribes.
+    pub(crate) fn post_submit(&mut self, tree: &Tree, id: NodeId) {
+        if let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
+            tree.get(id).map(tansy_core::NodeRef::kind)
+            && input.submit
+        {
+            self.focus.post(Event {
+                node: id,
+                kind: EventKind::Submit,
+            });
+        }
+    }
+
     /// The grapheme boundary of input `id` under window x `x` in the latest frame.
     fn input_offset(&self, tree: &Tree, id: NodeId, x: Pixels) -> Option<(usize, Selection)> {
         let edit = tree.edit_state(id)?;
@@ -508,7 +619,7 @@ impl Renderer {
     /// A primary press at `position`, after focus moved: when it focused the input
     /// under it, places the caret at the closest grapheme boundary, or extends the
     /// selection there when `extend` (Shift) is held, and starts a drag. Returns
-    /// whether the selection changed.
+    /// whether the selection changed, in which case a snapshot was queued.
     pub(crate) fn press_input(
         &mut self,
         tree: &mut Tree,
@@ -532,12 +643,17 @@ impl Renderer {
         } else {
             ByteOffset(offset)
         };
-        select(tree, id, anchor, ByteOffset(offset))
+        let changed = select(tree, id, anchor, ByteOffset(offset));
+        if changed {
+            self.post_text_change(tree, id);
+        }
+        changed
     }
 
     /// A pointer move with the primary button held: a drag that began on the focused
     /// input moves the head to the closest boundary, keeping the anchor. Positions
-    /// beyond either end clamp to it. Returns whether the selection changed.
+    /// beyond either end clamp to it. Returns whether the selection changed, in which
+    /// case a snapshot was queued.
     pub(crate) fn drag_input(&mut self, tree: &mut Tree, position: Point<Pixels>) -> bool {
         let Some(id) = self.input_drag else {
             return false;
@@ -549,7 +665,11 @@ impl Renderer {
         let Some((offset, current)) = self.input_offset(tree, id, position.x) else {
             return false;
         };
-        select(tree, id, current.anchor, ByteOffset(offset))
+        let changed = select(tree, id, current.anchor, ByteOffset(offset));
+        if changed {
+            self.post_text_change(tree, id);
+        }
+        changed
     }
 
     /// What input `id` drew in the latest frame it painted.
@@ -600,4 +720,67 @@ fn select(tree: &mut Tree, id: NodeId, anchor: ByteOffset, head: ByteOffset) -> 
             false
         }
     }
+}
+
+/// The `change_text` payload for `edit`. Edit state keeps its text within
+/// `MAX_TEXT_BYTES`, its revision within `MAX_EDIT_REVISION` and every endpoint on a
+/// scalar boundary, so conversion to UTF-16 always yields a valid snapshot.
+fn snapshot(edit: &EditState) -> TextChange {
+    let text = edit.text();
+    let selection = edit.selection();
+    let utf16 = |offset: ByteOffset| editing::utf8_to_utf16(text, offset);
+    TextChange::new(
+        text.to_owned(),
+        edit.revision(),
+        TextSelection {
+            anchor: utf16(selection.anchor),
+            head: utf16(selection.head),
+        },
+        edit.marked_range().map(|range| TextRange {
+            start: utf16(range.start),
+            end: utf16(range.end),
+        }),
+    )
+    .unwrap_or_else(|error| unreachable!("edit state is always a valid snapshot: {error}"))
+}
+
+/// What a key-down does to a focused `TextInput` before any platform text input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum KeyAction {
+    /// A native editing command.
+    Edit(EditCommand<'static>),
+    /// Enter: submit, never a newline.
+    Submit,
+    /// Tab: focus traversal already ran; the key must not reach text input as `\t`.
+    Traverse,
+}
+
+/// The input meaning of key `name` with `modifiers`, or `None` for keys that belong
+/// to platform text input (printable keys, Space, dead keys and IME keys) or that this
+/// stage does not handle (Alt word moves, clipboard). A handled key stops GPUI
+/// propagation so the platform input context cannot apply it a second time.
+pub(crate) fn key_action(name: &str, modifiers: gpui::Modifiers) -> Option<KeyAction> {
+    let gpui::Modifiers {
+        control,
+        alt,
+        shift: extend,
+        platform,
+        function,
+    } = modifiers;
+    if control || alt || function {
+        return None;
+    }
+    let edit = match (name, platform) {
+        ("tab", _) => return Some(KeyAction::Traverse),
+        ("enter", false) => return Some(KeyAction::Submit),
+        ("backspace", false) => EditCommand::Backspace,
+        ("delete", false) => EditCommand::Delete,
+        ("left", false) => EditCommand::MoveLeft { extend },
+        ("right", false) => EditCommand::MoveRight { extend },
+        ("home", false) | ("left", true) => EditCommand::Home { extend },
+        ("end", false) | ("right", true) => EditCommand::End { extend },
+        ("a", true) if !extend => EditCommand::SelectAll,
+        _ => return None,
+    };
+    Some(KeyAction::Edit(edit))
 }

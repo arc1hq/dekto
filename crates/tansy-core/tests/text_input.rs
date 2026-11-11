@@ -563,3 +563,233 @@ fn native_selection_validates_endpoints_and_advances_only_on_change() -> TestRes
     assert_eq!(tree.revision(), tree_revision);
     Ok(())
 }
+
+fn input_with(id: NodeId, text: &str, configure: impl FnOnce(&mut TextInputProps)) -> Op {
+    let mut props = TextInputProps {
+        default_value: text.into(),
+        ..TextInputProps::default()
+    };
+    configure(&mut props);
+    Op::Create {
+        id,
+        kind: Kind::TextInput(Box::new(props)),
+    }
+}
+
+fn utf16(start: usize, end: usize) -> std::ops::Range<editing::Utf16Offset> {
+    editing::Utf16Offset(start)..editing::Utf16Offset(end)
+}
+
+#[test]
+fn native_edits_track_budget_keep_tree_revision_and_reject_atomically() -> TestResult {
+    use tansy_core::editing::{EditCommand, EditEffect, EditError, InputEditError};
+    let mut tree = Tree::new();
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let view = NodeId::new(FIRST_NODE_ID + 1)?;
+    tree.apply(batch(vec![
+        input_with(id, "ab", |props| props.max_length_utf16 = Some(4)),
+        Op::Create {
+            id: view,
+            kind: Kind::View(Props::default()),
+        },
+    ]))?;
+    let tree_revision = tree.revision();
+    assert_eq!(
+        tree.edit_input(
+            id,
+            EditCommand::Replace {
+                range: None,
+                text: "c",
+            },
+        )?,
+        EditEffect::Changed {
+            text: true,
+            selection: true,
+            mark: false,
+        }
+    );
+    assert_eq!(tree.text_bytes(), 3);
+    let before = tree.clone();
+    // "abc" is 3 units; a surrogate pair would make 5, so nothing is inserted, not
+    // even one half of it.
+    for (target, command, error) in [
+        (
+            id,
+            EditCommand::Replace {
+                range: None,
+                text: "😀",
+            },
+            InputEditError::Edit(EditError::MaxLengthExceeded { limit: 4 }),
+        ),
+        (
+            id,
+            EditCommand::ReplaceAndMark {
+                range: None,
+                text: "xy",
+                selected: None,
+            },
+            InputEditError::Edit(EditError::MaxLengthExceeded { limit: 4 }),
+        ),
+        (
+            view,
+            EditCommand::SelectAll,
+            InputEditError::NotInput { id: view },
+        ),
+        (
+            NodeId::new(FIRST_NODE_ID + 9)?,
+            EditCommand::Backspace,
+            InputEditError::UnknownNode {
+                id: NodeId::new(FIRST_NODE_ID + 9)?,
+            },
+        ),
+    ] {
+        assert_eq!(tree.edit_input(target, command), Err(error));
+        assert_eq!(tree, before);
+    }
+    // Exactly at the limit is accepted.
+    tree.edit_input(
+        id,
+        EditCommand::Replace {
+            range: None,
+            text: "d",
+        },
+    )?;
+    let state = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!(state.text(), "abcd");
+    assert_eq!(state.revision(), 2);
+    assert_eq!(tree.revision(), tree_revision);
+    // Destruction releases the live length, not the initial one.
+    tree.apply(batch(vec![Op::Destroy { id }]))?;
+    assert_eq!(tree.text_bytes(), 0);
+    Ok(())
+}
+
+#[test]
+fn read_only_inputs_reject_text_commands_but_allow_selection() -> TestResult {
+    use tansy_core::editing::{EditCommand, EditEffect, InputEditError, Utf16Offset};
+    let mut tree = Tree::new();
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    tree.apply(batch(vec![input_with(id, "a😀b", |props| {
+        props.editable = false;
+    })]))?;
+    let before = tree.clone();
+    for command in [
+        EditCommand::Replace {
+            range: None,
+            text: "x",
+        },
+        EditCommand::Replace {
+            range: Some(utf16(0, 1)),
+            text: "",
+        },
+        EditCommand::ReplaceAndMark {
+            range: None,
+            text: "か",
+            selected: None,
+        },
+        EditCommand::Backspace,
+        EditCommand::Delete,
+    ] {
+        assert!(command.edits_text());
+        assert_eq!(
+            tree.edit_input(id, command),
+            Err(InputEditError::ReadOnly { id })
+        );
+        assert_eq!(tree, before);
+    }
+    assert_eq!(
+        tree.edit_input(id, EditCommand::Unmark)?,
+        EditEffect::Unchanged
+    );
+    tree.edit_input(id, EditCommand::MoveLeft { extend: true })?;
+    let state = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!(
+        (state.selection().anchor.0, state.selection().head.0),
+        (6, 5)
+    );
+    tree.edit_input(id, EditCommand::SelectAll)?;
+    // A platform selection inside the surrogate pair rounds forward past it.
+    tree.edit_input(
+        id,
+        EditCommand::Select {
+            anchor: Utf16Offset(2),
+            head: Utf16Offset(0),
+        },
+    )?;
+    let state = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!(
+        (state.selection().anchor.0, state.selection().head.0),
+        (5, 0)
+    );
+    assert_eq!(state.text(), "a😀b");
+    // Making the input editable again lets the same command through.
+    tree.apply(batch(vec![Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                editable: Patch::Reset,
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    tree.edit_input(id, EditCommand::Backspace)?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "b");
+    Ok(())
+}
+
+#[test]
+fn native_growth_stops_at_the_combined_text_budget() -> TestResult {
+    use tansy_core::editing::{EditCommand, EditError, InputEditError};
+    let mut tree = Tree::new();
+    let block = "x".repeat(MAX_TEXT_BYTES);
+    let mut next = FIRST_NODE_ID;
+    // Sixteen full raw texts fill the combined budget, in batches under the
+    // per-batch cap.
+    for _ in 0..2 {
+        let mut ops = Vec::new();
+        for _ in 0..8 {
+            ops.push(Op::Create {
+                id: NodeId::new(next)?,
+                kind: Kind::Raw(block.clone()),
+            });
+            next += 1;
+        }
+        tree.apply(batch(ops))?;
+    }
+    let id = NodeId::new(next)?;
+    tree.apply(batch(vec![input_with(id, "", |_| {})]))?;
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES);
+    let insert = |text| EditCommand::Replace { range: None, text };
+    let before = tree.clone();
+    assert_eq!(
+        tree.edit_input(id, insert("a")),
+        Err(InputEditError::Edit(EditError::TreeTextBudget))
+    );
+    assert_eq!(tree, before);
+    // Free three bytes elsewhere; the field may grow into exactly that remainder.
+    tree.apply(batch(vec![Op::Text {
+        id: NodeId::new(FIRST_NODE_ID)?,
+        text: "x".repeat(MAX_TEXT_BYTES - 3),
+    }]))?;
+    let before = tree.clone();
+    assert_eq!(
+        tree.edit_input(id, insert("abcd")),
+        Err(InputEditError::Edit(EditError::TreeTextBudget))
+    );
+    assert_eq!(tree, before);
+    tree.edit_input(id, insert("abc"))?;
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES);
+    // Deletion always fits, even with the budget exhausted.
+    tree.edit_input(id, EditCommand::Backspace)?;
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES - 1);
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "ab");
+    // The per-field limit still binds before the combined one.
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![input_with(id, &block, |_| {})]))?;
+    assert_eq!(
+        tree.edit_input(id, insert("z")),
+        Err(InputEditError::Edit(EditError::TextTooLong))
+    );
+    Ok(())
+}

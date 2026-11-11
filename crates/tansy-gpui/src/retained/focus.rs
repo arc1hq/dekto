@@ -19,6 +19,11 @@ pub(super) struct Focus {
 }
 
 impl Focus {
+    /// Queues a native event behind every event queued before it.
+    pub(super) fn post(&mut self, event: Event) {
+        self.events.push(event);
+    }
+
     /// True only for the keyboard-visible target in an active window.
     pub(super) fn shows_ring_on(&self, id: NodeId) -> bool {
         self.target == Some(id) && self.visible && !self.inactive
@@ -41,7 +46,7 @@ impl Renderer {
         }
     }
 
-    fn eligible(&self, tree: &Tree, id: NodeId) -> bool {
+    pub(super) fn eligible(&self, tree: &Tree, id: NodeId) -> bool {
         tree.get(id).is_some_and(can_focus) && self.shown(tree, id)
     }
 

@@ -498,6 +498,46 @@ impl Tree {
             .set_selection(selection)
     }
 
+    /// Applies one native editing command to input `id`. Not reachable from the
+    /// protocol, and the tree revision never changes. Every native route (keys, IME,
+    /// later paste) goes through here, so `editable: false`, `max_length_utf16`, the
+    /// per-field byte limit and the tree's combined text budget hold for all of them.
+    /// Returns which of text, selection and mark changed.
+    ///
+    /// # Errors
+    /// Rejects unknown nodes, non-inputs, text-changing commands on a read-only input,
+    /// and every [`crate::editing::EditError`], leaving the whole tree unchanged.
+    pub fn edit_input(
+        &mut self,
+        id: NodeId,
+        command: crate::editing::EditCommand<'_>,
+    ) -> Result<crate::editing::EditEffect, crate::editing::InputEditError> {
+        use crate::editing::InputEditError;
+        let slot = *self
+            .ids
+            .get(&id)
+            .ok_or(InputEditError::UnknownNode { id })?;
+        let others = self.text_bytes;
+        let node = self.node_mut(slot);
+        let NodeKind::Element(Kind::TextInput(input)) = &node.kind else {
+            return Err(InputEditError::NotInput { id });
+        };
+        if !input.editable && command.edits_text() {
+            return Err(InputEditError::ReadOnly { id });
+        }
+        let state = node
+            .edit_state
+            .as_deref_mut()
+            .unwrap_or_else(|| unreachable!("input owns state"));
+        // text_bytes includes this field's live text and never exceeds the total, so
+        // the field may grow into exactly the unused remainder.
+        let others = others - state.text().len();
+        let budget = (MAX_TOTAL_TEXT_BYTES - others).min(MAX_TEXT_BYTES);
+        let effect = state.apply(command, budget)?;
+        self.text_bytes = others + state.text().len();
+        Ok(effect)
+    }
+
     /// Returns borrowed native roots in registration order.
     pub fn roots(&self) -> impl Iterator<Item = NodeRef<'_>> {
         self.roots.iter().map(|&slot| self.handle(slot))

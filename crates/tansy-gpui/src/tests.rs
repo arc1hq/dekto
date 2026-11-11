@@ -115,3 +115,5 @@ mod focus;
 mod list;
 
 mod input;
+
+mod typing;

@@ -8,9 +8,10 @@
 //! the cursor the renderer resolved for the pointer.
 use crate::application::Surface;
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, Entity, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, Window, relative, size,
+    App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style,
+    Window, relative, size,
 };
 use tansy_core::Cursor;
 
@@ -97,13 +98,29 @@ impl Element for SurfaceElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let cursor = self.surface.update(cx, |surface, cx| {
+        let (cursor, input) = self.surface.update(cx, |surface, cx| {
             let fill = crate::style::color(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
-            renderer.cursor()
+            // The platform text handler exists only while a TextInput is focused. Its
+            // element bounds are the field's content box; a field culled this frame
+            // keeps its last box, or the surface's before it was ever recorded.
+            let input = renderer.focused_input(tree).map(|id| {
+                (
+                    surface.focus_handle.clone(),
+                    renderer.input_content_bounds(id).unwrap_or(bounds),
+                )
+            });
+            (renderer.cursor(), input)
         });
         window.set_cursor_style(cursor_style(cursor), hitbox);
+        if let Some((focus_handle, content)) = input {
+            window.handle_input(
+                &focus_handle,
+                ElementInputHandler::new(content, self.surface.clone()),
+                cx,
+            );
+        }
         let surface = self.surface.downgrade();
         // GPUI's scrollable `div` converts line deltas with the painting element's
         // `Window::line_height()`; this element pushes no text style, so it is GPUI's
@@ -127,20 +144,29 @@ impl Element for SurfaceElement {
         });
         window.on_mouse_event({
             let surface = surface.clone();
-            move |event: &MouseMoveEvent, phase, _, cx| {
+            move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
                 }
-                let _ = surface.update(cx, |surface, cx| {
+                let delivery = surface.update(cx, |surface, cx| {
                     let Surface { tree, renderer, .. } = surface;
                     let mut repaint = renderer.pointer_moved(tree, event.position);
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        repaint |= renderer.drag_input(tree, event.position);
+                    if event.pressed_button == Some(MouseButton::Left)
+                        && renderer.drag_input(tree, event.position)
+                    {
+                        repaint = true;
+                        window.invalidate_character_coordinates();
                     }
                     if repaint {
                         cx.notify();
                     }
+                    (surface.renderer.focus_events(), surface.event.clone())
                 });
+                if let Ok((events, callback)) = delivery {
+                    for event in events {
+                        callback(event);
+                    }
+                }
             }
         });
         window.on_mouse_event({
@@ -159,14 +185,16 @@ impl Element for SurfaceElement {
         });
         window.on_mouse_event({
             let surface = surface.clone();
-            move |event: &MouseDownEvent, phase, _, cx| {
+            move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
                     let delivery = surface.update(cx, |surface, cx| {
                         let Surface { tree, renderer, .. } = surface;
                         renderer.press(tree, event.position);
                         // Focus moved first, so a press focuses an input and places
                         // its caret in one gesture.
-                        renderer.press_input(tree, event.position, event.modifiers.shift);
+                        if renderer.press_input(tree, event.position, event.modifiers.shift) {
+                            window.invalidate_character_coordinates();
+                        }
                         cx.notify();
                         (surface.renderer.focus_events(), surface.event.clone())
                     });
