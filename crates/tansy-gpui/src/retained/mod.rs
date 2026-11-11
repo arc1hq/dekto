@@ -111,6 +111,27 @@ enum Role {
     Paragraph,
 }
 
+impl Role {
+    /// Layout nodes `Renderer::create` makes for a node of this role.
+    fn layout_nodes(self) -> usize {
+        match self {
+            // Registered with the window, never created by a commit.
+            Role::Root => 0,
+            Role::View => 1,
+            // A container and its measured text leaf.
+            Role::Paragraph => 2,
+        }
+    }
+}
+
+/// What one commit does to a live node's derived state.
+#[derive(Clone, Copy, Debug)]
+enum Derivation {
+    Create(Role),
+    Retire(Slot),
+    Keep,
+}
+
 fn role(node: NodeRef<'_>) -> Option<Role> {
     match node.kind() {
         NodeKind::Root => Some(Role::Root),
@@ -206,9 +227,8 @@ pub(crate) struct Renderer {
 impl Renderer {
     /// Creates derived state for the registered native root `root`.
     pub(crate) fn new(tree: &Tree, root: NodeId) -> Self {
-        let mut layout = LayoutTree::new();
-        let node = layout.container();
-        layout.set_style(node, layout::root_style());
+        let layout = LayoutTree::new();
+        let node = layout.root();
         let mut nodes = Nodes::default();
         let root_slot = nodes.insert(NodeState::new(root, Content::Root, node));
         let mut renderer = Self {
@@ -252,17 +272,19 @@ impl Renderer {
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
-        for &(change, node) in &live_changes {
-            match (self.nodes.slot(change.id), self.active_role(node)) {
-                (None, Some(role)) => {
+        let derivations = self.derivations(&live_changes);
+        self.reserve_created(&derivations);
+        for (&(_, node), derivation) in live_changes.iter().zip(derivations) {
+            match derivation {
+                Derivation::Create(role) => {
                     let slot = self.create(node, role);
                     pending.fresh.push(slot);
                 }
-                (Some(slot), None) => {
+                Derivation::Retire(slot) => {
                     self.nodes.get_mut(slot).marks.retire = true;
                     pending.retire.push(slot);
                 }
-                (Some(_), Some(_)) | (None, None) => {}
+                Derivation::Keep => {}
             }
         }
         let fresh = std::mem::take(&mut pending.fresh);
@@ -351,6 +373,42 @@ impl Renderer {
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
         self.validate_focus(tree);
+    }
+
+    /// Decides every live node's derived-state change before any is made. Creating one
+    /// node never changes another's slot or active role (list rows gain state only
+    /// through list realisation), so this matches deciding each just before making it,
+    /// and storage can be sized for exactly the nodes that get state: never for
+    /// unrealised list rows.
+    fn derivations(
+        &self,
+        live_changes: &[(&tansy_core::NodeChange, NodeRef<'_>)],
+    ) -> Vec<Derivation> {
+        live_changes
+            .iter()
+            .map(
+                |&(change, node)| match (self.nodes.slot(change.id), self.active_role(node)) {
+                    (None, Some(role)) => Derivation::Create(role),
+                    (Some(slot), None) => Derivation::Retire(slot),
+                    (Some(_), Some(_)) | (None, None) => Derivation::Keep,
+                },
+            )
+            .collect()
+    }
+
+    /// Sizes the node arena, and a layout tree that holds only the root (a window's
+    /// first mount, its largest commit), for the nodes this commit creates.
+    fn reserve_created(&mut self, derivations: &[Derivation]) {
+        let mut states = 0_usize;
+        let mut layout_nodes = 0_usize;
+        for derivation in derivations {
+            if let &Derivation::Create(role) = derivation {
+                states += 1;
+                layout_nodes += role.layout_nodes();
+            }
+        }
+        self.nodes.reserve(states);
+        self.nodes.get_mut(self.root).layout = self.layout.reserve(layout_nodes);
     }
 
     fn finish(&mut self, tree: &Tree, mut pending: Pending, destroyed: &[NodeId]) {

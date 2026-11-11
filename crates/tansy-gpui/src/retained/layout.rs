@@ -43,8 +43,11 @@ pub(super) struct Extent {
 
 /// Every `LayoutNode` handed out stays live until `remove`; Taffy indexes its storage
 /// with these keys and panics on stale ones, so no other code may create or keep them.
+/// The tree always holds the window root, created with it and styled `root_style`;
+/// nothing restyles or removes it, and only `reserve` replaces its handle.
 pub(super) struct LayoutTree {
     taffy: TaffyTree<TextLeaf>,
+    root: LayoutNode,
     row_bounds: std::collections::HashMap<LayoutNode, Placement>,
     scratch: Vec<taffy::NodeId>,
     /// Bumped by every `compute` that follows a write or runs at a new size, so caches of
@@ -55,17 +58,58 @@ pub(super) struct LayoutTree {
 }
 
 impl LayoutTree {
+    /// A tree that holds only the window root.
     pub(super) fn new() -> Self {
-        let mut taffy = TaffyTree::new();
-        // GPUI snaps absolute edges after layout; Taffy's own rounding would differ.
-        taffy.disable_rounding();
+        let (taffy, root) = rooted_taffy(TaffyTree::new());
         Self {
             taffy,
+            root,
             row_bounds: std::collections::HashMap::new(),
             scratch: Vec::new(),
             generation: 0,
             computed: None,
         }
+    }
+
+    /// The window root's current handle.
+    pub(super) fn root(&self) -> LayoutNode {
+        self.root
+    }
+
+    /// Makes room for `additional` more nodes and returns the root's handle, which
+    /// callers must store in place of the old one. Taffy 0.15 sizes its per-node arrays
+    /// only at construction (`TaffyTree::with_capacity`; it has no `reserve`), and
+    /// growing them by doubling during a large commit copies every node record made so
+    /// far, about 1.3 KB each. A tree that holds only the root can be rebuilt at the
+    /// right size for the cost of one node, so that is done; a populated tree keeps its
+    /// storage, because rebuilding it would copy every node and invalidate every handle.
+    pub(super) fn reserve(&mut self, additional: usize) -> LayoutNode {
+        if additional == 0 || self.taffy.total_node_count() != 1 {
+            return self.root;
+        }
+        // A tree of one node has no rows, so no override names the old root.
+        debug_assert!(self.row_bounds.is_empty());
+        debug_assert!(
+            self.taffy
+                .style(self.root.0)
+                .is_ok_and(|style| *style == root_style())
+        );
+        // Round up as doubling would: an exact fit makes the first insert after the
+        // mount grow, and so copy, every node record.
+        let needed = additional.saturating_add(1);
+        if needed <= TAFFY_DEFAULT_CAPACITY {
+            // `new` already holds this much; rebuilding would only shrink it.
+            return self.root;
+        }
+        let capacity = needed.checked_next_power_of_two().unwrap_or(needed);
+        let (taffy, root) = rooted_taffy(TaffyTree::with_capacity(capacity));
+        self.taffy = taffy;
+        self.root = root;
+        // The new root has never been laid out: geometry cached against the old one is
+        // stale, and the next compute must run even at an unchanged size.
+        self.generation += 1;
+        self.computed = None;
+        root
     }
 
     /// Changes whenever laid-out geometry may have changed.
@@ -74,18 +118,12 @@ impl LayoutTree {
     }
 
     pub(super) fn container(&mut self) -> LayoutNode {
-        match self.taffy.new_leaf(taffy::Style::default()) {
-            Ok(node) => LayoutNode(node),
-            Err(error) => unreachable!("leaf creation is infallible: {error}"),
-        }
+        new_leaf(&mut self.taffy, taffy::Style::default())
     }
 
     /// A measured text leaf; `bind` names its owner once the owner has a slot.
     pub(super) fn text_leaf(&mut self) -> LayoutNode {
-        match self.taffy.new_leaf(text_leaf_style()) {
-            Ok(node) => LayoutNode(node),
-            Err(error) => unreachable!("leaf creation is infallible: {error}"),
-        }
+        new_leaf(&mut self.taffy, text_leaf_style())
     }
 
     pub(super) fn bind(&mut self, leaf: LayoutNode, owner: Slot) {
@@ -508,9 +546,28 @@ pub(super) fn container_style(
     }
 }
 
+/// `taffy` configured as every layout tree is, holding only a root styled `root_style`.
+fn rooted_taffy(mut taffy: TaffyTree<TextLeaf>) -> (TaffyTree<TextLeaf>, LayoutNode) {
+    // GPUI snaps absolute edges after layout; Taffy's own rounding would differ.
+    taffy.disable_rounding();
+    debug_assert_eq!(taffy.total_node_count(), 0);
+    let root = new_leaf(&mut taffy, root_style());
+    (taffy, root)
+}
+
+fn new_leaf(taffy: &mut TaffyTree<TextLeaf>, style: taffy::Style) -> LayoutNode {
+    match taffy.new_leaf(style) {
+        Ok(node) => LayoutNode(node),
+        Err(error) => unreachable!("leaf creation is infallible: {error}"),
+    }
+}
+
+/// Node capacity of `TaffyTree::new` in Taffy 0.15.0 (`src/tree/taffy_tree.rs:592`).
+const TAFFY_DEFAULT_CAPACITY: usize = 16;
+
 /// The window root: a column filling its definite available space, as the element
 /// renderer's `div().flex().flex_col().size_full()` did.
-pub(super) fn root_style() -> taffy::Style {
+fn root_style() -> taffy::Style {
     taffy::Style {
         display: Display::Flex,
         flex_direction: FlexDirection::Column,

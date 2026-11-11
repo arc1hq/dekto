@@ -180,6 +180,22 @@ pub(super) struct Nodes {
 }
 
 impl Nodes {
+    /// Makes room for `additional` more inserts, so they never grow storage. Reissued
+    /// free slots need no new entry. Growth rounds the capacity up to a power of two, as
+    /// doubling would: an exact fit would make the next insert copy every entry, and
+    /// repeated calls stay linear.
+    pub(super) fn reserve(&mut self, additional: usize) {
+        let needed = self
+            .entries
+            .len()
+            .saturating_add(additional.saturating_sub(self.free.len()));
+        if needed > self.entries.capacity() {
+            let capacity = needed.checked_next_power_of_two().unwrap_or(needed);
+            self.entries.reserve_exact(capacity - self.entries.len());
+        }
+        self.ids.reserve(additional);
+    }
+
     pub(super) fn insert(&mut self, state: NodeState) -> Slot {
         let id = state.id;
         let slot = if let Some(slot) = self.free.pop() {

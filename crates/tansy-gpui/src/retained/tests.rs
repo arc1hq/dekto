@@ -182,3 +182,73 @@ proptest! {
         }
     }
 }
+
+fn fixed_box(width: f32, height: f32) -> taffy::Style {
+    taffy::Style {
+        size: taffy::Size {
+            width: taffy::Dimension::length(width),
+            height: taffy::Dimension::length(height),
+        },
+        ..taffy::Style::default()
+    }
+}
+
+/// Lays out a tree that holds no text leaves.
+fn compute_boxes(tree: &mut layout::LayoutTree) {
+    let root = tree.root();
+    tree.compute(root, 200.0, 100.0, |_, _, _| taffy::Size::ZERO);
+}
+
+/// A tree that holds only its root is rebuilt with room for the coming nodes: the new
+/// root is a window-filling column as before, geometry cached against the old root is
+/// invalidated even at an unchanged size, and children under the new handle lay out.
+#[test]
+fn reserve_rebuilds_a_root_only_tree() {
+    let mut tree = layout::LayoutTree::new();
+    compute_boxes(&mut tree);
+    let laid_out = tree.generation();
+    let root = tree.reserve(64);
+    assert_eq!(tree.root(), root);
+    assert!(tree.dirty(root), "the rebuilt root has never been laid out");
+    assert!(tree.generation() > laid_out);
+    let first = tree.container();
+    let second = tree.container();
+    tree.set_style(first, fixed_box(30.0, 10.0));
+    tree.set_style(second, fixed_box(40.0, 20.0));
+    tree.set_children(root, &[first, second]);
+    let before = tree.generation();
+    compute_boxes(&mut tree);
+    assert!(tree.generation() > before);
+    let root_box = tree.placement(root);
+    assert_eq!((root_box.width, root_box.height), (200.0, 100.0));
+    let below = tree.placement(second);
+    assert_eq!(
+        (below.x, below.y, below.width, below.height),
+        (0.0, 10.0, 40.0, 20.0)
+    );
+}
+
+/// A populated tree, or a request that fits Taffy's default capacity, keeps its
+/// storage: the root handle, every node and the cached geometry all stay valid.
+#[test]
+fn reserve_leaves_other_trees_alone() {
+    let mut tree = layout::LayoutTree::new();
+    let root = tree.root();
+    compute_boxes(&mut tree);
+    let generation = tree.generation();
+    assert_eq!(tree.reserve(0), root);
+    assert_eq!(tree.generation(), generation);
+    // A small first commit must not swap the default tree for a smaller one.
+    assert_eq!(tree.reserve(3), root);
+    assert_eq!(tree.generation(), generation);
+    let child = tree.container();
+    tree.set_style(child, fixed_box(30.0, 10.0));
+    tree.set_children(root, &[child]);
+    compute_boxes(&mut tree);
+    let generation = tree.generation();
+    assert_eq!(tree.reserve(1_000), root);
+    assert_eq!(tree.generation(), generation);
+    assert!(!tree.dirty(root));
+    let placed = tree.placement(child);
+    assert_eq!((placed.width, placed.height), (30.0, 10.0));
+}
