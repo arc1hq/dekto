@@ -252,6 +252,11 @@ fn props(node: NodeRef<'_>) -> &tansy_core::Props {
 }
 
 impl ParagraphState {
+    /// Visible flattened text, already maintained by paragraph rebuilds.
+    pub(super) fn content(&self) -> &str {
+        &self.content
+    }
+
     pub(super) fn new(leaf: layout::LayoutNode) -> Self {
         Self {
             leaf,

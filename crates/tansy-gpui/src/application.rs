@@ -139,10 +139,13 @@ impl Surface {
 }
 
 impl Render for Surface {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key_down_surface = cx.entity().downgrade();
         let key_up_surface = key_down_surface.clone();
-        div()
+        let snapshot = window
+            .is_a11y_active()
+            .then(crate::retained::a11y::SharedSnapshot::default);
+        let host = div()
             .id("tansy-surface")
             .size_full()
             .track_focus(&self.focus_handle)
@@ -154,7 +157,15 @@ impl Render for Surface {
             .on_key_up(move |event, _, cx| {
                 dispatch_key(&key_up_surface, &event.keystroke, false, false, cx);
             })
-            .child(crate::retained::SurfaceElement::new(cx.entity()))
+            .child(crate::retained::SurfaceElement::new(
+                cx.entity(),
+                snapshot.clone(),
+            ));
+        if let Some(snapshot) = snapshot {
+            host.a11y_synthetic_children(move |builder| snapshot.emit(builder))
+        } else {
+            host
+        }
     }
 }
 

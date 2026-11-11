@@ -5227,6 +5227,7 @@ dependencies = [
 name = "tansy-gpui"
 version = "0.0.0"
 dependencies = [
+ "accesskit_consumer",
  "async-channel",
  "gpui",
  "gpui_platform",

@@ -24,6 +24,8 @@ proptest = "=1.12.0"
 # Dev-only: tansy-gpui's memory test counts live heap bytes through this global allocator,
 # which declares the allocator without unsafe code (the workspace forbids unsafe_code).
 stats_alloc = "=0.1.10"
+# Dev-only: validate synthetic trees with the consumer paired with GPUI accesskit 0.24.1.
+accesskit_consumer = "=0.38.0"
 # 0.14.0 verified against the crates.io sparse index; engine APIs must be checked before use.
 rquickjs = "=0.14.0"
 # Zed manifests inspected at this revision: gpui defaults include font-kit, wayland,

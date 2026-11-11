@@ -30,6 +30,7 @@ gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 gpui_platform.workspace = true
 
 [dev-dependencies]
+accesskit_consumer.workspace = true
 gpui = { workspace = true, features = ["test-support", "stacker"] }
 proptest.workspace = true
 stats_alloc.workspace = true

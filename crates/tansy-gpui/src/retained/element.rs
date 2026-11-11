@@ -16,11 +16,15 @@ use tansy_core::Cursor;
 
 pub(crate) struct SurfaceElement {
     surface: Entity<Surface>,
+    snapshot: Option<super::a11y::SharedSnapshot>,
 }
 
 impl SurfaceElement {
-    pub(crate) fn new(surface: Entity<Surface>) -> Self {
-        Self { surface }
+    pub(crate) fn new(
+        surface: Entity<Surface>,
+        snapshot: Option<super::a11y::SharedSnapshot>,
+    ) -> Self {
+        Self { surface, snapshot }
     }
 }
 
@@ -71,6 +75,11 @@ impl Element for SurfaceElement {
         self.surface.update(cx, |surface, _| {
             let Surface { tree, renderer, .. } = surface;
             renderer.layout(tree, bounds, window);
+            if window.is_a11y_active()
+                && let Some(snapshot) = &self.snapshot
+            {
+                snapshot.build(tree, renderer);
+            }
         });
         // GPUI resolves cursor requests against hitboxes, and only prepaint inserts them.
         window.insert_hitbox(bounds, HitboxBehavior::Normal)

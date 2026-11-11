@@ -18,6 +18,7 @@
 //! records its paint pass a second time, after a layout if an overlay touched layout.
 //! A pointer move costs one grid query, plus the nodes entering and leaving hover and a
 //! frame only when hover changes.
+pub(crate) mod a11y;
 mod element;
 mod focus;
 mod hit;
@@ -49,6 +50,8 @@ use text::{ParagraphState, Rebuild};
 /// Deterministic work counters, the evidence for incrementality tests and benchmarks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counters {
+    /// Accessibility snapshots built, only while the platform adapter is active.
+    pub(crate) a11y_builds: u64,
     /// Nodes whose layout style was converted for Taffy.
     pub(crate) styled: u64,
     /// Taffy writes that dirty layout: changed styles, child lists, text leaves.
@@ -83,6 +86,7 @@ impl std::ops::Sub for Counters {
     /// Work done between two readings, `later - earlier`.
     fn sub(self, earlier: Self) -> Self {
         Self {
+            a11y_builds: self.a11y_builds - earlier.a11y_builds,
             styled: self.styled - earlier.styled,
             layout_writes: self.layout_writes - earlier.layout_writes,
             child_reads: self.child_reads - earlier.child_reads,
