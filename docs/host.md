@@ -57,10 +57,20 @@ tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted`
   to `caught` before logging it. Exhaustion interrupts the engine: a bundle that
   swallowed the failure runs only until QuickJS next checks for interrupts, and the
   resulting interrupt is not reported as an exception.
-- An allocation failure that the bundle catches and never hands to `caught` is not
-  detected, nor is one QuickJS absorbs internally without throwing. Such a bundle,
-  or React retrying its own error handling, can keep the JS thread busy on a full
-  heap; native rendering is unaffected and events are refused once the queue fills.
+- A bundle that keeps running on a full heap without letting a failure reach native
+  (it catches failures and never hands them to `caught`, QuickJS absorbs them, or
+  React retries its own error handling) is stopped by a watchdog. QuickJS checks for
+  interrupts once every 10,000 calls and backward jumps. At each check native asks
+  the engine allocator for one reserve of headroom (the reserve size below) and frees
+  it at once. When that is refused at 16 checks within one native turn or one
+  microtask drain, native stops JS and reports `OutOfMemory`, as for any other
+  exhaustion. The count starts again before every turn and every drain, and checks
+  that find headroom neither add to it nor clear it. So a turn that touches the limit,
+  frees memory and finishes is not stopped, while one that spends 160,000 checks with
+  less than one reserve free is, even if it was not allocating.
+- Not detected: a bundle that spreads the retries over many short turns, each with
+  fewer than 16 refused checks. It keeps the JS thread busy on a full heap; native
+  rendering is unaffected and events are refused once the queue fills.
 - Stopping always works. QuickJS stops JS by throwing an uncatchable
   `InternalError: interrupted` that it must allocate; on a full heap it would throw a
   catchable `null` instead, which a loop that swallows exceptions survives forever.

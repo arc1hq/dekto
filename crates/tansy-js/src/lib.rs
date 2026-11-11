@@ -5,12 +5,14 @@ mod scheduler;
 use scheduler::{Scheduler, Source};
 
 mod diagnostics;
+mod heap_probe;
 mod host;
 mod log;
 mod reserve;
 mod runtime;
 mod session;
 mod transport;
+mod watchdog;
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
 use host::{deliver, install};
 pub use log::{
@@ -35,6 +37,7 @@ use std::{
 use tansy_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 use transport::{Clock, Message};
 pub use transport::{Handle, spawn};
+use watchdog::Watchdog;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///

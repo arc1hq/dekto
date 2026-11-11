@@ -38,6 +38,18 @@ impl Reserve {
         })
     }
 
+    /// Bytes the reserve holds back: the headroom a bundle must keep free.
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Records that JS is being stopped because the heap had less than one reserve
+    /// free, so [`Self::exhausted`] answers true without probing. Called from the
+    /// interrupt handler; it touches no engine state.
+    pub(super) fn mark_exhausted(&self) {
+        self.probed.set(Some(true));
+    }
+
     /// Frees the reserve. Called from the interrupt handler while the engine is
     /// running: freeing a string runs no JS and takes no runtime lock, it only returns
     /// the bytes to the engine allocator. Idempotent.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::watchdog::{self, STARVED_CALLS_LIMIT};
 use tansy_core::{EventKind, Kind, NodeId, Op};
 
 /// Small heaps keep exhaustion fast; React and the renderer need a few MiB.
@@ -332,7 +333,8 @@ fn stopping_a_bundle_that_swallows_exhaustion_on_a_full_heap_returns() -> TestRe
     // `null`. QuickJS checks for interrupts on calls and backward jumps, once every
     // 10,000 checks: here the inner back edge sits inside the outer `try`, and after
     // any interrupt the count lands on the `grow()` call, inside the inner `try`, so
-    // no interrupt escapes and the drop below never returns.
+    // no interrupt escapes and the drop below never returns. The watchdog may stop the
+    // loop before the drop does; either stop needs the reserve.
     let source = format!(
         "__tansy.acknowledge({{version:{version}}});\
          const full={{version:{version},ops:[]}};\
@@ -414,6 +416,180 @@ fn an_interrupt_inside_a_commit_getter_keeps_unwinding() -> TestResult {
         stop_reason(&outputs),
         Some(&StopReason::Shutdown),
         "{outputs:?}"
+    );
+    Ok(())
+}
+
+/// Defines `grow`, which adds one retained object to a list, and `fill`, which grows
+/// the list until the heap refuses and swallows that failure, leaving the heap full.
+const FILL: &str = "let head=null;const grow=()=>{head={next:head}};\
+     const fill=()=>{try{for(;;)grow()}catch(_){}};";
+
+/// Waits for a runtime that native never stops to stop by itself.
+fn stops_by_itself(source: &str, memory_bytes: usize) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(limited(source, memory_bytes), move |output| {
+        let _ = sender.send(output);
+    })?;
+    match until_stopped(&receiver) {
+        Ok(outputs) => {
+            handle.join()?;
+            Ok(outputs)
+        }
+        Err(error) => {
+            // Stop the spinning runtime without blocking the failure on its join.
+            thread::spawn(move || drop(handle));
+            Err(error)
+        }
+    }
+}
+
+#[test]
+fn a_bundle_that_swallows_every_failure_on_a_full_heap_stops_by_itself() -> TestResult {
+    let heap = 8 * 1024 * 1024;
+    for source in [
+        // The incident's shape: React's renderRootSync retries its work loop after
+        // handleThrow records the failure, and keeps the work-in-progress tree.
+        "let wip=null,failure=null;\
+         const workLoop=()=>{for(;;)wip={child:wip,props:{}}};\
+         const handleThrow=(thrown)=>{try{failure={thrown}}catch(_){}};\
+         setTimeout(()=>{do{try{workLoop();break}catch(thrown){handleThrow(thrown)}}while(true)})"
+            .to_owned(),
+        // A plain retry loop in the initial script.
+        format!("{FILL}fill();for(;;){{try{{grow()}}catch(_){{}}}}"),
+        // The same loop in a microtask, which runs in a drain rather than a task.
+        format!("{FILL}queueMicrotask(()=>{{fill();for(;;){{try{{grow()}}catch(_){{}}}}}})"),
+        // A timer that retries, then re-arms itself, swallowing that failure too.
+        format!(
+            "{FILL}const tick=()=>{{fill();for(let i=0;i<1000000;i++){{try{{grow()}}catch(_){{}}}}\
+             try{{setTimeout(tick)}}catch(_){{}}}};setTimeout(tick)"
+        ),
+    ] {
+        // Without the watchdog nothing reaches native and the deadline expires.
+        let outputs = stops_by_itself(&source, heap)?;
+        assert_eq!(
+            stop_reason(&outputs),
+            Some(&StopReason::OutOfMemory { limit_bytes: heap }),
+            "{source}: {outputs:?}"
+        );
+        assert!(
+            outputs
+                .iter()
+                .all(|output| matches!(output, Output::Ready | Output::Stopped(_))),
+            "{source}: {outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Runs `source` on the test thread until it idles, with the given heap, and returns
+/// its outputs, why it stopped and the watchdog checks it made.
+fn checked_run(
+    source: &str,
+    memory_bytes: usize,
+) -> Result<(Vec<Output>, StopReason, watchdog::tally::Totals), Box<dyn StdError>> {
+    watchdog::tally::take();
+    let (outputs, reason) = manual_options(limited(source, memory_bytes), Vec::new())?;
+    Ok((outputs, reason, watchdog::tally::take()))
+}
+
+#[test]
+fn a_long_busy_loop_with_headroom_is_never_stopped() -> TestResult {
+    let (outputs, reason, totals) = checked_run(
+        "let i=0;for(;i<2000000;i++){}console.log('done '+i)",
+        SMALL_HEAP,
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        ["done 2000000"],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    // Each iteration makes two interrupt checks: the loop spans about 400 handler calls.
+    assert!(
+        totals.calls >= 10 * u64::from(STARVED_CALLS_LIMIT),
+        "{totals:?}"
+    );
+    assert_eq!(totals.starved, 0, "{totals:?}");
+    Ok(())
+}
+
+#[test]
+fn touching_the_limit_then_freeing_lets_the_turn_finish() -> TestResult {
+    let heap = 8 * 1024 * 1024;
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}setTimeout(()=>{{fill();let i=0;for(;i<50000;i++){{}}\
+             head=null;for(i=0;i<1000000;i++){{}}console.log('recovered')}})"
+        ),
+        heap,
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        ["recovered"],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    // The turn really ran out of headroom, and kept running well past the limit's
+    // worth of handler calls after it recovered.
+    assert!(
+        (1..u64::from(STARVED_CALLS_LIMIT)).contains(&totals.starved),
+        "{totals:?}"
+    );
+    assert!(
+        totals.calls > totals.starved + 4 * u64::from(STARVED_CALLS_LIMIT),
+        "{totals:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_refusal_count_starts_again_each_turn() -> TestResult {
+    let heap = 8 * 1024 * 1024;
+    // Each timer turn spends about ten handler calls on a full heap, then frees it.
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}const turn=()=>{{fill();let i=0;for(;i<50000;i++){{}}head=null;console.log('turn')}};\
+             setTimeout(turn);setTimeout(turn);setTimeout(turn)"
+        ),
+        heap,
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        ["turn", "turn", "turn"],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    // Counted over the whole session the refusals would have stopped it.
+    assert!(
+        totals.starved >= u64::from(STARVED_CALLS_LIMIT),
+        "{totals:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_microtask_drain_starts_its_own_refusal_count() -> TestResult {
+    let heap = 8 * 1024 * 1024;
+    // The task leaves the heap full after about ten handler calls; its microtask
+    // spends about ten more there, then frees it.
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}setTimeout(()=>{{\
+               queueMicrotask(()=>{{let i=0;for(;i<50000;i++){{}}head=null;console.log('drained')}});\
+               fill();let i=0;for(;i<50000;i++){{}}}})"
+        ),
+        heap,
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        ["drained"],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    assert!(
+        totals.starved >= u64::from(STARVED_CALLS_LIMIT),
+        "{totals:?}"
     );
     Ok(())
 }

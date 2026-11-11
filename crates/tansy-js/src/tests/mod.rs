@@ -93,6 +93,15 @@ impl Clock for ManualClock {
 }
 
 fn manual(source: &str, messages: Vec<Step>) -> Result<Vec<Output>, Box<dyn StdError>> {
+    Ok(manual_options(options(source), messages)?.0)
+}
+
+/// Runs the event loop on the test thread with a scripted clock until it idles, and
+/// returns its outputs and the reason it stopped.
+fn manual_options(
+    options: Options,
+    messages: Vec<Step>,
+) -> Result<(Vec<Output>, StopReason), Box<dyn StdError>> {
     let (sender, receiver) = mpsc::sync_channel(4);
     let inbox = Arc::new(transport::Inbox::new(1024));
     for message in messages {
@@ -110,8 +119,8 @@ fn manual(source: &str, messages: Vec<Step>) -> Result<Vec<Output>, Box<dyn StdE
     let outputs = Rc::new(RefCell::new(Vec::new()));
     let collected = outputs.clone();
     let sink: Rc<dyn Fn(Output)> = Rc::new(move |output| collected.borrow_mut().push(output));
-    run(
-        options(source),
+    let reason = run(
+        options,
         &receiver,
         &shutdown,
         &sink,
@@ -120,7 +129,7 @@ fn manual(source: &str, messages: Vec<Step>) -> Result<Vec<Output>, Box<dyn StdE
         &inbox,
     )?;
     drop(sink);
-    Ok(outputs.take())
+    Ok((outputs.take(), reason))
 }
 
 fn console_text(outputs: &[Output]) -> Vec<&str> {
@@ -177,3 +186,5 @@ mod memory;
 mod regression;
 mod slider;
 mod tasks;
+mod unsafe_scope;
+mod watchdog;
