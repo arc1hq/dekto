@@ -1,7 +1,8 @@
 use crate::{Callbacks, Handle, Options, RunError, retained::Renderer};
 use gpui::{
-    AppContext, Bounds, Context, IntoElement, Pixels, Point, Render, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, Context, InteractiveElement, IntoElement, Keystroke, ParentElement,
+    Pixels, Point, Render, StatefulInteractiveElement, Styled, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowOptions, div, px, size,
 };
 use std::rc::Rc;
 use tansy_core::{ApplyError, Batch, Event, EventKind, Kind, NodeId, NodeKind, Tree};
@@ -139,7 +140,54 @@ impl Surface {
 
 impl Render for Surface {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::retained::SurfaceElement::new(cx.entity())
+        let key_down_surface = cx.entity().downgrade();
+        let key_up_surface = key_down_surface.clone();
+        div()
+            .id("tansy-surface")
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .role(gpui::Role::Group)
+            // No tab_index: Tansy traverses its own tree behind this one handle.
+            .on_key_down(move |event, _, cx| {
+                dispatch_key(&key_down_surface, &event.keystroke, true, event.is_held, cx);
+            })
+            .on_key_up(move |event, _, cx| {
+                dispatch_key(&key_up_surface, &event.keystroke, false, false, cx);
+            })
+            .child(crate::retained::SurfaceElement::new(cx.entity()))
+    }
+}
+
+/// Delivers after the entity lease ends so callbacks may re-enter the surface.
+fn dispatch_key(
+    surface: &WeakEntity<Surface>,
+    keystroke: &Keystroke,
+    down: bool,
+    repeat: bool,
+    cx: &mut App,
+) {
+    let delivery = surface.update(cx, |surface, cx| {
+        let modifiers = keystroke.modifiers;
+        surface.renderer.key(
+            &surface.tree,
+            &keystroke.key,
+            tansy_core::Modifiers {
+                control: modifiers.control,
+                alt: modifiers.alt,
+                shift: modifiers.shift,
+                platform: modifiers.platform,
+                function: modifiers.function,
+            },
+            down,
+            repeat,
+        );
+        cx.notify();
+        (surface.renderer.focus_events(), surface.event.clone())
+    });
+    if let Ok((events, callback)) = delivery {
+        for event in events {
+            callback(event);
+        }
     }
 }
 

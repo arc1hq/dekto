@@ -533,3 +533,200 @@ fn oversized_key_keeps_native_focus_visible_and_subsequent_navigation() -> TestR
     }));
     Ok(())
 }
+
+#[test]
+fn focus_host_routes_keys_without_gpui_tab_stops_or_extra_frames() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let emitted = events.clone();
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
+    });
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(65536, focusable()),
+            append(0, 65536),
+            view(65537, focusable()),
+            append(0, 65537),
+        ],
+    )?;
+    cx.update(|window, cx| {
+        let handle = entity.read(cx).focus_handle.clone();
+        assert!(handle.is_focused(window));
+        assert!(!handle.tab_stop);
+        window.blur(cx);
+        window.focus_next(cx);
+        assert!(window.focused(cx).is_none());
+        window.focus_prev(cx);
+        assert!(window.focused(cx).is_none());
+        window.focus(&handle, cx);
+    });
+    // Settle GPUI's initial mouse-to-keyboard modality refresh before counting frames.
+    cx.simulate_keystrokes("left");
+    cx.update(|_, _| {});
+    // Each transition crosses the host's dispatch node and changes focus exactly once.
+    for (shift, target) in [
+        (false, 65536),
+        (false, 65537),
+        (false, 65536),
+        (true, 65537),
+    ] {
+        let before = cx.update(|_, cx| entity.read(cx).renderer.frames());
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                key: "tab".into(),
+                modifiers: gpui::Modifiers {
+                    shift,
+                    ..gpui::Modifiers::default()
+                },
+                ..Default::default()
+            },
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.update(|window, cx| {
+            let surface = entity.read(cx);
+            assert!(surface.focus_handle.is_focused(window));
+            assert_eq!(surface.renderer.frames(), before + 1);
+        });
+        assert_eq!(
+            events.borrow().last(),
+            Some(&Event {
+                node: id(target),
+                kind: EventKind::Focus,
+            })
+        );
+    }
+    events.borrow_mut().clear();
+    let keystroke = gpui::Keystroke {
+        key: "a".into(),
+        ..Default::default()
+    };
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    assert_eq!(
+        events.borrow().as_slice(),
+        [
+            Event {
+                node: id(65537),
+                kind: EventKind::KeyDown {
+                    key: tansy_core::Key::new("a".into())?,
+                    modifiers: Modifiers::default(),
+                    repeat: false,
+                },
+            },
+            Event {
+                node: id(65537),
+                kind: EventKind::KeyUp {
+                    key: tansy_core::Key::new("a".into())?,
+                    modifiers: Modifiers::default(),
+                },
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn focus_host_preserves_window_filling_geometry_without_key_layout() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(
+                65536,
+                Props {
+                    focusable: true,
+                    style: Style {
+                        width: Some(Length::Percent(NonNegative::new(100.0)?)),
+                        height: Some(Length::Percent(NonNegative::new(100.0)?)),
+                        ..Style::default()
+                    },
+                    ..Props::default()
+                },
+            ),
+            append(0, 65536),
+        ],
+    )?;
+    let expected = cx.update(|window, _| Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: window.viewport_size(),
+    });
+    assert_eq!(painted(cx, &entity, id(65536)), Some(expected));
+    let writes = cx.update(|_, cx| entity.read(cx).renderer.counters().layout_writes);
+    cx.simulate_keystrokes("tab a");
+    cx.update(|_, cx| {
+        assert_eq!(entity.read(cx).renderer.counters().layout_writes, writes);
+    });
+    assert_eq!(painted(cx, &entity, id(65536)), Some(expected));
+    Ok(())
+}
+
+#[test]
+fn focus_host_has_stable_accessibility_identity_and_group_role() {
+    use gpui::{Element, IntoElement, Render};
+
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.update(|window, cx| {
+        entity.update(cx, |surface, cx| {
+            let host = surface.render(window, cx).into_element();
+            assert_eq!(host.id(), Some("tansy-surface".into()));
+            assert_eq!(host.a11y_role(), Some(gpui::Role::Group));
+        });
+    });
+}
+
+#[test]
+fn focus_host_refocuses_on_click_and_keeps_focus_across_activation() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let emitted = events.clone();
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(move |window, cx| {
+        surface(
+            Rc::new(move |event| emitted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
+    });
+    commit(
+        cx,
+        &entity,
+        vec![view(65536, focusable()), append(0, 65536)],
+    )?;
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.blur(cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_click(point(px(10.0), px(10.0)), gpui::Modifiers::default());
+    cx.update(|window, cx| {
+        assert!(entity.read(cx).focus_handle.is_focused(window));
+    });
+    events.borrow_mut().clear();
+    cx.simulate_keystrokes("a");
+    assert!(events.borrow().iter().any(|event| {
+        event.node == id(65536) && matches!(event.kind, EventKind::KeyDown { .. })
+    }));
+    events.borrow_mut().clear();
+    cx.deactivate_window();
+    cx.update(|window, cx| {
+        assert!(entity.read(cx).focus_handle.is_focused(window));
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+    Ok(())
+}
