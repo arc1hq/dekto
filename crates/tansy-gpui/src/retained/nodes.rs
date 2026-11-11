@@ -118,8 +118,10 @@ pub(super) struct NodeState {
     /// Clips descendants' paint and hits to the padding box: `overflow: hidden` or any
     /// scroll axis. Always false for the root and paragraphs.
     pub(super) clips: bool,
-    /// Native scroll offset of a `View` with scroll axes; dropped with the node.
-    pub(super) scroll: Option<ScrollState>,
+    /// Native scroll offset of a `View` with scroll axes; dropped with the node. Boxed
+    /// because few nodes scroll and the precise list variant would otherwise widen every
+    /// node by 16 bytes.
+    pub(super) scroll: Option<Box<ScrollState>>,
     /// Cached child-order check used by culled paint.
     pub(super) order: Option<ChildOrder>,
     pub(super) marks: Marks,

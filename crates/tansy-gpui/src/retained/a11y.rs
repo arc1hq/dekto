@@ -109,9 +109,9 @@ impl Snapshot {
                 .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
             let placement = renderer.layout.row_placement(state.layout);
             let (absolute, bounds) = origin.place(placement, scale);
-            let child_origin = state
-                .scroll
-                .map_or(absolute, |scroll| absolute.scrolled(scroll.offset(), scale));
+            let child_origin = state.scroll.as_deref().map_or(absolute, |scroll| {
+                absolute.scrolled(scroll.drawing_offset(), scale)
+            });
             let properties = props(node);
             let semantic = match &state.content {
                 Content::Paragraph(paragraph) => {

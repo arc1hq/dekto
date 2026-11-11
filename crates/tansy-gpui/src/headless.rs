@@ -30,6 +30,15 @@ pub struct ScrollOffset {
     pub y: f32,
 }
 
+/// Exact native logical scroll position, including subpixel offsets in long lists.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PreciseScrollOffset {
+    /// Horizontal logical offset.
+    pub x: f64,
+    /// Vertical logical offset.
+    pub y: f64,
+}
+
 /// Logical-point rectangle a node was painted with, in window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaintedBounds {
@@ -447,6 +456,20 @@ impl Headless {
                 .map(|offset| ScrollOffset {
                     x: f32::from(offset.x),
                     y: f32::from(offset.y),
+                })
+        })
+    }
+
+    /// Native logical offset without f32 conversion, preserving subpixel list state.
+    pub fn precise_scroll_offset(&mut self, node: NodeId) -> Option<PreciseScrollOffset> {
+        self.context.update(|_, cx| {
+            self.view
+                .read(cx)
+                .renderer
+                .logical_scroll_offset(node)
+                .map(|offset| PreciseScrollOffset {
+                    x: offset.x,
+                    y: offset.y,
                 })
         })
     }

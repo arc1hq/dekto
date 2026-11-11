@@ -1761,3 +1761,115 @@ fn a_view_with_hidden_children_becomes_a_list_without_orphaned_slots() -> TestRe
     );
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn large_list_offsets_keep_quarter_point_wheels_and_fractional_maxima() -> TestResult {
+    for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
+        let mut native = crate::headless::Headless::new()?;
+        let mut ops = rows(2, axis, Some(0.0))?;
+        if let Some(Op::Create {
+            kind: Kind::View(props),
+            ..
+        }) = ops.first_mut()
+        {
+            props.list = Some(config(axis, 8_388_607.875, Some(0.0))?);
+        }
+        native.handle().submit(batch(ops))?;
+        native.apply_next()?;
+        let horizontal = axis == ListAxis::Horizontal;
+        let scroll = |native: &mut crate::headless::Headless, distance: f32| {
+            native.scroll_at(
+                (50.0, 50.0),
+                if horizontal { -distance } else { 0.0 },
+                if horizontal { 0.0 } else { -distance },
+            );
+        };
+        let offset = |native: &mut crate::headless::Headless| -> Result<f64, Box<dyn Error>> {
+            let offset = native
+                .precise_scroll_offset(id(LIST))
+                .ok_or("list missing")?;
+            Ok(if horizontal { offset.x } else { offset.y })
+        };
+        scroll(&mut native, 16_776_000.0);
+        scroll(&mut native, 0.25);
+        assert_eq!(offset(&mut native)?.to_bits(), 16_776_000.25_f64.to_bits());
+        scroll(&mut native, 2_000.0);
+        let maximum: f64 = if horizontal {
+            16_777_015.75
+        } else {
+            16_777_115.75
+        };
+        assert_eq!(offset(&mut native)?.to_bits(), maximum.to_bits());
+        scroll(&mut native, -0.25);
+        assert_eq!(offset(&mut native)?.to_bits(), (maximum - 0.25).to_bits());
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn dormant_nested_list_preserves_precise_offset_when_hidden_and_shown() -> TestResult {
+    let mut native = crate::headless::Headless::new()?;
+    let mut ops = rows(1, ListAxis::Vertical, Some(0.0))?;
+    ops.extend([
+        view(
+            300_000,
+            Props {
+                list: Some(config(ListAxis::Vertical, 8_388_607.875, Some(0.0))?),
+                style: Style {
+                    width: Some(points(200.0)),
+                    height: Some(points(20.0)),
+                    ..Style::default()
+                },
+                ..Props::default()
+            },
+        ),
+        append(FIRST, 300_000),
+        view(300_001, Props::default()),
+        append(300_000, 300_001),
+        view(300_002, Props::default()),
+        append(300_000, 300_002),
+    ]);
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    native.scroll_at((50.0, 10.0), 0.0, -16_776_000.0);
+    native.scroll_at((50.0, 10.0), 0.0, -0.25);
+    assert_eq!(
+        native
+            .precise_scroll_offset(id(300_000))
+            .ok_or("inner missing")?
+            .y
+            .to_bits(),
+        16_776_000.25_f64.to_bits()
+    );
+    for hidden in [true, false] {
+        native.handle().submit(batch(vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                hidden: Patch::Set(hidden),
+                ..PropsPatch::default()
+            },
+        }]))?;
+        native.apply_next()?;
+        if hidden {
+            assert!(native.precise_scroll_offset(id(300_000)).is_none());
+        }
+    }
+    assert_eq!(
+        native
+            .precise_scroll_offset(id(300_000))
+            .ok_or("restored inner missing")?
+            .y
+            .to_bits(),
+        16_776_000.25_f64.to_bits()
+    );
+    native.scroll_at((50.0, 10.0), 0.0, -0.25);
+    assert_eq!(
+        native
+            .precise_scroll_offset(id(300_000))
+            .ok_or("restored inner missing")?
+            .y
+            .to_bits(),
+        16_776_000.5_f64.to_bits()
+    );
+    Ok(())
+}

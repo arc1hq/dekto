@@ -788,3 +788,39 @@ fn each_wrapped_row_of_aligned_text_has_its_own_shift() -> TestResult {
     assert_eq!(events.borrow().as_slice(), [id(65541)]);
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn precise_list_passes_fractional_edge_remainder_to_ordinary_scroll_view() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = nested(Scroll::Vertical);
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(INNER)
+        {
+            props.scroll = Scroll::None;
+            props.list = Some(Box::new(tansy_core::ListConfig {
+                axis: tansy_core::ListAxis::Vertical,
+                item_extent: tansy_core::ItemExtent::new(16_777_215.75)?,
+                overscan: Some(tansy_core::Overscan::new(0.0)?),
+            }));
+        }
+    }
+    commit(cx, &entity, ops)?;
+    let over_inner = bounds_of(cx, &entity, VIEWPORT)?.origin + point(px(10.0), px(10.0));
+    wheel(cx, over_inner, pixels(0.0, -16_777_115.0));
+    wheel(cx, over_inner, pixels(0.0, -1.25));
+    assert_eq!(offset(cx, &entity, VIEWPORT), Some(point(0.0, 0.5)));
+    assert_eq!(
+        cx.update(|_, cx| entity
+            .read(cx)
+            .renderer
+            .logical_scroll_offset(id(INNER))
+            .map(|offset| offset.y.to_bits())),
+        Some(16_777_115.75_f64.to_bits())
+    );
+    Ok(())
+}

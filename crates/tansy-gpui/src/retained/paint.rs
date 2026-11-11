@@ -756,14 +756,14 @@ fn visit_clipping<const OVERRIDES: bool>(
         clip: Some(inner_id),
         scroller: context.scroller,
     };
-    if let Some(scroll) = state.scroll {
+    if let Some(&scroll) = state.scroll.as_deref() {
         children.scroller = Some(traversal.hits.push_scroller(
             ticket,
             bounds,
             outer.unwrap_or_else(|| traversal.hits.viewport()),
             context.scroller,
         ));
-        let offset = scroll.offset();
+        let offset = scroll.drawing_offset();
         children.parent = children.parent.scrolled(offset, scale);
         for bar in scroll.indicators(own).into_iter().flatten() {
             stack.push(scratch.defer(ClippedQuad {

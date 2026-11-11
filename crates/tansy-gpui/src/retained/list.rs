@@ -1,7 +1,7 @@
 //! Fixed-extent row order and visibility. Geometry never walks omitted rows.
 use super::layout::{self, TextLeaf};
 use super::nodes::{Content, Slot};
-use super::scroll::Axes;
+use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
 use gpui::Window;
 use std::collections::HashSet;
@@ -217,10 +217,10 @@ impl Renderer {
         }
         for slot in slots.into_iter().rev() {
             let state = self.nodes.get(slot);
-            if let Some(scroll) = state.scroll
-                && scroll.offset() != Axes::ZERO
+            if let Some(scroll) = state.scroll.as_deref()
+                && scroll.logical_offset() != LogicalAxes::ZERO
             {
-                self.dormant_scroll.insert(state.id, scroll);
+                self.dormant_scroll.insert(state.id, Box::new(*scroll));
             }
             self.retire(slot);
         }
@@ -423,20 +423,20 @@ impl Renderer {
                     .nodes
                     .get(slot)
                     .scroll
+                    .as_deref()
+                    .copied()
                     .unwrap_or_else(|| unreachable!("lists scroll"));
                 let offset = if geometry.horizontal {
-                    scroll.offset().x
+                    scroll.logical_offset().x
                 } else {
-                    scroll.offset().y
+                    scroll.logical_offset().y
                 };
-                // Near the 2^24 cap an f32 offset's spacing exceeds a small viewport,
-                // so adding the viewport leaves the offset unchanged and the window
-                // computed from it is empty. Likewise a tiny extent at a large
-                // position rounds to the same f32 at both edges, so the row would
-                // be laid out with no main-axis size.
+                // Row placement still uses absolute f32 coordinates until the local
+                // placement integration. Tiny rows can therefore collapse even
+                // though the logical scroll offset itself retains precision.
                 if position >= geometry.length
                     || geometry.viewport <= 0.0
-                    || offset + geometry.viewport <= offset
+                    || offset + f64::from(geometry.viewport) <= offset
                     || crate::style::number(position + geometry.extent)
                         <= crate::style::number(position)
                 {
@@ -478,26 +478,26 @@ impl Renderer {
                         .as_mut()
                         .unwrap_or_else(|| unreachable!("lists scroll"));
                     let current = if horizontal {
-                        scroll.offset().x
+                        scroll.logical_offset().x
                     } else {
-                        scroll.offset().y
+                        scroll.logical_offset().y
                     };
-                    let start = crate::style::number(position);
-                    let end = crate::style::number(position + extent);
-                    let desired = if start < current || end - start > viewport {
+                    let start = position;
+                    let end = position + extent;
+                    let desired = if start < current || end - start > f64::from(viewport) {
                         start
-                    } else if end > current + viewport {
-                        end - viewport
+                    } else if end > current + f64::from(viewport) {
+                        end - f64::from(viewport)
                     } else {
                         current
                     };
                     let mut delta = if horizontal {
-                        Axes {
+                        LogicalAxes {
                             x: current - desired,
                             y: 0.0,
                         }
                     } else {
-                        Axes {
+                        LogicalAxes {
                             x: 0.0,
                             y: current - desired,
                         }
@@ -534,25 +534,27 @@ impl Renderer {
             .scroll
             .as_mut()
             .unwrap_or_else(|| unreachable!("lists scroll"));
-        let max = crate::style::number((length - f64::from(viewport)).max(0.0));
-        scroll.clamp(if horizontal {
-            Axes { x: max, y: 0.0 }
+        let max = (length - f64::from(viewport)).max(0.0);
+        scroll.clamp_logical(if horizontal {
+            LogicalAxes { x: max, y: 0.0 }
         } else {
-            Axes { x: 0.0, y: max }
+            LogicalAxes { x: 0.0, y: max }
         });
         self.reveal_list_row(tree, slot, geometry);
         let scroll = self
             .nodes
             .get(slot)
             .scroll
+            .as_deref()
+            .copied()
             .unwrap_or_else(|| unreachable!("lists scroll"));
         let offset = if horizontal {
-            scroll.offset().x
+            scroll.logical_offset().x
         } else {
-            scroll.offset().y
+            scroll.logical_offset().y
         };
-        let lower = (f64::from(offset) - overscan - f64::from(start) - extent) / stride;
-        let upper = (f64::from(offset + viewport) + overscan - f64::from(start)) / stride;
+        let lower = (offset - overscan - f64::from(start) - extent) / stride;
+        let upper = ((offset + f64::from(viewport)) + overscan - f64::from(start)) / stride;
         let first = (lower.floor().max(-1.0) + 1.0).min(count_points(count));
         let last = upper.ceil().max(0.0).min(count_points(count));
         let index = self

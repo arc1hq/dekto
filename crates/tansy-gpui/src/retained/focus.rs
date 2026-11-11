@@ -163,7 +163,7 @@ impl Renderer {
             let border = self.layout.border(state.layout);
             let mut moved = false;
             if let Some(scroll) = state.scroll.as_mut() {
-                let offset = scroll.offset();
+                let offset = scroll.drawing_offset();
                 let adjustment = |start: f32, length: f32, viewport: f32, offset: f32| {
                     if start < offset || length > viewport {
                         offset - start
@@ -173,7 +173,7 @@ impl Renderer {
                         0.0
                     }
                 };
-                let mut delta = super::Axes {
+                let delta = super::Axes {
                     x: adjustment(
                         left - border.left / scale,
                         width,
@@ -187,8 +187,8 @@ impl Renderer {
                         offset.y,
                     ),
                 };
-                moved = scroll.consume(&mut delta);
-                let offset = scroll.offset();
+                moved = scroll.consume_drawing(delta);
+                let offset = scroll.drawing_offset();
                 left -= offset.x;
                 top -= offset.y;
             }

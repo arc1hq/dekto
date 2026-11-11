@@ -45,6 +45,7 @@ use gpui::{Bounds, Pixels, Point, Window};
 use interaction::Interaction;
 use layout::{LayoutTree, TextLeaf};
 use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
+pub(crate) use scroll::LogicalAxes;
 use scroll::{Axes, ScrollState};
 use std::collections::{HashMap, HashSet};
 use tansy_core::{
@@ -234,7 +235,7 @@ pub(crate) struct Renderer {
     /// kept current for every commit, whether or not the list is in a window.
     list_indices: HashMap<NodeId, list::RowIndex>,
     /// User scroll positions survive eviction of layout and shaped text.
-    dormant_scroll: HashMap<NodeId, ScrollState>,
+    dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
     interaction: Interaction,
     counters: Counters,
     focus: focus::Focus,
@@ -563,10 +564,15 @@ impl Renderer {
         state.hidden = props.hidden;
         // Core keeps `scroll` at none on Text.
         debug_assert!(matches!(state.content, Content::View) || props.scroll == Scroll::None);
-        match (state.scroll.as_mut(), ScrollState::new(scroll_axes(props))) {
-            (Some(existing), Some(_)) => existing.set_axes(scroll_axes(props)),
+        match (
+            state.scroll.as_mut(),
+            ScrollState::new(scroll_axes(props), props.list.is_some()),
+        ) {
+            (Some(existing), Some(_)) => {
+                existing.configure(scroll_axes(props), props.list.is_some());
+            }
             (None, Some(fresh)) => {
-                state.scroll = Some(fresh);
+                state.scroll = Some(Box::new(fresh));
                 self.scrollers.insert(slot);
             }
             (Some(_), None) => {
@@ -889,9 +895,9 @@ impl Renderer {
     pub(crate) fn scroll(&mut self, position: Point<Pixels>, delta: Point<Pixels>) -> bool {
         // Content moving under the pointer re-resolves hover in the frame this requests.
         self.pointer_at(position);
-        let mut remaining = Axes {
-            x: f32::from(delta.x),
-            y: f32::from(delta.y),
+        let mut remaining = LogicalAxes {
+            x: f64::from(f32::from(delta.x)),
+            y: f64::from(f32::from(delta.y)),
         };
         let mut moved = false;
         for ticket in self.hits.scroll_chain(position) {
@@ -914,8 +920,25 @@ impl Renderer {
     /// Scroll offset of `id` in logical points, if it is a scroll container.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn scroll_offset(&self, id: NodeId) -> Option<Point<Pixels>> {
-        let offset = self.nodes.get(self.nodes.slot(id)?).scroll?.offset();
+        let offset = self
+            .nodes
+            .get(self.nodes.slot(id)?)
+            .scroll
+            .as_deref()?
+            .drawing_offset();
         Some(gpui::point(gpui::px(offset.x), gpui::px(offset.y)))
+    }
+
+    /// Exact logical scroll position for headless assertions, including lists.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn logical_scroll_offset(&self, id: NodeId) -> Option<LogicalAxes> {
+        let offset = self
+            .nodes
+            .get(self.nodes.slot(id)?)
+            .scroll
+            .as_deref()?
+            .logical_offset();
+        Some(offset)
     }
 
     /// A display-scale change invalidates every converted style and measured size.
