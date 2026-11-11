@@ -4,7 +4,7 @@
 //! call the listener body that paint registers while the adapter is active.
 use super::{fixtures::*, *};
 use crate::retained::a11y::AccessibilityAction::{self, Blur, Click, Focus, ScrollIntoView};
-use gpui::accesskit::Action;
+use gpui::accesskit::{Action, Role};
 use tansy_core::{
     Accessibility, ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch, Scroll,
     TextInputProps,
@@ -734,5 +734,581 @@ fn advertised_actions_follow_press_text_input_focus_and_scroll_ancestry() -> Tes
     for (node, expected, case) in cases {
         assert_eq!(advertised(cx, node), expected, "{case}");
     }
+    Ok(())
+}
+
+// List semantics: the snapshot a list publishes, loaded into the consumer AccessKit
+// runs. Every list below is 200 by 100 points with 20-point rows unless it says
+// otherwise, so five rows fill the viewport.
+
+const TEXT_LIST: u64 = 200_000;
+const TEXT_ROW: u64 = 200_001;
+/// Row `index`'s paragraph is `TEXT_PARAGRAPH + index`, reading "Item {index}".
+const TEXT_PARAGRAPH: u64 = 300_000;
+const TEXT_RAW: u64 = 400_000;
+
+fn list_config(extent: f64, overscan: Option<f64>) -> Result<ListConfig, Box<dyn Error>> {
+    Ok(ListConfig {
+        axis: ListAxis::Vertical,
+        item_extent: ItemExtent::new(extent)?,
+        overscan: overscan.map(Overscan::new).transpose()?,
+    })
+}
+
+/// `rows` rows under list `list`, row `index` being `first_row + index` holding one
+/// paragraph that reads "Item {index}"; `row_props` gives each row its props.
+fn text_rows(
+    list: u64,
+    first_row: u64,
+    paragraphs: u64,
+    raw_texts: u64,
+    count: u64,
+    row_props: impl Fn(u64) -> Props,
+) -> Vec<Op> {
+    // Identities are created in increasing order: every row, paragraph, then raw.
+    let mut ops = Vec::new();
+    for index in 0..count {
+        ops.extend([
+            view(first_row + index, row_props(index)),
+            append(list, first_row + index),
+        ]);
+    }
+    for index in 0..count {
+        ops.extend([
+            text(paragraphs + index, Props::default()),
+            append(first_row + index, paragraphs + index),
+        ]);
+    }
+    for index in 0..count {
+        ops.extend([
+            raw(raw_texts + index, &format!("Item {index}")),
+            append(paragraphs + index, raw_texts + index),
+        ]);
+    }
+    ops
+}
+
+fn text_list(
+    rows: u64,
+    overscan: Option<f64>,
+    row_props: impl Fn(u64) -> Props,
+) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = vec![
+        view(
+            TEXT_LIST,
+            Props {
+                list: Some(Box::new(list_config(20.0, overscan)?)),
+                style: sized(200.0, 100.0),
+                ..Props::default()
+            },
+        ),
+        append(0, TEXT_LIST),
+    ];
+    ops.extend(text_rows(
+        TEXT_LIST,
+        TEXT_ROW,
+        TEXT_PARAGRAPH,
+        TEXT_RAW,
+        rows,
+        row_props,
+    ));
+    Ok(ops)
+}
+
+fn declaring(declaration: Accessibility) -> Props {
+    Props {
+        accessibility: Some(Box::new(declaration)),
+        ..Props::default()
+    }
+}
+
+/// The surface's current snapshot as the consumer loads it, at origin 0 and the
+/// window's scale.
+fn consumer(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+) -> accesskit_consumer::Tree {
+    let update = cx.update(|window, cx| {
+        let surface = entity.read(cx);
+        surface.renderer.accessibility_update(
+            &surface.tree,
+            Bounds::default(),
+            window.scale_factor(),
+        )
+    });
+    accesskit_consumer::Tree::new(update, true)
+}
+
+fn ak(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
+    consumer
+        .state()
+        .node_by_tree_local_id(gpui::accesskit::NodeId(node), gpui::accesskit::TreeId::ROOT)
+        .unwrap_or_else(|| unreachable!("node {node} is published"))
+}
+
+fn is_published(consumer: &accesskit_consumer::Tree, node: u64) -> bool {
+    consumer
+        .state()
+        .node_by_tree_local_id(gpui::accesskit::NodeId(node), gpui::accesskit::TreeId::ROOT)
+        .is_some()
+}
+
+fn child_ids(consumer: &accesskit_consumer::Tree, node: u64) -> Vec<u64> {
+    ak(consumer, node)
+        .children()
+        .map(|child| child.locate().0.0)
+        .collect()
+}
+
+/// What `VoiceOver` counts: the children that survive the consumer's common filter.
+fn filtered_child_ids(consumer: &accesskit_consumer::Tree, node: u64) -> Vec<u64> {
+    ak(consumer, node)
+        .filtered_children(accesskit_consumer::common_filter)
+        .map(|child| child.locate().0.0)
+        .collect()
+}
+
+fn position(consumer: &accesskit_consumer::Tree, node: u64) -> Option<usize> {
+    ak(consumer, node).position_in_set()
+}
+
+fn rows(first: u64, range: std::ops::RangeInclusive<u64>) -> Vec<u64> {
+    range.map(|index| first + index).collect()
+}
+
+#[test]
+fn lists_and_rows_publish_roles_set_size_and_visible_positions() -> TestResult {
+    use tansy_core::AccessibilityRole;
+    let mut app = TestAppContext::single();
+    let third = tansy_core::AccessibilityText::new("Third".into())?;
+    let ops = text_list(200, Some(0.0), |index| match index {
+        1 => declaring(Accessibility {
+            role: Some(AccessibilityRole::Button),
+            ..Accessibility::default()
+        }),
+        3 => declaring(Accessibility {
+            label: third.clone(),
+            ..Accessibility::default()
+        }),
+        5 => declaring(Accessibility {
+            role: Some(AccessibilityRole::Link),
+            ..Accessibility::default()
+        }),
+        _ => Props::default(),
+    })?;
+    let (entity, cx, _) = mounted(&mut app, ops)?;
+    let tree = consumer(cx, &entity);
+    let list = ak(&tree, TEXT_LIST);
+    assert_eq!(list.role(), Role::List);
+    assert_eq!(list.size_of_set(), Some(200));
+    // Five rows in view and the estimated neighbour after them; nothing before row 0.
+    assert_eq!(child_ids(&tree, TEXT_LIST), rows(TEXT_ROW, 0..=5));
+    for index in 0..=5 {
+        assert_eq!(
+            position(&tree, TEXT_ROW + index),
+            Some(usize::try_from(index)? + 1)
+        );
+    }
+    assert_eq!(ak(&tree, TEXT_ROW).role(), Role::ListItem);
+    // A declared row role wins, realized or estimated.
+    assert_eq!(ak(&tree, TEXT_ROW + 1).role(), Role::Button);
+    assert_eq!(ak(&tree, TEXT_ROW + 5).role(), Role::Link);
+    assert_eq!(ak(&tree, TEXT_ROW + 5).data().label(), Some("Item 5"));
+    assert!(child_ids(&tree, TEXT_ROW + 5).is_empty());
+
+    // In one commit: hide row 1, accessibility-hide row 2, insert a row before row 0,
+    // remove row 4 and move row 3 after row 6.
+    let hidden_declaration = Accessibility {
+        hidden: true,
+        ..Accessibility::default()
+    };
+    commit(
+        cx,
+        &entity,
+        vec![
+            patch(
+                TEXT_ROW + 1,
+                PropsPatch {
+                    hidden: Patch::Set(true),
+                    ..PropsPatch::default()
+                },
+            ),
+            patch(
+                TEXT_ROW + 2,
+                PropsPatch {
+                    accessibility: Some(Box::new(Patch::Set(hidden_declaration))),
+                    ..PropsPatch::default()
+                },
+            ),
+            view(500_000, Props::default()),
+            text(500_001, Props::default()),
+            raw(500_002, "New"),
+            append(500_000, 500_001),
+            append(500_001, 500_002),
+            Op::Insert {
+                parent: id(TEXT_LIST),
+                child: id(500_000),
+                before: id(TEXT_ROW),
+            },
+            Op::Remove {
+                parent: id(TEXT_LIST),
+                child: id(TEXT_ROW + 4),
+            },
+            Op::Remove {
+                parent: id(TEXT_LIST),
+                child: id(TEXT_ROW + 3),
+            },
+            Op::Insert {
+                parent: id(TEXT_LIST),
+                child: id(TEXT_ROW + 3),
+                before: id(TEXT_ROW + 7),
+            },
+        ],
+    )?;
+    let tree = consumer(cx, &entity);
+    // Order: New, 0, (1 hidden), 2, 5, 6, 3, 7. Display-hidden and removed rows do not
+    // count; the accessibility-hidden row is not published but keeps its place.
+    assert_eq!(ak(&tree, TEXT_LIST).size_of_set(), Some(199));
+    assert_eq!(
+        child_ids(&tree, TEXT_LIST),
+        [500_000, TEXT_ROW, TEXT_ROW + 5, TEXT_ROW + 6, TEXT_ROW + 3]
+    );
+    let positions: Vec<_> = child_ids(&tree, TEXT_LIST)
+        .into_iter()
+        .map(|row| position(&tree, row))
+        .collect();
+    assert_eq!(positions, [Some(1), Some(2), Some(4), Some(5), Some(6)]);
+    // The moved row is now the estimated neighbour, named by its declared label.
+    assert_eq!(ak(&tree, TEXT_ROW + 3).data().label(), Some("Third"));
+    assert!(child_ids(&tree, TEXT_ROW + 3).is_empty());
+    assert!(!is_published(&tree, TEXT_ROW + 1));
+    assert!(!is_published(&tree, TEXT_ROW + 2));
+    Ok(())
+}
+
+/// Lists A (no overscan) and B (40 points of overscan), both scrolled so rows 20 to
+/// 24 are in view. Rows have cross-axis margins, which their boxes must keep.
+fn twin_lists() -> Result<Vec<Op>, Box<dyn Error>> {
+    let margined = |_| Props {
+        style: Style {
+            margin: Some(tansy_core::Edges {
+                top: tansy_core::Finite::new(0.0).unwrap_or_else(|_| unreachable!("finite")),
+                right: tansy_core::Finite::new(7.0).unwrap_or_else(|_| unreachable!("finite")),
+                bottom: tansy_core::Finite::new(0.0).unwrap_or_else(|_| unreachable!("finite")),
+                left: tansy_core::Finite::new(5.0).unwrap_or_else(|_| unreachable!("finite")),
+            }),
+            ..Style::default()
+        },
+        ..Props::default()
+    };
+    let mut ops = text_list(100, Some(0.0), margined)?;
+    ops.extend([
+        view(
+            600_000,
+            Props {
+                list: Some(Box::new(list_config(20.0, Some(40.0))?)),
+                style: sized(200.0, 100.0),
+                ..Props::default()
+            },
+        ),
+        append(0, 600_000),
+    ]);
+    ops.extend(text_rows(600_000, 600_001, 700_000, 800_000, 100, margined));
+    Ok(ops)
+}
+
+#[test]
+fn neighbours_have_index_bounds_text_labels_and_survive_the_consumer_filter() -> TestResult {
+    use accesskit_consumer::{FilterResult, common_filter};
+    let mut app = TestAppContext::single();
+    let (entity, cx, _) = mounted(&mut app, twin_lists()?)?;
+    act(cx, &entity, TEXT_ROW + 24, ScrollIntoView);
+    act(cx, &entity, 600_001 + 24, ScrollIntoView);
+    assert!((offset_y(cx, &entity, TEXT_LIST) - 400.0).abs() < 1e-9);
+    assert!((offset_y(cx, &entity, 600_000) - 400.0).abs() < 1e-9);
+    let tree = consumer(cx, &entity);
+    // Overscan rows are not published: both lists show the same seven rows.
+    assert_eq!(child_ids(&tree, TEXT_LIST), rows(TEXT_ROW, 19..=25));
+    assert_eq!(child_ids(&tree, 600_000), rows(600_001, 19..=25));
+    // VoiceOver counts what the filter keeps: every row in view and both neighbours.
+    assert_eq!(
+        filtered_child_ids(&tree, TEXT_LIST),
+        rows(TEXT_ROW, 19..=25)
+    );
+    assert_eq!(filtered_child_ids(&tree, 600_000), rows(600_001, 19..=25));
+    let relative = |list: u64, row: u64| {
+        let list = ak(&tree, list)
+            .bounding_box()
+            .unwrap_or_else(|| unreachable!("lists have bounds"));
+        let row = ak(&tree, row)
+            .bounding_box()
+            .unwrap_or_else(|| unreachable!("rows have bounds"));
+        (
+            row.x0 - list.x0,
+            row.y0 - list.y0,
+            row.x1 - list.x0,
+            row.y1 - list.y0,
+        )
+    };
+    for index in [19, 25] {
+        let estimated = TEXT_ROW + index;
+        assert!(
+            child_ids(&tree, estimated).is_empty(),
+            "A's row {index} is estimated"
+        );
+        assert_eq!(
+            child_ids(&tree, 600_001 + index),
+            [700_000 + index],
+            "B's row {index} is laid out"
+        );
+        // Index arithmetic puts the estimate exactly where layout puts the row.
+        assert_eq!(
+            relative(TEXT_LIST, estimated),
+            relative(600_000, 600_001 + index)
+        );
+        let node = ak(&tree, estimated);
+        assert_eq!(node.data().label(), Some(format!("Item {index}").as_str()));
+        assert!(node.data().supports_action(Action::ScrollIntoView));
+        assert!(!node.data().supports_action(Action::Click));
+        assert!(!node.data().supports_action(Action::Focus));
+        assert_eq!(common_filter(&node), FilterResult::Include);
+    }
+    let scale = f64::from(cx.update(|window, _| window.scale_factor()));
+    let physical =
+        |x0: f64, y0: f64, x1: f64, y1: f64| (x0 * scale, y0 * scale, x1 * scale, y1 * scale);
+    assert_eq!(
+        relative(TEXT_LIST, TEXT_ROW + 19),
+        physical(5.0, -20.0, 193.0, 0.0)
+    );
+    assert_eq!(
+        relative(TEXT_LIST, TEXT_ROW + 25),
+        physical(5.0, 100.0, 193.0, 120.0)
+    );
+
+    // ScrollIntoView on the trailing neighbour reveals it by index arithmetic, and the
+    // next snapshot publishes the new window.
+    act(cx, &entity, TEXT_ROW + 25, ScrollIntoView);
+    assert!((offset_y(cx, &entity, TEXT_LIST) - 420.0).abs() < 1e-9);
+    let tree = consumer(cx, &entity);
+    assert_eq!(child_ids(&tree, TEXT_LIST), rows(TEXT_ROW, 20..=26));
+    assert_eq!(child_ids(&tree, TEXT_ROW + 25), [TEXT_PARAGRAPH + 25]);
+    assert!(child_ids(&tree, TEXT_ROW + 26).is_empty());
+    assert_eq!(position(&tree, TEXT_ROW + 26), Some(27));
+    // The leading one too.
+    act(cx, &entity, TEXT_ROW + 20, ScrollIntoView);
+    assert!((offset_y(cx, &entity, TEXT_LIST) - 400.0).abs() < 1e-9);
+    Ok(())
+}
+
+#[test]
+fn an_off_window_focused_row_is_published_and_is_the_consumer_focus() -> TestResult {
+    use accesskit_consumer::{FilterResult, common_filter};
+    let mut app = TestAppContext::single();
+    let (entity, cx, _) = mounted(&mut app, list(20.0)?)?;
+    // Focus a row's child, then scroll back to the top without moving focus.
+    act(cx, &entity, ROW_CHILD + 150, Focus);
+    act(cx, &entity, ROW, ScrollIntoView);
+    assert_eq!(focus_target(cx, &entity), Some(id(ROW_CHILD + 150)));
+    assert!(offset_y(cx, &entity, LIST).abs() < 1e-9);
+    let tree = consumer(cx, &entity);
+    let mut expected = rows(ROW, 0..=5);
+    expected.push(ROW + 150);
+    assert_eq!(child_ids(&tree, LIST), expected);
+    assert_eq!(position(&tree, ROW + 150), Some(151));
+    // The row has no layout; the focused node is published under it, at its box.
+    assert_eq!(child_ids(&tree, ROW + 150), [ROW_CHILD + 150]);
+    let focused = tree
+        .state()
+        .focus()
+        .unwrap_or_else(|| unreachable!("the consumer has a focus"));
+    assert_eq!(focused.locate().0.0, ROW_CHILD + 150);
+    assert_eq!(focused.role(), Role::Button);
+    assert_eq!(focused.bounding_box(), ak(&tree, ROW + 150).bounding_box());
+    for action in [Action::Click, Action::Focus, Action::ScrollIntoView] {
+        assert!(focused.data().supports_action(action));
+    }
+    assert_eq!(common_filter(&focused), FilterResult::Include);
+
+    // A focused row itself, after the window and then before it.
+    commit(
+        cx,
+        &entity,
+        vec![patch(
+            ROW + 100,
+            PropsPatch {
+                focusable: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        )],
+    )?;
+    act(cx, &entity, ROW + 100, Focus);
+    act(cx, &entity, ROW, ScrollIntoView);
+    let tree = consumer(cx, &entity);
+    let mut expected = rows(ROW, 0..=5);
+    expected.push(ROW + 100);
+    assert_eq!(child_ids(&tree, LIST), expected);
+    assert!(child_ids(&tree, ROW + 100).is_empty());
+    assert_eq!(
+        tree.state().focus().map(|node| node.locate().0.0),
+        Some(ROW + 100)
+    );
+    act(cx, &entity, ROW + 199, ScrollIntoView);
+    let tree = consumer(cx, &entity);
+    let mut expected = vec![ROW + 100];
+    expected.extend(rows(ROW, 194..=199));
+    assert_eq!(child_ids(&tree, LIST), expected);
+    assert_eq!(
+        tree.state().focus().map(|node| node.locate().0.0),
+        Some(ROW + 100)
+    );
+    Ok(())
+}
+
+#[test]
+fn twenty_thousand_rows_publish_only_the_rows_in_view() -> TestResult {
+    let mut app = TestAppContext::single();
+    // Default overscan: one viewport each side is laid out but never published.
+    // Batches are limited in ops; pairs of create and append never straddle a chunk.
+    let ops = text_list(20_000, None, |_| Props::default())?;
+    let mut chunks = ops.chunks(50_000);
+    let (entity, cx, _) = mounted(&mut app, chunks.next().unwrap_or_default().to_vec())?;
+    for chunk in chunks {
+        commit(cx, &entity, chunk.to_vec())?;
+    }
+    let published = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            let surface = entity.read(cx);
+            let update =
+                surface
+                    .renderer
+                    .accessibility_update(&surface.tree, Bounds::default(), 1.0);
+            // Less the Window root and the host.
+            update.nodes.len() - 2
+        })
+    };
+    let realized = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.list_window(id(TEXT_LIST)).len())
+    };
+    // The list, five rows in view and one neighbour, each row with its paragraph.
+    assert_eq!(published(cx), 1 + 6 * 2);
+    assert_eq!(realized(cx), 10);
+    act(cx, &entity, TEXT_ROW + 10_000, ScrollIntoView);
+    assert_eq!(published(cx), 1 + 7 * 2);
+    assert!(realized(cx) > 7);
+    let tree = consumer(cx, &entity);
+    assert_eq!(child_ids(&tree, TEXT_LIST), rows(TEXT_ROW, 9_995..=10_001));
+    assert_eq!(position(&tree, TEXT_ROW + 10_001), Some(10_002));
+    assert_eq!(ak(&tree, TEXT_LIST).size_of_set(), Some(20_000));
+    Ok(())
+}
+
+#[test]
+fn rows_beyond_the_content_cap_are_never_published() -> TestResult {
+    let mut app = TestAppContext::single();
+    // Every row is 2^24 points, so only row 0 starts inside the content cap.
+    let (entity, cx, _) = mounted(&mut app, list(16_777_216.0)?)?;
+    let tree = consumer(cx, &entity);
+    assert_eq!(child_ids(&tree, LIST), [ROW]);
+    assert_eq!(ak(&tree, LIST).size_of_set(), Some(200));
+    // Tab still reaches a row beyond the cap, which keeps focus but is not published:
+    // the host stays the consumer's focus.
+    key(cx, "tab");
+    key(cx, "tab");
+    assert_eq!(focus_target(cx, &entity), Some(id(ROW_CHILD + 1)));
+    let tree = consumer(cx, &entity);
+    assert_eq!(child_ids(&tree, LIST), [ROW]);
+    assert!(!is_published(&tree, ROW + 1));
+    assert!(!is_published(&tree, ROW_CHILD + 1));
+    assert_eq!(tree.state().focus().map(|node| node.locate().0.0), Some(1));
+    Ok(())
+}
+
+#[test]
+fn nested_lists_keep_independent_positions_and_set_sizes() -> TestResult {
+    const OUTER: u64 = 900_000;
+    const OUTER_ROW: u64 = 900_001;
+    const INNER: u64 = 910_000;
+    /// Inner row `column` of outer row `row` is `INNER_ROW + row * 100 + column`.
+    const INNER_ROW: u64 = 920_000;
+    let mut app = TestAppContext::single();
+    let mut ops = vec![
+        view(
+            OUTER,
+            Props {
+                list: Some(Box::new(list_config(50.0, Some(0.0))?)),
+                style: sized(200.0, 100.0),
+                ..Props::default()
+            },
+        ),
+        append(0, OUTER),
+    ];
+    for row in 0..10 {
+        ops.extend([
+            view(OUTER_ROW + row, Props::default()),
+            append(OUTER, OUTER_ROW + row),
+        ]);
+    }
+    for row in 0..10 {
+        let mut config = list_config(40.0, Some(0.0))?;
+        config.axis = ListAxis::Horizontal;
+        ops.extend([
+            view(
+                INNER + row,
+                Props {
+                    list: Some(Box::new(config)),
+                    style: sized(200.0, 50.0),
+                    ..Props::default()
+                },
+            ),
+            append(OUTER_ROW + row, INNER + row),
+        ]);
+    }
+    for row in 0..10 {
+        for column in 0..30 {
+            let inner = INNER_ROW + row * 100 + column;
+            ops.extend([view(inner, Props::default()), append(INNER + row, inner)]);
+        }
+    }
+    let (entity, cx, _) = mounted(&mut app, ops)?;
+    let check = |cx: &mut gpui::VisualTestContext, first_row_start: u64| {
+        let tree = consumer(cx, &entity);
+        assert_eq!(child_ids(&tree, OUTER), rows(OUTER_ROW, 0..=2));
+        assert_eq!(ak(&tree, OUTER).size_of_set(), Some(10));
+        for row in 0..=2 {
+            assert_eq!(
+                position(&tree, OUTER_ROW + row),
+                usize::try_from(row + 1).ok()
+            );
+        }
+        // Outer row 2 is an estimated neighbour: its inner list is not published.
+        assert!(!is_published(&tree, INNER + 2));
+        for (row, start) in [(0, first_row_start), (1, 0)] {
+            let inner = INNER + row;
+            let first = INNER_ROW + row * 100;
+            assert_eq!(ak(&tree, inner).role(), Role::List);
+            assert_eq!(
+                ak(&tree, inner).size_of_set(),
+                Some(30 - usize::try_from(start).unwrap_or(0))
+            );
+            assert_eq!(child_ids(&tree, inner), rows(first, start..=start + 5));
+            for (offset, column) in (start..=start + 5).enumerate() {
+                assert_eq!(position(&tree, first + column), Some(offset + 1));
+            }
+        }
+    };
+    check(cx, 0);
+    // Hiding the first inner row of outer row 0 renumbers only that inner list.
+    commit(
+        cx,
+        &entity,
+        vec![patch(
+            INNER_ROW,
+            PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        )],
+    )?;
+    check(cx, 1);
     Ok(())
 }

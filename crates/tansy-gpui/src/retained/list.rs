@@ -864,12 +864,9 @@ impl Renderer {
         let ListGeometry {
             horizontal,
             start,
-            extent,
             stride,
-            count,
             length,
             overscan,
-            viewport,
             ..
         } = geometry;
         let scroll = self
@@ -884,10 +881,7 @@ impl Renderer {
         } else {
             scroll.logical_offset().y
         };
-        let lower = (offset - overscan - f64::from(start) - extent) / stride;
-        let upper = ((offset + f64::from(viewport)) + overscan - f64::from(start)) / stride;
-        let first = (lower.floor().max(-1.0) + 1.0).min(count_points(count));
-        let last = upper.ceil().max(0.0).min(count_points(count));
+        let (first, last) = geometry.rank_span(offset, overscan);
         let index = self
             .list_indices
             .get(&self.nodes.get(slot).id)
@@ -906,10 +900,7 @@ impl Renderer {
             if position >= length {
                 break;
             }
-            desired.push((
-                id,
-                crate::style::number((position - offset) * f64::from(scale)),
-            ));
+            desired.push((id, device_position(position, offset, scale)));
         }
         let wanted: HashSet<NodeId> = desired.iter().map(|&(id, _)| id).collect();
         let previous = std::mem::take(&mut self.nodes.get_mut(slot).children);
@@ -1074,6 +1065,114 @@ impl Renderer {
         }
     }
 
+    /// The direct rows list `slot` publishes to assistive technology, in visible order:
+    /// every row intersecting the viewport, one more on each side, and the row holding
+    /// `focused` wherever it is. Rows starting beyond the content cap are never
+    /// included; an empty viewport includes only the focused row. Costs one rank query
+    /// for the realized window, one per row outside it and nothing per row count.
+    ///
+    /// The window's overscan rows are left out: the consumer filter drops every row
+    /// outside a clipping list but the first on each side, so publishing them would
+    /// cost a frame's work for nothing and hide the neighbours behind them.
+    pub(super) fn accessible_rows(
+        &self,
+        tree: &Tree,
+        slot: Slot,
+        focused: Option<NodeId>,
+    ) -> AccessibleRows {
+        let scale = self.scale.unwrap_or(1.0);
+        let geometry = self.list_geometry(tree, slot, scale);
+        let state = self.nodes.get(slot);
+        let index = self
+            .list_indices
+            .get(&state.id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let offset = main_axis(self.list_offset(state.id), geometry.axis);
+        // `layout_list` realizes a run of consecutive visible ranks in order, so one
+        // rank query places the whole window.
+        let window = &state.children;
+        let window_start = window
+            .first()
+            .map_or(0, |&row| index.rank(self.nodes.get(row).id));
+        let span = if geometry.viewport <= 0.0 {
+            0..0
+        } else if geometry.estimated {
+            let in_view = measured_bounds(
+                index,
+                ListGeometry {
+                    overscan: 0.0,
+                    ..geometry
+                },
+                offset,
+            );
+            in_view.start.saturating_sub(1)..in_view.end.saturating_add(1).min(geometry.count)
+        } else {
+            let (first, last) = geometry.rank_span(offset, 0.0);
+            // Finite nonnegative ranks are bounded by the visible row count.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let (first, last) = (first as usize, last as usize);
+            first.saturating_sub(1)..last.saturating_add(1).min(geometry.count)
+        };
+        let focused = focused
+            .filter(|&row| {
+                let visible = index.row_info(row).is_some_and(|(visible, _)| visible);
+                debug_assert!(visible, "hiding a row clears focus inside it");
+                visible
+            })
+            .map(|row| (index.rank(row), row))
+            .filter(|(rank, _)| !span.contains(rank));
+        let mut rows = Vec::with_capacity(span.len() + 1);
+        let mut publish = |rank: usize, known: Option<NodeId>| {
+            let id = known
+                .or_else(|| index.select(rank))
+                .unwrap_or_else(|| unreachable!("ranks below the visible count select a row"));
+            let position = row_start(index, id, geometry);
+            if position >= geometry.length {
+                return;
+            }
+            if let Some(&row) = rank
+                .checked_sub(window_start)
+                .and_then(|place| window.get(place))
+            {
+                debug_assert_eq!(id, self.nodes.get(row).id);
+                rows.push(AccessibleRow {
+                    id,
+                    position: rank + 1,
+                    layout: RowGeometry::Realized(row),
+                });
+                return;
+            }
+            let row_props = props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
+            let effective = super::overlay::effective(row_props, self.activity(id, row_props));
+            let row_geometry = ListGeometry {
+                extent: row_extent(index, id, geometry),
+                ..geometry
+            };
+            rows.push(AccessibleRow {
+                id,
+                position: rank + 1,
+                layout: RowGeometry::Estimated(row_geometry.row_placement(
+                    &effective,
+                    device_position(position, offset, scale),
+                    scale,
+                )),
+            });
+        };
+        if let Some((rank, row)) = focused.filter(|&(rank, _)| rank < span.start) {
+            publish(rank, Some(row));
+        }
+        for rank in span.clone() {
+            publish(rank, None);
+        }
+        if let Some((rank, row)) = focused.filter(|&(rank, _)| rank >= span.end) {
+            publish(rank, Some(row));
+        }
+        AccessibleRows {
+            visible: geometry.count,
+            rows,
+        }
+    }
+
     /// Lays out `row` at origin zero with the declared extent and list cross size.
     /// `position` is its viewport-relative main-axis placement in device pixels. The row's
     /// island is recomputed only when Taffy has it dirty, and only then are the paint
@@ -1088,14 +1187,6 @@ impl Renderer {
     ) -> Option<f64> {
         self.counters.list_rows += 1;
         let scale = window.scale_factor();
-        let ListGeometry {
-            horizontal,
-            placement,
-            padding,
-            border,
-            extent,
-            ..
-        } = geometry;
         let id = self.nodes.get(row).id;
         let row_state = self.nodes.get(row);
         let row_props = props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
@@ -1106,33 +1197,22 @@ impl Renderer {
             row_state.growth,
             scale,
         );
-        let margins = effective.margin;
-        let (before, after) = margins.map_or((0.0, 0.0), |margin| {
-            if horizontal {
-                (margin.top.get(), margin.bottom.get())
-            } else {
-                (margin.left.get(), margin.right.get())
-            }
-        });
-        let cross = if horizontal {
-            placement.height - padding.top - padding.bottom - border.top - border.bottom
-        } else {
-            placement.width - padding.left - padding.right - border.left - border.right
+        let horizontal = geometry.horizontal;
+        let position = match operation {
+            RowLayout::Place(position) => position,
+            RowLayout::Measure => 0.0,
         };
-        let cross = (cross - crate::style::number(before + after) * scale).max(0.0);
-        let main = crate::style::number(extent) * scale;
-        let (width, height) = if horizontal {
-            (main, cross)
-        } else {
-            (cross, main)
-        };
+        let local = geometry.row_placement(&effective, position, scale);
         if matches!(operation, RowLayout::Measure) {
+            let cross = if horizontal {
+                local.height
+            } else {
+                local.width
+            };
             constrain_intrinsic_cross(&mut row_style, cross, horizontal);
             return Some(self.measure_row(row, row_style, cross, horizontal, window));
         }
-        let RowLayout::Place(position) = operation else {
-            unreachable!("measurement returned above")
-        };
+        let layout::Placement { width, height, .. } = local;
         row_style.size = taffy::Size {
             width: taffy::Dimension::length(width),
             height: taffy::Dimension::length(height),
@@ -1143,27 +1223,10 @@ impl Renderer {
         };
         row_style.max_size = row_style.min_size;
         row_style.margin = taffy::Rect::zero();
-        let cross_start = crate::style::number(before) * scale;
         // Placement is independent of the island's style so wheel input preserves
         // Taffy's cached layout even at large logical prefixes.
         row_style.position = taffy::Position::Relative;
         row_style.inset = taffy::Rect::auto();
-        let local = layout::Placement {
-            x: border.left
-                + if horizontal {
-                    position
-                } else {
-                    padding.left + cross_start
-                },
-            y: border.top
-                + if horizontal {
-                    padding.top + cross_start
-                } else {
-                    position
-                },
-            width,
-            height,
-        };
         self.place_row(row, row_style, local, geometry.estimated, window);
         None
     }
@@ -1381,6 +1444,31 @@ fn measured_bounds(
     index.rank(first)..last
 }
 
+/// What a list publishes to assistive technology; see `Renderer::accessible_rows`.
+pub(super) struct AccessibleRows {
+    /// Visible rows, hidden ones excluded and rows beyond the content cap included.
+    pub(super) visible: usize,
+    /// Published rows in visible order.
+    pub(super) rows: Vec<AccessibleRow>,
+}
+
+/// One direct row a list publishes.
+pub(super) struct AccessibleRow {
+    pub(super) id: NodeId,
+    /// One-based visible rank: hidden rows before it do not count.
+    pub(super) position: usize,
+    pub(super) layout: RowGeometry,
+}
+
+/// Where a published row's geometry comes from.
+pub(super) enum RowGeometry {
+    /// The row is in the realized window, laid out with its whole subtree.
+    Realized(Slot),
+    /// The row has no layout. Its box comes from index arithmetic, in device pixels
+    /// relative to the list's border box, exactly where `layout_list` would place it.
+    Estimated(layout::Placement),
+}
+
 #[derive(Clone, Copy)]
 struct ListGeometry {
     axis: ListAxis,
@@ -1399,6 +1487,76 @@ struct ListGeometry {
     overscan: f64,
     /// Rows take their extents from the prefix index (estimated mode).
     estimated: bool,
+}
+
+impl ListGeometry {
+    /// Fractional visible ranks `[first, last)` of the rows intersecting the viewport
+    /// at logical `offset`, extended by `overscan` points on both sides, clamped to
+    /// the visible row count. Rows past the content cap are still inside the span;
+    /// callers stop at `length`.
+    fn rank_span(&self, offset: f64, overscan: f64) -> (f64, f64) {
+        let lower = (offset - overscan - f64::from(self.start) - self.extent) / self.stride;
+        let upper =
+            ((offset + f64::from(self.viewport)) + overscan - f64::from(self.start)) / self.stride;
+        let first = (lower.floor().max(-1.0) + 1.0).min(count_points(self.count));
+        let last = upper.ceil().max(0.0).min(count_points(self.count));
+        (first, last)
+    }
+
+    /// Device-pixel box of a row with effective style `row` at viewport-relative
+    /// device `position`, relative to the list's border box: the declared extent on
+    /// the main axis, the content box less the row's cross-axis margins across it.
+    fn row_placement(
+        &self,
+        row: &tansy_core::Style,
+        position: f32,
+        scale: f32,
+    ) -> layout::Placement {
+        let Self {
+            horizontal,
+            placement,
+            padding,
+            border,
+            extent,
+            ..
+        } = *self;
+        let (before, after) = row.margin.map_or((0.0, 0.0), |margin| {
+            if horizontal {
+                (margin.top.get(), margin.bottom.get())
+            } else {
+                (margin.left.get(), margin.right.get())
+            }
+        });
+        let cross = if horizontal {
+            placement.height - padding.top - padding.bottom - border.top - border.bottom
+        } else {
+            placement.width - padding.left - padding.right - border.left - border.right
+        };
+        let cross = (cross - crate::style::number(before + after) * scale).max(0.0);
+        let main = crate::style::number(extent) * scale;
+        let cross_start = crate::style::number(before) * scale;
+        if horizontal {
+            layout::Placement {
+                x: border.left + position,
+                y: border.top + padding.top + cross_start,
+                width: main,
+                height: cross,
+            }
+        } else {
+            layout::Placement {
+                x: border.left + padding.left + cross_start,
+                y: border.top + position,
+                width: cross,
+                height: main,
+            }
+        }
+    }
+}
+
+/// Viewport-relative main-axis placement in device pixels of a row starting at logical
+/// `position`, with the list at logical `offset`.
+fn device_position(position: f64, offset: f64, scale: f32) -> f32 {
+    crate::style::number((position - offset) * f64::from(scale))
 }
 
 /// Declared `item_extent` of list `node`.

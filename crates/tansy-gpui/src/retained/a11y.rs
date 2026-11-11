@@ -1,6 +1,11 @@
 //! Synthetic semantics and physical window geometry built only for an active
 //! platform adapter. All input here is Rust-owned state.
-use super::{Renderer, layout::Origin, nodes::Content, props};
+use super::{
+    Renderer,
+    layout::Origin,
+    nodes::{Content, Slot},
+    props,
+};
 use gpui::{
     A11ySubtreeBuilder, Bounds, Pixels,
     accesskit::{self, Node, Role},
@@ -78,6 +83,17 @@ impl Renderer {
             .and_then(|node| node.bounds())
     }
 
+    /// A fresh snapshot as the host emits it: a Window root (`AccessKit` id 0) over the
+    /// host Group (id 1) that holds the published roots; Tansy ids map unchanged.
+    pub(crate) fn accessibility_update(
+        &self,
+        tree: &Tree,
+        viewport: Bounds<Pixels>,
+        scale: f32,
+    ) -> accesskit::TreeUpdate {
+        tests::update(Snapshot::build(tree, self, viewport, scale))
+    }
+
     /// The node a fresh snapshot publishes for `node`, if it publishes one.
     pub(crate) fn accessibility_node(
         &self,
@@ -96,6 +112,26 @@ impl Renderer {
 
 #[derive(Clone, Copy)]
 struct Index(usize);
+
+/// One step of the snapshot walk.
+enum Work {
+    Realized(Realized),
+    /// A list row without layout.
+    Estimated(lists::EstimatedRow),
+}
+
+/// A node with derived state, queued under its published ancestor.
+#[derive(Clone, Copy)]
+struct Realized {
+    slot: Slot,
+    parent: Option<Index>,
+    /// The origin its placement is relative to, in device pixels.
+    origin: Origin,
+    /// Whether some ancestor scrolls, so the node can be revealed.
+    scrolled: bool,
+    /// Its one-based position when it is a direct list row.
+    row: Option<usize>,
+}
 
 struct Entry {
     id: NodeId,
@@ -159,73 +195,132 @@ impl Snapshot {
             x: f32::from(bounds.origin.x) * scale,
             y: f32::from(bounds.origin.y) * scale,
         };
-        // The flag says whether some ancestor scrolls, so the node can be revealed.
-        let mut pending = vec![(renderer.root, None, origin, false)];
-        while let Some((slot, parent, origin, scrolled)) = pending.pop() {
-            let state = renderer.nodes.get(slot);
-            if state.hidden {
-                continue;
-            }
-            let core = tree
-                .get(state.id)
-                .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
-            let placement = renderer.placement(slot);
-            let (absolute, bounds) = origin.place(placement, scale);
-            let child_origin = state.scroll.as_deref().map_or(absolute, |scroll| {
-                if matches!(scroll, super::scroll::ScrollState::List { .. }) {
-                    absolute
-                } else {
-                    absolute.scrolled(scroll.drawing_offset(), scale)
+        let focused_rows = lists::focused_rows(tree, renderer);
+        let mut pending = vec![Work::Realized(Realized {
+            slot: renderer.root,
+            parent: None,
+            origin,
+            scrolled: false,
+            row: None,
+        })];
+        while let Some(work) = pending.pop() {
+            match work {
+                Work::Realized(node) => {
+                    snapshot.realized(tree, renderer, node, &focused_rows, scale, &mut pending);
                 }
-            });
-            let properties = props(core);
-            let declaration = properties.and_then(|props| props.accessibility.as_deref());
-            // A hidden subtree, the focused node included, is skipped whole, so no
-            // descendant can re-parent out of it.
-            if declaration.is_some_and(|declaration| declaration.hidden) {
-                continue;
-            }
-            let semantic = match declaration.and_then(|declaration| declaration.role) {
-                Some(declared) => declared_role(declared),
-                None => implicit_role(&state.content, properties, declaration, state.clips),
-            }
-            .map_or_else(
-                // A declared `none` drops the node's semantics but not its clip: without
-                // the boundary, scrolled-out descendants would pass common_filter.
-                || state.clips.then(|| Node::new(Role::Group)),
-                |role| Some(describe(role, &state.content, tree, state.id, declaration)),
-            );
-            let parent = if let Some(mut node) = semantic {
-                node.set_bounds(physical_bounds(bounds, scale));
-                if state.clips {
-                    node.set_clips_children();
+                Work::Estimated(row) => {
+                    snapshot.estimated(tree, renderer, row, &focused_rows, scale);
                 }
-                let actions = actions::Actions::of(
-                    &state.content,
-                    properties,
-                    super::focus::can_focus(core),
-                    scrolled,
-                );
-                actions.advertise(&mut node);
-                let index = snapshot.append(state.id, node, actions, parent);
-                if renderer.focus.target == Some(state.id) {
-                    snapshot.focus = Some(index);
-                }
-                Some(index)
-            } else {
-                parent
-            };
-            // Unlike core child lists, these links contain only realised rows.
-            let scrolled = scrolled || state.scroll.is_some();
-            pending.extend(
-                state
-                    .children
-                    .iter()
-                    .rev()
-                    .map(|&child| (child, parent, child_origin, scrolled)),
-            );
+            }
         }
         snapshot
+    }
+
+    /// Publishes `work`'s node unless it is hidden or transparent, and queues its
+    /// children: a list's published rows, or a node's realized children.
+    fn realized(
+        &mut self,
+        tree: &Tree,
+        renderer: &Renderer,
+        work: Realized,
+        focused_rows: &[(NodeId, NodeId)],
+        scale: f32,
+        pending: &mut Vec<Work>,
+    ) {
+        let Realized {
+            slot,
+            parent,
+            origin,
+            scrolled,
+            row,
+        } = work;
+        let state = renderer.nodes.get(slot);
+        if state.hidden {
+            return;
+        }
+        let core = tree
+            .get(state.id)
+            .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
+        let placement = renderer.placement(slot);
+        let (absolute, bounds) = origin.place(placement, scale);
+        let list = renderer.is_list(slot);
+        let child_origin = state.scroll.as_deref().map_or(absolute, |scroll| {
+            if list {
+                // Row placements already carry the list's offset.
+                absolute
+            } else {
+                absolute.scrolled(scroll.drawing_offset(), scale)
+            }
+        });
+        let properties = props(core);
+        let declaration = properties.and_then(|props| props.accessibility.as_deref());
+        // A hidden subtree, the focused node included, is skipped whole, so no
+        // descendant can re-parent out of it.
+        if declaration.is_some_and(|declaration| declaration.hidden) {
+            return;
+        }
+        let rows = list.then(|| {
+            let focused = lists::focused_row(focused_rows, state.id);
+            renderer.accessible_rows(tree, slot, focused)
+        });
+        let semantic = match declaration.and_then(|declaration| declaration.role) {
+            Some(declared) => declared_role(declared),
+            None if list => Some(Role::List),
+            None if row.is_some() => Some(Role::ListItem),
+            None => implicit_role(
+                Shape::of_content(&state.content),
+                properties,
+                declaration,
+                state.clips,
+            ),
+        }
+        .map_or_else(
+            // A declared `none` drops the node's semantics but not its clip: without
+            // the boundary, scrolled-out descendants would pass common_filter.
+            || state.clips.then(|| Node::new(Role::Group)),
+            |role| Some(describe(role, realized_text(tree, state), declaration)),
+        );
+        let parent = if let Some(mut node) = semantic {
+            node.set_bounds(physical_bounds(bounds, scale));
+            if state.clips {
+                node.set_clips_children();
+            }
+            if let Some(rows) = &rows {
+                node.set_size_of_set(rows.visible);
+            }
+            if let Some(position) = row {
+                node.set_position_in_set(position);
+            }
+            let actions = actions::Actions::of(
+                matches!(state.content, Content::Input(_)),
+                properties,
+                super::focus::can_focus(core),
+                scrolled,
+            );
+            actions.advertise(&mut node);
+            let index = self.append(state.id, node, actions, parent);
+            if renderer.focus.target == Some(state.id) {
+                self.focus = Some(index);
+            }
+            Some(index)
+        } else {
+            parent
+        };
+        let scrolled = scrolled || state.scroll.is_some();
+        if let Some(rows) = rows {
+            lists::queue_rows(rows, parent, child_origin, pending);
+        } else {
+            // Unlike core child lists, these links contain only realised nodes.
+            pending.extend(state.children.iter().rev().map(|&child| {
+                Work::Realized(Realized {
+                    slot: child,
+                    parent,
+                    origin: child_origin,
+                    scrolled,
+                    row: None,
+                })
+            }));
+        }
     }
 
     fn publish(self, mut map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
@@ -299,9 +394,45 @@ fn declared_role(role: AccessibilityRole) -> Option<Role> {
     })
 }
 
+/// The kind of content a node holds, whether or not it has derived state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Root,
+    View,
+    Paragraph,
+    Input,
+    Image,
+}
+
+impl Shape {
+    fn of_content(content: &Content) -> Self {
+        match content {
+            Content::Root => Self::Root,
+            Content::View => Self::View,
+            Content::Paragraph(_) => Self::Paragraph,
+            Content::Input(_) => Self::Input,
+            Content::Image(_) => Self::Image,
+        }
+    }
+
+    /// The shape of a node that owns layout when realized: never raw or inline text.
+    fn of_node(node: tansy_core::NodeRef<'_>) -> Self {
+        match node.kind() {
+            tansy_core::NodeKind::Root => Self::Root,
+            tansy_core::NodeKind::Element(tansy_core::Kind::View(_)) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::Text(_)) => Self::Paragraph,
+            tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_)) => Self::Input,
+            tansy_core::NodeKind::Element(tansy_core::Kind::Image(_)) => Self::Image,
+            tansy_core::NodeKind::Element(tansy_core::Kind::Raw(_)) => {
+                unreachable!("raw text owns no layout")
+            }
+        }
+    }
+}
+
 /// The role a node gets without a declared one; `None` leaves it transparent.
 fn implicit_role(
-    content: &Content,
+    shape: Shape,
     properties: Option<&Props>,
     declaration: Option<&Accessibility>,
     clips: bool,
@@ -310,63 +441,72 @@ fn implicit_role(
     let focusable = properties.is_some_and(|props| props.focusable);
     let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
     let hinted = declaration.is_some_and(|declaration| declaration.hint.is_some());
-    match content {
-        Content::Paragraph(_) => Some(Role::Label),
-        Content::Input(_) => Some(Role::TextInput),
-        Content::View | Content::Image(_) if press => Some(Role::Button),
+    match shape {
+        Shape::Paragraph => Some(Role::Label),
+        Shape::Input => Some(Role::TextInput),
+        Shape::View | Shape::Image if press => Some(Role::Button),
         // A labelled picture is content even when nothing interacts with it.
-        Content::Image(_) if labelled => Some(Role::Image),
-        Content::View | Content::Image(_) if focusable => Some(Role::Group),
+        Shape::Image if labelled => Some(Role::Image),
+        Shape::View | Shape::Image if focusable => Some(Role::Group),
         // An author who names or describes a container means it to be read; a silent
         // drop would waste the declaration.
-        Content::View if labelled || hinted => Some(Role::Group),
+        Shape::View if labelled || hinted => Some(Role::Group),
         // common_filter skips GenericContainer parents, so even a purely structural
         // clip needs a Group to retain its clipping boundary.
-        Content::View | Content::Image(_) if clips => Some(Role::Group),
+        Shape::View | Shape::Image if clips => Some(Role::Group),
+        Shape::Root | Shape::View | Shape::Image => None,
+    }
+}
+
+/// The text a node publishes besides its declared label.
+#[derive(Clone, Copy)]
+enum NodeText<'a> {
+    /// What a paragraph reads, or a summary of an unrealized subtree: the name, or
+    /// the value of a Label.
+    Content(&'a str),
+    /// A text field's live value.
+    Value(&'a str),
+}
+
+/// The text of a realized node.
+fn realized_text<'a>(tree: &'a Tree, state: &'a super::NodeState) -> Option<NodeText<'a>> {
+    // The paragraph's text is cached by its derived state and re-read only when
+    // its inline content changes, so publishing it costs one copy and no walk.
+    match &state.content {
+        Content::Paragraph(paragraph) => Some(NodeText::Content(paragraph.content())),
+        Content::Input(_) => Some(NodeText::Value(
+            tree.edit_state(state.id)
+                .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
+                .text(),
+        )),
         Content::Root | Content::View | Content::Image(_) => None,
     }
 }
 
 /// A published node of `role` carrying the node's text and declared semantics.
-fn describe(
-    role: Role,
-    content: &Content,
-    tree: &Tree,
-    id: NodeId,
-    declaration: Option<&Accessibility>,
-) -> Node {
+fn describe(role: Role, text: Option<NodeText<'_>>, declaration: Option<&Accessibility>) -> Node {
     let mut node = Node::new(role);
     let label = declaration.and_then(|declaration| declaration.label.as_ref());
-    // The paragraph's text is cached by its derived state and re-read only when
-    // its inline content changes, so publishing it costs one copy and no walk.
-    let text = match content {
-        Content::Paragraph(paragraph) => Some(paragraph.content()),
-        Content::Input(_) => Some(
-            tree.edit_state(id)
-                .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
-                .text(),
-        ),
-        Content::Root | Content::View | Content::Image(_) => None,
-    };
     if role == Role::Label {
         // Consumers name a Label, and ancestors named from descendants, by its value,
         // so a declared label replaces the visible text rather than prefixing it.
+        let text = text.map(|text| match text {
+            NodeText::Content(text) | NodeText::Value(text) => text,
+        });
         if let Some(value) = label.map(AccessibilityText::as_str).or(text) {
             node.set_value(value);
         }
     } else {
-        if matches!(content, Content::Input(_))
-            && let Some(text) = text
-        {
-            node.set_value(text);
+        if let Some(NodeText::Value(value)) = text {
+            node.set_value(value);
         }
-        // Only a Label carries a paragraph's name in its value; any other role
-        // carries it as the name itself, as a paragraph publishes no children.
-        let paragraph = matches!(content, Content::Paragraph(_))
-            .then_some(text)
-            .flatten()
-            .filter(|text| !text.is_empty());
-        if let Some(name) = label.map(AccessibilityText::as_str).or(paragraph) {
+        // Only a Label carries content in its value; any other role carries it as
+        // the name itself, as a paragraph or unrealized row publishes no children.
+        let content = match text {
+            Some(NodeText::Content(content)) if !content.is_empty() => Some(content),
+            Some(NodeText::Content(_) | NodeText::Value(_)) | None => None,
+        };
+        if let Some(name) = label.map(AccessibilityText::as_str).or(content) {
             node.set_label(name);
         }
     }
@@ -434,6 +574,7 @@ impl Publication {
 }
 
 mod actions;
+mod lists;
 
 pub(crate) use actions::{AccessibilityAction, Target};
 
@@ -758,7 +899,7 @@ mod frame_tests {
     };
 
     #[test]
-    fn inactive_frames_build_nothing_and_active_builder_visits_only_realised_rows()
+    fn inactive_frames_build_nothing_and_active_builder_visits_only_rows_in_view()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = NodeId::new(0)?;
         let list = NodeId::new(65_536)?;
@@ -832,6 +973,7 @@ mod frame_tests {
         // An accessibility-only commit is no reason to build either.
         relabel_first_row(cx, &entity)?;
         cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
+        let neighbour = NodeId::new(65_542)?; // Estimated, after the five rows in view.
         cx.update(|_, cx| {
             let surface = entity.read(cx);
             assert!(surface.renderer.frames() > 0);
@@ -855,7 +997,7 @@ mod frame_tests {
                     .filter(|entry| entry.id != list)
                     .map(|entry| entry.id)
                     .collect::<Vec<_>>(),
-                realised
+                realised.into_iter().chain([neighbour]).collect::<Vec<_>>()
             );
             let _consumer = accesskit_consumer::Tree::new(tests_update(snapshot), true);
         });

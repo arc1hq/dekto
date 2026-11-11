@@ -133,7 +133,26 @@
   `expanded` and `checked` (`true`/`false`/`"mixed"`) are published only when declared.
   Buttons without a label are named from their descendants. `hidden: true` removes the
   whole subtree, including a focused node inside it (focus then falls back to the
-  surface). List roles and positions are a later stage.
+  surface).
+- Lists (native only, no wire change): a list View publishes `List` and each published
+  direct row `ListItem`, unless they declare a role. The list carries `size_of_set`, its
+  visible row count: hidden rows do not count, rows beyond the content cap do, and
+  accessibility-hidden rows do too, so that counting costs nothing per row; they are
+  only not published. Each published row carries `position_in_set`, its visible rank
+  plus one, so positions skip hidden rows and follow insert, remove and reorder. A list
+  publishes the rows intersecting its viewport, one neighbour row on each side, and the
+  row holding focus wherever it is, never its other overscan rows: the consumer filter
+  drops all but the first row outside a clipping list on each side. A row without
+  layout is a childless node at the box `item_extent` arithmetic gives it, named by its
+  declared `label`, else by the text of its subtree in tree order (paragraphs and
+  labelled descendants separated by one space, a labelled descendant read by its label,
+  hidden and accessibility-hidden subtrees skipped, at most 512 nodes and 4096 bytes).
+  It advertises ScrollIntoView, which reveals it by index arithmetic; the next frame
+  publishes the new rows. When focus is inside such a row, the focused node is
+  published as its only child, at the row's box, and is the consumer's focus. Rows
+  beyond the content cap are never published, focused or not; a row declared `none` or
+  accessibility-hidden publishes nothing. On macOS VoiceOver counts the published rows
+  and ignores the set fields; other platforms read them.
 - Actions (native only, no wire change): published nodes advertise Click where they
   have `press` or are a TextInput, Focus where they are focusable, and ScrollIntoView
   where an ancestor scrolls (ScrollView or list). Requests are re-validated when they

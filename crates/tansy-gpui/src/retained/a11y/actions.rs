@@ -6,7 +6,7 @@
 //! re-resolves its target against the current tree and is a no-op when the target no
 //! longer qualifies. Listeners only queue native events; delivery to JS happens after
 //! the surface lease ends, through the same callback as keyboard and pointer events.
-use super::super::{Content, Renderer, focus::can_focus, props, role};
+use super::super::{Renderer, focus::can_focus, props, role};
 use gpui::accesskit::{self, Action, Node};
 use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, Props, Tree};
 
@@ -43,17 +43,16 @@ pub(crate) struct Actions {
 }
 
 impl Actions {
-    /// Click where the node is pressable or a `TextInput`, Focus where it can hold
-    /// focus, `ScrollIntoView` where some ancestor scrolls (a list included).
+    /// Click where the node is pressable or a `TextInput` (`input`), Focus where it
+    /// can hold focus, `ScrollIntoView` where some ancestor scrolls (a list included).
     pub(super) fn of(
-        content: &Content,
+        input: bool,
         properties: Option<&Props>,
         focusable: bool,
         scrolled: bool,
     ) -> Self {
         Self {
-            click: matches!(content, Content::Input(_))
-                || properties.is_some_and(|props| props.press),
+            click: input || properties.is_some_and(|props| props.press),
             focus: focusable,
             scroll_into_view: scrolled,
         }
