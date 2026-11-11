@@ -14,11 +14,10 @@ use super::list_index::ListRows;
 pub(super) const MAX_LOGICAL_ROWS: u32 = 1 << 24;
 
 /// Remembered-extent budget of one list; see [`LogicalRows::enforce_cap`].
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-)]
 pub(super) const LIST_REMEMBERED_BYTES: usize = 4 << 20;
+
+/// Remembered-extent budget of every windowed list of one surface together.
+pub(super) const SURFACE_REMEMBERED_BYTES: usize = 16 << 20;
 
 /// Rows per Dense chunk. A first measurement in a Uniform run densifies the aligned
 /// window of this many rows that holds it, so neighbouring measurements share it.
@@ -38,6 +37,16 @@ thread_local! {
     static CHUNK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ROW_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HUNK_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static EXTENT_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Chunk steps and `set_extents` calls on this test thread so far, for renderer tests.
+#[cfg(test)]
+pub(super) fn work_counters() -> (usize, usize) {
+    (
+        CHUNK_STEPS.with(std::cell::Cell::get),
+        EXTENT_PASSES.with(std::cell::Cell::get),
+    )
 }
 
 #[cfg(test)]
@@ -72,6 +81,9 @@ pub(super) enum LogicalRowsError {
     /// Collapse edits must name distinct rows in ascending order.
     #[error("collapse edits are not strictly ascending")]
     CollapseNotAscending,
+    /// Batched measurements must name distinct rows in ascending order.
+    #[error("measured extents are not strictly ascending")]
+    ExtentsNotAscending,
     /// A splice that neither removes nor inserts.
     #[error("splice {splice} neither removes nor inserts rows")]
     EmptySplice {
@@ -276,10 +288,6 @@ impl DenseRows {
         self.summary.unknown == self.summary.rows
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-    )]
     fn pinned(&self) -> bool {
         self.summary.visible != self.summary.rows
     }
@@ -401,10 +409,6 @@ impl Chunk {
 
     /// Whether eviction may forget this chunk: Dense with no collapsed row, since a
     /// collapsed row is state of a mounted row rather than a remembered extent.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-    )]
     fn evictable(&self) -> bool {
         matches!(self, Self::Dense(rows) if !rows.pinned())
     }
@@ -502,10 +506,6 @@ struct ChunkStore {
     chunks: Vec<Chunk>,
     nodes: Vec<Summary>,
     capacity: usize,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-    )]
     remembered_bytes: usize,
 }
 
@@ -589,7 +589,8 @@ struct Located {
 /// visible row, collapsed rows take neither space nor gap, and `total` alone caps.
 ///
 /// Costs, for C chunks and S splices: queries O(log C + 64); a measurement or collapse
-/// in a Dense chunk O(64 + log C) and the first one in a Uniform run O(C); a commit's
+/// in a Dense chunk O(64 + log C) and the first one in a Uniform run O(C), which
+/// `set_extents` and `set_collapsed_many` pay once per batch rather than per row; a commit's
 /// splices O(C + S·64); an estimate change O(1); a cap enforcement O(C). C stays
 /// O(remembered rows / 64 + live splice points + 1).
 #[derive(Clone, Debug)]
@@ -631,7 +632,10 @@ impl LogicalRows {
     /// Extent of every row with no remembered measurement.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+        expect(
+            dead_code,
+            reason = "the renderer reads its declared estimate from config"
+        )
     )]
     pub(super) fn estimate(&self) -> f64 {
         self.estimate
@@ -645,10 +649,6 @@ impl LogicalRows {
 
     /// Bytes held for remembered extents and collapsed rows, as charged against
     /// [`LIST_REMEMBERED_BYTES`] and, later, a surface-wide budget.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-    )]
     pub(super) fn remembered_bytes(&self) -> usize {
         self.store.remembered_bytes
     }
@@ -1040,7 +1040,10 @@ impl LogicalRows {
     /// first one in a Uniform run densifies the aligned 64-row window around it.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+        expect(
+            dead_code,
+            reason = "the renderer batches measurements with set_extents"
+        )
     )]
     pub(super) fn set_extent(
         &mut self,
@@ -1099,15 +1102,67 @@ impl LogicalRows {
         if let [(row, collapsed)] = changed.as_slice() {
             return self.set_collapsed(*row, *collapsed);
         }
+        self.edit_windows(changed, |state, extent, collapsed| {
+            (RowState::with(state.measured(), collapsed), extent)
+        });
+        Ok(())
+    }
+
+    /// Remembers one measurement pass's extents, each rounded to f32 as `set_extent`
+    /// rounds, keeping every row's collapse state. `extents` name distinct rows in
+    /// ascending order; every edit is validated before anything changes. When each row
+    /// already lies in a Dense chunk the edits apply in place, O(k (64 + log C)) for k
+    /// edits; otherwise one merge pass densifies every touched 64-row window, O(C +
+    /// 64k). Either way a pass costs at most one rebuild, so measuring M rows first in
+    /// order costs O(C + 64M), not one O(C) rebuild per newly touched window.
+    pub(super) fn set_extents(
+        &mut self,
+        extents: &[(LogicalRow, f64)],
+    ) -> Result<(), LogicalRowsError> {
+        let mut previous = None;
+        let mut edits = Vec::with_capacity(extents.len());
+        let mut in_place = true;
+        for &(row, extent) in extents {
+            self.check_row(row)?;
+            if previous.is_some_and(|previous| previous >= row.0) {
+                return Err(LogicalRowsError::ExtentsNotAscending);
+            }
+            previous = Some(row.0);
+            edits.push((row, to_f32(valid_extent(extent)?)));
+            in_place &= matches!(self.store.chunk(self.locate(row).position), Chunk::Dense(_));
+        }
+        #[cfg(test)]
+        count(&EXTENT_PASSES, 1);
+        if in_place {
+            for (row, extent) in edits {
+                self.edit_row(row, |state| RowState::with(true, !state.visible()), extent);
+            }
+        } else {
+            self.edit_windows(edits, |state, _, extent| {
+                (RowState::with(true, !state.visible()), extent)
+            });
+        }
+        Ok(())
+    }
+
+    /// One merge pass over the chunks that rewrites the aligned 64-row window of every
+    /// edited row as a Dense chunk and applies `edit` to each edited row's state and
+    /// stored extent: O(C + 64k) chunk work for k sorted, distinct, validated edits.
+    fn edit_windows<E>(
+        &mut self,
+        edits: Vec<(LogicalRow, E)>,
+        edit: impl Fn(RowState, f32, E) -> (RowState, f32),
+    ) {
         let count = self.count();
         let old = self.store.take_chunks();
         let mut builder = ChunkBuilder::with_capacity(old.len());
         let mut source = ChunkSource::new(old);
-        let mut changed = changed.into_iter().peekable();
+        let mut edits = edits.into_iter().peekable();
         let mut copied = 0;
-        while let Some(&(row, _)) = changed.peek() {
+        while let Some(&(row, _)) = edits.peek() {
             let start = row.0 - row.0 % DENSE_ROWS;
             let end = (start + DENSE_ROWS).min(count);
+            debug_assert!(start >= copied, "edits are ascending and validated");
             source.take(start - copied, |chunk| builder.push(chunk));
             let mut extents = Vec::new();
             let mut states = Vec::new();
@@ -1122,13 +1177,11 @@ impl LogicalRows {
                 }
             });
             let mut dense = DenseRows::new(extents.into_boxed_slice(), states.into_boxed_slice());
-            while changed.peek().is_some_and(|(row, _)| row.0 < end) {
-                let (row, collapsed) = changed
-                    .next()
-                    .unwrap_or_else(|| unreachable!("peeked collapse edit exists"));
+            while let Some((row, value)) = edits.next_if(|(row, _)| row.0 < end) {
                 let offset = row.0 - start;
                 let (state, extent) = dense.row(offset);
-                dense.set(offset, RowState::with(state.measured(), collapsed), extent);
+                let (state, extent) = edit(state, extent, value);
+                dense.set(offset, state, extent);
             }
             builder.push(Chunk::Dense(dense));
             copied = end;
@@ -1137,7 +1190,6 @@ impl LogicalRows {
             builder.push(chunk);
         }
         self.store = ChunkStore::new(builder.chunks);
-        Ok(())
     }
 
     fn edit_row(&mut self, row: LogicalRow, state: impl Fn(RowState) -> RowState, extent: f32) {
@@ -1285,10 +1337,6 @@ impl LogicalRows {
     /// bytes are at most `cap`; their rows take the estimate again. Chunks holding a
     /// collapsed row are kept, since that is state of a mounted row. Returns the bytes
     /// freed. O(C): farthest chunks are always at one of the two ends of what remains.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-    )]
     pub(super) fn enforce_cap(&mut self, viewport: LogicalRow, cap: usize) -> usize {
         let before = self.remembered_bytes();
         if before <= cap {
@@ -1613,10 +1661,6 @@ impl ListRows for LogicalRows {
 }
 
 /// Rows between the run `[start, end)` and `viewport`; zero when it holds it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-)]
 fn distance(start: u32, end: u32, viewport: u32) -> u32 {
     if viewport < start {
         start - viewport
@@ -1637,10 +1681,6 @@ fn valid_extent(extent: f64) -> Result<f64, LogicalRowsError> {
 
 // Validated to [0, 2^24] first; layout measures in f32, so rounding loses nothing it had.
 #[allow(clippy::cast_possible_truncation)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
-)]
 fn to_f32(extent: f64) -> f32 {
     extent as f32
 }

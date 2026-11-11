@@ -4,7 +4,10 @@ use super::layout::{self, TextLeaf};
 use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position};
 use super::list_binding::{MountedSlot, RowSpan, RunBinding};
 use super::list_index::{Constraints, ExtentMode, ListRows, RowMetrics, WindowKey};
-use super::list_logical::{LogicalRow, LogicalRows, Mapped, Splice};
+use super::list_logical::{
+    LIST_REMEMBERED_BYTES, LogicalRow, LogicalRows, Mapped, SURFACE_REMEMBERED_BYTES, Splice,
+    SpliceMap,
+};
 use super::nodes::{Content, Slot};
 use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
@@ -148,11 +151,19 @@ thread_local! {
     static WINDOW_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Logical rows are independent of the mounted reservoir. No measured extents are
-/// written here; estimated windowed lists keep the mounted v17 path until C7.
+/// Logical rows are independent of the mounted reservoir. In measured mode `rows`
+/// remembers every accepted measurement, mounted or not, until a splice removes the
+/// row, an axis change or mode switch resets the list, or the remembered-extent caps
+/// evict it; measurement validity (signature, attempted frame) lives in the
+/// mounted-only `RowIndex`, so it costs nothing per unmounted row.
 pub(super) struct Windowed {
     axis: ListAxis,
     rows: LogicalRows,
+    /// Remembered-extent cap of this list: `LIST_REMEMBERED_BYTES` outside tests.
+    remembered_cap: usize,
+    /// Leading row of the latest measurement pass, which surface-cap eviction keeps
+    /// nearest. Splices do not remap it: it only orders what to forget first.
+    leading: LogicalRow,
     binding: RunBinding,
     /// Bounded by mounted children, for focus/hit coordinate conversion only.
     identities: HashMap<NodeId, LogicalRow>,
@@ -183,6 +194,8 @@ impl Windowed {
         Self {
             axis: config.axis,
             rows: core_invariant(LogicalRows::new(count, config.extent.get())),
+            remembered_cap: LIST_REMEMBERED_BYTES,
+            leading: LogicalRow(0),
             binding: core_invariant(RunBinding::new(0, &[], [])),
             identities: HashMap::new(),
             geometry: None,
@@ -343,6 +356,82 @@ fn include_destination(
         }
     }
     range
+}
+
+#[cfg(test)]
+thread_local! {
+    static SURFACE_CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(SURFACE_REMEMBERED_BYTES) };
+}
+
+/// `SURFACE_REMEMBERED_BYTES`, which tests on this thread may lower.
+fn surface_remembered_bytes() -> usize {
+    #[cfg(test)]
+    {
+        SURFACE_CAP.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        SURFACE_REMEMBERED_BYTES
+    }
+}
+
+/// How a commit's new `binding` changes collapse state, in ascending row order:
+/// rows `old` mounted that survive `map` unmounted are uncollapsed (collapse is known
+/// only while mounted), and every mounted row takes its node's hidden state. Also
+/// returns the mounted-only node identities. O(old + new mounted rows).
+fn rebind(
+    tree: &Tree,
+    old: &RunBinding,
+    binding: &RunBinding,
+    map: &SpliceMap,
+) -> (Vec<(LogicalRow, bool)>, HashMap<NodeId, LogicalRow>) {
+    let mut unmounted = Vec::new();
+    for slot in 0..old.mounted() {
+        let row = old
+            .row(MountedSlot(slot))
+            .unwrap_or_else(|| unreachable!("binding slots are dense"));
+        if let Mapped::Kept(mapped) = map.map_row(row)
+            && !binding.is_mounted(mapped)
+        {
+            unmounted.push((mapped, false));
+        }
+    }
+    let mut unmounted = unmounted.into_iter().peekable();
+    let mut collapse_edits = Vec::new();
+    let mut identities = HashMap::new();
+    for slot in 0..binding.mounted() {
+        let slot = MountedSlot(slot);
+        let row = binding
+            .row(slot)
+            .unwrap_or_else(|| unreachable!("binding slots are dense"));
+        let id = binding
+            .node(slot)
+            .unwrap_or_else(|| unreachable!("binding slots have children"));
+        identities.insert(id, row);
+        while unmounted
+            .peek()
+            .is_some_and(|(old_row, _)| old_row.0 < row.0)
+        {
+            collapse_edits.extend(unmounted.next());
+        }
+        collapse_edits.push((row, props(live(tree, id)).is_some_and(|props| props.hidden)));
+    }
+    collapse_edits.extend(unmounted);
+    (collapse_edits, identities)
+}
+
+/// Logical row of mounted direct row `id` of a windowed list.
+fn bound_row(state: &Windowed, id: NodeId) -> LogicalRow {
+    *state
+        .identities
+        .get(&id)
+        .unwrap_or_else(|| unreachable!("core children are bound"))
+}
+
+/// Whether a windowed list's rows take measured extents (an estimate) or the
+/// declared fixed extent.
+fn measured_extent(config: &tansy_core::ListConfig) -> bool {
+    matches!(config.extent, tansy_core::ListExtent::Estimated(_))
 }
 
 fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
@@ -639,7 +728,16 @@ impl Renderer {
         let candidates = if estimated {
             let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
             let offset = main_axis(self.list_offset(id), geometry.axis);
-            self.measured_candidates(tree, id, geometry, offset).len()
+            match self.windowed_lists.get(&id) {
+                Some(state) => windowed_candidates(
+                    state,
+                    geometry,
+                    offset,
+                    list_row_of(tree, id, self.focus.reveal),
+                )
+                .len(),
+                None => self.measured_candidates(tree, id, geometry, offset).len(),
+            }
         } else {
             0
         };
@@ -669,6 +767,37 @@ impl Renderer {
             index.measured(row),
             index.intrinsic_layouts,
         )
+    }
+
+    /// Windowed list `list`'s logical extent of `row`, whether it is a remembered
+    /// measurement, and the bytes the list remembers.
+    #[cfg(test)]
+    pub(crate) fn logical_row(&self, list: NodeId, row: u32) -> Option<(f64, bool, usize)> {
+        let state = self.windowed_lists.get(&list)?;
+        let info = state.rows.row_info(LogicalRow(row)).ok()?;
+        Some((info.extent, info.remembered, state.rows.remembered_bytes()))
+    }
+
+    /// Lowers the surface-wide remembered-extent cap for this test thread.
+    #[cfg(test)]
+    pub(crate) fn cap_surface_remembered_extents(cap: usize) {
+        SURFACE_CAP.with(|surface| surface.set(cap));
+    }
+
+    /// Logical-index chunk steps and batched measurement writes on this test thread.
+    #[cfg(test)]
+    pub(crate) fn logical_work() -> (usize, usize) {
+        super::list_logical::work_counters()
+    }
+
+    /// Lowers windowed list `list`'s remembered-extent cap, so eviction is testable
+    /// without megabytes of rows.
+    #[cfg(test)]
+    pub(crate) fn cap_remembered_extents(&mut self, list: NodeId, cap: usize) {
+        self.windowed_lists
+            .get_mut(&list)
+            .unwrap_or_else(|| unreachable!("test windowed list exists"))
+            .remembered_cap = cap;
     }
 
     /// Membership seam detects stale estimated state even after list mode removal.
@@ -778,15 +907,21 @@ impl Renderer {
         if was_windowed != windowed {
             self.reset_list_offset(node.id());
         }
-        let fixed = config.filter(|config| {
-            config.windowed && matches!(config.extent, tansy_core::ListExtent::Fixed(_))
-        });
-        let Some(config) = fixed else {
+        let Some(config) = config.filter(|config| config.windowed) else {
             if self.windowed_lists.remove(&node.id()).is_some() {
                 self.reset_list_offset(node.id());
             }
             return;
         };
+        // Fixed and measured logical rows mean different things, so switching discards
+        // every remembered extent and the offset, as a toggle does.
+        if self
+            .windowed_lists
+            .get(&node.id())
+            .is_some_and(|state| measured_extent(&state.config) != measured_extent(config))
+        {
+            self.windowed_lists.remove(&node.id());
+        }
         let declaration = tree
             .list_rows(node.id())
             .unwrap_or_else(|| unreachable!("windowed lists have declarations"));
@@ -801,6 +936,7 @@ impl Renderer {
             self.reset_list_offset(node.id());
             Windowed::new(*config, declaration.count())
         });
+        debug_assert_eq!(measured_extent(&state.config), measured_extent(config));
         if state.config != *config {
             state.last_posted = None;
             state.config = *config;
@@ -810,45 +946,18 @@ impl Renderer {
             state.geometry = None;
             state.direction = 0;
             state.axis = config.axis;
+            // Remembered extents were measured along the old axis; as v17 resets every
+            // hint on an axis patch, every logical row takes the estimate again. Other
+            // constraint changes (cross size, scale, inherited text) keep them as hints:
+            // they invalidate mounted rows only, which remeasure under the anchor.
+            state.rows = core_invariant(LogicalRows::new(state.rows.count(), config.extent.get()));
         }
         let old = state.rows.clone();
         let map = core_invariant(old.splice_map(splices));
         core_invariant(state.rows.splice(splices));
         debug_assert_eq!(state.rows.count(), declaration.count());
         core_invariant(state.rows.set_estimate(config.extent.get()));
-        let mut unmounted = Vec::new();
-        for slot in 0..state.binding.mounted() {
-            let row = state
-                .binding
-                .row(MountedSlot(slot))
-                .unwrap_or_else(|| unreachable!("binding slots are dense"));
-            if let Mapped::Kept(mapped) = map.map_row(row)
-                && !binding.is_mounted(mapped)
-            {
-                unmounted.push((mapped, false));
-            }
-        }
-        let mut unmounted = unmounted.into_iter().peekable();
-        let mut collapse_edits = Vec::new();
-        let mut identities = HashMap::new();
-        for slot in 0..binding.mounted() {
-            let slot = MountedSlot(slot);
-            let row = binding
-                .row(slot)
-                .unwrap_or_else(|| unreachable!("binding slots are dense"));
-            let id = binding
-                .node(slot)
-                .unwrap_or_else(|| unreachable!("binding slots have children"));
-            identities.insert(id, row);
-            while unmounted
-                .peek()
-                .is_some_and(|(old_row, _)| old_row.0 < row.0)
-            {
-                collapse_edits.extend(unmounted.next());
-            }
-            collapse_edits.push((row, props(live(tree, id)).is_some_and(|props| props.hidden)));
-        }
-        collapse_edits.extend(unmounted);
+        let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map);
         core_invariant(state.rows.set_collapsed_many(collapse_edits));
         if let Some(geometry) = state.geometry {
             let offset = main_axis(self.list_offset(node.id()), config.axis);
@@ -1675,10 +1784,10 @@ impl Renderer {
             + count_points(count.saturating_sub(1)) * gap)
             .min(MAX_MAGNITUDE);
         let estimated = matches!(index.mode, ExtentMode::Estimated(_));
-        let length = if estimated {
-            index.total(gap, f64::from(start), f64::from(end))
-        } else {
-            length
+        let length = match (estimated, self.windowed_lists.get(&state.id)) {
+            (true, Some(windowed)) => windowed.rows.total(gap, f64::from(start), f64::from(end)),
+            (true, None) => index.total(gap, f64::from(start), f64::from(end)),
+            (false, _) => length,
         };
         let overscan = config
             .overscan
@@ -1715,7 +1824,7 @@ impl Renderer {
             {
                 let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
                 let position = self.mounted_row_start(parent.id(), child.id(), index, geometry);
-                let extent = row_extent(index, child.id(), geometry);
+                let extent = self.mounted_row_extent(parent.id(), child.id(), index, geometry);
                 let scroll = self
                     .nodes
                     .get(slot)
@@ -1757,13 +1866,22 @@ impl Renderer {
     ) -> f64 {
         self.windowed_lists.get(&list).map_or_else(
             || row_start(index, row, geometry),
-            |state| {
-                let logical = *state
-                    .identities
-                    .get(&row)
-                    .unwrap_or_else(|| unreachable!("core children are bound"));
-                row_start(&state.rows, logical, geometry)
-            },
+            |state| row_start(&state.rows, bound_row(state, row), geometry),
+        )
+    }
+
+    /// Layout extent of mounted direct `row` of `list`: logical in a windowed list,
+    /// whose remembered extents outlive the mounted index's, else from `index`.
+    fn mounted_row_extent(
+        &self,
+        list: NodeId,
+        row: NodeId,
+        index: &RowIndex,
+        geometry: ListGeometry,
+    ) -> f64 {
+        self.windowed_lists.get(&list).map_or_else(
+            || row_extent(index, row, geometry),
+            |state| row_extent(&state.rows, bound_row(state, row), geometry),
         )
     }
 
@@ -1805,7 +1923,7 @@ impl Renderer {
                         .get(&self.nodes.get(slot).id)
                         .unwrap_or_else(|| unreachable!("list index"));
                     let position = self.mounted_row_start(parent.id(), child.id(), index, geometry);
-                    let extent = row_extent(index, child.id(), geometry);
+                    let extent = self.mounted_row_extent(parent.id(), child.id(), index, geometry);
                     let scroll = self
                         .nodes
                         .get_mut(slot)
@@ -1926,7 +2044,11 @@ impl Renderer {
         self.list_presented.insert(id, presented);
         self.reveal_list_row(tree, slot, geometry);
         if matches!(presented.configuration.mode, Mode::Measured) {
-            self.layout_measured_list(tree, slot, geometry, window);
+            if self.windowed_lists.contains_key(&id) {
+                self.layout_windowed_measured(tree, slot, geometry, window);
+            } else {
+                self.layout_measured_list(tree, slot, geometry, window);
+            }
             return;
         }
 
@@ -2189,6 +2311,260 @@ impl Renderer {
             }
         }
         self.place_measured_window(tree, slot, geometry, window);
+    }
+
+    /// Measures a windowed list's admitted mounted rows under the shared surface
+    /// budget, as `layout_measured_list` does, then remembers the pass's measurements
+    /// in its logical rows with one batched write, enforces the remembered-extent caps
+    /// and corrects the offset once, so the leading row (or a held reveal) keeps its
+    /// screen position. Validity lives in the mounted-only `RowIndex`; a mounted row
+    /// whose remembered extent is gone (evicted, or a kept node JS bound to an inserted
+    /// row) is invalidated there, so it remeasures before it is placed again.
+    // Keep token acquisition, measurement, anchoring and publication in one ordered transaction.
+    #[allow(clippy::too_many_lines)]
+    fn layout_windowed_measured(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        window: &Window,
+    ) {
+        let id = self.nodes.get(slot).id;
+        let axis = geometry.axis;
+        let anchor_geometry = anchor::Geometry {
+            gap: geometry.gap,
+            padding_start: f64::from(geometry.start),
+            padding_end: f64::from(geometry.end),
+            viewport: f64::from(geometry.viewport),
+        };
+        let offset = main_axis(self.list_offset(id), axis);
+        self.constrain_list(tree, id, geometry, window);
+        let mut state = self
+            .windowed_lists
+            .remove(&id)
+            .unwrap_or_else(|| unreachable!("measured windowed list state"));
+        // A reveal, pending or settling, overrides the leading-row anchor.
+        let held = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
+            let logical = bound_row(&state, row);
+            debug_assert!(
+                core_invariant(state.rows.row_info(logical)).visible,
+                "a revealable target's row is shown"
+            );
+            (logical, row_start(&state.rows, logical, geometry) - offset)
+        });
+        let index = self
+            .list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        if self.row_phase == 0 {
+            index.intrinsic_layouts = 0;
+        }
+        let position = Position::capture(&state.rows, anchor_geometry, offset);
+        let leading = match position {
+            Position::Row(anchor) => Some(anchor.key.0),
+            Position::Absolute(_) => None,
+        };
+        // The stored f32-rounded extent, so the within-row bound matches the index's.
+        let old_extent = leading.map_or(0.0, |row| core_invariant(state.rows.row_info(row)).extent);
+        let candidates = windowed_candidates(
+            &state,
+            geometry,
+            offset,
+            list_row_of(tree, id, self.focus.reveal),
+        );
+        let mut measured = Vec::new();
+        let mut processed = HashSet::with_capacity(candidates.len());
+        for candidate in candidates {
+            if candidate.priority != self.row_phase || !processed.insert(candidate.id) {
+                continue;
+            }
+            if !self.row_work.admit(id, candidate.id) {
+                break;
+            }
+            let row_props =
+                props(live(tree, candidate.id)).unwrap_or_else(|| unreachable!("row props"));
+            let effective =
+                super::overlay::effective(row_props, self.activity(candidate.id, row_props));
+            let cross = row_cross(geometry, &effective, window.scale_factor());
+            let remembered = core_invariant(state.rows.row_info(candidate.row)).remembered;
+            let index = self
+                .list_indices
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("list index"));
+            if !remembered {
+                index.invalidate(candidate.id);
+            }
+            let needs_measurement =
+                index.needs_measurement(candidate.id, cross, self.measurement_frame);
+            let valid = index.measured(candidate.id);
+            let existing = self.nodes.slot(candidate.id);
+            let dirty = existing.is_none_or(|row| self.layout.dirty(self.nodes.get(row).layout));
+            if !needs_measurement && (!valid || !dirty) {
+                continue;
+            }
+            if !self.row_work.take() {
+                continue;
+            }
+            #[cfg(test)]
+            {
+                self.row_work.computations.push(candidate.id);
+            }
+            let row = self.realize_row(tree, candidate.id, slot);
+            self.convert_styles(tree, window.scale_factor());
+            if needs_measurement {
+                self.list_indices
+                    .get_mut(&id)
+                    .unwrap_or_else(|| unreachable!("list index"))
+                    .attempted(candidate.id, self.measurement_frame);
+                let extent = self
+                    .layout_row(tree, row, RowLayout::Measure, geometry, window)
+                    .unwrap_or_else(|| unreachable!("intrinsic extent"));
+                let index = self
+                    .list_indices
+                    .get_mut(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                index.intrinsic_layouts += 1;
+                #[cfg(any(test, feature = "test-support"))]
+                {
+                    self.measurement_work.list_measurements += 1;
+                }
+                if index.accept_measurement(candidate.id, extent) {
+                    measured.push((candidate.row, extent));
+                } else {
+                    // The diagnostic is queued. Remembering the current extent keeps
+                    // the row valid, so it is placed there instead of remeasured.
+                    measured.push((
+                        candidate.row,
+                        core_invariant(state.rows.row_info(candidate.row)).extent,
+                    ));
+                    self.nodes
+                        .get_mut(slot)
+                        .children
+                        .retain(|&child| child != row);
+                    self.release_row(tree, row);
+                    continue;
+                }
+            } else {
+                let extent = row_extent(&state.rows, candidate.row, geometry);
+                self.layout_row(
+                    tree,
+                    row,
+                    RowLayout::Place(0.0),
+                    ListGeometry { extent, ..geometry },
+                    window,
+                );
+            }
+            if !self.nodes.get(slot).children.contains(&row) {
+                self.nodes.get_mut(slot).children.push(row);
+            }
+        }
+        if !measured.is_empty() {
+            // Candidates are distinct mounted rows, so the sorted rows are distinct.
+            measured.sort_unstable_by_key(|&(row, _)| row);
+            core_invariant(state.rows.set_extents(&measured));
+            state.leading = leading.unwrap_or(LogicalRow(0));
+            state.rows.enforce_cap(state.leading, state.remembered_cap);
+            self.enforce_surface_cap(state.rows.remembered_bytes());
+            let corrected = if let Some((held_row, screen)) = held {
+                row_start(&state.rows, held_row, geometry) - screen
+            } else if offset == 0.0 {
+                0.0
+            } else {
+                position.measured_offset(&state.rows, anchor_geometry, old_extent)
+            };
+            self.place_windowed_offset(id, axis, &state.rows, anchor_geometry, corrected);
+        }
+        let length = state.rows.total(
+            geometry.gap,
+            f64::from(geometry.start),
+            f64::from(geometry.end),
+        );
+        self.windowed_lists.insert(id, state);
+        self.place_windowed_measured(tree, slot, ListGeometry { length, ..geometry }, window);
+    }
+
+    /// Brings the remembered extents of every windowed list on this surface under
+    /// `SURFACE_REMEMBERED_BYTES`, given `active` bytes held by the list being laid
+    /// out (taken out of `windowed_lists`). The excess is evicted from the other
+    /// lists, farthest from each one's latest leading row first, so the active list
+    /// never loses the window it is measuring: shrinking its own cap instead would let
+    /// full neighbours evict its viewport every pass and remeasure it forever. Costs
+    /// O(lists) when under budget and one O(C) eviction per list it trims otherwise.
+    fn enforce_surface_cap(&mut self, active: usize) {
+        let held: usize = self
+            .windowed_lists
+            .values()
+            .map(|other| other.rows.remembered_bytes())
+            .sum();
+        let mut excess = (active + held).saturating_sub(surface_remembered_bytes());
+        if excess == 0 {
+            return;
+        }
+        let mut lists: Vec<_> = self.windowed_lists.keys().copied().collect();
+        lists.sort_unstable();
+        for id in lists {
+            let other = self
+                .windowed_lists
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("collected windowed list"));
+            let bytes = other.rows.remembered_bytes();
+            let freed = other
+                .rows
+                .enforce_cap(other.leading, bytes.saturating_sub(excess));
+            excess = excess.saturating_sub(freed);
+            if excess == 0 {
+                return;
+            }
+        }
+    }
+
+    /// Places the ready rows of measured windowed list `slot`: mounted candidates
+    /// whose measurement is valid, remembered and laid out. In the final phase the
+    /// rest are released and a missing ready row asks for another frame.
+    fn place_windowed_measured(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        window: &Window,
+    ) {
+        let id = self.nodes.get(slot).id;
+        let offset = main_axis(self.list_offset(id), geometry.axis);
+        let state = self
+            .windowed_lists
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("measured windowed list state"));
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let candidates = windowed_candidates(
+            state,
+            geometry,
+            offset,
+            list_row_of(tree, id, self.focus.reveal),
+        );
+        let mut ready = Vec::new();
+        for candidate in candidates {
+            if !self.row_work.admit(id, candidate.id) {
+                continue;
+            }
+            let info = core_invariant(state.rows.row_info(candidate.row));
+            let laid_out = self
+                .nodes
+                .slot(candidate.id)
+                .is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout));
+            if info.remembered && index.measured(candidate.id) && laid_out {
+                ready.push(MeasuredPlacement {
+                    row: candidate.id,
+                    start: row_start(&state.rows, candidate.row, geometry),
+                    extent: info.extent,
+                });
+            } else if self.row_phase == 3 {
+                self.measurement_pending = true;
+            }
+        }
+        self.publish_ready_rows(tree, slot, ready, geometry, offset, window);
     }
 
     /// `measured_candidates`, reused while its inputs are unchanged. Every layout phase
@@ -2610,6 +2986,23 @@ impl Renderer {
                 }
             }
         }
+        self.publish_ready_rows(tree, slot, ready, geometry, offset, window) && settled
+    }
+
+    /// Places `ready` rows of list `slot` at their logical starts, in order, and drops
+    /// every other realized row from the window: released in the final phase, kept
+    /// linked before it so a later phase can still place it. Returns whether no other
+    /// row was realized.
+    fn publish_ready_rows(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        mut ready: Vec<MeasuredPlacement>,
+        geometry: ListGeometry,
+        offset: f64,
+        window: &Window,
+    ) -> bool {
+        let mut settled = true;
         let mut wanted = HashSet::with_capacity(ready.len());
         wanted.extend(ready.iter().map(|placement| placement.row));
         for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
@@ -2829,6 +3222,11 @@ impl Renderer {
                     return None;
                 }
                 let position = device_position(start, offset, scale);
+                // Measured windowed rows (estimated mode) each take their own extent.
+                let geometry = ListGeometry {
+                    extent: row_extent(&logical.rows, row, geometry),
+                    ..geometry
+                };
                 let mounted = logical.binding.slot(row).map(|slot| {
                     logical
                         .binding
@@ -3204,6 +3602,129 @@ fn windowed_desired(
         }
     }
     desired
+}
+
+/// One mounted row of a measured windowed list's layout window; see
+/// `windowed_candidates`.
+#[derive(Clone, Copy)]
+struct WindowedCandidate {
+    id: NodeId,
+    row: LogicalRow,
+    /// The layout phase that measures it, as in `candidate_order`: 0 holds the focus
+    /// reveal, 1 is the leading row, 2 intersects the viewport, 3 is overscan.
+    priority: u8,
+}
+
+/// Measurement and placement order of a measured windowed list at `offset`: at most
+/// `MAX_ADMITTED_ROWS` of its mounted, shown, positive rows inside the layout window,
+/// by phase priority, then viewport distance, then logical order. Mounted spans are
+/// walked from the leading row forward until the cap, and backward over at most
+/// `MAX_ADMITTED_ROWS` logical rows before it, so the cost is bounded by the cap,
+/// never by the mounted rows of the window. Overscan rows farther above that stretch
+/// wait until they come nearer.
+fn windowed_candidates(
+    state: &Windowed,
+    geometry: ListGeometry,
+    offset: f64,
+    focus: Option<NodeId>,
+) -> Vec<WindowedCandidate> {
+    let rows = &state.rows;
+    if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
+        return Vec::new();
+    }
+    let gap = geometry.gap;
+    let padding = f64::from(geometry.start);
+    let viewport = f64::from(geometry.viewport);
+    let lower = (offset - geometry.overscan).max(0.0);
+    let upper = (offset + viewport + geometry.overscan).min(MAX_MAGNITUDE);
+    let Some(first) = rows.seek(lower, gap, padding) else {
+        return Vec::new();
+    };
+    let end = rows.seek(upper, gap, padding).map_or(rows.count(), |row| {
+        row.0 + u32::from(row_start(rows, row, geometry) < upper)
+    });
+    let anchor = rows
+        .seek(offset.max(0.0), gap, padding)
+        .filter(|row| row.0 < end);
+    let leading = anchor.map_or(end, |row| row.0).clamp(first.0, end);
+    // A shown, positive row starting inside the window, with its viewport distance.
+    let distance = |row: LogicalRow| {
+        let info = core_invariant(rows.row_info(row));
+        let start = row_start(rows, row, geometry);
+        (info.visible && info.extent > 0.0 && start < upper && start < geometry.length).then(|| {
+            (offset - (start + info.extent))
+                .max(start - offset - viewport)
+                .max(0.0)
+        })
+    };
+    let mut keyed = Vec::new();
+    let walk = |from: u32, to: u32, limit: usize, keyed: &mut Vec<_>| {
+        let spans = core_invariant(rows.spans(&state.binding, LogicalRow(from)..LogicalRow(to)));
+        for span in spans {
+            if keyed.len() >= limit {
+                break;
+            }
+            let RowSpan::Mounted { row, slot } = span else {
+                continue;
+            };
+            let id = state
+                .binding
+                .node(slot)
+                .unwrap_or_else(|| unreachable!("mounted spans name bound slots"));
+            if let Some(distance) = distance(row) {
+                keyed.push((distance, row, id));
+            }
+        }
+    };
+    walk(leading, end, MAX_ADMITTED_ROWS, &mut keyed);
+    let before = leading
+        .saturating_sub(u32::try_from(MAX_ADMITTED_ROWS).unwrap_or(u32::MAX))
+        .max(first.0);
+    walk(before, leading, usize::MAX, &mut keyed);
+    let priority = |row: LogicalRow, distance: f64, id: NodeId| {
+        if Some(id) == focus {
+            0
+        } else if Some(row) == anchor {
+            1
+        } else if distance == 0.0 {
+            2
+        } else {
+            3
+        }
+    };
+    keyed.sort_by(|left, right| {
+        priority(left.1, left.0, left.2)
+            .cmp(&priority(right.1, right.0, right.2))
+            .then_with(|| left.0.total_cmp(&right.0))
+            .then_with(|| left.1.cmp(&right.1))
+    });
+    let mut candidates: Vec<_> = keyed
+        .into_iter()
+        .take(MAX_ADMITTED_ROWS)
+        .map(|(distance, row, id)| WindowedCandidate {
+            id,
+            row,
+            priority: priority(row, distance, id),
+        })
+        .collect();
+    // A focus reveal outside both walks still leads, as `candidate_order` puts it.
+    if let Some(id) = focus
+        && let Some(&row) = state.identities.get(&id)
+        && (first.0..end).contains(&row.0)
+        && !candidates.iter().any(|candidate| candidate.id == id)
+        && distance(row).is_some()
+    {
+        candidates.truncate(MAX_ADMITTED_ROWS - 1);
+        candidates.insert(
+            0,
+            WindowedCandidate {
+                id,
+                row,
+                priority: 0,
+            },
+        );
+    }
+    candidates
 }
 
 /// How far outside the viewport at `offset` a row lies, zero when it intersects it;

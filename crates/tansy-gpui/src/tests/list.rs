@@ -5993,8 +5993,8 @@ fn windowed_toggle_and_extent_mode_changes_reset_offset() -> TestResult {
     )?;
     assert_eq!(list_offset(cx, &entity).y, px(0.0));
     wheel(cx, 10_000.0, false);
-    // C7 has not landed: estimated windowed lists still have only 50 mounted rows.
-    assert!(list_offset(cx, &entity).y <= px(400.0));
+    // Measured windowed content spans all 1,000 logical rows, not the 50 mounted ones.
+    assert!(list_offset(cx, &entity).y > px(5_000.0));
     ordinary.extent = tansy_core::ListExtent::Fixed(ItemExtent::new(10.0)?);
     commit(
         cx,
@@ -6110,49 +6110,6 @@ fn windowed_fixed_extent_edits_preserve_the_logical_anchor() -> TestResult {
             .top(),
         px(15.0)
     );
-    Ok(())
-}
-
-#[::core::prelude::v1::test]
-fn windowed_estimated_lists_match_the_ordinary_mounted_path() -> TestResult {
-    let mut outcomes = Vec::new();
-    for windowed in [false, true] {
-        let mut app = TestAppContext::single();
-        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
-        let mut ops = rows(50, ListAxis::Vertical, Some(0.0))?;
-        for op in &mut ops {
-            if let Op::Create {
-                id: node,
-                kind: Kind::View(props),
-            } = op
-            {
-                if *node == id(LIST) {
-                    let list = props.list.as_mut().ok_or("list config missing")?;
-                    list.windowed = windowed;
-                    list.extent = tansy_core::ListExtent::Estimated(
-                        tansy_core::EstimatedItemExtent::new(20.0)?,
-                    );
-                } else {
-                    props.style.height = Some(points(15.0));
-                }
-            }
-        }
-        if windowed {
-            ops.push(windowed_rows_op(
-                1_000_000,
-                1,
-                &[(500_000, 50)],
-                &[(0, 0, 1_000_000)],
-            )?);
-        }
-        commit(cx, &entity, ops)?;
-        wheel(cx, 300.0, false);
-        let bounds: Vec<_> = (0..50)
-            .map(|row| painted(cx, &entity, id(FIRST + row)))
-            .collect();
-        outcomes.push((list_offset(cx, &entity), bounds));
-    }
-    assert_eq!(outcomes.first(), outcomes.get(1));
     Ok(())
 }
 
@@ -6395,7 +6352,7 @@ fn windowed_requests_pin_focused_subtrees_and_trim_after_jump() -> TestResult {
 }
 
 #[::core::prelude::v1::test]
-fn ordinary_and_estimated_windowed_lists_do_not_request_rows() -> TestResult {
+fn ordinary_lists_do_not_request_rows_and_estimated_windowed_lists_do() -> TestResult {
     let mut ordinary = request_window(rows(10, ListAxis::Vertical, None)?)?;
     assert!(ranges(&mut ordinary).is_empty());
     let mut ops = windowed_fixture(1_000, &[(0, 10)])?;
@@ -6410,7 +6367,7 @@ fn ordinary_and_estimated_windowed_lists_do_not_request_rows() -> TestResult {
     }
     let mut estimated = request_window(ops)?;
     estimated.scroll_at((50.0, 50.0), 0.0, -50.0);
-    assert!(ranges(&mut estimated).is_empty());
+    assert!(!ranges(&mut estimated).is_empty());
     Ok(())
 }
 

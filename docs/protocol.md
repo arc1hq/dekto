@@ -375,8 +375,9 @@ of a window are ready in the first frame.
 A list config optionally carries `"windowed": true`. Absence selects the existing
 all-children mode; explicit false, null and unknown fields fail decode. Fixed and
 estimated sizing retain their existing exclusive shapes. Adding or removing this
-flag resets the logical declaration to count 0, revision 0 and no mounted runs.
-Native offset and measurement reset belongs to the windowed renderer integration.
+flag resets the logical declaration to count 0, revision 0 and no mounted runs; native
+also resets the scroll offset and discards remembered row extents, as it does when a
+windowed list switches between fixed and estimated sizing or changes axis.
 
 `{"op":"list_rows","id":65536,"revision":1,"count":1000,"mounted":[{"start":10,"count":2}],"splices":[{"at":0,"remove":0,"insert":1000}]}`
 declares logical rows for a View with a windowed list. Its children, in core order,
@@ -431,9 +432,12 @@ mode includes it in `ChangeSet::retired_channels`; `Handle::retire` drops its pe
 JS dispatches a request to the windowed List at continuous priority, also while the
 list or an ancestor is hidden (including a hidden React Activity), so a request posted
 just before hiding remains usable. An identical or stale request produces no batch, so
-native must not wait for a reply. Native range production is a subsequent integration
-stage. Until renderer integration, windowed children render as ordinary mounted list
-rows.
+native must not wait for a reply. Native renders a windowed list over its logical count:
+only mounted rows are laid out and drawn, each unmounted stretch shows the plain list
+background with no hit target, and estimated rows keep their measured extent after they
+unmount. After each frame native posts at most one request per list, only when its
+mounted coverage runs short and then at most once per viewport of scroll travel (or when
+the revision, focus pin, visibility or viewport changes), never from layout or paint.
 
 ## Layers (v20)
 
@@ -1191,6 +1195,6 @@ Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_ra
 
 Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
 
-Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel; native production is a subsequent integration stage.
+Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel.
 
 Version 20 adds the retained, patchable, View-only `layer` declaration (`modal` with `animation` and `open`), the root-only attachment rule for layer Views (`child_kind` on attach and patch, `kind` on non-Views), the `NodeChange::layer` flag, the ordered discrete payload-free `request_close`, `show` and `dismiss` events, and the `dialog` and `alertdialog` roles. Native modal behaviour is a later stage.

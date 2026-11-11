@@ -1429,3 +1429,84 @@ fn seek_agrees_with_a_linear_scan_over_extreme_extents() -> Result<(), LogicalRo
     }
     Ok(())
 }
+
+#[test]
+fn batched_extents_match_single_edits_keep_collapse_and_reject_atomically()
+-> Result<(), LogicalRowsError> {
+    let mut rows = LogicalRows::new(5_000, 10.0)?;
+    rows.set_collapsed(LogicalRow(70), true)?;
+    rows.set_extent(LogicalRow(200), 3.0)?;
+    let mut reference = rows.clone();
+    let edits: Vec<_> = (0..5_000)
+        .step_by(7)
+        .map(|row| (LogicalRow(row), 1.0 + f64::from(row % 9) * 0.25))
+        .collect();
+    rows.set_extents(&edits)?;
+    for &(row, extent) in &edits {
+        reference.set_extent(row, extent)?;
+    }
+    check_store(&rows);
+    for row in 0..5_000 {
+        assert_eq!(
+            rows.row_info(LogicalRow(row))?,
+            reference.row_info(LogicalRow(row))?
+        );
+    }
+    assert!(!rows.row_info(LogicalRow(70))?.visible);
+    assert_eq!(rows.total(2.0, 1.0, 1.0), reference.total(2.0, 1.0, 1.0));
+    let bytes = rows.remembered_bytes();
+    for edits in [
+        vec![(LogicalRow(3), 1.0), (LogicalRow(3), 2.0)],
+        vec![(LogicalRow(4), 1.0), (LogicalRow(3), 2.0)],
+        vec![(LogicalRow(3), 1.0), (LogicalRow(5_000), 2.0)],
+        vec![(LogicalRow(3), 1.0), (LogicalRow(4), f64::NAN)],
+        vec![(LogicalRow(3), 1.0), (LogicalRow(4), -1.0)],
+    ] {
+        assert!(rows.set_extents(&edits).is_err());
+        assert_eq!(
+            rows.row_info(LogicalRow(3))?,
+            reference.row_info(LogicalRow(3))?
+        );
+        assert_eq!(rows.remembered_bytes(), bytes);
+    }
+    // Rows that all lie in Dense chunks are edited in place: no chunk is moved.
+    let steps = counter(&CHUNK_STEPS);
+    rows.set_extents(&[(LogicalRow(0), 9.0), (LogicalRow(71), 9.0)])?;
+    assert_eq!(counter(&CHUNK_STEPS), steps);
+    assert_eq!(rows.row_info(LogicalRow(71))?.extent, 9.0);
+    rows.set_extents(&[])?;
+    check_store(&rows);
+    Ok(())
+}
+
+#[test]
+fn batched_first_measurements_of_many_rows_cost_one_linear_pass() -> Result<(), LogicalRowsError> {
+    let mut work = Vec::new();
+    for count in [32_768_u32, 131_072] {
+        let mut rows = LogicalRows::new(count * 2, 10.0)?;
+        let extents: Vec<_> = (0..count)
+            .map(|row| (LogicalRow(row), 5.0 + f64::from(row % 3)))
+            .collect();
+        let (chunks, row_steps) = (counter(&CHUNK_STEPS), counter(&ROW_STEPS));
+        rows.set_extents(&extents)?;
+        let chunks = counter(&CHUNK_STEPS) - chunks;
+        let row_steps = counter(&ROW_STEPS) - row_steps;
+        check_store(&rows);
+        let windows = (count / DENSE_ROWS) as usize;
+        // One take and one push per window, plus the split remainder: linear in the
+        // windows. A rebuild per newly touched window would cost windows² / 2.
+        assert!(
+            chunks <= 3 * windows + 8,
+            "{chunks} chunk steps for {count} rows"
+        );
+        assert!(row_steps <= 2 * count as usize * DENSE_ROWS as usize);
+        let measured: f64 = (0..count).map(|row| 5.0 + f64::from(row % 3)).sum();
+        assert_eq!(
+            rows.total(0.0, 0.0, 0.0),
+            measured + f64::from(count) * 10.0
+        );
+        work.push(chunks);
+    }
+    assert!(work[1] <= 4 * work[0] + 8, "{work:?} is not linear");
+    Ok(())
+}
