@@ -3,7 +3,7 @@
 mod decode;
 use rquickjs::{Context, Runtime, Value};
 use std::{error::Error, sync::mpsc, time::Instant};
-use tansy_core::{Event, EventKind, NodeId, Startup};
+use tansy_core::{Event, EventKind, NodeId, PROTOCOL_VERSION, Startup};
 use tansy_js::{Limits, Options, Output, spawn};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -12,7 +12,7 @@ fn options(source: String) -> Options {
         source,
         name: "bench.js".into(),
         startup: Startup {
-            version: 17,
+            version: PROTOCOL_VERSION,
             roots: vec![],
         },
         limits: Limits::default(),
@@ -31,10 +31,10 @@ fn ready(receiver: &mpsc::Receiver<Output>) -> Result<()> {
 }
 fn expression(count: usize) -> String {
     if count == 0 {
-        "({version:17,ops:[{op:'text',id:65536,text:'1'}]})".into()
+        format!("({{version:{PROTOCOL_VERSION},ops:[{{op:'text',id:65536,text:'1'}}]}})")
     } else {
         format!(
-            "(()=>{{const ops=[];for(let index=0;index<{count};index++){{const id=65536+index;ops.push({{op:'create',id,kind:{{view:{{style:{{gap:2,width:{{points:20}}}}}}}}}},{{op:'append',parent:0,child:id}})}}return {{version:17,ops}}}})()"
+            "(()=>{{const ops=[];for(let index=0;index<{count};index++){{const id=65536+index;ops.push({{op:'create',id,kind:{{view:{{style:{{gap:2,width:{{points:20}}}}}}}}}},{{op:'append',parent:0,child:id}})}}return {{version:{PROTOCOL_VERSION},ops}}}})()"
         )
     }
 }
@@ -57,7 +57,10 @@ fn measurements() -> Result<()> {
         let context = Context::full(&runtime)?;
         context.with(|ctx| -> Result<()> {
             let keys = decode::Keys::new(&ctx)?;
-            let _ = decode::acknowledgement(ctx.eval("({version:17})")?, &keys)?;
+            let _ = decode::acknowledgement(
+                ctx.eval(format!("({{version:{PROTOCOL_VERSION}}})"))?,
+                &keys,
+            )?;
             let value: Value = ctx.eval(expression(count))?;
             ctx.globals().set("retainedBatch", value.clone())?;
             std::hint::black_box(decode::batch(value.clone(), &keys)?);
@@ -95,7 +98,7 @@ fn measurements() -> Result<()> {
         let (sender, receiver) = mpsc::channel();
         let handle = spawn(
             options(format!(
-                "__tansy.acknowledge({{version:17}});const batch={};for(let index=0;index<41;index++){{const start=performance.now();__tansy.commit(batch);console.log(performance.now()-start)}}",
+                "__tansy.acknowledge({{version:{PROTOCOL_VERSION}}});const batch={};for(let index=0;index<41;index++){{const start=performance.now();__tansy.commit(batch);console.log(performance.now()-start)}}",
                 expression(count)
             )),
             move |output| {

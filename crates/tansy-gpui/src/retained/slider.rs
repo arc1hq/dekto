@@ -403,7 +403,10 @@ impl Renderer {
         };
         if changed {
             self.a11y_values_changed();
-            if declaration(tree, id).is_some_and(|slider| slider.value_change) {
+            // A controlled slider posts every native change: JS needs each revision.
+            if declaration(tree, id)
+                .is_some_and(|slider| slider.value_change || slider.value.is_some())
+            {
                 self.post_value_change(tree, id);
             }
         }

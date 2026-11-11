@@ -354,9 +354,9 @@ impl Renderer {
     }
 
     /// Queues the native snapshots commit `changes` caused itself: one `value_change`
-    /// (`sync: false`) per subscribed slider whose range patch re-snapped its value, in op
-    /// order. Call once per accepted batch, after its input replies and before anything
-    /// the renderer derives from it, so they keep their place ahead of its focus events.
+    /// for each controlled reply (`sync: true`), then native range changes
+    /// (`sync: false`) in op order. Controlled snapshots bypass subscriptions. Call
+    /// once per accepted batch, after input replies and before derived focus events.
     pub(crate) fn post_slider_events(&mut self, changes: &tansy_core::ChangeSet) {
         for event in &changes.slider_events {
             // A snapshot owns no heap data; the clone copies a few words.

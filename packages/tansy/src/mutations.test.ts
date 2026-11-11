@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "./protocol.js";
 import { expect, test } from "vitest";
 import { dispatchAtPriority } from "./events.js";
 import { fatalMessage } from "./fatal.js";
@@ -12,7 +13,7 @@ import { normalizeStyle, StyleSheet } from "./style.js";
 function harness() {
   const batches: Batch[] = [];
   const host: Host = {
-    startup: { version: 17, roots: [0] },
+    startup: { version: PROTOCOL_VERSION, roots: [0] },
     acknowledge() {},
     caught() {},
     listen() {},
@@ -165,7 +166,7 @@ test("percentage and signed edge bounds retain the source key and value", () => 
   ).toEqual([-16777216, -16777216, -16777216, -16777216]);
   expect(
     batchSchema.safeParse({
-      version: 17,
+      version: PROTOCOL_VERSION,
       ops: [
         {
           op: "create",

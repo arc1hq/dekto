@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 17 as const;
+export const PROTOCOL_VERSION = 18 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -168,7 +168,7 @@ export interface PropsPatch {
   placeholder?: Patch<string>;
   editable?: Patch<boolean>;
   max_length_utf16?: Patch<number>;
-  value?: Patch<string>;
+  value?: Patch<string | number>;
   change_text?: Patch<boolean>;
   submit?: Patch<boolean>;
   style?: Patch<Style>;
@@ -222,8 +222,9 @@ export const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
 export interface ActivityIndicatorNodeProps extends TextNodeProps {
   animating?: boolean;
 }
-/** Uncontrolled native slider; focusable defaults true. */
+/** Native slider; `value` fixes controlled mode, and focusable defaults true. */
 export interface SliderNodeProps extends TextNodeProps {
+  value?: number;
   default_value?: number;
   min?: number;
   max?: number;
@@ -307,7 +308,13 @@ export type Op =
   | { op: "insert"; parent: NodeId; child: NodeId; before: NodeId }
   | { op: "remove"; parent: NodeId; child: NodeId }
   | { op: "destroy"; id: NodeId }
-  | SetInputStateOp;
+  | SetInputStateOp
+  | {
+      op: "set_slider_value";
+      id: NodeId;
+      expected_revision: number;
+      value: number;
+    };
 /**
  * Conditional replacement of a controlled input's live state, applied only when the
  * input's edit revision still equals `expected_revision`. At least one of `text` and
@@ -417,6 +424,8 @@ export type Reason =
         | "kind"
         | "conflict"
         | "slider_range"
+        | "slider_mode"
+        | "slider_revision"
         | "input_mode"
         | "input_text"
         | "input_revision"

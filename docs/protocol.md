@@ -1,4 +1,4 @@
-# Tansy protocol version 17
+# Tansy protocol version 18
 
 ## Ownership and transport
 
@@ -428,18 +428,19 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":17,"ops":[]}`. Both fields are required.
+A Batch is `{"version":18,"ops":[]}`. Both fields are required.
 
-| Op              | Exact example                                                                                              | Semantics                                                                                     |
-| --------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| create          | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                     |
-| patch           | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                         |
-| text            | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                          |
-| append          | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                  |
-| insert          | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
-| remove          | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
-| destroy         | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
-| set_input_state | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
+| Op               | Exact example                                                                                              | Semantics                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| create           | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                     |
+| patch            | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                         |
+| text             | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                          |
+| append           | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                  |
+| insert           | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
+| remove           | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
+| destroy          | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
+| set_slider_value | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
+| set_input_state  | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
 
 - Execute in array order; referenced nodes must already exist at that point.
 - Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
@@ -449,7 +450,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 17,
+  "version": 18,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -719,7 +720,7 @@ role or label; a label alone publishes a named Group, preserving explicit author
 intent without announcing ongoing progress. Declared roles always win, including
 `none`; accessibility-hidden nodes remain omitted. There is no default label.
 
-### Slider (v17, uncontrolled)
+### Slider (v17; controlled mode v18)
 
 ```json
 {
@@ -745,7 +746,7 @@ carrying them fail apply with `kind`. A non-keep slider-only patch on another ki
 fails apply with `kind`. Native paint, pointer, keyboard and accessibility behaviour
 is described after the event shapes below.
 
-- `min`, `max`, `step`, `default_value`: finite numbers of magnitude at most
+- `min`, `max`, `step`, `default_value`, `value`: finite numbers of magnitude at most
   9007199254740991 (2^53−1), including fractions. `step` must be nonnegative.
   Defaults are min 0, max 1, step 0 (continuous), default_value = min.
 - A create or patch with max < min returns `{"code":"slider_range","id":ID}`.
@@ -772,7 +773,7 @@ is described after the event shapes below.
 - A min/max/step patch re-clamps and re-snaps the live value; a changed value advances
   the slider revision. `NodeChange::slider` flags the net declaration/live-state
   difference. Failed batches restore the declaration, value and revision. Successful
-  batches expose subscribed final snapshots in `ChangeSet::slider_events`, once per
+  batches expose final snapshots for subscribed or controlled sliders in `ChangeSet::slider_events`, once per
   surviving changed slider, in first slider-patch order. These are native changes
   (`sync: false`), even when a patch changed the range. Destroyed sliders emit none.
 
@@ -790,10 +791,52 @@ finite magnitude bound; revision is a safe nonnegative integer. `sync` is requir
 `slide_start`/`slide_end` are ordered and payload-free, pointer-only; keyboard and
 accessibility changes produce only value snapshots. Missing/extra fields and a
 contradictory priority fail decode. Slide events require the `slide` subscription;
-value changes require `value_change`. The transport must deliver the newest value
+value changes require `value_change` or controlled mode; sync replies always post. The transport must deliver the newest value
 before a later slide_end, allowing completion callbacks to use that value.
-Events reach JS over each slider's `value` channel (docs/host.md). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); a focused slider also steps with the arrow keys (1% of the range when continuous), pages with PageUp and PageDown (10% of the range rounded to whole steps, at least one), and jumps to its ends with Home and End; assistive technology adjusts it through Increment, Decrement and SetValue. Keys and assistive technology post only `value_change` (`sync: false`), never `slide_*`. A later version adds controlled requests.
-There is no `set_slider_value` wire op in v17.
+Events reach JS over each slider's `value` channel (docs/host.md). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); a focused slider also steps with the arrow keys (1% of the range when continuous), pages with PageUp and PageDown (10% of the range rounded to whole steps, at least one), and jumps to its ends with Home and End; assistive technology adjusts it through Increment, Decrement and SetValue. Keys and assistive technology post only `value_change` (`sync: false`), never `slide_*`. Controlled requests follow the revision rules below.
+
+#### Controlled Slider (v18)
+
+A numeric `value` on create fixes controlled mode and initializes the native state
+with the same clamp/snap rule as `default_value`. The declaration is historical,
+never the live value. `value` together with any explicit `default_value` (including
+zero) returns `slider_mode`. Every non-keep `value` patch on a mounted slider, in
+either mode, returns `slider_mode`; remount to switch modes. The shared patch key
+accepts numeric Slider values and string TextInput values; wrong targets return
+`kind` (a string value patch on Slider still returns `slider_mode`).
+
+`{"op":"set_slider_value","id":ID,"expected_revision":N,"value":V}` is an
+ordered op in the normal atomic batch. The object is exact; all fields are required,
+never null. `value` is a finite number of magnitude at most 2^53−1, including
+fractions; `expected_revision` is an integer in 0..=2^53−1. These bounds are checked
+by both wire decoders before application.
+
+- Target existence is checked first (`missing`), then Slider kind (`kind`), then
+  controlled mode (`slider_mode`). Disabled sliders accept requests: disabled
+  governs native edits only.
+- At most one request per slider per batch, including stale requests and echoes;
+  a second returns `slider_revision`. An expected revision ahead of the live
+  revision also returns `slider_revision` and rolls the batch back.
+- A stale expected revision is a successful no-op flagged `Resync`. Requests
+  during a pointer drag are handled immediately; the current revision makes
+  requests computed before the latest native drag change stale.
+- For a current revision, clamp/snap the requested value. Exact equality with the
+  live value is an echo: no change, no revision advance, no reply. Otherwise set
+  the value, advance the revision exactly once, and flag `Ack`. If the revision is
+  exhausted, return `slider_revision` without changing state.
+- A later failing op restores value, revision and all reply flags. A successful
+  batch reports one `NodeChange::slider_reply` (`Ack` or `Resync`) per flagged
+  surviving slider, including sliders created in that batch. A slider destroyed
+  later in the batch reports no reply. `Ack` also flags `NodeChange::slider`.
+- Native posts one current `value_change` snapshot with `sync: true` for each reply,
+  regardless of subscription. `ChangeSet::slider_events` contains these replies
+  before its native range-change snapshots (`sync: false`). The existing renderer
+  posts them after input replies and before the batch's focus events. Controlled
+  sliders require every native change snapshot regardless of `value_change` so JS
+  can observe every revision. Range changes remain native changes.
+- The JS wrapper requests against the last revision reported by native, never a
+  predicted revision, and sends at most one request against that revision. A sync
+  snapshot updates its observed value/revision and never calls `onValueChange`.
 
 ### TextInput (v10; controlled mode v13)
 
@@ -935,29 +978,31 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":17}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":18}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code           | Level           | Additional reason payload                                                                                                                       | Trigger                                                                                               |
-| -------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| image_request  | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                                                |
-| slider_range   | op/native       | id:ID                                                                                                                                           | Slider maximum is below minimum; native invalid numeric input                                         |
-| image_source   | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                                                 |
-| version        | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                                             |
-| limit          | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
-| revision       | batch/native    | none                                                                                                                                            | Revision cannot increment                                                                             |
-| id             | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate                                  |
-| missing        | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                                                |
-| kind           | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child                    |
-| input_mode     | op              | id:ID                                                                                                                                           | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
-| input_text     | op              | id:ID                                                                                                                                           | Input text or selection violates single-line, UTF-16 length or scalar-boundary constraints            |
-| input_revision | op              | id:ID                                                                                                                                           | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
-| conflict       | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                                        |
-| attached       | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                                               |
-| child_kind     | op              | parent:ID, child:ID                                                                                                                             | Matrix violation                                                                                      |
-| cycle          | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                                              |
-| not_child      | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
+| code            | Level           | Additional reason payload                                                                                                                       | Trigger                                                                                               |
+| --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| image_request   | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                                                |
+| slider_mode     | op              | id:ID                                                                                                                                           | Conflicting create values, mounted value patch, or request on uncontrolled Slider                     |
+| slider_revision | op              | id:ID                                                                                                                                           | Ahead, duplicate or exhausted controlled Slider request                                               |
+| slider_range    | op/native       | id:ID                                                                                                                                           | Slider maximum is below minimum; native invalid numeric input                                         |
+| image_source    | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                                                 |
+| version         | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                                             |
+| limit           | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
+| revision        | batch/native    | none                                                                                                                                            | Revision cannot increment                                                                             |
+| id              | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate                                  |
+| missing         | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                                                |
+| kind            | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child                    |
+| input_mode      | op              | id:ID                                                                                                                                           | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
+| input_text      | op              | id:ID                                                                                                                                           | Input text or selection violates single-line, UTF-16 length or scalar-boundary constraints            |
+| input_revision  | op              | id:ID                                                                                                                                           | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
+| conflict        | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                                        |
+| attached        | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                                               |
+| child_kind      | op              | parent:ID, child:ID                                                                                                                             | Matrix violation                                                                                      |
+| cycle           | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                                              |
+| not_child       | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 `input_mode` (op, id) rejects mixed or changed input modes; `input_text` (op, id) rejects single-line, UTF-16 length or selection-boundary constraints; `input_revision` (op, id) rejects a `set_input_state` revision JS cannot have observed. Per-string/aggregate byte excesses retain the standard `limit` code.
@@ -970,6 +1015,9 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
+- Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
+- Slider patch: target existence → common slider kind restrictions → any non-keep value (`slider_mode`) → next numeric/range bounds → ignored default validation → native range re-snap and revision advance.
+- set_slider_value: target existence → Slider kind → controlled (`slider_mode`) → one request per slider (`slider_revision`) → ahead (`slider_revision`) → stale (resync, done) → clamp/snap → exact echo (done) → revision exhaustion (`slider_revision`) → replace (ack).
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text single-line, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
 - Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
@@ -1024,3 +1072,5 @@ the new mode's clamped start. There is no version fallback or new host function.
 Version 16 adds `transition_duration` and `transition_easing` Style fields, including overlay declarations, with bounded whole-millisecond durations and native easing curves.
 
 Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_range`, and discrete `value_change`, `slide_start` and `slide_end` wire events. Controlled Slider requests are reserved for v18.
+
+Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.

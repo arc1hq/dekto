@@ -157,6 +157,7 @@ pub(crate) struct Keys {
     insert: Persistent<Atom<'static>>,
     remove: Persistent<Atom<'static>>,
     destroy: Persistent<Atom<'static>>,
+    set_slider_value: Persistent<Atom<'static>>,
     set_input_state: Persistent<Atom<'static>>,
     expected_revision: Persistent<Atom<'static>>,
     selection: Persistent<Atom<'static>>,
@@ -279,6 +280,7 @@ impl Keys {
             insert: key("insert")?,
             remove: key("remove")?,
             destroy: key("destroy")?,
+            set_slider_value: key("set_slider_value")?,
             set_input_state: key("set_input_state")?,
             expected_revision: key("expected_revision")?,
             selection: key("selection")?,
@@ -628,12 +630,37 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                 })
             }
+            tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
     }
     /// Decodes `set_input_state`: `id` and `expected_revision` are required, `text` and
     /// `selection` optional but not both absent, and `selection` is an exact object.
+    fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.expected_revision,
+                &self.keys.value,
+            ],
+        )?;
+        for (bit, name) in [(1, "id"), (2, "expected_revision"), (3, "value")] {
+            if present & (1 << bit) == 0 {
+                return Err(fail(Reason::MissingField)).field(name);
+            }
+        }
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let value = slider_number(self.get(&object, &self.keys.value)?).field("value")?;
+        tansy_core::SliderValueRequest::new(target, revision, value)
+            .map(|request| Op::SetSliderValue(Box::new(request)))
+            .map_err(|error| fail(error.into()))
+    }
+
     fn input_state(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
         let (object, present) = self.scan_object(
             object,
@@ -1037,12 +1064,17 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.track_color,
                 &self.keys.fill_color,
                 &self.keys.thumb_color,
+                &self.keys.value,
             ],
         )?;
         let mut result = tansy_core::SliderProps {
             props: self.common_props(&object, present, Scrollable::No, true)?,
             ..Default::default()
         };
+        if present & (1 << 18) != 0 {
+            result.value =
+                Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
+        }
         result.props.accessibility = self.declaration(&object, present, 7)?;
         if present & (1 << 8) != 0 {
             result.default_value = Some(
@@ -1477,7 +1509,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     ) -> Result<(), DecodeError> {
         let mut slider = tansy_core::SliderPatch::default();
         let mut input_default = Patch::Keep;
-        let input_present = present & !(1 << 9);
+        let input_present = present & !((1 << 9) | (1 << 13));
+        let input_value = self.slider_value_patch(object, present, &mut slider)?;
         self.slider_default_patch(object, present, &mut slider, &mut input_default)?;
         if present & (1 << 23) != 0 {
             slider.min = self
@@ -1547,6 +1580,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         result.slider = (!slider.is_keep()).then(|| Box::new(slider));
         result.input = self.input_patch(object, input_present)?;
+        if input_value != Patch::Keep {
+            result
+                .input
+                .get_or_insert_with(|| Box::new(TextInputPatch::default()))
+                .value = input_value;
+        }
         if input_default != Patch::Keep {
             result
                 .input
@@ -1554,6 +1593,33 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .default_value = input_default;
         }
         Ok(())
+    }
+
+    fn slider_value_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+        slider: &mut tansy_core::SliderPatch,
+    ) -> Result<Patch<String>, DecodeError> {
+        let mut input_value = Patch::Keep;
+        if present & (1 << 13) != 0 {
+            let update = self
+                .patch(self.get(object, &self.keys.value)?, |decoder, value| {
+                    if value.is_number() {
+                        Ok(SliderDefault::Number(slider_number(value)?))
+                    } else {
+                        decoder.raw(value).map(SliderDefault::Text)
+                    }
+                })
+                .field("value")?;
+            match update {
+                Patch::Keep => {}
+                Patch::Reset => input_value = Patch::Reset,
+                Patch::Set(SliderDefault::Number(number)) => slider.value = Patch::Set(number),
+                Patch::Set(SliderDefault::Text(text)) => input_value = Patch::Set(text),
+            }
+        }
+        Ok(input_value)
     }
 
     fn slider_default_patch(

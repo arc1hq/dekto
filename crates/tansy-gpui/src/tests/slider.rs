@@ -866,3 +866,50 @@ fn space_and_enter_never_press_a_pressable_slider() -> TestResult {
     assert_eq!(window.value(SLIDER), Some(50.0));
     Ok(())
 }
+
+#[test]
+fn controlled_unsubscribed_slider_posts_native_changes_and_sync_replies() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut props = declaration(padded()?, 0.0);
+    props.default_value = None;
+    props.value = Some(0.0);
+    props.value_change = false;
+    props.slide = false;
+    let mut window = Window::new(&mut app, vec![create(SLIDER, props), append(0, SLIDER)])?;
+    assert!(window.posted().is_empty());
+    window.press(70.0, 20.0);
+    assert_eq!(window.posted(), ["focus:65536", "value:65536=50@1"]);
+    window.drag(120.0, 20.0);
+    assert_eq!(window.posted(), ["value:65536=100@2"]);
+    let request = |revision, value| -> Result<Op, tansy_core::ValueError> {
+        Ok(Op::SetSliderValue(Box::new(
+            tansy_core::SliderValueRequest::new(id(SLIDER), revision, value)?,
+        )))
+    };
+    assert_eq!(window.dragged(), Some(id(SLIDER)));
+    window.commit(vec![request(1, 0.0)?])?;
+    assert_eq!(window.posted(), ["value:65536=100@2 sync"]);
+    window.commit(vec![request(2, 44.0)?])?;
+    assert_eq!(window.posted(), ["value:65536=40@3 sync"]);
+    window.commit(vec![request(3, 40.0)?])?;
+    assert!(window.posted().is_empty());
+    window.release(120.0, 20.0);
+    assert!(window.posted().is_empty());
+    window.commit(vec![patch(
+        SLIDER,
+        SliderPatch {
+            max: Patch::Set(30.0),
+            ..SliderPatch::default()
+        },
+    )])?;
+    assert_eq!(window.posted(), ["value:65536=30@4"]);
+    // Keys (SL3) share the posting path: a controlled slider posts them unsubscribed.
+    window.key("left");
+    assert_eq!(
+        window.posted(),
+        ["down:65536:left", "value:65536=20@5", "up:65536:left"]
+    );
+    window.commit(vec![request(5, 10.0)?, hide(SLIDER)])?;
+    assert_eq!(window.posted(), ["value:65536=10@6 sync", "blur:65536"]);
+    Ok(())
+}

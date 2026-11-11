@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "./protocol.js";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
@@ -141,9 +142,12 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 17, roots: options.roots ?? [0] },
+    startup: {
+      version: options.version ?? PROTOCOL_VERSION,
+      roots: options.roots ?? [0],
+    },
     acknowledge(ack) {
-      expect(ack.version).toBe(17);
+      expect(ack.version).toBe(PROTOCOL_VERSION);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },

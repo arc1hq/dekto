@@ -1,4 +1,5 @@
 use super::*;
+use tansy_core::SliderReply;
 
 #[test]
 fn shared_fixture_outcomes() {
@@ -54,6 +55,23 @@ fn shared_fixture_outcomes() {
                 let changes = result.unwrap();
                 mirror.update(&tree, &changes);
                 assert_eq!(snapshot(&tree), value["tree"], "{path:?}");
+                if let Some(expected) = value.get("slider_events") {
+                    assert_eq!(json!(changes.slider_events), *expected, "{path:?}");
+                }
+                if let Some(expected) = value.get("sliders") {
+                    for entry in expected.as_array().unwrap() {
+                        let state = tree
+                            .slider_state(id(entry["id"].as_u64().unwrap()))
+                            .unwrap();
+                        assert_eq!(json!(state.value()), entry["value"], "{path:?}");
+                        assert_eq!(json!(state.revision()), entry["revision"], "{path:?}");
+                    }
+                }
+                if let Some(expected) = value.get("slider_replies") {
+                    let mut replies = changes.live.iter().filter_map(|change| change.slider_reply.map(|reply| json!({"id":change.id,"reply":match reply { SliderReply::Ack => "ack", SliderReply::Resync => "resync" }}))).collect::<Vec<_>>();
+                    replies.sort_by_key(|reply| reply["id"].as_u64());
+                    assert_eq!(json!(replies), *expected, "{path:?}");
+                }
                 if let Some(expected) = value.get("inputs") {
                     assert_eq!(input_states(&tree, expected), *expected, "{path:?}");
                 }

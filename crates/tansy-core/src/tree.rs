@@ -288,6 +288,15 @@ enum Undo {
         slot: Slot,
         replaced: Box<crate::editing::ReplacedState>,
     },
+    /// A controlled request replaces the boxed declaration and live state atomically.
+    SliderApplied {
+        slot: Slot,
+        props: Box<crate::SliderProps>,
+    },
+    SliderReply {
+        slot: Slot,
+        reply: SliderReply,
+    },
     /// A stale or composition-deferred `set_input_state`: nothing to undo, but the
     /// commit report owes the input a resync.
     InputResync {
@@ -314,7 +323,7 @@ pub struct ChangeSet {
     /// Destroyed identities that owned latest-value channels before this commit.
     /// This subset excludes nodes created and destroyed in the same commit.
     pub retired_channels: Vec<NodeId>,
-    /// Native numeric snapshots caused by successful range patches, in op order.
+    /// Controlled sync replies, then native range-patch snapshots in op order.
     pub slider_events: Vec<crate::Event>,
 }
 
@@ -367,6 +376,8 @@ pub struct NodeChange {
     /// other flags it is reported for created nodes too, because JS cannot know the
     /// revision an accepted request produced.
     pub input_reply: Option<InputReply>,
+    /// A controlled slider request needs a current sync snapshot.
+    pub slider_reply: Option<SliderReply>,
     /// Raw text content changed.
     pub text: bool,
     /// Parent identity changed, including attachment and detachment.
@@ -396,6 +407,7 @@ impl NodeChange {
             slider: false,
             accessibility: false,
             input_reply: None,
+            slider_reply: None,
             text: false,
             parent: false,
             children: false,
@@ -806,6 +818,10 @@ impl Tree {
                 Undo::InputResync { slot } => {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
+                Undo::SliderApplied { .. } => {}
+                Undo::SliderReply { slot, reply } => {
+                    self.slider_reply_change(*slot, &mut changes, *reply);
+                }
                 Undo::Slider { slot, props, .. } => {
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
                         let NodeKind::Element(Kind::Slider(current)) = &node.kind else {
@@ -862,6 +878,21 @@ impl Tree {
     }
 
     fn slider_events(&self, journal: &[Undo], changes: &mut ChangeSet) {
+        for change in &changes.live {
+            if change.slider_reply.is_some() {
+                let state = self
+                    .slider_state(change.id)
+                    .unwrap_or_else(|| unreachable!("slider reply owns state"));
+                changes.slider_events.push(crate::Event {
+                    node: change.id,
+                    kind: crate::EventKind::ValueChange(
+                        crate::ValueChange::new(state.value(), state.revision())
+                            .unwrap_or_else(|_| unreachable!("validated slider state"))
+                            .with_sync(true),
+                    ),
+                });
+            }
+        }
         let mut emitted = HashSet::new();
         for undo in journal {
             if let Undo::Slider { id, props, .. } = undo {
@@ -873,7 +904,7 @@ impl Tree {
                     unreachable!("live slider journal identity changed kind");
                 };
                 if props.state.revision() != current.state.revision()
-                    && current.value_change
+                    && (current.value_change || current.value.is_some())
                     && emitted.insert(node.id)
                 {
                     changes.slider_events.push(crate::Event {
@@ -932,6 +963,27 @@ impl Tree {
         // The batch accepts one request per input, so no reply is overwritten.
         debug_assert!(change.input_reply.is_none());
         change.input_reply = Some(reply);
+    }
+
+    fn slider_reply_change(&mut self, slot: Slot, changes: &mut ChangeSet, reply: SliderReply) {
+        let mark = self.marks.entry(slot, self.revision);
+        if let Some(retired) = mark.retired {
+            debug_assert!(!self.ids.contains_key(&retired));
+            return;
+        }
+        let id = self.slots.get(slot).id;
+        let index = *mark.change.get_or_insert_with(|| {
+            let index = changes.live.len();
+            changes.live.push(NodeChange::new(id));
+            index
+        });
+        // Only the update methods create indices, and retain runs after all edits.
+        #[allow(clippy::indexing_slicing)]
+        let change = &mut changes.live[index];
+        // The batch accepts one request per slider, so no reply is overwritten.
+        debug_assert!(change.slider_reply.is_none());
+        change.slider_reply = Some(reply);
+        change.slider |= reply == SliderReply::Ack;
     }
 
     fn update_change(
@@ -1063,6 +1115,9 @@ impl Tree {
         let NodeKind::Element(Kind::Slider(current)) = &self.node(slot).kind else {
             return Err(Reason::Kind { id });
         };
+        if update.value != Patch::Keep {
+            return Err(Reason::SliderMode { id });
+        }
         let mut next = current.clone();
         match update.min {
             Patch::Keep => {}
@@ -1140,6 +1195,14 @@ impl Tree {
                 Patch::Reset => input.default_value = Patch::Keep,
                 Patch::Set(_) => return Err(Reason::Kind { id }),
             }
+        }
+        if matches!(self.node(slot).kind, NodeKind::Element(Kind::Slider(_)))
+            && props
+                .input
+                .as_deref()
+                .is_some_and(|input| input.value != Patch::Keep)
+        {
+            return Err(Reason::SliderMode { id });
         }
         self.apply_slider_props(id, slot, props, journal)?;
         self.apply_input_props(id, slot, props, journal)?;
@@ -1446,8 +1509,7 @@ impl Tree {
                     None
                 };
                 if let Kind::Slider(slider) = &mut kind {
-                    slider.validate(id)?;
-                    slider.state = crate::SliderState::initial(slider);
+                    slider.initialize(id)?;
                 }
                 self.charge_declaration(&mut kind)?;
                 let (slot, reused) = self.allocate(Node {
@@ -1505,7 +1567,53 @@ impl Tree {
                 self.destroy(id, journal)?;
             }
             Op::SetInputState(request) => self.set_input_state(request, journal)?,
+            Op::SetSliderValue(request) => self.request_slider_value(&request, journal)?,
         }
+        Ok(())
+    }
+
+    fn request_slider_value(
+        &mut self,
+        request: &crate::SliderValueRequest,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let id = request.id;
+        let slot = self.slot(id)?;
+        let NodeKind::Element(Kind::Slider(current)) = &self.node(slot).kind else {
+            return Err(Reason::Kind { id });
+        };
+        if current.value.is_none() {
+            return Err(Reason::SliderMode { id });
+        }
+        let current = current.clone();
+        if !self.requested.insert(id) || request.expected_revision > current.state.revision() {
+            return Err(Reason::SliderRevision { id });
+        }
+        if request.expected_revision < current.state.revision() {
+            journal.push(Undo::SliderReply {
+                slot,
+                reply: SliderReply::Resync,
+            });
+            return Ok(());
+        }
+        let mut next = current.clone();
+        if !next
+            .state
+            .set(next.snap(request.value))
+            .map_err(|_| Reason::SliderRevision { id })?
+        {
+            return Ok(());
+        }
+        // Requests have their own journal entry: only range patches produce native events.
+        journal.push(Undo::SliderApplied {
+            slot,
+            props: current,
+        });
+        journal.push(Undo::SliderReply {
+            slot,
+            reply: SliderReply::Ack,
+        });
+        self.node_mut(slot).kind = NodeKind::Element(Kind::Slider(next));
         Ok(())
     }
 
@@ -1806,7 +1914,7 @@ impl Tree {
                     };
                     *current = text;
                 }
-                Undo::Slider { slot, props, .. } => {
+                Undo::Slider { slot, props, .. } | Undo::SliderApplied { slot, props } => {
                     self.node_mut(slot).kind = NodeKind::Element(Kind::Slider(props));
                 }
                 Undo::Indicator { slot, animating } => {
@@ -1868,7 +1976,7 @@ impl Tree {
                         .unwrap_or_else(|| unreachable!("input journal owns state"))
                         .restore_state(*replaced);
                 }
-                Undo::InputResync { .. } => {}
+                Undo::SliderReply { .. } | Undo::InputResync { .. } => {}
             }
         }
     }
@@ -2102,6 +2210,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.image
         || change.accessibility
         || change.input_reply.is_some()
+        || change.slider_reply.is_some()
         || change.text
         || change.parent
         || change.children
@@ -2193,6 +2302,49 @@ mod tests {
         assert_eq!(tree, before);
         assert_eq!(tree.add_root(NodeId::new(0)?), Err(Reason::Revision));
         assert_eq!(tree, before);
+        Ok(())
+    }
+
+    #[test]
+    fn exhausted_slider_requests_preserve_state_and_allow_echoes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let mut tree = Tree::new();
+        tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![Op::Create {
+                id,
+                kind: Kind::Slider(Box::new(crate::SliderProps {
+                    value: Some(0.0),
+                    ..crate::SliderProps::default()
+                })),
+            }],
+        })?;
+        let slot = tree.slot(id)?;
+        let NodeKind::Element(Kind::Slider(slider)) = &mut tree.node_mut(slot).kind else {
+            unreachable!("test created a slider");
+        };
+        slider.state.set_revision_for_test(crate::MAX_ID);
+        let before = tree.clone();
+        let request = |value| -> Result<Batch, crate::ValueError> {
+            Ok(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![Op::SetSliderValue(Box::new(
+                    crate::SliderValueRequest::new(id, crate::MAX_ID, value)?,
+                ))],
+            })
+        };
+        assert_eq!(
+            tree.apply(request(1.0)?),
+            Err(ApplyError::Op {
+                op: 0,
+                reason: Reason::SliderRevision { id }
+            })
+        );
+        assert_eq!(tree, before);
+        let changes = tree.apply(request(0.0)?)?;
+        assert!(changes.live.is_empty());
+        assert!(changes.slider_events.is_empty());
         Ok(())
     }
 
@@ -2366,4 +2518,13 @@ mod tests {
             size_of::<NodeChange>()
         );
     }
+}
+
+/// Conditional slider request reply; each slider owes at most one per batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SliderReply {
+    /// A current request changed the live state.
+    Ack,
+    /// A stale request needs the latest native state.
+    Resync,
 }

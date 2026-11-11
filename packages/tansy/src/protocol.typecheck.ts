@@ -11,6 +11,32 @@ import type {
 type Reject<T extends false> = T;
 // These constraints make weakened discriminants fail the package's type check.
 export type ContractTypeChecks = [
+  Reject<
+    { op: "set_slider_value"; id: number; expected_revision: number } extends Op
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      op: "set_slider_value";
+      id: number;
+      expected_revision: string;
+      value: number;
+    } extends Op
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      op: "set_slider_value";
+      id: number;
+      expected_revision: number;
+      value: string;
+    } extends Op
+      ? true
+      : false
+  >,
+  Reject<{ slider: { value: string } } extends Kind ? true : false>,
   Reject<{ op: "append"; id: number } extends Op ? true : false>,
   Reject<
     { op: "create"; id: number; kind: { raw: string; view: Props } } extends Op

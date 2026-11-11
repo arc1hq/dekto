@@ -225,11 +225,18 @@ export function createEmitter(
         const scroll = current.props.scroll ?? "none";
         if (current.type === "View" && scroll !== "none") props.scroll = scroll;
       }
+      // TextInput-only text keys are never set for other kinds; drop them from the
+      // shared declaration type so a Slider's numeric `value` cannot meet a string.
+      const {
+        value: _inputValue,
+        default_value: _inputDefault,
+        ...common
+      } = props;
       const kind: Kind =
         current.type === "Slider"
           ? {
               slider: {
-                ...props,
+                ...common,
                 ...current.props.slider,
                 default_value:
                   current.props.slider?.default_value ??

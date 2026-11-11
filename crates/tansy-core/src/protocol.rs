@@ -348,6 +348,8 @@ pub enum Op {
     },
     /// Conditionally replace a controlled input's live text and selection.
     SetInputState(InputStateRequest),
+    /// Conditionally replace a controlled slider value.
+    SetSliderValue(Box<SliderValueRequest>),
 }
 
 /// A validated `set_input_state` request: replace the live text, the selection or both
@@ -1401,7 +1403,7 @@ mod props_patch {
         #[serde(default)]
         max_length_utf16: Patch<usize>,
         #[serde(default)]
-        value: Patch<String>,
+        value: Patch<crate::slider::DefaultValue>,
         #[serde(default)]
         change_text: Patch<bool>,
         #[serde(default)]
@@ -1458,12 +1460,21 @@ mod props_patch {
                     Patch::Keep
                 }
             };
+            let value = match wire.value {
+                Patch::Keep => Patch::Keep,
+                Patch::Reset => Patch::Reset,
+                Patch::Set(crate::slider::DefaultValue::Text(text)) => Patch::Set(text),
+                Patch::Set(crate::slider::DefaultValue::Number(number)) => {
+                    slider.value = Patch::Set(number.0);
+                    Patch::Keep
+                }
+            };
             let input = TextInputPatch {
                 default_value,
                 placeholder: wire.placeholder,
                 editable: wire.editable,
                 max_length_utf16: wire.max_length_utf16,
-                value: wire.value,
+                value,
                 change_text: wire.change_text,
                 submit: wire.submit,
             };
@@ -1527,7 +1538,17 @@ mod props_patch {
                 placeholder: input.placeholder,
                 editable: input.editable,
                 max_length_utf16: input.max_length_utf16,
-                value: input.value,
+                value: match slider.value {
+                    Patch::Reset => Patch::Reset,
+                    Patch::Set(value) => Patch::Set(crate::slider::DefaultValue::Number(
+                        crate::slider::SliderNumber(value),
+                    )),
+                    Patch::Keep => match input.value {
+                        Patch::Keep => Patch::Keep,
+                        Patch::Reset => Patch::Reset,
+                        Patch::Set(text) => Patch::Set(crate::slider::DefaultValue::Text(text)),
+                    },
+                },
                 change_text: input.change_text,
                 submit: input.submit,
                 style: patch.style,
@@ -2099,4 +2120,66 @@ mod indicator_props {
 #[cfg(feature = "serde")]
 fn indicator_default_true() -> bool {
     true
+}
+
+/// Validated conditional slider request; numeric bounds hold before application.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "SliderValueWire", into = "SliderValueWire")
+)]
+pub struct SliderValueRequest {
+    pub(crate) id: NodeId,
+    pub(crate) expected_revision: u64,
+    pub(crate) value: f64,
+}
+
+impl SliderValueRequest {
+    /// Constructs a request with a safe revision and finite bounded value.
+    ///
+    /// # Errors
+    /// Rejects revisions beyond `MAX_ID` and invalid slider numbers.
+    pub fn new(id: NodeId, expected_revision: u64, value: f64) -> Result<Self, crate::ValueError> {
+        crate::slider::validate_number(value)?;
+        if expected_revision > crate::MAX_ID {
+            return Err(crate::ValueError::EditRevision {
+                value: expected_revision,
+                maximum: crate::MAX_ID,
+            });
+        }
+        Ok(Self {
+            id,
+            expected_revision,
+            value,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SliderValueWire {
+    id: NodeId,
+    expected_revision: u64,
+    value: f64,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SliderValueWire> for SliderValueRequest {
+    type Error = crate::ValueError;
+    fn try_from(wire: SliderValueWire) -> Result<Self, Self::Error> {
+        Self::new(wire.id, wire.expected_revision, wire.value)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<SliderValueRequest> for SliderValueWire {
+    fn from(request: SliderValueRequest) -> Self {
+        Self {
+            id: request.id,
+            expected_revision: request.expected_revision,
+            value: request.value,
+        }
+    }
 }

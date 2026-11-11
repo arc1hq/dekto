@@ -49,6 +49,18 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Controlled slider mode cannot change.
+    #[error("invalid slider mode at {id:?}")]
+    SliderMode {
+        /// Rejected slider.
+        id: NodeId,
+    },
+    /// Slider request revision is ahead, duplicated or exhausted.
+    #[error("invalid slider revision at {id:?}")]
+    SliderRevision {
+        /// Rejected slider.
+        id: NodeId,
+    },
     /// Slider maximum is below its minimum.
     #[error("invalid slider range at {id:?}")]
     SliderRange {

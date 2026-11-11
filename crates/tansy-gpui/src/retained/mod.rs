@@ -81,6 +81,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         image,
         indicator,
         input_reply,
+        slider_reply,
         slider: _,
         text,
         parent,
@@ -88,6 +89,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
     } = *change;
     accessibility
         && input_reply.is_none()
+        && slider_reply.is_none()
         && !(created
             || style
             || layout_style

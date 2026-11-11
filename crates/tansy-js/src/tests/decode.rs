@@ -21,7 +21,7 @@ fn fixtures_agree_with_core_serde() -> TestResult {
                     continue;
                 };
                 let outputs = evaluate(&format!(
-                    "__tansy.acknowledge({{version:17}}); try {{ __tansy.commit({batch}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+                    "__tansy.acknowledge({{version:__tansy.startup.version}}); try {{ __tansy.commit({batch}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
                 ))?;
                 if step.get("decode_error").is_some() {
                     assert!(
@@ -52,38 +52,41 @@ fn fixtures_agree_with_core_serde() -> TestResult {
 fn hostile_decode_and_reentrancy() -> TestResult {
     for (expression, path) in [
         (
-            "{version:17,ops:[{op:'text',id:1,text:undefined}]}",
+            "{version:__tansy.startup.version,ops:[{op:'text',id:1,text:undefined}]}",
             "ops[0].text",
         ),
-        ("{version:17,ops:[{op:'destroy',id:1.5}]}", "ops[0].id"),
         (
-            "{version:17,ops:[{op:'destroy',id:9007199254740992}]}",
+            "{version:__tansy.startup.version,ops:[{op:'destroy',id:1.5}]}",
             "ops[0].id",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{gap:null}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'destroy',id:9007199254740992}]}",
+            "ops[0].id",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{gap:null}}}}]}",
             "ops[0].kind.view.style.gap",
         ),
         (
-            "{version:17,ops:new Proxy([], {get(t,k){if(k==='length')return 100001;return t[k]}})}",
+            "{version:__tansy.startup.version,ops:new Proxy([], {get(t,k){if(k==='length')return 100001;return t[k]}})}",
             "ops",
         ),
         (
-            "{version:17,ops:[{op:'text',id:1,text:'x'.repeat(1048577)}]}",
+            "{version:__tansy.startup.version,ops:[{op:'text',id:1,text:'x'.repeat(1048577)}]}",
             "ops[0].text",
         ),
         (
-            "{version:17,ops:[{get op(){throw Error('getter')},id:1}]}",
+            "{version:__tansy.startup.version,ops:[{get op(){throw Error('getter')},id:1}]}",
             "ops[0]",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}}); try {{__tansy.commit({expression})}} catch(e) {{console.log(e instanceof TypeError, e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}}); try {{__tansy.commit({expression})}} catch(e) {{console.log(e instanceof TypeError, e.message)}}"
         ))?;
         assert!(outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("true ") && text.contains(path))), "{expression}: {outputs:?}");
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17}); __tansy.commit({version:17,get ops(){try{__tansy.commit({version:17,ops:[]})}catch(e){console.log('reentrant')}return []}});",
+        "__tansy.acknowledge({version:__tansy.startup.version}); __tansy.commit({version:__tansy.startup.version,get ops(){try{__tansy.commit({version:__tansy.startup.version,ops:[]})}catch(e){console.log('reentrant')}return []}});",
     )?;
     assert!(
         outputs
@@ -104,24 +107,24 @@ fn hostile_decode_and_reentrancy() -> TestResult {
 fn exact_style_paths_and_batch_text_budget() -> TestResult {
     for (expression, path) in [
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{gap:-1}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{gap:-1}}}}]}",
             "ops[0].kind.view.style.gap",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{width:{points:-1}}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{width:{points:-1}}}}}]}",
             "ops[0].kind.view.style.width",
         ),
         (
-            "{version:17,ops:Array.from({length:17},(_,id)=>({op:'text',id,text:'x'.repeat(1048576)}))}",
+            "{version:__tansy.startup.version,ops:Array.from({length:17},(_,id)=>({op:'text',id,text:'x'.repeat(1048576)}))}",
             "ops[16].text",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{color:[0,0,0,256]}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{color:[0,0,0,256]}}}}]}",
             "ops[0].kind.view.style.color",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -137,28 +140,28 @@ fn exact_style_paths_and_batch_text_budget() -> TestResult {
 fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{text:{scroll:'none'}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{scroll:'none'}}}]}",
             "ops[0].kind.text.scroll: unknown field",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{scroll:'diagonal'}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{scroll:'diagonal'}}}]}",
             "ops[0].kind.view.scroll: unknown variant",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{scroll:null}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{scroll:null}}}]}",
             "ops[0].kind.view.scroll: expected string",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{scroll:{set:'up'}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{scroll:{set:'up'}}}]}",
             "ops[0].props.scroll.set: unknown variant",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{overflow:'scroll'}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{overflow:'scroll'}}}}]}",
             "ops[0].kind.view.style.overflow: unknown variant",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -168,10 +171,10 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
         );
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'create',id:65536,kind:{view:{scroll:'both',style:{overflow:'hidden'}}}},{op:'patch',id:65536,props:{scroll:'reset'}}]})",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{scroll:'both',style:{overflow:'hidden'}}}},{op:'patch',id:65536,props:{scroll:'reset'}}]})",
     )?;
     let expected = Batch {
-        version: 17,
+        version: tansy_core::PROTOCOL_VERSION,
         ops: vec![
             Op::Create {
                 id: NodeId::new(65_536)?,
@@ -206,36 +209,36 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
 fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{hover_style:null}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{hover_style:null}}}]}",
             "ops[0].kind.view.hover_style: expected object",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
             "ops[0].kind.text.pressed_style: expected object",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{text:{hover_style:{cursor:null}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{hover_style:{cursor:null}}}}]}",
             "ops[0].kind.text.hover_style.cursor: expected string",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
             "ops[0].kind.view.style.cursor: unknown variant",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{hover_style:{set:{shadow:1}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{hover_style:{set:{shadow:1}}}}]}",
             "ops[0].props.hover_style.set.shadow: unknown field",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
             "ops[0].props.pressed_style: unknown variant",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
             "ops[0].props.pressed_style.set.color[3]: expected nonnegative safe integer",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -246,10 +249,10 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
     }
     // Valid overlays decode on View and Text, and an empty one decodes as none.
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},hover_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{hover_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},hover_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{hover_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
     )?;
     let expected = Batch {
-        version: 17,
+        version: tansy_core::PROTOCOL_VERSION,
         ops: vec![
             Op::Create {
                 id: NodeId::new(65_536)?,
@@ -329,11 +332,11 @@ fn startup_fixture_and_invalid_configuration() -> TestResult {
 #[test]
 fn hidden_and_symbol_keys_are_rejected() -> TestResult {
     for value in [
-        "Object.defineProperty({version:17,ops:[]},'hidden',{value:1})",
-        "Object.assign({version:17,ops:[]},{[Symbol('extra')]:1})",
+        "Object.defineProperty({version:__tansy.startup.version,ops:[]},'hidden',{value:1})",
+        "Object.assign({version:__tansy.startup.version,ops:[]},{[Symbol('extra')]:1})",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({value})}}catch(e){{console.log(e instanceof TypeError)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({value})}}catch(e){{console.log(e instanceof TypeError)}}"
         ))?;
         assert_eq!(console_text(&outputs), ["true"]);
     }
@@ -343,7 +346,7 @@ fn hidden_and_symbol_keys_are_rejected() -> TestResult {
 #[test]
 fn acknowledgement_getters_cannot_acknowledge_twice() -> TestResult {
     let outputs = evaluate(
-        "__tansy.acknowledge({get version(){try{__tansy.acknowledge({version:17})}catch(e){console.log('nested')}try{__tansy.commit({version:17,ops:[]})}catch(e){console.log('not running')}return 17}})",
+        "__tansy.acknowledge({get version(){try{__tansy.acknowledge({version:__tansy.startup.version})}catch(e){console.log('nested')}try{__tansy.commit({version:__tansy.startup.version,ops:[]})}catch(e){console.log('not running')}return __tansy.startup.version}})",
     )?;
     assert_eq!(console_text(&outputs), ["nested", "not running"]);
     assert_eq!(
@@ -359,7 +362,7 @@ fn acknowledgement_getters_cannot_acknowledge_twice() -> TestResult {
 #[test]
 fn lone_surrogates_are_rejected_in_batches_and_replaced_in_console() -> TestResult {
     let outputs = evaluate(
-        "console.log('\\ud800');__tansy.acknowledge({version:17});try{__tansy.commit({version:17,ops:[{op:'text',id:1,text:'\\ud800'}]})}catch(e){console.log(e instanceof TypeError)}",
+        "console.log('\\ud800');__tansy.acknowledge({version:__tansy.startup.version});try{__tansy.commit({version:__tansy.startup.version,ops:[{op:'text',id:1,text:'\\ud800'}]})}catch(e){console.log(e instanceof TypeError)}",
     )?;
     assert_eq!(console_text(&outputs), ["\u{fffd}", "true"]);
     Ok(())
@@ -368,7 +371,7 @@ fn lone_surrogates_are_rejected_in_batches_and_replaced_in_console() -> TestResu
 #[test]
 fn magnitude_error_reports_path_value_and_bound() -> TestResult {
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});try{__tansy.commit({version:17,ops:[{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}]})}catch(error){console.log(error.message)}",
+        "__tansy.acknowledge({version:__tansy.startup.version});try{__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}]})}catch(error){console.log(error.message)}",
     )?;
     assert!(
         console_text(&outputs)
@@ -384,36 +387,36 @@ fn magnitude_error_reports_path_value_and_bound() -> TestResult {
 fn focus_overlay_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{focus_style:null}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{focus_style:null}}}]}",
             "ops[0].kind.view.focus_style: expected object",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
             "ops[0].kind.text.pressed_style: expected object",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{text:{focus_style:{cursor:null}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{focus_style:{cursor:null}}}}]}",
             "ops[0].kind.text.focus_style.cursor: expected string",
         ),
         (
-            "{version:17,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
             "ops[0].kind.view.style.cursor: unknown variant",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{focus_style:{set:{shadow:1}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{focus_style:{set:{shadow:1}}}}]}",
             "ops[0].props.focus_style.set.shadow: unknown field",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
             "ops[0].props.pressed_style: unknown variant",
         ),
         (
-            "{version:17,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
             "ops[0].props.pressed_style.set.color[3]: expected nonnegative safe integer",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -424,10 +427,10 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
     }
     // Valid overlays decode on View and Text, and an empty one decodes as none.
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},focus_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{focus_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},focus_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{focus_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
     )?;
     let expected = Batch {
-        version: 17,
+        version: tansy_core::PROTOCOL_VERSION,
         ops: vec![
             Op::Create {
                 id: NodeId::new(65_536)?,
@@ -468,17 +471,17 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
 #[test]
 fn focusable_live_decode_and_patch_are_exact() -> TestResult {
     for expression in [
-        "{version:17,ops:[{op:'create',id:65536,kind:{view:{focusable:null}}}]}",
-        "{version:17,ops:[{op:'create',id:65536,kind:{text:{focusable:1}}}]}",
-        "{version:17,ops:[{op:'patch',id:65536,props:{focusable:{set:'true'}}}]}",
+        "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{focusable:null}}}]}",
+        "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{focusable:1}}}]}",
+        "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{focusable:{set:'true'}}}]}",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({expression})}}catch(error){{console.log(error.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(error){{console.log(error.message)}}"
         ))?;
         assert!(outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text.contains("focusable") && text.contains("expected boolean"))));
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}]})",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}]})",
     )?;
     assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Create {kind: Kind::View(props), ..}) if props.focusable) && matches!(batch.ops.get(1),Some(Op::Patch {props,..}) if props.focusable == Patch::Reset && props.focus_style == Patch::Keep))));
     Ok(())
@@ -495,7 +498,7 @@ fn live_list_measurements_reject_nonfinite_and_boundaries() -> TestResult {
                 format!("{{axis:'vertical',{field}:{value}}}")
             };
             let outputs = evaluate(&format!(
-                "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{{op:'create',id:65536,kind:{{view:{{list:{list}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{list}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
             ))?;
             assert_eq!(
                 outputs
@@ -528,7 +531,7 @@ fn input_wire_rejects_hostile_fields_before_core_application() -> TestResult {
         ("{secure:true}", "secure"),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{{op:'create',id:65536,kind:{{text_input:{props}}}}}]}})}}catch(error){{console.log(error.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{text_input:{props}}}}}]}})}}catch(error){{console.log(error.message)}}"
         ))?;
         assert!(
             outputs
@@ -552,12 +555,12 @@ fn input_wire_and_core_reject_controlled_mode_atomically() -> TestResult {
         "{op:'patch',id:65536,props:{value:'reset'}}",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});__tansy.commit({{version:17,ops:[{expression}]}})"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({{version:__tansy.startup.version,ops:[{expression}]}})"
         ))?;
         let mut tree = tansy_core::Tree::new();
         if expression.contains("patch") {
             tree.apply(Batch {
-                version: 17,
+                version: tansy_core::PROTOCOL_VERSION,
                 ops: vec![Op::Create {
                     id: NodeId::new(65536)?,
                     kind: Kind::TextInput(Box::default()),
@@ -632,7 +635,7 @@ fn input_error_encoders_match_core_wire_shape() -> TestResult {
 fn live_patch_decoder_boxes_input_fields_only_when_one_changes() -> TestResult {
     let decode = |props: &str| -> Result<PropsPatch, Box<dyn std::error::Error>> {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});__tansy.commit({{version:17,ops:[{{op:'patch',id:65536,props:{props}}}]}})"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'patch',id:65536,props:{props}}}]}})"
         ))?;
         outputs
             .into_iter()
@@ -680,11 +683,11 @@ fn shared_image_source_byte_boundaries() -> TestResult {
             .ok_or("limit")?;
         for excess in [0, 1] {
             let expression = format!(
-                "{{version:17,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{{variant}:'a'.repeat({})}}}}}}}}}}]}}",
+                "{{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{{variant}:'a'.repeat({})}}}}}}}}}}]}}",
                 limit + excess
             );
             let outputs = evaluate(&format!(
-                "__tansy.acknowledge({{version:17}});try{{__tansy.commit({expression})}}catch(error){{console.log(error instanceof TypeError)}}"
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(error){{console.log(error instanceof TypeError)}}"
             ))?;
             assert_eq!(
                 outputs
@@ -709,7 +712,7 @@ fn image_batch_source_budget_counts_replacements_before_later_fields() -> TestRe
     let remainder = tansy_core::MAX_BATCH_IMAGE_BYTES - 2 * cap;
     for excess in [0, 1] {
         let script = format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{data:'a'.repeat({cap})}}}}}}}}}},{{op:'patch',id:65536,props:{{source:{{set:{{request:2,value:{{data:'b'.repeat({cap})}}}}}}}}}},{{op:'patch',id:65536,props:{{source:{{set:{{request:3,value:{{data:'c'.repeat({})}}}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}",
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{data:'a'.repeat({cap})}}}}}}}}}},{{op:'patch',id:65536,props:{{source:{{set:{{request:2,value:{{data:'b'.repeat({cap})}}}}}}}}}},{{op:'patch',id:65536,props:{{source:{{set:{{request:3,value:{{data:'c'.repeat({})}}}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}",
             remainder + excess
         );
         let outputs = evaluate(&script)?;
@@ -733,7 +736,7 @@ fn accessibility_text_is_bounded_before_copying_and_charged_to_the_batch() -> Te
         ("'\u{e9}'.repeat(2)", false, "batch_text_bytes"),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{label:{label}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{label:{label}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert_eq!(
             outputs
@@ -758,7 +761,7 @@ fn accessibility_text_is_bounded_before_copying_and_charged_to_the_batch() -> Te
         ("{[Symbol('extra')]:1}", "accessibility"),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{file:'a'}}}},accessibility:{value}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{file:'a'}}}},accessibility:{value}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
         ))?;
         assert!(
             outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true ops[0].kind.image.{path}")))),
@@ -766,7 +769,7 @@ fn accessibility_text_is_bounded_before_copying_and_charged_to_the_batch() -> Te
         );
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'create',id:65536,kind:{text_input:{accessibility:{get label(){try{__tansy.commit({version:17,ops:[]})}catch(e){console.log('reentrant')}return 'Name'}}}}}]});",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text_input:{accessibility:{get label(){try{__tansy.commit({version:__tansy.startup.version,ops:[]})}catch(e){console.log('reentrant')}return 'Name'}}}}}]});",
     )?;
     assert!(
         outputs
@@ -801,7 +804,7 @@ fn accessibility_text_is_bounded_before_copying_and_charged_to_the_batch() -> Te
     );
     // An explicit keep decodes to no accessibility change at all.
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'patch',id:65536,props:{accessibility:'keep'}}]});",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{accessibility:'keep'}}]});",
     )?;
     assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Patch { props, .. }) if props.accessibility.is_none()))));
     Ok(())
@@ -884,7 +887,7 @@ fn set_input_state_live_decode_is_exact_and_names_the_path() -> TestResult {
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{op}]}})}}catch(error){{console.log(error instanceof TypeError, error.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{op}]}})}}catch(error){{console.log(error instanceof TypeError, error.message)}}"
         ))?;
         assert!(
             outputs
@@ -908,7 +911,7 @@ fn set_input_state_live_decode_copies_fields_and_charges_the_batch() -> TestResu
     // Absent optional fields stay absent; present ones are copied exactly, and request
     // text is charged to the batch text budget like every other string.
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});__tansy.commit({version:17,ops:[{op:'set_input_state',id:65536,expected_revision:9007199254740991,selection:{anchor:3,head:0}},{op:'set_input_state',id:65537,expected_revision:0,text:'a\u{1F600}'}]})",
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'set_input_state',id:65536,expected_revision:9007199254740991,selection:{anchor:3,head:0}},{op:'set_input_state',id:65537,expected_revision:0,text:'a\u{1F600}'}]})",
     )?;
     let batch = outputs
         .into_iter()
@@ -939,7 +942,7 @@ fn set_input_state_live_decode_copies_fields_and_charges_the_batch() -> TestResu
         ]
     );
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});try{__tansy.commit({version:17,ops:Array.from({length:17},(_,index)=>({op:'set_input_state',id:65536+index,expected_revision:0,text:'x'.repeat(1048576)}))})}catch(error){console.log(error.message)}",
+        "__tansy.acknowledge({version:__tansy.startup.version});try{__tansy.commit({version:__tansy.startup.version,ops:Array.from({length:17},(_,index)=>({op:'set_input_state',id:65536+index,expected_revision:0,text:'x'.repeat(1048576)}))})}catch(error){console.log(error.message)}",
     )?;
     assert!(
         outputs.iter().any(|output| matches!(
@@ -983,7 +986,7 @@ fn live_list_rejects_ambiguous_and_explicit_missing_extents() -> TestResult {
         "item_extent:undefined,estimated_item_extent:40",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',{fields}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',{fields}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
         ))?;
         assert!(
             !outputs
@@ -1015,7 +1018,7 @@ fn live_transition_values_reject_nonfinite_and_fractional_numbers() -> TestResul
         "true",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{{op:'create',id:65536,kind:{{view:{{style:{{transition_duration:{value}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{{transition_duration:{value}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
         ))?;
         assert!(
             outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text.contains("transition_duration"))),
@@ -1041,7 +1044,7 @@ fn slider_numbers_reject_hostile_live_values() -> TestResult {
                 format!("{{op:'patch',id:65536,props:{{{field}:{{set:{value}}}}}}}"),
             ] {
                 let outputs = evaluate(&format!(
-                    "__tansy.acknowledge({{version:17}});try{{__tansy.commit({{version:17,ops:[{operation}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
+                    "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{operation}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
                 ))?;
                 assert!(
                     !outputs
@@ -1064,7 +1067,7 @@ fn slider_numbers_reject_hostile_live_values() -> TestResult {
 #[test]
 fn slider_default_patch_reads_a_live_payload_once() -> TestResult {
     let outputs = evaluate(
-        "__tansy.acknowledge({version:17});let reads=0;__tansy.commit({version:17,ops:[{op:'patch',id:65536,props:{default_value:{get set(){reads++;return reads===1?0.5:NaN}}}}]});console.log(reads)",
+        "__tansy.acknowledge({version:__tansy.startup.version});let reads=0;__tansy.commit({version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{default_value:{get set(){reads++;return reads===1?0.5:NaN}}}}]});console.log(reads)",
     )?;
     assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Patch {props,..}) if props.input.is_none() && props.slider.as_deref().is_some_and(|slider| slider.default_value == Patch::Set(0.5))))));
     assert!(
@@ -1072,5 +1075,27 @@ fn slider_default_patch_reads_a_live_payload_once() -> TestResult {
             .iter()
             .any(|output| matches!(output, Output::Console {text,..} if text == "1"))
     );
+    Ok(())
+}
+
+#[test]
+fn controlled_slider_request_rejects_nonfinite_numbers() -> TestResult {
+    for value in ["NaN", "Infinity", "-Infinity"] {
+        for operation in [
+            format!("{{op:'set_slider_value',id:65536,expected_revision:0,value:{value}}}"),
+            format!("{{op:'create',id:65536,kind:{{slider:{{value:{value}}}}}}}"),
+            format!("{{op:'patch',id:65536,props:{{value:{{set:{value}}}}}}}"),
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{operation}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
+            ))?;
+            assert_eq!(console_text(&outputs), ["true"]);
+            assert!(
+                outputs
+                    .iter()
+                    .all(|output| !matches!(output, Output::Batch(_)))
+            );
+        }
+    }
     Ok(())
 }

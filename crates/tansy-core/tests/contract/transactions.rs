@@ -156,7 +156,7 @@ fn wrong_version_is_batch_error() {
         Err(ApplyError::Batch {
             reason: Reason::Version {
                 actual: 1,
-                expected: 17
+                expected: tansy_core::PROTOCOL_VERSION
             }
         })
     );
@@ -640,14 +640,14 @@ fn rust_text_cannot_carry_or_patch_list() {
 fn estimated_mode_switch_rolls_back_and_preserves_conflict_precedence() {
     let mut tree = Tree::new();
     tree.apply(
-        serde_json::from_value(json!({"version":17,"ops":[
+        serde_json::from_value(json!({"version":tansy_core::PROTOCOL_VERSION,"ops":[
             {"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":40}}}}
         ]}))
         .unwrap(),
     )
     .unwrap();
     let before = tree.clone();
-    let switched: Batch = serde_json::from_value(json!({"version":17,"ops":[
+    let switched: Batch = serde_json::from_value(json!({"version":tansy_core::PROTOCOL_VERSION,"ops":[
         {"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","estimated_item_extent":40}}}},
         {"op":"patch","id":65536,"props":{"scroll":{"set":"vertical"}}}
     ]})).unwrap();
@@ -659,7 +659,7 @@ fn estimated_mode_switch_rolls_back_and_preserves_conflict_precedence() {
         })
     );
     assert_eq!(tree, before);
-    let conflict: Batch = serde_json::from_value(json!({"version":17,"ops":[
+    let conflict: Batch = serde_json::from_value(json!({"version":tansy_core::PROTOCOL_VERSION,"ops":[
         {"op":"create","id":65537,"kind":{"view":{"list":{"axis":"vertical","estimated_item_extent":40},"scroll":"vertical"}}}
     ]})).unwrap();
     assert_eq!(

@@ -250,6 +250,7 @@ export const sliderNumber = z
 export const sliderProps = textProps
   .safeExtend({
     default_value: sliderNumber.optional(),
+    value: sliderNumber.optional(),
     min: sliderNumber.optional(),
     max: sliderNumber.optional(),
     step: sliderNumber.min(0).optional(),
@@ -289,7 +290,9 @@ export const propsPatch = z
     max_length_utf16: patch(
       z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     ),
-    value: patch(z.string().refine((value) => wellFormed(value))),
+    value: patch(
+      z.union([z.string().refine((value) => wellFormed(value)), sliderNumber]),
+    ),
     change_text: patch(z.boolean()),
     submit: patch(z.boolean()),
     style: patch(styleSchema),
@@ -348,6 +351,12 @@ const setInputState = z
 /** Every op; `set_input_state` has two shapes, so it sits beside the tagged union. */
 export const op = z.union([
   z.discriminatedUnion("op", [
+    z.strictObject({
+      op: z.literal("set_slider_value"),
+      id,
+      expected_revision: utf16Offset,
+      value: sliderNumber,
+    }),
     z.strictObject({ op: z.literal("create"), id, kind }),
     z.strictObject({ op: z.literal("patch"), id, props: propsPatch }),
     z.strictObject({ op: z.literal("text"), id, text: z.string() }),
@@ -519,6 +528,8 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("kind"), id }),
   z.strictObject({ code: z.literal("conflict"), id }),
   z.strictObject({ code: z.literal("slider_range"), id }),
+  z.strictObject({ code: z.literal("slider_mode"), id }),
+  z.strictObject({ code: z.literal("slider_revision"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({
     code: z.enum([

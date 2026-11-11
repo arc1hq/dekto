@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
+import { PROTOCOL_VERSION, MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
 import {
   acknowledgementSchema,
   applyErrorSchema,
@@ -126,7 +126,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 17,
+          version: PROTOCOL_VERSION,
           ops: [
             {
               op: "create",
@@ -254,7 +254,7 @@ test("shared Image source byte boundaries", () => {
   for (const { variant, limit } of fixture.source_boundaries) {
     for (const excess of [0, 1]) {
       const batch = {
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           {
             op: "create",
@@ -286,7 +286,7 @@ describe("set_input_state schema", () => {
   const accepts = (changes: Record<string, unknown>, remove: string[] = []) => {
     const candidate: Record<string, unknown> = { ...op, ...changes };
     for (const key of remove) delete candidate[key];
-    return isBatch({ version: 17, ops: [candidate] });
+    return isBatch({ version: PROTOCOL_VERSION, ops: [candidate] });
   };
 
   test("accepts text, selection or both", () => {
@@ -339,7 +339,7 @@ describe("set_input_state schema", () => {
   test("controlled value keeps the string rules of default_value", () => {
     const create = (text_input: Record<string, unknown>) =>
       isBatch({
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [{ op: "create", id: 65536, kind: { text_input } }],
       });
     expect(create({ value: "a\u{1F600}" })).toBe(true);
@@ -392,7 +392,7 @@ for (const fields of [
   test(`estimated list rejects ${JSON.stringify(fields)}`, () => {
     expect(
       isBatch({
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           {
             op: "create",
@@ -409,7 +409,7 @@ test("transition wire values reject nonfinite live numbers and round-trip bounda
   for (const value of [NaN, Infinity, -Infinity, -1, 1.5, 10001, "100", null]) {
     expect(
       isBatch({
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           {
             op: "create",
@@ -423,7 +423,7 @@ test("transition wire values reject nonfinite live numbers and round-trip bounda
   for (const duration of [0, 10000]) {
     for (const easing of ["linear", "ease_in", "ease_out", "ease_in_out"]) {
       const batch = {
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           {
             op: "create",
@@ -459,7 +459,7 @@ describe("slider numeric boundaries", () => {
       test(`${field} rejects ${String(value)}`, () => {
         expect(
           isBatch({
-            version: 17,
+            version: PROTOCOL_VERSION,
             ops: [
               { op: "create", id: 65536, kind: { slider: { [field]: value } } },
             ],
@@ -467,7 +467,7 @@ describe("slider numeric boundaries", () => {
         ).toBe(false);
         expect(
           isBatch({
-            version: 17,
+            version: PROTOCOL_VERSION,
             ops: [
               { op: "patch", id: 65536, props: { [field]: { set: value } } },
             ],
@@ -479,7 +479,7 @@ describe("slider numeric boundaries", () => {
   test("numeric default_value is slider-specific while string remains legal for inputs", () => {
     expect(
       isBatch({
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           {
             op: "create",
@@ -491,7 +491,7 @@ describe("slider numeric boundaries", () => {
     ).toBe(false);
     expect(
       isBatch({
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           {
             op: "create",
@@ -503,7 +503,7 @@ describe("slider numeric boundaries", () => {
     ).toBe(false);
     expect(
       isBatch({
-        version: 17,
+        version: PROTOCOL_VERSION,
         ops: [
           { op: "patch", id: 65536, props: { default_value: { set: 0.5 } } },
         ],
@@ -522,6 +522,44 @@ describe("slider numeric boundaries", () => {
           sync: false,
         }).success,
       ).toBe(false);
+    }
+  });
+});
+
+describe("controlled slider request bounds", () => {
+  const request = {
+    op: "set_slider_value",
+    id: 65536,
+    expected_revision: 0,
+    value: 0.5,
+  };
+  test("accepts finite fractions and safe revision endpoints", () => {
+    for (const value of [
+      -Number.MAX_SAFE_INTEGER,
+      0.5,
+      Number.MAX_SAFE_INTEGER,
+    ]) {
+      expect(
+        isBatch({
+          version: PROTOCOL_VERSION,
+          ops: [
+            { ...request, value, expected_revision: Number.MAX_SAFE_INTEGER },
+          ],
+        }),
+      ).toBe(true);
+    }
+  });
+  test("rejects nonfinite numbers on requests, declarations and patches", () => {
+    for (const value of [NaN, Infinity, -Infinity]) {
+      for (const operation of [
+        { ...request, value },
+        { op: "create", id: 65536, kind: { slider: { value } } },
+        { op: "patch", id: 65536, props: { value: { set: value } } },
+      ]) {
+        expect(isBatch({ version: PROTOCOL_VERSION, ops: [operation] })).toBe(
+          false,
+        );
+      }
     }
   });
 });

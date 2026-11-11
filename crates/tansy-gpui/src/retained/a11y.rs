@@ -2200,6 +2200,63 @@ pub mod measurement {
             Ok(())
         }
 
+        /// The `max_numeric_value` the latest publication carries for `node`.
+        fn published_max(harness: &Harness, node: NodeId) -> Option<f64> {
+            harness
+                .publication
+                .as_ref()
+                .and_then(|publication| {
+                    publication
+                        .nodes
+                        .iter()
+                        .find(|(platform, _)| *platform == platform_id(node))
+                })
+                .and_then(|(_, published)| published.max_numeric_value())
+        }
+
+        #[test]
+        fn commits_that_change_a_slider_rebuild_its_published_semantics() -> TestResult {
+            let slider = id(65_536);
+            let mut harness = Harness::new()?;
+            let props = tansy_core::SliderProps {
+                max: 100.0,
+                step: 10.0,
+                value: Some(80.0),
+                ..tansy_core::SliderProps::default()
+            };
+            harness.apply(batch(create(
+                slider.get(),
+                Kind::Slider(Box::new(props)),
+                0,
+            )))?;
+            check(&mut harness, 1);
+            harness.redraw();
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            assert_eq!(published_value(&harness, slider), Some(80.0));
+            // A range patch re-snaps the live value; only the slider flag reports it.
+            harness.apply(batch(vec![Op::Patch {
+                id: slider,
+                props: tansy_core::PropsPatch {
+                    slider: Some(Box::new(tansy_core::SliderPatch {
+                        max: tansy_core::Patch::Set(50.0),
+                        ..tansy_core::SliderPatch::default()
+                    })),
+                    ..tansy_core::PropsPatch::default()
+                },
+            }]))?;
+            check(&mut harness, 1);
+            assert_eq!(published_max(&harness, slider), Some(50.0));
+            assert_eq!(published_value(&harness, slider), Some(50.0));
+            // An acknowledged controlled request changes only the live value.
+            harness.apply(batch(vec![Op::SetSliderValue(Box::new(
+                tansy_core::SliderValueRequest::new(slider, 1, 20.0)?,
+            ))]))?;
+            check(&mut harness, 1);
+            assert_eq!(published_value(&harness, slider), Some(20.0));
+            Ok(())
+        }
+
         #[test]
         fn a_cached_snapshot_whose_slider_is_gone_is_not_refreshed_in_place() -> TestResult {
             let slider = id(65_536);

@@ -40,9 +40,14 @@ impl SliderState {
         self.revision
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_revision_for_test(&mut self, revision: u64) {
+        self.revision = revision;
+    }
+
     pub(crate) fn initial(props: &SliderProps) -> Self {
         Self {
-            value: props.snap(props.default_value.unwrap_or(props.min)),
+            value: props.snap(props.value.or(props.default_value).unwrap_or(props.min)),
             revision: 0,
         }
     }
@@ -62,7 +67,7 @@ impl SliderState {
     }
 }
 
-/// Uncontrolled native leaf declaration; live state is excluded from the wire.
+/// Native leaf declaration with fixed controlled/uncontrolled mode; live state is excluded from the wire.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -72,6 +77,8 @@ impl SliderState {
 // Subscription and native interaction flags are independent.
 #[allow(clippy::struct_excessive_bools)]
 pub struct SliderProps {
+    /// Historical controlled declaration; presence fixes controlled mode.
+    pub value: Option<f64>,
     /// Common props; scroll and list are forbidden, focusable defaults true.
     pub props: Props,
     /// Retained `min` declaration.
@@ -109,6 +116,7 @@ impl Default for SliderProps {
             max: 1.0,
             step: 0.0,
             default_value: None,
+            value: None,
             disabled: false,
             value_change: false,
             slide: false,
@@ -172,15 +180,25 @@ impl SliderProps {
         (self.min + count * self.step).clamp(self.min, self.max)
     }
 
+    pub(crate) fn initialize(&mut self, id: crate::NodeId) -> Result<(), crate::Reason> {
+        self.validate(id)?;
+        self.state = SliderState::initial(self);
+        Ok(())
+    }
+
     pub(crate) fn validate(&self, id: crate::NodeId) -> Result<(), crate::Reason> {
         if [self.min, self.max, self.step]
             .into_iter()
             .chain(self.default_value)
+            .chain(self.value)
             .any(|value| validate_number(value).is_err())
             || self.step < 0.0
             || self.max < self.min
         {
             return Err(crate::Reason::SliderRange { id });
+        }
+        if self.value.is_some() && self.default_value.is_some() {
+            return Err(crate::Reason::SliderMode { id });
         }
         if self.props.scroll != crate::Scroll::None || self.props.list.is_some() {
             return Err(crate::Reason::Kind { id });
@@ -192,6 +210,8 @@ impl SliderProps {
 /// Slider-only patches; `default_value` is validated but never reinitializes state.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SliderPatch {
+    /// Mounted sliders reject every non-keep value patch.
+    pub value: Patch<f64>,
     /// Keep, reset or replace `min`.
     pub min: Patch<f64>,
     /// Keep, reset or replace `max`.
@@ -359,6 +379,12 @@ mod wire {
             skip_serializing_if = "Option::is_none"
         )]
         default_value: Option<f64>,
+        #[serde(
+            default,
+            deserialize_with = "decode_optional_number",
+            skip_serializing_if = "Option::is_none"
+        )]
+        value: Option<f64>,
         #[serde(default)]
         disabled: bool,
         #[serde(default)]
@@ -438,6 +464,7 @@ mod wire {
                 max: wire.max,
                 step: wire.step,
                 default_value: wire.default_value,
+                value: wire.value,
                 disabled: wire.disabled,
                 value_change: wire.value_change,
                 slide: wire.slide,
@@ -463,6 +490,7 @@ mod wire {
                 max: slider.max,
                 step: slider.step,
                 default_value: slider.default_value,
+                value: slider.value,
                 disabled: slider.disabled,
                 value_change: slider.value_change,
                 slide: slider.slide,

@@ -8,7 +8,7 @@ fn options(source: &str) -> Options {
         source: source.into(),
         name: "test-bundle.js".into(),
         startup: Startup {
-            version: 17,
+            version: tansy_core::PROTOCOL_VERSION,
             roots: vec![],
         },
         limits: Limits::default(),

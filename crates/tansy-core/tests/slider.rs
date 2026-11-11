@@ -22,7 +22,7 @@ fn slider(props: &serde_json::Value) -> Tree {
     let mut tree = Tree::new();
     tree.apply(
         serde_json::from_value(
-            json!({"version":17,"ops":[{"op":"create","id":65536,"kind":{"slider":props}}]}),
+            json!({"version":tansy_core::PROTOCOL_VERSION,"ops":[{"op":"create","id":65536,"kind":{"slider":props}}]}),
         )
         .unwrap(),
     )
@@ -236,4 +236,181 @@ fn snapshots_coalesce_sync_with_and_and_validate_safe_numbers() {
     assert_eq!(size_of::<Op>(), 456);
     assert_eq!(size_of::<Props>(), 400);
     assert_eq!(size_of::<NodeChange>(), 32);
+}
+
+fn request(expected_revision: u64, value: f64) -> Op {
+    Op::SetSliderValue(Box::new(
+        SliderValueRequest::new(id(65536), expected_revision, value).unwrap(),
+    ))
+}
+
+#[test]
+fn controlled_requests_snap_ack_echo_and_resync_without_subscription() {
+    let mut tree = slider(&json!({"value": 4, "max": 10, "step": 3}));
+    assert_eq!(tree.slider_state(id(65536)).unwrap().value(), 3.0);
+    let echo = tree.apply(batch(vec![request(0, 4.0)])).unwrap();
+    assert!(echo.live.is_empty());
+    assert!(echo.slider_events.is_empty());
+    let ack = tree.apply(batch(vec![request(0, 8.0)])).unwrap();
+    assert_eq!(
+        ack.live.first().unwrap().slider_reply,
+        Some(SliderReply::Ack)
+    );
+    assert_eq!(ack.slider_events.len(), 1);
+    let expected = Event {
+        node: id(65536),
+        kind: EventKind::ValueChange(ValueChange::new(9.0, 1).unwrap().with_sync(true)),
+    };
+    assert_eq!(*ack.slider_events.first().unwrap(), expected);
+    let stale = tree.apply(batch(vec![request(0, 0.0)])).unwrap();
+    assert_eq!(
+        stale.live.first().unwrap().slider_reply,
+        Some(SliderReply::Resync)
+    );
+    assert_eq!(stale.slider_events, vec![expected]);
+    let before = *tree.slider_state(id(65536)).unwrap();
+    let error = tree.apply(batch(vec![request(2, 0.0)])).unwrap_err();
+    assert_eq!(
+        error,
+        ApplyError::Op {
+            op: 0,
+            reason: Reason::SliderRevision { id: id(65536) }
+        }
+    );
+    assert_eq!(*tree.slider_state(id(65536)).unwrap(), before);
+}
+
+#[test]
+fn controlled_requests_roll_back_duplicates_and_later_failures() {
+    for operations in [
+        vec![request(0, 0.5), request(1, 0.75)],
+        vec![request(0, 0.0), request(0, 0.0)],
+        vec![request(0, 0.5), Op::Destroy { id: id(99999) }],
+    ] {
+        let mut tree = slider(&json!({"value":0}));
+        let before = *tree.slider_state(id(65536)).unwrap();
+        assert!(tree.apply(batch(operations)).is_err());
+        assert_eq!(*tree.slider_state(id(65536)).unwrap(), before);
+        let changes = tree.apply(batch(vec![request(0, 0.5)])).unwrap();
+        assert_eq!(
+            changes.live.first().unwrap().slider_reply,
+            Some(SliderReply::Ack)
+        );
+    }
+}
+
+#[test]
+fn controlled_created_and_destroyed_replies_and_disabled_requests() {
+    let mut tree = Tree::new();
+    let create = Op::Create {
+        id: id(65536),
+        kind: Kind::Slider(Box::new(SliderProps {
+            value: Some(0.0),
+            disabled: true,
+            ..SliderProps::default()
+        })),
+    };
+    let changes = tree.apply(batch(vec![create, request(0, 0.5)])).unwrap();
+    assert!(changes.live.first().unwrap().created);
+    assert_eq!(
+        changes.live.first().unwrap().slider_reply,
+        Some(SliderReply::Ack)
+    );
+    assert_eq!(changes.slider_events.len(), 1);
+    assert!(!tree.set_slider_value(id(65536), 0.75).unwrap());
+    let destroyed = tree
+        .apply(batch(vec![request(0, 1.0), Op::Destroy { id: id(65536) }]))
+        .unwrap();
+    assert!(destroyed.live.is_empty());
+    assert!(destroyed.slider_events.is_empty());
+}
+
+#[test]
+fn slider_modes_and_request_target_errors_are_typed() {
+    let mut uncontrolled = slider(&json!({}));
+    assert_eq!(
+        uncontrolled
+            .apply(batch(vec![request(0, 1.0)]))
+            .unwrap_err(),
+        ApplyError::Op {
+            op: 0,
+            reason: Reason::SliderMode { id: id(65536) }
+        }
+    );
+    for props in [json!({}), json!({"value":0})] {
+        for value in [json!("reset"), json!({"set":0.5}), json!({"set":"text"})] {
+            let mut tree = slider(&props);
+            assert_eq!(
+                tree.apply(batch(vec![patch(&json!({"value":value}))]))
+                    .unwrap_err(),
+                ApplyError::Op {
+                    op: 0,
+                    reason: Reason::SliderMode { id: id(65536) }
+                }
+            );
+        }
+    }
+    let mut tree = Tree::new();
+    assert_eq!(
+        tree.apply(batch(vec![request(0, 0.0)])).unwrap_err(),
+        ApplyError::Op {
+            op: 0,
+            reason: Reason::Missing { id: id(65536) }
+        }
+    );
+    tree.apply(batch(vec![Op::Create {
+        id: id(65536),
+        kind: Kind::View(Props::default()),
+    }]))
+    .unwrap();
+    assert_eq!(
+        tree.apply(batch(vec![request(0, 0.0)])).unwrap_err(),
+        ApplyError::Op {
+            op: 0,
+            reason: Reason::Kind { id: id(65536) }
+        }
+    );
+}
+
+#[test]
+fn controlled_range_changes_post_unsubscribed_native_snapshot() {
+    let mut tree = slider(&json!({"value":0.75}));
+    let changes = tree
+        .apply(batch(vec![patch(&json!({"max":{"set":0.5}}))]))
+        .unwrap();
+    assert_eq!(
+        changes.slider_events,
+        vec![Event {
+            node: id(65536),
+            kind: EventKind::ValueChange(ValueChange::new(0.5, 1).unwrap())
+        }]
+    );
+}
+
+#[test]
+fn typed_slider_value_reset_survives_wire_round_trip() {
+    let operation = Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            slider: Some(Box::new(SliderPatch {
+                value: Patch::Reset,
+                ..SliderPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    };
+    let wire = serde_json::to_value(operation).unwrap();
+    assert_eq!(
+        *wire.get("props").unwrap().get("value").unwrap(),
+        json!("reset")
+    );
+    let mut tree = slider(&json!({"value":0}));
+    assert_eq!(
+        tree.apply(batch(vec![serde_json::from_value(wire).unwrap()]))
+            .unwrap_err(),
+        ApplyError::Op {
+            op: 0,
+            reason: Reason::SliderMode { id: id(65536) }
+        }
+    );
 }

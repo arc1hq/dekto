@@ -191,10 +191,9 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             object.set("child", child.get())?;
             "not_child"
         }
-        Reason::SliderRange { id } => {
-            object.set("id", id.get())?;
-            "slider_range"
-        }
+        Reason::SliderMode { id } => node_reason(&object, *id, "slider_mode")?,
+        Reason::SliderRevision { id } => node_reason(&object, *id, "slider_revision")?,
+        Reason::SliderRange { id } => node_reason(&object, *id, "slider_range")?,
         Reason::Conflict { id } => {
             object.set("id", id.get())?;
             "conflict"
@@ -259,4 +258,13 @@ fn encode_modifiers<'js>(
     object.set("platform", modifiers.platform)?;
     object.set("function", modifiers.function)?;
     Ok(object)
+}
+
+fn node_reason<'code>(
+    object: &Object<'_>,
+    id: tansy_core::NodeId,
+    code: &'code str,
+) -> rquickjs::Result<&'code str> {
+    object.set("id", id.get())?;
+    Ok(code)
 }

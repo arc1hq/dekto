@@ -78,10 +78,10 @@ fn transition_only_patches_never_flag_layout_or_list_measurement_invalidation() 
     use tansy_core::{Batch, NodeId, Tree};
     let mut tree = Tree::new();
     tree.add_root(NodeId::new(0).unwrap()).unwrap();
-    let batch: Batch = serde_json::from_str(r#"{"version":17,"ops":[{"op":"create","id":65536,"kind":{"view":{}}},{"op":"append","parent":0,"child":65536}]}"#).unwrap();
+    let batch: Batch = serde_json::from_value(serde_json::json!({"version":tansy_core::PROTOCOL_VERSION,"ops":[{"op":"create","id":65536,"kind":{"view":{}}},{"op":"append","parent":0,"child":65536}]})).unwrap();
     tree.apply(batch).unwrap();
     for field in ["style", "hover_style", "focus_style", "pressed_style"] {
-        let batch: Batch = serde_json::from_value(serde_json::json!({"version":17,"ops":[{"op":"patch","id":65536,"props":{field:{"set":{"transition_duration":150,"transition_easing":"ease_out"}}}}]})).unwrap();
+        let batch: Batch = serde_json::from_value(serde_json::json!({"version":tansy_core::PROTOCOL_VERSION,"ops":[{"op":"patch","id":65536,"props":{field:{"set":{"transition_duration":150,"transition_easing":"ease_out"}}}}]})).unwrap();
         let changes = tree.apply(batch).unwrap();
         assert_eq!(changes.live.len(), 1);
         assert!(changes.live.iter().all(|change| !change.layout_style));
