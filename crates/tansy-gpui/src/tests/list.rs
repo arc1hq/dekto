@@ -2736,3 +2736,206 @@ fn a_horizontal_list_anchors_along_its_own_axis() -> TestResult {
     assert_eq!(left(cx, FIRST + 51), Some(10.0));
     Ok(())
 }
+
+fn estimated_commit(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    ops: Vec<Op>,
+    estimate: f64,
+) -> TestResult {
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| -> TestResult {
+            surface.apply(batch(ops), cx)?;
+            surface.renderer.estimate_list(id(LIST), estimate);
+            cx.notify();
+            Ok(())
+        })
+    })?;
+    cx.run_until_parked();
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_main_sizes_min_max_zero_and_horizontal_axes() -> TestResult {
+    for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(4, axis, Some(1000.0))?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+            {
+                let dimension = if axis == ListAxis::Horizontal {
+                    &mut props.style.width
+                } else {
+                    &mut props.style.height
+                };
+                if *node == id(FIRST) {
+                    *dimension = Some(points(35.0));
+                }
+                if *node == id(FIRST + 1) {
+                    if axis == ListAxis::Horizontal {
+                        props.style.min_width = Some(points(42.0));
+                    } else {
+                        props.style.min_height = Some(points(42.0));
+                    }
+                }
+                if *node == id(FIRST + 2) {
+                    *dimension = Some(points(90.0));
+                    if axis == ListAxis::Horizontal {
+                        props.style.max_width = Some(points(51.0));
+                    } else {
+                        props.style.max_height = Some(points(51.0));
+                    }
+                }
+            }
+        }
+        estimated_commit(cx, &entity, ops, 20.0)?;
+        for (offset, expected) in [(0, 35.0), (1, 42.0), (2, 51.0), (3, 0.0)] {
+            let (extent, measured, count) = cx.update(|_, cx| {
+                entity
+                    .read(cx)
+                    .renderer
+                    .measured_row(id(LIST), id(FIRST + offset))
+            });
+            assert!((extent - expected).abs() < 1e-6);
+            assert!(measured);
+            assert!(count <= 4);
+        }
+        let bounds = painted(cx, &entity, id(FIRST + 2)).ok_or("measured row missing")?;
+        assert_eq!(
+            if axis == ListAxis::Horizontal {
+                bounds.left()
+            } else {
+                bounds.top()
+            },
+            px(77.0)
+        );
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn different_wrapping_text_lengths_measure_different_heights() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(2, ListAxis::Vertical, Some(1000.0))?;
+    ops.extend([
+        text(90_000, Props::default()),
+        raw(90_001, "short"),
+        append(90_000, 90_001),
+        append(FIRST, 90_000),
+        text(90_002, Props::default()),
+        raw(90_003, &"long wrapping text ".repeat(30)),
+        append(90_002, 90_003),
+        append(FIRST + 1, 90_002),
+    ]);
+    estimated_commit(cx, &entity, ops, 20.0)?;
+    let short = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
+    let long = cx.update(|_, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .measured_row(id(LIST), id(FIRST + 1))
+    });
+    assert!(short.0 > 0.0);
+    assert!(long.0 > short.0, "{short:?} vs {long:?}");
+    assert!(short.1 && long.1);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn estimated_window_corrects_prefixes_and_reuses_evicted_measurements() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.height = Some(points(40.0));
+        }
+    }
+    estimated_commit(cx, &entity, ops, 20.0)?;
+    let state = |cx: &mut gpui::VisualTestContext, row| {
+        cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
+    };
+    assert!((state(cx, FIRST).0 - 40.0).abs() < 1e-6);
+    assert!((state(cx, FIRST + 50).0 - 20.0).abs() < 1e-6);
+    assert!(!state(cx, FIRST + 50).1);
+    assert!(state(cx, FIRST).2 <= 5);
+    wheel(cx, 1000.0, false);
+    assert!(painted(cx, &entity, id(FIRST)).is_none());
+    assert!((state(cx, FIRST).0 - 40.0).abs() < 1e-6);
+    wheel(cx, -10_000.0, false);
+    assert!(painted(cx, &entity, id(FIRST)).is_some());
+    assert_eq!(
+        state(cx, FIRST).2,
+        0,
+        "re-entry must reuse retained measurements"
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn fixed_mode_never_calls_intrinsic_layout() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, rows(100, ListAxis::Vertical, None)?)?;
+    wheel(cx, 1000.0, false);
+    let (_, measured, count) = cx.update(|_, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .measured_row(id(LIST), id(FIRST + 50))
+    });
+    assert!(!measured);
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measuring_overscan_above_the_viewport_keeps_the_original_anchor_fixed() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(40.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.height = Some(points(40.0));
+        }
+    }
+    commit(cx, &entity, ops)?;
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.renderer.estimate_list(id(LIST), 20.0);
+            assert!(
+                surface
+                    .renderer
+                    .scroll(point(px(50.0), px(50.0)), point(px(0.0), px(-1010.0)))
+            );
+            cx.notify();
+        });
+    });
+    assert_offset(cx, &entity, 1050.0);
+    assert_eq!(top(cx, &entity, FIRST + 50), Some(-10.0));
+    assert_eq!(top(cx, &entity, FIRST + 51), Some(30.0));
+    let count = cx.update(|_, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .measured_row(id(LIST), id(FIRST + 50))
+            .2
+    });
+    assert!(count <= 10);
+    Ok(())
+}

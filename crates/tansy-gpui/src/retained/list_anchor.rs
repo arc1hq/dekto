@@ -47,13 +47,6 @@ impl Geometry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
     Fixed,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "estimated extents (List B tasks 1 and 8) select it"
-        )
-    )]
     Measured,
 }
 
@@ -100,6 +93,39 @@ impl Position {
             }),
             None => Self::Absolute(offset),
         }
+    }
+
+    /// Restores repeated measurement corrections against one frame's original
+    /// anchor extent, without cloning the index or recapturing between rows.
+    pub(super) fn measured_offset(
+        self,
+        index: &RowIndex,
+        geometry: Geometry,
+        old_extent: f64,
+    ) -> f64 {
+        let requested = match self {
+            Self::Absolute(offset) => offset,
+            Self::Row(anchor) => {
+                let (_, extent) = index
+                    .row_info(anchor.key.0)
+                    .unwrap_or_else(|| unreachable!("measurement preserves row membership"));
+                let within = anchor.within_row_points;
+                let within = if within < 0.0 {
+                    let lower = index
+                        .positive_neighbor(anchor.key.0, false)
+                        .map_or(0.0, |id| {
+                            index.end(id, geometry.gap, geometry.padding_start)
+                        });
+                    within.max(lower - geometry.start(index, anchor.key))
+                } else if within < old_extent {
+                    within.min(extent)
+                } else {
+                    extent + (within - old_extent).min(geometry.padding_end)
+                };
+                geometry.start(index, anchor.key) + within
+            }
+        };
+        geometry.clamp(index, requested)
     }
 
     /// Restores once against final batch geometry; never clamps against the old maximum.

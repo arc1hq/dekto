@@ -310,3 +310,60 @@ fn seek_skips_fifty_thousand_zero_extent_rows() {
     assert_eq!(index.seek(0.0, 0.25, 0.0), Some(id(49_999)));
     assert_eq!(index.seek(12_499.75, 0.25, 0.0), Some(id(49_999)));
 }
+
+#[test]
+fn invalid_measurements_keep_the_hint_and_queue_typed_bounded_diagnostics() {
+    let mut index = RowIndex::build_extents((0..300).map(|rank| (id(rank), true, 20.0)));
+    index.estimate(20.0);
+    for (rank, extent) in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -1.0,
+        MAX_MAGNITUDE + 1.0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(!index.accept_measurement(id(rank), extent));
+        assert_eq!(index.row_info(id(rank)), Some((true, 20.0)));
+        assert!(index.measured(id(rank)));
+        assert_eq!(
+            index.diagnostics().back(),
+            Some(&ExtentDiagnostic::InvalidExtent { row: id(rank) })
+        );
+    }
+    close(index.total(0.0, 0.0, 0.0), 6000.0);
+    assert!(index.accept_measurement(id(0), 45.0));
+    assert!(!index.accept_measurement(id(0), f64::NAN));
+    assert_eq!(index.row_info(id(0)), Some((true, 45.0)));
+    for rank in 5..300 {
+        assert!(!index.accept_measurement(id(rank), f64::NAN));
+    }
+    assert_eq!(index.diagnostics().len(), 256);
+    assert!(index.accept_measurement(id(1), 0.0));
+    assert_eq!(index.rank(id(1)), 1);
+    assert_eq!(index.select(1), Some(id(1)));
+    assert_eq!(index.seek(45.0, 0.0, 0.0), Some(id(2)));
+}
+
+#[test]
+fn structural_metadata_retains_only_surviving_measurements() {
+    let mut old = RowIndex::build_extents((0..4).map(|rank| (id(rank), true, 20.0)));
+    old.estimate(20.0);
+    assert!(old.accept_measurement(id(1), 33.0));
+    let mut rebuilt = RowIndex::build_extents([id(4), id(1), id(2)].into_iter().map(|row| {
+        (
+            row,
+            true,
+            old.row_info(row).map_or(20.0, |(_, extent)| extent),
+        )
+    }));
+    rebuilt.mode = old.mode;
+    rebuilt.retain_measurements(&old);
+    assert!(rebuilt.measured(id(1)));
+    assert!(!rebuilt.measured(id(4)));
+    assert!(!rebuilt.measured(id(2)));
+    assert_eq!(rebuilt.row_info(id(1)), Some((true, 33.0)));
+    assert_eq!(rebuilt.row_info(id(0)), None);
+}

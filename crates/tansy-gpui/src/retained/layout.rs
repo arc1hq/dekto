@@ -362,6 +362,50 @@ impl LayoutTree {
         self.computed = size;
     }
 
+    /// Measures an intrinsic row island with definite cross space and an indefinite
+    /// main axis, returning its unsnapped border-box main size in logical points.
+    pub(super) fn compute_intrinsic_island(
+        &mut self,
+        root: LayoutNode,
+        cross: f32,
+        horizontal: bool,
+        scale: f32,
+        mut measure: impl FnMut(
+            TextLeaf,
+            taffy::Size<Option<f32>>,
+            taffy::Size<AvailableSpace>,
+        ) -> taffy::Size<f32>,
+    ) -> f64 {
+        let available = if horizontal {
+            taffy::Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::Definite(cross),
+            }
+        } else {
+            taffy::Size {
+                width: AvailableSpace::Definite(cross),
+                height: AvailableSpace::MaxContent,
+            }
+        };
+        let result =
+            self.taffy
+                .compute_layout_with_measure(root.0, available, |inputs, _, leaf, style| {
+                    taffy::compute_leaf_layout(
+                        inputs,
+                        style,
+                        |_, _| 0.0,
+                        |known, available| {
+                            leaf.map_or(taffy::Size::ZERO, |leaf| measure(*leaf, known, available))
+                        },
+                    )
+                });
+        if let Err(error) = result {
+            unreachable!("Taffy layout over live nodes: {error}");
+        }
+        let size = self.taffy.unrounded_layout(root.0).size;
+        f64::from(if horizontal { size.width } else { size.height }) / f64::from(scale)
+    }
+
     /// An independent row cannot invalidate geometry caches of the outer tree.
     pub(super) fn compute_island(
         &mut self,

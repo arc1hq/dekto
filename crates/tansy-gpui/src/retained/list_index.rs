@@ -1,6 +1,26 @@
 //! Core-order row summaries. Fixed lists use counts; measured geometry uses f64 sums.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use tansy_core::{MAX_MAGNITUDE, NodeId};
+
+/// Native extent interpretation; the protocol selects only fixed mode until tasks 1/2.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ExtentMode {
+    Fixed(f64),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "List B tasks 1/2 wire estimated mode")
+    )]
+    Estimated(f64),
+}
+
+/// Bound on queued extent diagnostics per list; the oldest is dropped beyond it.
+const MAX_EXTENT_DIAGNOSTICS: usize = 256;
+
+/// Invalid native geometry is retained for task 8a to dispatch outside layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExtentDiagnostic {
+    InvalidExtent { row: NodeId },
+}
 
 #[derive(Clone, Copy)]
 struct RowPosition(usize);
@@ -40,6 +60,7 @@ struct Row {
     id: NodeId,
     visible: bool,
     extent: f64,
+    measured: bool,
 }
 
 /// One complete binary tree, with core-order rows at its power-of-two leaf base.
@@ -53,6 +74,9 @@ pub(super) struct RowIndex {
     positions: HashMap<NodeId, RowPosition>,
     nodes: Vec<TreeNode>,
     capacity: usize,
+    pub(super) mode: ExtentMode,
+    diagnostics: VecDeque<ExtentDiagnostic>,
+    pub(super) intrinsic_layouts: usize,
     #[cfg(test)]
     recomputations: usize,
     #[cfg(test)]
@@ -81,6 +105,7 @@ impl RowIndex {
                     id,
                     visible,
                     extent,
+                    measured: false,
                 }
             })
             .collect();
@@ -98,7 +123,11 @@ impl RowIndex {
         for cursor in (1..capacity).rev() {
             nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
         }
+        let mode = ExtentMode::Fixed(rows.first().map_or(0.0, |row| row.extent));
         Self {
+            mode,
+            diagnostics: VecDeque::new(),
+            intrinsic_layouts: 0,
             rows,
             positions,
             nodes,
@@ -353,10 +382,6 @@ impl RowIndex {
     }
 
     /// Replaces a validated finite extent; invalid measurements leave the tree intact.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "measured rows (List B task 8) set extents")
-    )]
     pub(super) fn set_extent(&mut self, id: NodeId, extent: f64) -> bool {
         if !extent.is_finite() || !(0.0..=MAX_MAGNITUDE).contains(&extent) {
             return false;
@@ -365,6 +390,57 @@ impl RowIndex {
         self.row_mut(position).extent = extent;
         self.update(position);
         true
+    }
+
+    /// Keeps compatible measurements across a single structural rebuild. New
+    /// identities remain unknown, and removed identities consume no retained state.
+    pub(super) fn retain_measurements(&mut self, previous: &Self) {
+        for row in &mut self.rows {
+            row.measured = previous
+                .positions
+                .get(&row.id)
+                .is_some_and(|&position| previous.row(position).measured);
+        }
+        self.diagnostics.clone_from(&previous.diagnostics);
+    }
+
+    /// True after an attempted measurement, including a rejected result; eviction
+    /// does not reset this bit. Task 9 replaces it with invalidation signatures.
+    pub(super) fn measured(&self, id: NodeId) -> bool {
+        self.row(self.position(id)).measured
+    }
+
+    /// Rejects hostile geometry before it can reach prefix or placement arithmetic.
+    /// A bounded queue keeps at most one diagnostic per attempted row, up to
+    /// [`MAX_EXTENT_DIAGNOSTICS`].
+    pub(super) fn accept_measurement(&mut self, id: NodeId, extent: f64) -> bool {
+        self.row_mut(self.position(id)).measured = true;
+        if self.set_extent(id, extent) {
+            true
+        } else {
+            if self.diagnostics.len() == MAX_EXTENT_DIAGNOSTICS {
+                self.diagnostics.pop_front();
+            }
+            self.diagnostics
+                .push_back(ExtentDiagnostic::InvalidExtent { row: id });
+            false
+        }
+    }
+
+    /// Narrow test-only selector until protocol tasks 1/2 expose estimated lists.
+    #[cfg(test)]
+    pub(super) fn estimate(&mut self, estimate: f64) {
+        assert!(estimate.is_finite() && estimate > 0.0 && estimate <= MAX_MAGNITUDE);
+        self.mode = ExtentMode::Estimated(estimate);
+        for row in self.identities().collect::<Vec<_>>() {
+            self.set_extent(row, estimate);
+            self.row_mut(self.position(row)).measured = false;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn diagnostics(&self) -> &VecDeque<ExtentDiagnostic> {
+        &self.diagnostics
     }
 
     /// Uncapped logical start of an indexed row.
