@@ -7,7 +7,7 @@
 //! label or a bounded summary of the row's text, and the actions a request can serve.
 use super::{
     Index, NodeText, Realized, Shape, Snapshot, Work, actions::Actions, declared_role, describe,
-    implicit_role, physical_bounds,
+    implicit_role, on_slider, physical_bounds,
 };
 use crate::retained::{
     Renderer,
@@ -133,9 +133,11 @@ impl Snapshot {
         let mut node = unrealized(tree, core, role, declared);
         node.set_bounds(bounds);
         node.set_position_in_set(row.position);
-        let actions = unrealized_actions(core);
-        actions.advertise(&mut node);
+        let (actions, slider) = unrealized_actions(&mut node, core);
         let index = self.append(row.id, node, actions, row.parent);
+        if slider {
+            self.sliders.push(index);
+        }
         let Some(target) = renderer.focus.target else {
             return;
         };
@@ -167,9 +169,12 @@ impl Snapshot {
         if let Some(role) = role {
             let mut node = unrealized(tree, target, role, declared);
             node.set_bounds(bounds);
-            let actions = unrealized_actions(target);
-            actions.advertise(&mut node);
-            self.focus = Some(self.append(target.id(), node, actions, Some(index)));
+            let (actions, slider) = unrealized_actions(&mut node, target);
+            let focused = self.append(target.id(), node, actions, Some(index));
+            if slider {
+                self.sliders.push(focused);
+            }
+            self.focus = Some(focused);
         }
     }
 }
@@ -179,13 +184,14 @@ fn declaration(node: NodeRef<'_>) -> Option<&Accessibility> {
 }
 
 /// What a request can serve on a node in a list row, whether realized or not.
-fn unrealized_actions(node: NodeRef<'_>) -> Actions {
-    Actions::of(
+fn unrealized_actions(published: &mut gpui::accesskit::Node, node: NodeRef<'_>) -> (Actions, bool) {
+    let actions = Actions::of(
         Shape::of_node(node) == Shape::Input,
         props(node),
         can_focus(node),
         true,
-    )
+    );
+    on_slider(published, node, actions)
 }
 
 /// A node of `role` for `node` without derived state: a field publishes its value;

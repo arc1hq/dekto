@@ -585,12 +585,21 @@ fn realized_actions(
     state: &super::NodeState,
     scrolled: bool,
 ) -> (actions::Actions, bool) {
-    let mut actions = actions::Actions::of(
+    let actions = actions::Actions::of(
         matches!(state.content, Content::Input(_)),
         props(core),
         super::focus::can_focus(core),
         scrolled,
     );
+    on_slider(node, core, actions)
+}
+
+/// Shares numeric semantics and action policy between realized and estimated nodes.
+fn on_slider(
+    node: &mut Node,
+    core: tansy_core::NodeRef<'_>,
+    mut actions: actions::Actions,
+) -> (actions::Actions, bool) {
     let slider = match core.kind() {
         tansy_core::NodeKind::Element(tansy_core::Kind::Slider(slider)) => Some(slider),
         _ => None,
@@ -2198,6 +2207,247 @@ pub mod measurement {
             check(&mut harness, 0);
             assert_eq!(published_value(&harness, slider), Some(20.0));
             Ok(())
+        }
+
+        const SLIDER_LIST: u64 = 65_536;
+        const SLIDER_ROW: u64 = 70_000;
+        const FAR_SLIDER: u64 = 80_000;
+
+        fn estimated_slider_fixture(nested: bool, disabled: bool) -> TestResultBatch {
+            let mut ops = create(
+                SLIDER_LIST,
+                Kind::View(Props {
+                    list: Some(Box::new(tansy_core::ListConfig {
+                        axis: tansy_core::ListAxis::Vertical,
+                        extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
+                        overscan: Some(tansy_core::Overscan::new(0.0)?),
+                    })),
+                    style: Style {
+                        width: Some(Length::Points(NonNegative::new(200.0)?)),
+                        height: Some(Length::Points(NonNegative::new(100.0)?)),
+                        ..Style::default()
+                    },
+                    ..Props::default()
+                }),
+                0,
+            );
+            for row in 0..1_000 {
+                let kind = if nested {
+                    Kind::View(Props::default())
+                } else {
+                    estimated_slider_kind(disabled)
+                };
+                ops.extend(create(SLIDER_ROW + row, kind, SLIDER_LIST));
+            }
+            if nested {
+                ops.extend(create(
+                    FAR_SLIDER,
+                    estimated_slider_kind(disabled),
+                    SLIDER_ROW + 900,
+                ));
+            }
+            Ok(batch(ops))
+        }
+
+        type TestResultBatch = Result<Batch, Box<dyn std::error::Error>>;
+
+        fn estimated_slider_kind(disabled: bool) -> Kind {
+            Kind::Slider(Box::new(tansy_core::SliderProps {
+                props: Props {
+                    press: true,
+                    focusable: true,
+                    ..Props::default()
+                },
+                max: 100.0,
+                step: 10.0,
+                default_value: Some(30.0),
+                value_change: true,
+                slide: true,
+                disabled,
+                ..tansy_core::SliderProps::default()
+            }))
+        }
+
+        fn estimated_action(
+            harness: &mut Harness,
+            target: u64,
+            action: actions::AccessibilityAction,
+        ) {
+            let surface = harness.view.downgrade();
+            harness.context.update(|window, cx| {
+                crate::application::accessibility_action(&surface, id(target), action, window, cx);
+            });
+            harness.redraw();
+        }
+
+        fn published_node(harness: &Harness, target: u64) -> &Node {
+            &harness
+                .publication
+                .as_ref()
+                .unwrap_or_else(|| unreachable!("published frame"))
+                .nodes
+                .iter()
+                .find(|(platform, _)| *platform == platform_id(id(target)))
+                .unwrap_or_else(|| unreachable!("published target {target}"))
+                .1
+        }
+
+        fn assert_row_is_estimated(harness: &Harness, row: u64) {
+            harness.context.read(|cx| {
+                let surface = harness.view.read(cx);
+                let slot = surface
+                    .renderer
+                    .nodes
+                    .slot(id(SLIDER_LIST))
+                    .unwrap_or_else(|| unreachable!("list has derived state"));
+                let rows = surface.renderer.accessible_rows(
+                    &surface.tree,
+                    slot,
+                    Some(id(SLIDER_ROW + 900)),
+                );
+                let published = rows
+                    .rows
+                    .iter()
+                    .find(|entry| entry.id == id(row))
+                    .unwrap_or_else(|| unreachable!("published row"));
+                assert!(matches!(
+                    published.layout,
+                    crate::retained::list::RowGeometry::Estimated(_)
+                ));
+            });
+        }
+
+        fn check_estimated_semantics(published: &Node, role: Role, disabled: bool) {
+            assert_eq!(published.role(), role);
+            assert_eq!(published.numeric_value(), Some(30.0));
+            assert_eq!(published.min_numeric_value(), Some(0.0));
+            assert_eq!(published.max_numeric_value(), Some(100.0));
+            assert_eq!(published.numeric_value_step(), Some(10.0));
+            assert_eq!(published.numeric_value_jump(), Some(10.0));
+            assert_eq!(
+                published.orientation(),
+                Some(accesskit::Orientation::Horizontal)
+            );
+            assert_eq!(published.is_disabled(), disabled);
+            assert!(!published.supports_action(accesskit::Action::Click));
+            for action in [
+                accesskit::Action::Increment,
+                accesskit::Action::Decrement,
+                accesskit::Action::SetValue,
+            ] {
+                assert_eq!(published.supports_action(action), !disabled);
+            }
+        }
+
+        fn check_estimated_slider(nested: bool, disabled: bool) -> TestResult {
+            let mut harness = Harness::new()?;
+            let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let recorded = Rc::clone(&events);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    surface.event = Rc::new(move |event| recorded.borrow_mut().push(event));
+                });
+            });
+            harness.apply(estimated_slider_fixture(nested, disabled)?)?;
+            let target = if nested { FAR_SLIDER } else { SLIDER_ROW + 900 };
+            estimated_action(&mut harness, target, actions::AccessibilityAction::Focus);
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW,
+                actions::AccessibilityAction::ScrollIntoView,
+            );
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            harness.context.read(|cx| {
+                let surface = harness.view.read(cx);
+                assert_eq!(surface.renderer.focus.target, Some(id(target)));
+                assert_eq!(
+                    surface
+                        .renderer
+                        .logical_scroll_offset(id(SLIDER_LIST))
+                        .map(|offset| offset.y),
+                    Some(0.0)
+                );
+                let snapshot = surface
+                    .renderer
+                    .a11y_cache
+                    .snapshot
+                    .as_ref()
+                    .unwrap_or_else(|| unreachable!("quiet cache"));
+                assert!(snapshot.entries.iter().any(|entry| entry.id == id(target)));
+            });
+            assert_row_is_estimated(&harness, SLIDER_ROW + 900);
+            check_estimated_semantics(
+                published_node(&harness, target),
+                if nested { Role::Slider } else { Role::ListItem },
+                disabled,
+            );
+            events.borrow_mut().clear();
+            estimated_action(
+                &mut harness,
+                target,
+                actions::AccessibilityAction::Increment,
+            );
+            check_value(&mut harness, id(target), if disabled { 30.0 } else { 40.0 });
+            if disabled {
+                assert!(events.borrow().is_empty());
+            } else {
+                let events = events.borrow();
+                assert_eq!(events.len(), 1);
+                let event = events
+                    .first()
+                    .unwrap_or_else(|| unreachable!("one value change"));
+                assert_eq!(event.node, id(target));
+                let tansy_core::EventKind::ValueChange(change) = &event.kind else {
+                    unreachable!("only value_change is posted");
+                };
+                assert!((change.value() - 40.0).abs() < f64::EPSILON);
+                assert!(!change.sync());
+            }
+            if !nested {
+                check_estimated_neighbours(&mut harness, disabled);
+            }
+            Ok(())
+        }
+
+        fn check_estimated_neighbours(harness: &mut Harness, disabled: bool) {
+            // Row 5 is the trailing neighbour, outside the layout window.
+            let neighbour = SLIDER_ROW + 5;
+            assert_row_is_estimated(harness, neighbour);
+            assert_eq!(published_node(harness, neighbour).role(), Role::ListItem);
+            estimated_action(harness, neighbour, actions::AccessibilityAction::Increment);
+            check_value(harness, id(neighbour), if disabled { 30.0 } else { 40.0 });
+            // Scroll so row 19 becomes the leading neighbour.
+            estimated_action(
+                harness,
+                SLIDER_ROW + 24,
+                actions::AccessibilityAction::ScrollIntoView,
+            );
+            check(harness, 1);
+            check(harness, 1);
+            let leading = SLIDER_ROW + 19;
+            assert_row_is_estimated(harness, leading);
+            assert_eq!(published_node(harness, leading).role(), Role::ListItem);
+            estimated_action(harness, leading, actions::AccessibilityAction::Increment);
+            check_value(harness, id(leading), if disabled { 30.0 } else { 40.0 });
+        }
+
+        #[test]
+        fn far_focused_slider_child_publishes_semantics_and_refreshes_without_rebuilding()
+        -> TestResult {
+            check_estimated_slider(true, false)
+        }
+
+        #[test]
+        fn disabled_far_focused_slider_child_never_advertises_or_serves_adjustment() -> TestResult {
+            check_estimated_slider(true, true)
+        }
+
+        #[test]
+        fn slider_rows_include_far_focus_and_both_estimated_neighbours_in_value_refresh()
+        -> TestResult {
+            check_estimated_slider(false, false)
         }
 
         /// The `max_numeric_value` the latest publication carries for `node`.
