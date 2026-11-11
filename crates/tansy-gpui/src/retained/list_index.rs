@@ -129,6 +129,20 @@ struct Row {
     attempted_frame: Option<u64>,
 }
 
+impl Row {
+    fn unknown(id: NodeId, visible: bool, extent: f64) -> Self {
+        debug_assert!(extent.is_finite() && (0.0..=MAX_MAGNITUDE).contains(&extent));
+        Self {
+            id,
+            visible,
+            extent,
+            measurement: Measurement::Unknown,
+            cross: 0,
+            attempted_frame: None,
+        }
+    }
+}
+
 /// One complete binary tree, with core-order rows at its power-of-two leaf base.
 /// Slots beyond the last row and slot zero remain empty. Identity positions never
 /// escape this type; changes replace a leaf and recompute, never add float deltas.
@@ -149,6 +163,8 @@ pub(super) struct RowIndex {
     recomputations: usize,
     #[cfg(test)]
     cursor_visits: std::cell::Cell<usize>,
+    #[cfg(test)]
+    retention_probes: std::cell::Cell<usize>,
 }
 
 impl RowIndex {
@@ -162,23 +178,65 @@ impl RowIndex {
     }
 
     /// Builds counts and validated finite, nonnegative extents in O(n).
+    pub(super) fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
+        Self::build_rows(rows.map(|(id, visible, extent)| Row::unknown(id, visible, extent)))
+    }
+
+    /// Rebuilds core order with one old-key probe per row, preserving compatible
+    /// hints and measurement signatures before constructing prefix summaries.
+    pub(super) fn rebuild(
+        rows: impl Iterator<Item = (NodeId, bool)>,
+        mode: ExtentMode,
+        previous: Option<&Self>,
+    ) -> Self {
+        let fallback = match mode {
+            ExtentMode::Fixed(value) | ExtentMode::Estimated(value) => value,
+        };
+        let Some(previous) = previous else {
+            let mut index = Self::build_extents(rows.map(|(id, visible)| (id, visible, fallback)));
+            index.mode = mode;
+            return index;
+        };
+        let mut next_previous = 0;
+        let mut index = Self::build_rows(rows.map(|(id, visible)| {
+            let mut row = Row::unknown(id, visible, fallback);
+            if let Some(old) = previous.retained_row(id, &mut next_previous) {
+                if !matches!(old.measurement, Measurement::Unknown) {
+                    row.extent = old.extent;
+                }
+                row.measurement = old.measurement;
+                row.cross = old.cross;
+                row.attempted_frame = old.attempted_frame;
+            }
+            row
+        }));
+        index.mode = mode;
+        index.retain_shared_state(previous);
+        index
+    }
+
+    // Structural edits usually leave long runs in order. A failed hint is normal:
+    // insertions, removals and moves resolve by identity without scanning siblings.
+    fn retained_row(&self, id: NodeId, next: &mut usize) -> Option<&Row> {
+        if let Some(row) = self.rows.get(*next)
+            && row.id == id
+        {
+            *next += 1;
+            return Some(row);
+        }
+        #[cfg(test)]
+        self.retention_probes.set(self.retention_probes.get() + 1);
+        self.positions.get(&id).map(|&position| {
+            *next = position.0 + 1;
+            self.row(position)
+        })
+    }
+
     // Core bounds row count; capacity and all child slots fit usize. Leaves are
     // initialized before the reverse pass, and every internal child is in storage.
     #[allow(clippy::indexing_slicing)]
-    pub(super) fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
-        let rows: Vec<_> = rows
-            .map(|(id, visible, extent)| {
-                debug_assert!(extent.is_finite() && (0.0..=MAX_MAGNITUDE).contains(&extent));
-                Row {
-                    id,
-                    visible,
-                    extent,
-                    measurement: Measurement::Unknown,
-                    cross: 0,
-                    attempted_frame: None,
-                }
-            })
-            .collect();
+    fn build_rows(rows: impl Iterator<Item = Row>) -> Self {
+        let rows: Vec<_> = rows.collect();
         let capacity = rows.len().max(1).next_power_of_two();
         let mut nodes = vec![TreeNode::default(); capacity * 2];
         let mut positions = HashMap::with_capacity(rows.len());
@@ -208,6 +266,8 @@ impl RowIndex {
             recomputations: 0,
             #[cfg(test)]
             cursor_visits: std::cell::Cell::new(0),
+            #[cfg(test)]
+            retention_probes: std::cell::Cell::new(0),
         }
     }
 
@@ -466,9 +526,8 @@ impl RowIndex {
 
     /// Keeps compatible measurements across a single structural rebuild. New
     /// identities remain unknown, and removed identities consume no retained state.
+    #[cfg(test)]
     pub(super) fn retain_measurements(&mut self, previous: &Self) {
-        self.constraints.clone_from(&previous.constraints);
-        self.generation = previous.generation;
         for row in &mut self.rows {
             if let Some(&position) = previous.positions.get(&row.id) {
                 let old = previous.row(position);
@@ -477,6 +536,12 @@ impl RowIndex {
                 row.attempted_frame = old.attempted_frame;
             }
         }
+        self.retain_shared_state(previous);
+    }
+
+    fn retain_shared_state(&mut self, previous: &Self) {
+        self.constraints.clone_from(&previous.constraints);
+        self.generation = previous.generation;
         self.diagnostics = previous
             .diagnostics
             .as_ref()
@@ -516,6 +581,7 @@ impl RowIndex {
     }
 
     /// Whether a surviving row has a measured hint, even if its signature is stale.
+    #[cfg(test)]
     pub(super) fn has_extent_hint(&self, id: NodeId) -> bool {
         self.positions.get(&id).is_some_and(|&position| {
             !matches!(self.row(position).measurement, Measurement::Unknown)
@@ -658,3 +724,91 @@ fn count_points(count: usize) -> f64 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rebuild_tests {
+    use super::*;
+
+    #[test]
+    fn fused_rebuild_matches_separate_hint_and_metadata_transfer()
+    -> Result<(), tansy_core::ValueError> {
+        let identities = (1..=6).map(NodeId::new).collect::<Result<Vec<_>, _>>()?;
+        let mut old =
+            RowIndex::build_extents(identities.iter().copied().map(|id| (id, true, 20.0)));
+        old.mode = ExtentMode::Estimated(20.0);
+        old.constrain(Constraints {
+            axis: Some(ListAxis::Vertical),
+            cross: 100.0_f32.to_bits(),
+            scale: 2.0_f32.to_bits(),
+            inherited: Vec::new(),
+        });
+        for (position, id) in identities.iter().copied().enumerate() {
+            assert!(old.needs_measurement(id, 100.0, 7));
+            old.attempted(id, 7);
+            if position % 3 == 0 {
+                assert!(old.accept_measurement(id, 33.0));
+            } else if position % 3 == 1 {
+                assert!(old.accept_measurement(id, 42.0));
+                old.invalidate(id);
+            } else {
+                assert!(!old.accept_measurement(id, f64::NAN));
+            }
+        }
+        let inserted = NodeId::new(99)?;
+        let mut preserved_order = identities.clone();
+        preserved_order.insert(2, inserted);
+        preserved_order.remove(4);
+        let reversed_order = identities
+            .iter()
+            .copied()
+            .rev()
+            .skip(1)
+            .chain([inserted])
+            .collect();
+        for (order, expected_probes) in [(preserved_order, 2), (reversed_order, 6)] {
+            let before = old.retention_probes.get();
+            let rows = || {
+                order
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(position, id)| (id, position % 2 == 0))
+            };
+            let mut expected = RowIndex::build_extents(rows().map(|(id, visible)| {
+                let extent = if old.has_extent_hint(id) {
+                    old.row_info(id)
+                        .unwrap_or_else(|| unreachable!("a retained hint names an old row"))
+                        .1
+                } else {
+                    60.0
+                };
+                (id, visible, extent)
+            }));
+            expected.retain_measurements(&old);
+            let actual = RowIndex::rebuild(rows(), ExtentMode::Estimated(60.0), Some(&old));
+            assert_eq!(old.retention_probes.get() - before, expected_probes);
+            assert_eq!(actual.constraints, expected.constraints);
+            assert_eq!(actual.generation, expected.generation);
+            assert_eq!(
+                actual.total(3.0, 2.0, 4.0).to_bits(),
+                expected.total(3.0, 2.0, 4.0).to_bits()
+            );
+            for id in order {
+                let actual_row = actual.row(actual.position(id));
+                let expected_row = expected.row(expected.position(id));
+                assert_eq!(actual_row.extent.to_bits(), expected_row.extent.to_bits());
+                assert_eq!(actual_row.visible, expected_row.visible);
+                assert_eq!(actual_row.measurement, expected_row.measurement);
+                assert_eq!(actual_row.cross, expected_row.cross);
+                assert_eq!(actual_row.attempted_frame, expected_row.attempted_frame);
+                assert_eq!(
+                    actual.start(id, 3.0, 2.0).to_bits(),
+                    expected.start(id, 3.0, 2.0).to_bits()
+                );
+            }
+            assert_eq!(actual.reported_rows(), expected.reported_rows());
+            assert_eq!(actual.diagnostics(), expected.diagnostics());
+        }
+        Ok(())
+    }
+}

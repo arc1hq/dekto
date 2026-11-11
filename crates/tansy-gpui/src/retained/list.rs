@@ -329,29 +329,18 @@ impl Renderer {
                 && matches!(mode, ExtentMode::Estimated(_))
                 && matches!(index.mode, ExtentMode::Estimated(_))
         });
-        let mut index = RowIndex::build_extents(node.children().map(|child| {
-            self.counters.child_reads += 1;
-            let fallback = match mode {
-                ExtentMode::Fixed(value) | ExtentMode::Estimated(value) => value,
-            };
-            let extent = retained
-                .filter(|index| index.has_extent_hint(child.id()))
-                .and_then(|index| index.row_info(child.id()))
-                .map_or(fallback, |(_, extent)| extent);
-            (
-                child.id(),
-                !props(child).is_some_and(|props| props.hidden),
-                extent,
-            )
-        }));
-        index.mode = mode;
+        let index = RowIndex::rebuild(
+            node.children().map(|child| {
+                self.counters.child_reads += 1;
+                (child.id(), !props(child).is_some_and(|props| props.hidden))
+            }),
+            mode,
+            retained,
+        );
         if matches!(mode, ExtentMode::Estimated(_)) {
             self.estimated_lists.insert(node.id());
         } else {
             self.estimated_lists.remove(&node.id());
-        }
-        if let Some(previous) = retained {
-            index.retain_measurements(previous);
         }
         self.list_indices.insert(node.id(), index);
     }
