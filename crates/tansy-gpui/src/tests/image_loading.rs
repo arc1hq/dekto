@@ -1,0 +1,448 @@
+//! Controlled completions exercise the production commit and completion paths.
+use super::{fixtures::*, *};
+use crate::image_loading::{Job, load};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use tansy_assets::{AssetRoot, DecodedImage, LoadError, Roots};
+use tansy_core::{ImageProps, ImageRequest, ImageRequestId, ImageSource, Patch, PropsPatch};
+
+static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+
+struct TestRoot(std::path::PathBuf);
+
+impl TestRoot {
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let path = std::env::temp_dir().join(format!(
+            "tansy-image-root-{}-{}",
+            std::process::id(),
+            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+
+    fn roots(&self) -> Result<Arc<Roots>, LoadError> {
+        Ok(Arc::new(Roots {
+            assets: Some(AssetRoot::new(&self.0)?),
+            files: None,
+        }))
+    }
+}
+
+impl Drop for TestRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn source(request: u64, value: ImageSource) -> ImageRequest {
+    ImageRequest {
+        request: ImageRequestId::new(request)
+            .unwrap_or_else(|error| unreachable!("test request: {error}")),
+        value,
+    }
+}
+
+fn create(node: u64, value: ImageSource, subscribed: bool) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::Image(Box::new(ImageProps {
+            props: styled(sized(32.0, 32.0)),
+            source: Arc::new(source(1, value)),
+            resize_mode: tansy_core::ResizeMode::Contain,
+            load_start: subscribed,
+            load: subscribed,
+            error: subscribed,
+        })),
+    }
+}
+
+fn replace(request: u64, path: &str) -> Op {
+    Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            image: Some(Box::new(tansy_core::ImagePatch {
+                source: Patch::Set(source(request, ImageSource::Bundle(path.into()))),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+    }
+}
+
+fn take(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> Vec<Job> {
+    cx.update(|_, cx| {
+        view.update(cx, |surface, _| {
+            std::mem::take(
+                surface
+                    .controlled_images
+                    .as_mut()
+                    .unwrap_or_else(|| unreachable!("controlled loader")),
+            )
+        })
+    })
+}
+
+fn finish(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    job: &Job,
+    result: Result<DecodedImage, LoadError>,
+) {
+    cx.update(|_, cx| view.update(cx, |surface, cx| surface.finish_image(job, result, cx)));
+}
+
+fn decoded() -> DecodedImage {
+    DecodedImage {
+        width: 1,
+        height: 1,
+        bgra: vec![0, 0, 255, 255],
+    }
+}
+
+#[test]
+fn real_png_data_and_sanitized_errors_reach_surface() -> TestResult {
+    let root = TestRoot::new()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        1,
+        1,
+        image::Rgba([255, 0, 0, 255]),
+    ))
+    .write_to(&mut png, image::ImageFormat::Png)?;
+    std::fs::write(root.0.join("red.png"), png.into_inner())?;
+    std::fs::write(root.0.join("bad.png"), b"not an image")?;
+    // Known one-pixel PNG; the real loader validates its MIME, base64 and bitmap.
+    let data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    for (value, expected) in [
+        (ImageSource::Bundle("red.png".into()), None),
+        (ImageSource::Data(data.into()), None),
+        (
+            ImageSource::Bundle("missing-secret-path.png".into()),
+            Some(tansy_core::ImageErrorCode::NotFound),
+        ),
+        (
+            ImageSource::Bundle("../secret-path.png".into()),
+            Some(tansy_core::ImageErrorCode::Denied),
+        ),
+        (
+            ImageSource::Bundle("bad.png".into()),
+            Some(tansy_core::ImageErrorCode::UnsupportedFormat),
+        ),
+        (
+            ImageSource::File("red.png".into()),
+            Some(tansy_core::ImageErrorCode::Denied),
+        ),
+    ] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let output = events.clone();
+        let mut app = TestAppContext::single();
+        let roots = root.roots()?;
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut surface = surface(
+                Rc::new(move |event| output.borrow_mut().push(event)),
+                window,
+                cx,
+            );
+            surface.controlled_images = Some(Vec::new());
+            surface.image_roots = Some(roots.clone());
+            surface
+        });
+        commit(
+            cx,
+            &view,
+            vec![create(65536, value, true), append(0, 65536)],
+        )?;
+        let job = take(cx, &view).pop().ok_or("missing decode")?;
+        // A real worker thread, joined before explicitly releasing completion: no sleeps.
+        let result = std::thread::spawn({
+            let job = job.clone();
+            move || load(&job, Some(&roots))
+        })
+        .join()
+        .map_err(|_| "worker panic")?;
+        finish(cx, &view, &job, result);
+        let events = events.borrow();
+        assert!(matches!(
+            events.first().map(|event| &event.kind),
+            Some(EventKind::ImageLoadStart { .. })
+        ));
+        if let Some(code) = expected {
+            assert!(
+                matches!(events.last().map(|event| &event.kind), Some(EventKind::ImageError { code: actual, .. }) if *actual == code),
+                "{events:?}"
+            );
+            assert!(!format!("{events:?}").contains("secret-path"));
+        } else {
+            assert!(
+                matches!(
+                    events.last().map(|event| &event.kind),
+                    Some(EventKind::ImageLoad { .. })
+                ),
+                "{events:?}"
+            );
+            cx.update(|window, _| assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn superseded_destroyed_unsubscribed_and_failed_commits() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.controlled_images = Some(Vec::new());
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            create(65536, ImageSource::Bundle("a.png".into()), true),
+            append(0, 65536),
+        ],
+    )?;
+    let first = take(cx, &view).pop().ok_or("missing A")?;
+    commit(cx, &view, vec![replace(2, "b.png")])?;
+    let second = take(cx, &view).pop().ok_or("missing B")?;
+    commit(cx, &view, vec![replace(3, "a.png")])?;
+    assert!(take(cx, &view).is_empty());
+    events.borrow_mut().clear();
+    finish(cx, &view, &first, Ok(decoded()));
+    let third = take(cx, &view)
+        .pop()
+        .ok_or("third request must start after a slot releases")?;
+    finish(cx, &view, &second, Ok(decoded()));
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::ImageLoad { .. }))
+    );
+    finish(cx, &view, &third, Ok(decoded()));
+    assert!(
+        matches!(events.borrow().last().map(|event| &event.kind), Some(EventKind::ImageLoad { request, .. }) if request.get() == 3)
+    );
+    commit(cx, &view, vec![replace(4, "b.png")])?;
+    let destroyed = take(cx, &view).pop().ok_or("missing fourth request")?;
+    commit(
+        cx,
+        &view,
+        vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(65536),
+            },
+            Op::Destroy { id: id(65536) },
+        ],
+    )?;
+    events.borrow_mut().clear();
+    finish(cx, &view, &destroyed, Ok(decoded()));
+    assert!(events.borrow().is_empty());
+    commit(
+        cx,
+        &view,
+        vec![create(65537, ImageSource::Bundle("a.png".into()), false)],
+    )?;
+    let unsubscribed = take(cx, &view)
+        .pop()
+        .ok_or("unsubscribed image still loads")?;
+    finish(cx, &view, &unsubscribed, Ok(decoded()));
+    assert!(events.borrow().is_empty());
+    assert!(
+        commit(
+            cx,
+            &view,
+            vec![
+                create(65538, ImageSource::Bundle("a.png".into()), true),
+                append(99999, 65538)
+            ]
+        )
+        .is_err()
+    );
+    assert!(take(cx, &view).is_empty());
+    assert!(events.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn two_active_sixty_four_pending_fifo_and_newest_rejected() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.controlled_images = Some(Vec::new());
+        surface
+    });
+    // Separate commits establish a deterministic FIFO independent of change-set order.
+    for node in 65536..65603 {
+        commit(
+            cx,
+            &view,
+            vec![create(node, ImageSource::Bundle("a.png".into()), true)],
+        )?;
+    }
+    let jobs = take(cx, &view);
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::ImageLoadStart { .. }))
+            .count(),
+        2
+    );
+    assert!(
+        matches!(events.borrow().last(), Some(Event { node, kind: EventKind::ImageError { code: tansy_core::ImageErrorCode::ResourceLimit, .. } }) if *node == id(65602))
+    );
+    finish(
+        cx,
+        &view,
+        jobs.first().ok_or("first active")?,
+        Ok(decoded()),
+    );
+    assert_eq!(
+        take(cx, &view).first().ok_or("third now starts")?.node,
+        id(65538)
+    );
+    Ok(())
+}
+
+#[test]
+fn production_executor_loads_hidden_image_and_reveal_keeps_pixels() -> TestResult {
+    let root = TestRoot::new()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        1,
+        1,
+        image::Rgba([255, 0, 0, 255]),
+    ))
+    .write_to(&mut png, image::ImageFormat::Png)?;
+    std::fs::write(root.0.join("red.png"), png.into_inner())?;
+    let roots = root.roots()?;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.image_roots = Some(roots);
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            create(65536, ImageSource::Bundle("red.png".into()), true),
+            Op::Patch {
+                id: id(65536),
+                props: PropsPatch {
+                    hidden: Patch::Set(true),
+                    ..Default::default()
+                },
+            },
+            append(0, 65536),
+        ],
+    )?;
+    cx.run_until_parked();
+    assert!(matches!(
+        events.borrow().last().map(|event| &event.kind),
+        Some(EventKind::ImageLoad { .. })
+    ));
+    cx.update(|window, _| assert!(window.rendered_scene().polychrome_sprites.is_empty()));
+    events.borrow_mut().clear();
+    commit(
+        cx,
+        &view,
+        vec![Op::Patch {
+            id: id(65536),
+            props: PropsPatch {
+                hidden: Patch::Set(false),
+                ..Default::default()
+            },
+        }],
+    )?;
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+    cx.update(|window, _| assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1));
+    Ok(())
+}
+
+#[test]
+fn production_executor_without_asset_grant_decodes_data_and_denies_paths() -> TestResult {
+    let data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    for roots in [None, Some(Arc::new(Roots::default()))] {
+        for value in [
+            ImageSource::Data(data.into()),
+            ImageSource::Bundle("logo.png".into()),
+            ImageSource::File("logo.png".into()),
+        ] {
+            let is_data = matches!(&value, ImageSource::Data(_));
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let output = events.clone();
+            let mut app = TestAppContext::single();
+            let (view, cx) = app.add_window_view(|window, cx| {
+                let mut surface = surface(
+                    Rc::new(move |event| output.borrow_mut().push(event)),
+                    window,
+                    cx,
+                );
+                surface.image_roots = roots.clone();
+                surface
+            });
+            commit(
+                cx,
+                &view,
+                vec![create(65536, value, true), append(0, 65536)],
+            )?;
+            cx.run_until_parked();
+            let events = events.borrow();
+            assert!(matches!(
+                events.first().map(|event| &event.kind),
+                Some(EventKind::ImageLoadStart { .. })
+            ));
+            if is_data {
+                assert!(matches!(
+                    events.last().map(|event| &event.kind),
+                    Some(EventKind::ImageLoad {
+                        width,
+                        height,
+                        ..
+                    }) if u32::from(*width) == 1 && u32::from(*height) == 1
+                ));
+                cx.update(|window, _| {
+                    assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1);
+                });
+            } else {
+                assert!(matches!(
+                    events.last().map(|event| &event.kind),
+                    Some(EventKind::ImageError {
+                        code: tansy_core::ImageErrorCode::Denied,
+                        ..
+                    })
+                ));
+                cx.update(|window, _| {
+                    assert!(window.rendered_scene().polychrome_sprites.is_empty());
+                });
+            }
+        }
+    }
+    Ok(())
+}

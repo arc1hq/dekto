@@ -21,6 +21,9 @@ pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
 /// Runner failures retain their underlying typed cause.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Native image root could not be opened.
+    #[error(transparent)]
+    ImageRoot(#[from] tansy_assets::LoadError),
     /// Main-thread stack cannot support the renderer depth budget.
     #[error(transparent)]
     Stack(#[from] stack::StackError),
@@ -265,6 +268,27 @@ fn forward_event(
     }
 }
 
+fn bundle_image_roots(
+    bundle: &std::path::Path,
+) -> Result<Arc<tansy_assets::Roots>, tansy_assets::LoadError> {
+    let directory = bundle
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("assets");
+    let assets = match tansy_assets::AssetRoot::new(directory) {
+        Ok(root) => Some(root),
+        Err(tansy_assets::LoadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Arc::new(tansy_assets::Roots {
+        assets,
+        files: None,
+    }))
+}
+
 /// Runs a desktop session, preserving the last published frame after failure.
 /// On macOS `AppKit` terminates without returning; the runner finishes synchronously
 /// in the quit callback and exits with the joined session's status.
@@ -273,8 +297,9 @@ fn forward_event(
 /// Returns bundle or stack validation errors. Native and JS failures produce
 /// `Outcome::Failed`. `started` selects the timing reference when enabled;
 /// absent timestamps are acquired only on the enabled path.
-pub fn run(arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
+pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
     let source = read_bundle(&arguments.bundle)?;
+    arguments.window.image_roots = Some(bundle_image_roots(&arguments.bundle)?);
     stack::check()?;
     let session =
         Rc::new(RefCell::new(Session::new(arguments.timings.then(|| {

@@ -388,12 +388,12 @@ Initial mount example:
 - GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes and basis, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
 
-### Image (v11 protocol stage)
+### Image
 
 ```json
 {
   "image": {
-    "source": { "request": 1, "value": { "bundle": "assets/logo.png" } },
+    "source": { "request": 1, "value": { "bundle": "logo.png" } },
     "resize_mode": "contain",
     "load_start": true,
     "load": true,
@@ -418,7 +418,7 @@ Value is exactly one of `{bundle: string}`, `{file: string}`, `{data: string}`;
 unknown, multiple or missing keys fail decoding. Bundle and file paths are relative
 to native-configured roots; JS cannot supply roots or grant file authority. URI
 syntax, path containment and format checks belong to the asset loader, not tree
-application. In this stage even a nonexistent or denied path is retained without I/O.
+application. Only a successful commit schedules loading; failed batches start no I/O.
 
 Patch `source` with `{"set":{"request":2,"value":{"file":"photo.jpg"}}}`
 as one unit. Omission or `keep` preserves it; `reset` is an apply `image_source`
@@ -454,13 +454,30 @@ not a general rounded viewport mask. Rounded ancestors still clip rectangularly.
 Without a ready bitmap only the styled box paints. An atlas paint failure is retained
 as a typed native error and also paints only the box; that bitmap is not retried on
 later frames. Source or bitmap replacement clears the failure, while resize-mode
-changes preserve it. Paint does not log; test support can inspect the retained error. This stage has a private native
-bitmap seam, with no I/O, decoding, cache, automatic loading or lifecycle event
-production. `tansy-gpui` does not call or depend on `tansy-assets` for Image.
+changes preserve it. Paint does not log; test support can inspect the retained error.
+
+Successful creation or a new committed source/request schedules `tansy-assets` loading
+on the GPUI background executor. At most two loads execute and 64 wait in FIFO order;
+a newest request beyond that pending bound receives `resource_limit`. A superseded
+or destroyed queued request is removed; an executing obsolete request keeps its slot
+until it exits, and its completion is discarded. Hidden, detached and culled Images
+still load, independent of layout size. Completion installs validated BGRA on the main
+thread and requests repaint. No layout or paint path waits on loading.
+
+Native run options supply image roots. The runner grants only `<bundle dir>/assets`:
+`{bundle:"logo.png"}` reads `<bundle dir>/assets/logo.png`. Files beside the bundle
+outside `assets/` are not granted; parent traversal is denied. A missing `assets/`
+directory does not prevent startup: the runner supplies roots with no bundle grant,
+and bundle sources emit `image_error` with code `denied`. The runner grants no file
+root. Embedders without configured roots also deny bundle and file sources. Data
+URIs always use the bounded PNG/JPEG loader, even without any roots or grants.
+There is no cache or deduplication: equal sources on different nodes, remounts and
+A→B→A source changes each load again. Ready data survives visibility/culling changes
+until source replacement or destruction. Loading does not add intrinsic sizing.
 
 `load_start`, `load`, `error` are independent booleans, default false, patchable and
-resettable. They reserve native event interests for a later stage. No functions or
-handler IDs cross the wire. The exact reserved events are:
+resettable. Native emits only subscribed lifecycle states, using interests at posting
+time. No functions or handler IDs cross the wire. The exact events are:
 
 ```json
 {"node":65536,"kind":"image_load_start","request":1,"priority":"default"}
@@ -472,11 +489,12 @@ Width and height are integers in 1..4096. The closed error codes are `denied`,
 `not_found`, `too_large`, `unsupported_format`, `decode`, `resource_limit`; they
 never echo paths or data URIs. Extra fields, missing request/payload fields and
 contradictory priorities fail decoding. Events use **default priority**, because
-loading is asynchronous work, and **ordered delivery**, because start and terminal
-notifications for one request must preserve post order rather than coalesce.
-The existing bounded ordered transport can refuse a post; this declaration makes
-no reliable-delivery promise. A later producer must define admission and retries.
-Load will mean decoded/admitted metadata, not physical display acknowledgement.
+loading is asynchronous work, and **latest-value delivery on one `image` channel
+per node**. Start is posted when execution starts, not while pending; success means
+decoded/admitted metadata, not physical display acknowledgement. A start or older
+terminal state may coalesce away. The newest live state is never refused for ordered
+queue capacity; destroyed nodes retire pending image states. Native drops completions
+for superseded requests and destroyed nodes before installing pixels or posting events.
 
 JS dispatches to `onLoadStart()`, `onLoad({width,height})`, `onError({code})` only
 when the mounted Image's latest committed request matches the event. Destroyed,
@@ -537,11 +555,11 @@ alone emit nothing when event interest stays the same.
 
 `EventKind::delivery()` in `tansy-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
 
-| Kind                                         | Delivery        | Priority |
-| -------------------------------------------- | --------------- | -------- |
-| press, focus, blur, key_down, key_up, submit | ordered         | discrete |
-| change_text                                  | latest (`text`) | discrete |
-| image_load_start, image_load, image_error    | ordered         | default  |
+| Kind                                         | Delivery         | Priority |
+| -------------------------------------------- | ---------------- | -------- |
+| press, focus, blur, key_down, key_up, submit | ordered          | discrete |
+| change_text                                  | latest (`text`)  | discrete |
+| image_load_start, image_load, image_error    | latest (`image`) | default  |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
 - **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.

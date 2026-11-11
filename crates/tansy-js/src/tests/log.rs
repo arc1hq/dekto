@@ -410,7 +410,7 @@ fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
     // With one key held, the same call looks up every node.
     log.post(text(5, 1, "x")?)?;
     assert_eq!(log.retire(&nodes).len(), 1);
-    assert_eq!(log.retire_lookups(), 1_000);
+    assert_eq!(log.retire_lookups(), 2_000);
     log.audit()?;
     Ok(())
 }
@@ -526,5 +526,38 @@ fn audit_detects_lost_slots_and_cut_chains() -> TestResult {
     let mut log = populated()?;
     log.tamper(Tamper::CutChains);
     assert!(matches!(log.audit(), Err(AuditError::Chain { .. })));
+    Ok(())
+}
+
+#[test]
+fn image_lifecycle_shares_one_latest_channel_and_retires() -> TestResult {
+    let mut log = crate::log::EventLog::new(0);
+    let node = tansy_core::NodeId::new(65536)?;
+    let request = tansy_core::ImageRequestId::new(1)?;
+    for kind in [
+        tansy_core::EventKind::ImageLoadStart { request },
+        tansy_core::EventKind::ImageLoad {
+            request,
+            width: 1.try_into()?,
+            height: 1.try_into()?,
+        },
+        tansy_core::EventKind::ImageError {
+            request,
+            code: tansy_core::ImageErrorCode::Decode,
+        },
+    ] {
+        log.post(tansy_core::Event { node, kind })?;
+    }
+    assert!(matches!(
+        log.pop().ok_or("missing terminal image event")?.kind,
+        tansy_core::EventKind::ImageError { .. }
+    ));
+    assert!(log.pop().is_none());
+    log.post(tansy_core::Event {
+        node,
+        kind: tansy_core::EventKind::ImageLoadStart { request },
+    })?;
+    log.retire(&[node]);
+    assert!(log.pop().is_none());
     Ok(())
 }

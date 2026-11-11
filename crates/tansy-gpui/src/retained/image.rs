@@ -27,10 +27,6 @@ pub(crate) struct ReadyImage {
 
 impl ReadyImage {
     /// Accepts bounded straight-alpha BGRA, constructing exactly one valid frame.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "stage 3 background loader integration seam")
-    )]
     pub(crate) fn from_bgra(width: u32, height: u32, bgra: Vec<u8>) -> Result<Self, ImageError> {
         let area = u64::from(width) * u64::from(height);
         if width == 0
@@ -234,6 +230,10 @@ impl ImageState {
 }
 
 impl super::Renderer {
+    pub(crate) fn reset_image(&mut self, id: tansy_core::NodeId) {
+        self.ready_images.remove(&id);
+    }
+
     #[cfg(test)]
     pub(crate) fn fail_image_paint(&mut self, id: tansy_core::NodeId) {
         let slot = self
@@ -262,13 +262,10 @@ impl super::Renderer {
     }
 
     /// Installs an already validated bitmap on a live Image; caller schedules repaint.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "stage 3 bitmap readiness integration seam")
-    )]
     pub(crate) fn set_ready_image(&mut self, id: tansy_core::NodeId, ready: ReadyImage) -> bool {
+        self.ready_images.insert(id, ready.clone());
         let Some(slot) = self.nodes.slot(id) else {
-            return false;
+            return true;
         };
         let Some(image) = self.nodes.get_mut(slot).image_mut() else {
             return false;

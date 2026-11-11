@@ -3,6 +3,8 @@ use tansy_core::{ApplyError, Batch, Event};
 /// Initial logical-point window geometry and title.
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// Native image authority; absent roots deny bundle/file sources but allow data URIs.
+    pub image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     /// Native title bar text.
     pub title: String,
     /// Initial logical-point width; must be finite and positive.
@@ -16,6 +18,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            image_roots: None,
             title: "Tansy".into(),
             width: 640.0,
             height: 480.0,

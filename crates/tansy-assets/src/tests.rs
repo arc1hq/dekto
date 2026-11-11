@@ -26,7 +26,7 @@ impl TestDirectory {
 
     fn roots(&self) -> Roots {
         Roots {
-            assets: AssetRoot::new(&self.0).unwrap(),
+            assets: Some(AssetRoot::new(&self.0).unwrap()),
             files: Some(FileRoot::new(&self.0).unwrap()),
         }
     }
@@ -153,7 +153,7 @@ fn native_roots_and_grants_are_checked() {
     ));
     assert!(AssetRoot::new(directory.0.join("missing")).is_err());
     let roots = Roots {
-        assets: AssetRoot::new(&directory.0).unwrap(),
+        assets: Some(AssetRoot::new(&directory.0).unwrap()),
         files: None,
     };
     assert!(matches!(
@@ -218,6 +218,8 @@ fn symlinks_cannot_escape_but_internal_targets_work() {
     assert!(
         roots
             .assets
+            .as_ref()
+            .unwrap()
             .0
             .open_for_test(std::path::Path::new("alias"))
             .is_err()
@@ -497,4 +499,30 @@ fn fixed_seed_mutations_never_panic() {
         let result = std::panic::catch_unwind(|| decode(&mutated, None));
         assert!(result.is_ok(), "mutation {case} panicked");
     }
+}
+
+#[test]
+fn absent_grants_deny_paths_but_allow_data_uris() {
+    let roots = Roots::default();
+    assert!(matches!(
+        load(
+            &Source::Bundle {
+                relative: "image.png".into()
+            },
+            &roots
+        ),
+        Err(LoadError::BundleDenied)
+    ));
+    assert!(matches!(
+        load(
+            &Source::File {
+                path: "image.png".into()
+            },
+            &roots
+        ),
+        Err(LoadError::FileDenied)
+    ));
+    let uri = format!("data:image/png;base64,{}", base64(&png(2, 2)));
+    let decoded = load(&Source::DataUri(uri), &roots).unwrap();
+    assert_eq!((decoded.width, decoded.height), (2, 2));
 }

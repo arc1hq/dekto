@@ -13,6 +13,10 @@ use tansy_core::{
 pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 
 pub(crate) struct Surface {
+    #[cfg(test)]
+    pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
+    pub(crate) images: crate::image_loading::Scheduler,
+    pub(crate) image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
     _activation_subscription: gpui::Subscription,
     pub(crate) tree: Tree,
@@ -48,6 +52,10 @@ impl Surface {
                 cx.notify();
             });
         Self {
+            #[cfg(test)]
+            controlled_images: None,
+            images: crate::image_loading::Scheduler::default(),
+            image_roots: None,
             focus_handle,
             _activation_subscription: activation_subscription,
             tree,
@@ -59,6 +67,91 @@ impl Surface {
             retired: Box::new(|_| {}),
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
+        }
+    }
+
+    fn image_events(&self, events: Vec<Event>, cx: &mut Context<Self>) {
+        if !events.is_empty() {
+            let callback = self.event.clone();
+            cx.defer(move |_| {
+                for event in events {
+                    callback(event);
+                }
+            });
+        }
+    }
+
+    fn start_image(&mut self, job: crate::image_loading::Job, cx: &mut Context<Self>) {
+        self.image_events(
+            job.event(
+                &self.tree,
+                EventKind::ImageLoadStart {
+                    request: job.source.request,
+                },
+            )
+            .into_iter()
+            .collect(),
+            cx,
+        );
+        #[cfg(test)]
+        if let Some(jobs) = &mut self.controlled_images {
+            jobs.push(job);
+            return;
+        }
+        let roots = self.image_roots.clone();
+        let worker_job = job.clone();
+        let worker = cx
+            .background_executor()
+            .spawn(async move { crate::image_loading::load(&worker_job, roots.as_deref()) });
+        cx.spawn(async move |surface, cx| {
+            let result = worker.await;
+            let _ = surface.update(cx, |surface, cx| surface.finish_image(&job, result, cx));
+        })
+        .detach();
+    }
+
+    pub(crate) fn finish_image(
+        &mut self,
+        job: &crate::image_loading::Job,
+        result: Result<tansy_assets::DecodedImage, tansy_assets::LoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.failed && job.current(&self.tree).is_some() {
+            let request = job.source.request;
+            let kind = match result {
+                Ok(decoded) => {
+                    let width = decoded.width;
+                    let height = decoded.height;
+                    match crate::retained::image::ReadyImage::from_bgra(width, height, decoded.bgra)
+                    {
+                        Ok(ready) => {
+                            self.renderer.set_ready_image(job.node, ready);
+                            cx.notify();
+                            EventKind::ImageLoad {
+                                request,
+                                width: width.try_into().unwrap_or_else(|_| {
+                                    unreachable!("bitmap seam validates dimensions")
+                                }),
+                                height: height.try_into().unwrap_or_else(|_| {
+                                    unreachable!("bitmap seam validates dimensions")
+                                }),
+                            }
+                        }
+                        Err(_) => EventKind::ImageError {
+                            request,
+                            code: tansy_core::ImageErrorCode::Decode,
+                        },
+                    }
+                }
+                Err(error) => EventKind::ImageError {
+                    request,
+                    code: crate::image_loading::error_code(&error),
+                },
+            };
+            self.image_events(job.event(&self.tree, kind).into_iter().collect(), cx);
+        }
+        if let Some(next) = self.images.complete() {
+            self.start_image(next, cx);
         }
     }
 
@@ -76,7 +169,46 @@ impl Surface {
         if !self.failed {
             match self.tree.apply(batch) {
                 Ok(changes) => {
+                    for id in &changes.destroyed {
+                        self.images.retire(*id);
+                    }
+                    let mut jobs = Vec::new();
+                    let mut events = Vec::new();
+                    for change in &changes.live {
+                        if let NodeKind::Element(Kind::Image(props)) = self
+                            .tree
+                            .get(change.id)
+                            .unwrap_or_else(|| {
+                                unreachable!(
+                                    "change-set live identities exist in the published tree"
+                                )
+                            })
+                            .kind()
+                            && let Some(job) = self.images.changed(change.id, props)
+                        {
+                            self.renderer.reset_image(change.id);
+                            match self.images.admit(job) {
+                                Ok(Some(job)) => jobs.push(job),
+                                Ok(None) => {}
+                                Err(job) => {
+                                    if let Some(event) = job.event(
+                                        &self.tree,
+                                        EventKind::ImageError {
+                                            request: job.source.request,
+                                            code: tansy_core::ImageErrorCode::ResourceLimit,
+                                        },
+                                    ) {
+                                        events.push(event);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     self.renderer.apply(&self.tree, &changes);
+                    self.image_events(events, cx);
+                    for job in jobs {
+                        self.start_image(job, cx);
+                    }
                     if !changes.retired_channels.is_empty() {
                         (self.retired)(&changes.retired_channels);
                     }
@@ -85,6 +217,7 @@ impl Surface {
                     // The tree rolled back and the renderer never saw the batch, so
                     // frames keep drawing the last accepted tree.
                     self.failed = true;
+                    self.images.stop();
                     return Err(error);
                 }
             }
@@ -631,6 +764,7 @@ pub fn run(
                     let mut surface =
                         Surface::new(tree, root, options.background, event, window, cx);
                     surface.retired = callbacks.retired;
+                    surface.image_roots = options.image_roots;
                     surface
                 })
             },

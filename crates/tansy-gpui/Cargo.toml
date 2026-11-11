@@ -14,6 +14,7 @@ test-support = ["gpui/test-support", "gpui_platform/test-support"]
 [dependencies]
 # Constructs a single GPUI frame from already validated BGRA; no decoding or I/O.
 image.workspace = true
+tansy-assets = { path = "../tansy-assets" }
 tansy-core = { path = "../tansy-core" }
 thiserror.workspace = true
 async-channel.workspace = true

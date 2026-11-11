@@ -498,3 +498,110 @@ fn latest_routing_and_session_retirement_free_pending_text_budget() -> TestResul
     assert_eq!(session.finish(Ok(())), Outcome::Success);
     Ok(())
 }
+
+#[test]
+fn image_roots_grant_only_assets_subdirectory_and_no_files() -> TestResult {
+    let directory = ImageTestDirectory::new()?;
+    let path = &directory.0;
+    std::fs::create_dir_all(path.join("assets"))?;
+    std::fs::write(
+        path.join("assets/red.png"),
+        [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+            96, 130,
+        ],
+    )?;
+    let roots = bundle_image_roots(&path.join("app.js"))?;
+    let decoded = tansy_assets::load(
+        &tansy_assets::Source::Bundle {
+            relative: "red.png".into(),
+        },
+        &roots,
+    )?;
+    assert_eq!((decoded.width, decoded.height), (1, 1));
+    assert!(roots.files.is_none());
+    assert!(matches!(
+        tansy_assets::load(
+            &tansy_assets::Source::File {
+                path: "assets/red.png".into()
+            },
+            &roots
+        ),
+        Err(tansy_assets::LoadError::FileDenied)
+    ));
+    std::fs::write(path.join("private.png"), b"outside assets")?;
+    for relative in ["../private.png", "../assets/red.png"] {
+        assert!(matches!(
+            tansy_assets::load(
+                &tansy_assets::Source::Bundle {
+                    relative: relative.into()
+                },
+                &roots
+            ),
+            Err(tansy_assets::LoadError::ParentTraversal)
+        ));
+    }
+    assert!(matches!(
+        tansy_assets::load(&tansy_assets::Source::Bundle { relative: "private.png".into() }, &roots),
+        Err(tansy_assets::LoadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+    ));
+    Ok(())
+}
+
+static NEXT_IMAGE_DIRECTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct ImageTestDirectory(std::path::PathBuf);
+
+impl ImageTestDirectory {
+    fn new() -> Result<Self, std::io::Error> {
+        let path = std::env::temp_dir().join(format!(
+            "tansy-runner-image-{}-{}",
+            std::process::id(),
+            NEXT_IMAGE_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for ImageTestDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn missing_assets_allows_bundle_startup_and_data_but_denies_bundle_images() -> TestResult {
+    let directory = ImageTestDirectory::new()?;
+    let bundle = directory.0.join("app.js");
+    let script = "__tansy.acknowledge({version:12});";
+    std::fs::write(&bundle, script)?;
+    assert_eq!(read_bundle(&bundle)?, script);
+    let roots = bundle_image_roots(&bundle)?;
+    assert!(roots.assets.is_none());
+    assert!(roots.files.is_none());
+    assert!(matches!(
+        tansy_assets::load(
+            &tansy_assets::Source::Bundle {
+                relative: "logo.png".into()
+            },
+            &roots
+        ),
+        Err(tansy_assets::LoadError::BundleDenied)
+    ));
+    let uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let decoded = tansy_assets::load(&tansy_assets::Source::DataUri(uri.into()), &roots)?;
+    assert_eq!((decoded.width, decoded.height), (1, 1));
+    // Exercise the JS startup handshake without opening a native application window.
+    let (sender, outputs) = mpsc::channel();
+    let runtime = tansy_js::spawn(options(&read_bundle(&bundle)?), move |output| {
+        let _ = sender.send(output);
+    })?;
+    assert!(matches!(outputs.recv()?, Output::Acknowledged(_)));
+    assert!(matches!(outputs.recv()?, Output::Ready));
+    runtime.shutdown();
+    runtime.join()?;
+    Ok(())
+}

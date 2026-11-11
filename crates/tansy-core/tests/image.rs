@@ -195,7 +195,10 @@ fn image_event_classes_and_limits() {
         },
     ] {
         assert_eq!(kind.priority(), Priority::Default);
-        assert_eq!(kind.delivery(), Delivery::Ordered);
+        assert_eq!(
+            kind.delivery(),
+            Delivery::Latest(tansy_core::Channel::Image)
+        );
         assert_eq!(kind.payload_bytes(), 0);
     }
     assert!(ImageDimension::try_from(0).is_err());
@@ -255,4 +258,26 @@ fn image_accepts_native_common_props_but_only_view_parents_and_no_io() {
     assert_eq!(tree, before);
     assert!(ImageRequestId::new(MAX_ID).is_ok());
     assert!(ImageRequestId::new(MAX_ID + 1).is_err());
+}
+
+#[test]
+fn destroyed_image_retires_its_latest_channel() {
+    let mut tree = Tree::new();
+    tree.add_root(id(0)).unwrap();
+    tree.apply(batch(vec![create(
+        ImageSource::Bundle("a.png".into()),
+        65536,
+    )]))
+    .unwrap();
+    let changes = tree
+        .apply(batch(vec![Op::Destroy { id: id(65536) }]))
+        .unwrap();
+    assert_eq!(changes.retired_channels, vec![id(65536)]);
+    let changes = tree
+        .apply(batch(vec![
+            create(ImageSource::Bundle("a.png".into()), 65537),
+            Op::Destroy { id: id(65537) },
+        ]))
+        .unwrap();
+    assert!(changes.retired_channels.is_empty());
 }

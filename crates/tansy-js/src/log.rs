@@ -27,15 +27,15 @@ use tansy_core::{Channel, Delivery, Event, MAX_NODES, MAX_TOTAL_TEXT_BYTES, Node
 pub const ENTRY_OVERHEAD_BYTES: usize = 128;
 
 /// Largest payload of a latest channel other than text. Text is bounded by the tree's text
-/// budget instead. No such channel exists yet; the constant reserves the headroom in
-/// [`MAX_TAIL_BYTES`] so that adding the image and range channels keeps the budget valid.
+/// budget instead. Image lifecycle uses fixed-size fields; the constant reserves headroom in
+/// [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the budget valid.
 pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 
 /// Most bytes of latest values held before the seal line. The ordered post that would seal
 /// past it is refused with [`QueueFullReason::StateBudget`].
 pub const SEALED_STATE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Most keys held after the seal line. Each live node owns at most one key per channel,
+/// Most keys held after the seal line. A live node is either a `TextInput` or an Image and owns at most one key,
 /// so only a producer that posts for destroyed nodes without retiring them reaches it.
 pub const MAX_TAIL_KEYS: usize = MAX_NODES;
 
@@ -54,11 +54,11 @@ const _: () = assert!(
 const _: () = assert!(SEALED_STATE_BYTES >= tansy_core::MAX_TEXT_BYTES + ENTRY_OVERHEAD_BYTES);
 
 /// Every latest channel, for retiring all of a node's keys.
-const CHANNELS: [Channel; 1] = [Channel::Text];
+const CHANNELS: [Channel; 2] = [Channel::Text, Channel::Image];
 
 // Stops compiling when core adds a channel, so `CHANNELS` cannot fall behind.
 const _: fn(Channel) = |channel| match channel {
-    Channel::Text => {}
+    Channel::Text | Channel::Image => {}
 };
 
 /// Absolute position of an entry in one log.

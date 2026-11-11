@@ -586,7 +586,7 @@ impl EventKind {
     pub const fn delivery(&self) -> Delivery {
         match self {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
-                Delivery::Ordered
+                Delivery::Latest(Channel::Image)
             }
             Self::Submit
             | Self::Press
@@ -633,6 +633,8 @@ pub enum Delivery {
 /// Variants are added together with the event kind that uses them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
+    /// Image lifecycle state shared by start, success and failure.
+    Image,
     /// Editable text state carried by `change_text`.
     Text,
 }

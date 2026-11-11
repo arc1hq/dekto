@@ -294,6 +294,9 @@ pub(crate) struct Renderer {
     focus: focus::Focus,
     /// The input a primary press placed the caret in, while that press is held.
     input_drag: Option<NodeId>,
+    // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
+    // merely because visibility changes. Source replacement and destruction release them.
+    ready_images: HashMap<NodeId, image::ReadyImage>,
 }
 
 impl Renderer {
@@ -322,6 +325,7 @@ impl Renderer {
             counters: Counters::default(),
             focus: focus::Focus::default(),
             input_drag: None,
+            ready_images: HashMap::new(),
         };
         debug_assert!(
             tree.get(root)
@@ -336,6 +340,9 @@ impl Renderer {
 
     /// Brings derived state in step with one successful commit of `tree`.
     pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
+        for id in &changes.destroyed {
+            self.ready_images.remove(id);
+        }
         let mut pending = Pending::default();
         // List discovery needs these core lookups; reuse them in both ordinary commit
         // passes instead of paying an extra identity lookup for every mounted node.
@@ -674,6 +681,9 @@ impl Renderer {
                 .image_mut()
                 .unwrap_or_else(|| unreachable!("Image nodes own image state"));
             image.refresh(props);
+            if let Some(ready) = self.ready_images.get(&node.id()) {
+                image.ready = Some(ready.clone());
+            }
         }
         // Overflow on a paragraph has no effect.
         state.clips = matches!(state.content, Content::View | Content::Image(_))

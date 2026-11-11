@@ -5250,6 +5250,7 @@ dependencies = [
  "raw-window-handle",
  "stats_alloc",
  "taffy",
+ "tansy-assets",
  "tansy-core",
  "thiserror 2.0.21",
 ]
@@ -5270,6 +5271,7 @@ version = "0.0.0"
 dependencies = [
  "rustix",
  "serde_json",
+ "tansy-assets",
  "tansy-core",
  "tansy-gpui",
  "tansy-js",

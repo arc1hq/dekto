@@ -450,11 +450,10 @@ fn delivery_and_priority_tables_cover_every_kind() {
     let row = |kind: &EventKind| match kind {
         EventKind::ImageLoadStart { .. }
         | EventKind::ImageLoad { .. }
-        | EventKind::ImageError { .. }
-        | EventKind::Submit
-        | EventKind::Press
-        | EventKind::Focus
-        | EventKind::Blur => (Delivery::Ordered, 0),
+        | EventKind::ImageError { .. } => (Delivery::Latest(Channel::Image), 0),
+        EventKind::Submit | EventKind::Press | EventKind::Focus | EventKind::Blur => {
+            (Delivery::Ordered, 0)
+        }
         EventKind::KeyDown { .. } | EventKind::KeyUp { .. } => (Delivery::Ordered, 5),
         EventKind::ChangeText(_) => (Delivery::Latest(Channel::Text), 6),
     };

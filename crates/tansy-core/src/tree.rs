@@ -709,7 +709,7 @@ impl Tree {
                 Undo::Destroyed { slot, node } => {
                     if !is_created(node.id) {
                         changes.destroyed.push(node.id);
-                        if matches!(node.kind, NodeKind::Element(Kind::TextInput(_))) {
+                        if owns_latest_channel(&node.kind) {
                             changes.retired_channels.push(node.id);
                         }
                     }
@@ -1612,6 +1612,11 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
         return Err(Reason::Conflict { id });
     }
     Ok(())
+}
+
+// TextInput and Image are disjoint kinds, each owning exactly one latest channel.
+fn owns_latest_channel(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Element(Kind::TextInput(_) | Kind::Image(_)))
 }
 
 #[cfg(test)]

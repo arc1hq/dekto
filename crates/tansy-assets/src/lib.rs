@@ -53,10 +53,10 @@ pub enum Source {
 }
 
 /// Native-created roots; a bundle cannot create or expand file authority through a source.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Roots {
-    /// Required bundle asset directory.
-    pub assets: AssetRoot,
+    /// Optional bundle asset grant; absent grants deny bundle sources.
+    pub assets: Option<AssetRoot>,
     /// Optional explicit native file grant.
     pub files: Option<FileRoot>,
 }
@@ -108,6 +108,9 @@ pub enum LoadError {
     /// Canonical symlink target escaped the native root.
     #[error("image path escapes its root")]
     OutsideRoot,
+    /// No native bundle asset grant was configured.
+    #[error("bundle images are not granted")]
+    BundleDenied,
     /// No native file grant was configured.
     #[error("file images are not granted")]
     FileDenied,
@@ -163,7 +166,15 @@ pub enum LoadError {
 /// Returns a specific source, authority, size, format or decoding failure.
 pub fn load(source: &Source, roots: &Roots) -> Result<DecodedImage, LoadError> {
     let (bytes, declared) = match source {
-        Source::Bundle { relative } => (roots.assets.0.read(relative.as_ref())?, None),
+        Source::Bundle { relative } => (
+            roots
+                .assets
+                .as_ref()
+                .ok_or(LoadError::BundleDenied)?
+                .0
+                .read(relative.as_ref())?,
+            None,
+        ),
         Source::File { path } => (
             roots
                 .files
