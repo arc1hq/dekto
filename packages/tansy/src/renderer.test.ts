@@ -1775,6 +1775,9 @@ test.each(
     expect(runtime.errors).toEqual([]);
     expect(runtime.batches).toHaveLength(3);
   },
+  // The 10k cases mount real React trees (~0.7 s idle, past 5 s at load 28); the
+  // timeout only catches hangs, so it must not track machine load.
+  60_000,
 );
 
 test("ScrollView publishes accessibility on the viewport and patches canonically", () => {
