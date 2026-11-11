@@ -29,8 +29,16 @@ mod interaction;
 mod layout;
 mod list;
 mod list_anchor;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "windowed rendering integrates it in LC-5b")
+)]
+mod list_binding;
 mod list_index;
-#[cfg_attr(not(test), expect(dead_code, reason = "integrated by List C stage C5"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "windowed rendering integrates it in LC-5b")
+)]
 mod list_logical;
 mod nodes;
 mod paint;

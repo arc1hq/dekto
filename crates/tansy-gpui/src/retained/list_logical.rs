@@ -7,6 +7,7 @@
 use std::mem::size_of;
 use tansy_core::MAX_MAGNITUDE;
 
+use super::list_binding::{RunBinding, Spans};
 use super::list_index::ListRows;
 
 /// Largest logical row count a windowed list may declare (2^24, the wire count cap).
@@ -81,6 +82,16 @@ pub(super) enum LogicalRowsError {
     SpliceOutOfRange {
         /// Position of the splice in the commit.
         splice: usize,
+    },
+    /// A row range that is inverted or ends past the logical count.
+    #[error("row range {first}..{end} is not within the list's {count} rows")]
+    RangeOutOfRange {
+        /// The range's first row.
+        first: u32,
+        /// The range's end, exclusive.
+        end: u32,
+        /// The logical count at the time of the call.
+        count: u32,
     },
 }
 
@@ -652,6 +663,33 @@ impl LogicalRows {
             Chunk::Uniform { .. } => (RowState::Unknown, 0.0),
             Chunk::Dense(rows) => rows.row(located.offset),
         }
+    }
+
+    /// Window walk over logical rows `rows`, with `binding` saying which are mounted:
+    /// `Mounted` per mounted row and one `Placeholder` per maximal unmounted stretch,
+    /// in O(log R + runs inside the range + mounted rows yielded) for R runs; see
+    /// [`Spans`]. `binding` must bind this index's declaration (equal counts).
+    ///
+    /// Placeholders hold only rows that take their remembered extent or the
+    /// estimate: collapse is known only while a row is mounted, so the renderer
+    /// uncollapses every row it unmounts (design §1.2) and a collapsed row is always
+    /// mounted. A placeholder's box is `start(first)..end(first + count - 1)`, which
+    /// would still charge a stray collapsed row zero, as the index does.
+    pub(super) fn spans<'binding>(
+        &self,
+        binding: &'binding RunBinding,
+        rows: std::ops::Range<LogicalRow>,
+    ) -> Result<Spans<'binding>, LogicalRowsError> {
+        debug_assert_eq!(binding.count(), self.count());
+        let count = self.count();
+        if rows.start > rows.end || rows.end.0 > count {
+            return Err(LogicalRowsError::RangeOutOfRange {
+                first: rows.start.0,
+                end: rows.end.0,
+                count,
+            });
+        }
+        Ok(binding.spans_within(rows.start, rows.end))
     }
 
     /// What the index holds for `row`.
@@ -1456,6 +1494,11 @@ impl ListRows for LogicalRows {
     fn positive_neighbor(&self, key: LogicalRow, after: bool) -> Option<LogicalRow> {
         Self::positive_neighbor(self, key, after)
             .unwrap_or_else(|_| unreachable!("callers query rows the index holds"))
+    }
+
+    fn rank(&self, key: LogicalRow) -> usize {
+        Self::rank(self, key).unwrap_or_else(|_| unreachable!("callers query rows the index holds"))
+            as usize
     }
 }
 

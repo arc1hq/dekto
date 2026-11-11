@@ -866,6 +866,24 @@ pub(super) trait ListRows {
     /// Nearest positive row strictly after (or before) `key`, which the index must
     /// hold.
     fn positive_neighbor(&self, key: Self::Key, after: bool) -> Option<Self::Key>;
+
+    /// Visible rows strictly before `key`, which the index must hold, whether or not
+    /// `key` itself is hidden. Fixed lists place a row at `rank · stride`.
+    fn rank(&self, key: Self::Key) -> usize;
+
+    /// Retained extent of `key`, which the index must hold: the extent a hidden row
+    /// takes when shown again, as [`Self::row_info`] reports it.
+    fn extent(&self, key: Self::Key) -> f64 {
+        self.row_info(key)
+            .unwrap_or_else(|| unreachable!("callers query rows the index holds"))
+            .1
+    }
+
+    /// Whether the index itself is in estimated mode, when it records a mode. Only
+    /// for the debug check that list geometry and its index agree on the mode.
+    fn records_estimated(&self) -> Option<bool> {
+        None
+    }
 }
 
 // Forwards to the inherent methods, which keep their v17 names for direct callers.
@@ -905,6 +923,15 @@ impl ListRows for RowIndex {
     #[inline]
     fn positive_neighbor(&self, key: NodeId, after: bool) -> Option<NodeId> {
         Self::positive_neighbor(self, key, after)
+    }
+
+    #[inline]
+    fn rank(&self, key: NodeId) -> usize {
+        Self::rank(self, key)
+    }
+
+    fn records_estimated(&self) -> Option<bool> {
+        Some(matches!(self.mode, ExtentMode::Estimated(_)))
     }
 }
 
