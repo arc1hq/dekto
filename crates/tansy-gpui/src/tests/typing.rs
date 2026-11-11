@@ -981,7 +981,7 @@ fn option_printable_and_unknown_shortcuts_remain_unhandled() {
         platform: true,
         ..gpui::Modifiers::default()
     };
-    assert_eq!(crate::retained::key_action("z", command), None);
+    assert_eq!(crate::retained::key_action("q", command), None);
 }
 
 #[test]
@@ -1039,5 +1039,104 @@ fn handled_clipboard_key_stops_even_a_platform_printable_fallback() -> TestResul
     });
     assert_eq!(field.text(), "ab");
     assert_eq!(labels(&field.take_events()), ["down:v", "text:1"]);
+    Ok(())
+}
+
+#[test]
+fn undo_redo_shortcuts_restore_selection_and_close_at_focus_changes() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "", |_| {})?;
+    field.type_text("a");
+    field.type_text("😀");
+    field.keys("cmd-z");
+    assert_eq!(field.text(), "");
+    assert_eq!(field.state().1, (0, 0));
+    field.keys("cmd-shift-z");
+    assert_eq!(field.text(), "a😀");
+    assert_eq!(field.state().1, (5, 5));
+    field.keys("tab shift-tab");
+    field.type_text("b");
+    field.keys("cmd-z");
+    assert_eq!(field.text(), "a😀");
+    field.keys("cmd-a cmd-x cmd-z");
+    assert_eq!(field.state().1, (0, 5));
+    field.clipboard("paste");
+    field.keys("cmd-v cmd-z");
+    assert_eq!(field.text(), "a😀");
+    Ok(())
+}
+
+#[test]
+fn undo_without_history_consumes_printable_fallback_and_read_only_refuses_replay() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "", |_| {})?;
+    for shift in [false, true] {
+        field.cx.update(|window, cx| {
+            window.dispatch_keystroke(
+                gpui::Keystroke {
+                    modifiers: gpui::Modifiers {
+                        platform: true,
+                        shift,
+                        ..gpui::Modifiers::default()
+                    },
+                    key: "z".into(),
+                    key_char: Some("z".into()),
+                },
+                cx,
+            );
+        });
+    }
+    assert_eq!(field.text(), "");
+    assert_eq!(field.state().3, 0);
+    field.type_text("native");
+    commit(
+        &mut field.cx,
+        &field.entity,
+        vec![Op::Patch {
+            id: id(INPUT),
+            props: PropsPatch {
+                input: Some(Box::new(TextInputPatch {
+                    editable: Patch::Set(false),
+                    ..TextInputPatch::default()
+                })),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    let before = field.state();
+    field.keys("cmd-z cmd-shift-z");
+    assert_eq!(field.state(), before);
+    commit(
+        &mut field.cx,
+        &field.entity,
+        vec![Op::Patch {
+            id: id(INPUT),
+            props: PropsPatch {
+                input: Some(Box::new(TextInputPatch {
+                    editable: Patch::Set(true),
+                    ..TextInputPatch::default()
+                })),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    field.keys("cmd-z");
+    assert_eq!(field.text(), "");
+    Ok(())
+}
+
+#[test]
+fn forwarded_undo_cancels_preedit_without_undoing_prior_typing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "", |_| {})?;
+    field.type_text("base");
+    field.handler(|surface, window, cx| {
+        surface.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+    });
+    field.keys("cmd-z");
+    assert_eq!(field.text(), "base");
+    assert_eq!(field.state().2, None);
+    field.keys("cmd-z");
+    assert_eq!(field.text(), "");
     Ok(())
 }

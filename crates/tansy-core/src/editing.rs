@@ -2,6 +2,9 @@
 
 use std::ops::Range;
 
+mod history;
+use history::{History, Origin};
+
 use thiserror::Error;
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
 
@@ -88,6 +91,21 @@ pub enum EditCommand<'a> {
         /// Inserted text, line separators normalized to spaces.
         text: &'a str,
     },
+    /// Clipboard insertion, always a separate undo unit.
+    Paste {
+        /// Plain text normalized and validated like typed text.
+        text: &'a str,
+    },
+    /// Deletes the selection as a separate clipboard undo unit.
+    Cut,
+    /// Restores the previous native edit and its selection.
+    Undo,
+    /// Reapplies an undone edit, subject to current limits.
+    Redo,
+    /// Closes typing grouping without changing observable state.
+    CloseHistory,
+    /// Cancels preedit and restores its original text and selection.
+    CancelComposition,
     /// Input-method composition, as [`EditState::replace_and_mark_text_in_range`].
     ReplaceAndMark {
         /// Explicit replacement range; `None` uses the mark, else the selection.
@@ -158,6 +176,11 @@ impl EditCommand<'_> {
         matches!(
             self,
             Self::Replace { .. }
+                | Self::Paste { .. }
+                | Self::Cut
+                | Self::Undo
+                | Self::Redo
+                | Self::CancelComposition
                 | Self::ReplaceAndMark { .. }
                 | Self::Backspace
                 | Self::Delete
@@ -311,6 +334,7 @@ pub fn utf8_range_to_utf16(text: &str, range: Range<ByteOffset>) -> Range<Utf16O
 /// never copies the buffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReplacedState {
+    history: History,
     text: Option<String>,
     selection: Selection,
     revision: u64,
@@ -324,6 +348,8 @@ pub(crate) struct ReplacedState {
 /// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditState {
+    history: History,
+    origin: Origin,
     text: String,
     selection: Selection,
     marked: Option<Range<ByteOffset>>,
@@ -349,6 +375,8 @@ impl EditState {
         let text = normalize(text)?;
         validate_length(&text, max_length_utf16)?;
         Ok(Self {
+            history: History::default(),
+            origin: Origin::Typing,
             selection: Selection::caret(text.len()),
             text,
             marked: None,
@@ -396,7 +424,8 @@ impl EditState {
     /// Replaces explicit UTF-16 range, else mark, else ordered selection.
     /// Normalizes line separators, clears the mark and places the caret after insertion.
     /// Ranges use [`utf16_range_to_utf8`]; limit/exhaustion errors change nothing.
-    /// Empty text (a deletion) is never refused by the UTF-16 limit.
+    /// An empty implicit replacement during composition cancels to its baseline.
+    /// Empty text is never refused by the UTF-16 limit.
     ///
     /// # Errors
     /// Returns a length error if the result exceeds the byte limit, or a non-empty
@@ -411,7 +440,7 @@ impl EditState {
     }
 
     /// Uses the same precedence and atomic normalization as `replace_text_in_range`.
-    /// Marks nonempty inserted text; empty insertion clears the mark. Selection is
+    /// Marks nonempty inserted text; empty implicit preedit cancels to its baseline. Selection is
     /// relative to the *normalized* insertion, sorted/clamped/rounded by the conversion
     /// rule. `None` places a caret after insertion. Errors leave all state unchanged.
     ///
@@ -540,7 +569,15 @@ impl EditState {
         if self.revision >= MAX_EDIT_REVISION {
             return Err(EditError::RevisionExhausted);
         }
+        let history = if text.is_some() {
+            std::mem::take(&mut self.history)
+        } else {
+            let previous = self.history.clone();
+            self.history.close();
+            previous
+        };
         let replaced = ReplacedState {
+            history,
             text: text.map(|text| std::mem::replace(&mut self.text, text)),
             selection: std::mem::replace(&mut self.selection, selection),
             revision: self.revision,
@@ -553,6 +590,7 @@ impl EditState {
     /// and revision exactly. The mark was absent before and after the replacement.
     pub(crate) fn restore_state(&mut self, replaced: ReplacedState) {
         debug_assert!(self.marked.is_none());
+        self.history = replaced.history;
         if let Some(text) = replaced.text {
             self.text = text;
         }
@@ -575,7 +613,30 @@ impl EditState {
         max_bytes: usize,
     ) -> Result<EditEffect, EditError> {
         debug_assert!((self.text.len()..=MAX_TEXT_BYTES).contains(&max_bytes));
-        match command {
+        if matches!(command, EditCommand::Undo | EditCommand::Redo) {
+            return self.replay(matches!(command, EditCommand::Redo), max_bytes);
+        }
+        if matches!(command, EditCommand::CloseHistory) {
+            self.history.close();
+            return Ok(EditEffect::Unchanged);
+        }
+        if matches!(command, EditCommand::CancelComposition) {
+            return self.cancel_composition(max_bytes);
+        }
+        let previous_origin = self.origin;
+        self.origin = match &command {
+            EditCommand::Replace { range: None, text } if !text.is_empty() => Origin::Typing,
+            EditCommand::Backspace => Origin::Backward,
+            EditCommand::Delete => Origin::Forward,
+            _ => Origin::Separate,
+        };
+        let result = match command {
+            EditCommand::Undo
+            | EditCommand::Redo
+            | EditCommand::CloseHistory
+            | EditCommand::CancelComposition => unreachable!("handled above"),
+            EditCommand::Paste { text } => self.replace(None, text, None, false, max_bytes),
+            EditCommand::Cut => self.delete_range(self.selection.range()),
             EditCommand::Replace { range, text } => {
                 self.replace(range, text, None, false, max_bytes)
             }
@@ -605,7 +666,12 @@ impl EditState {
             // Deletion only shrinks the text, so no byte budget can refuse it.
             EditCommand::Backspace => self.backspace(),
             EditCommand::Delete => self.delete(),
+        };
+        if matches!(result, Ok(EditEffect::Unchanged)) && self.origin != Origin::Typing {
+            self.history.close();
         }
+        self.origin = previous_origin;
+        result
     }
 
     /// Selects the entire text with anchor zero and head EOF, retaining the mark.
@@ -762,6 +828,9 @@ impl EditState {
         mark: bool,
         max_bytes: usize,
     ) -> Result<EditEffect, EditError> {
+        if text.is_empty() && range.is_none() && self.marked.is_some() {
+            return self.cancel_composition(max_bytes);
+        }
         let range = range
             .map(|range| utf16_range_to_utf8(&self.text, range))
             .or_else(|| self.marked.clone())
@@ -836,6 +905,15 @@ impl EditState {
         if self.revision >= MAX_EDIT_REVISION {
             return Err(EditError::RevisionExhausted);
         }
+        self.history.record(
+            &self.text,
+            text.as_deref().unwrap_or(&self.text),
+            self.selection,
+            selection,
+            self.marked.is_some(),
+            marked.is_some(),
+            self.origin,
+        );
         if let Some(text) = text {
             self.text = text;
         }

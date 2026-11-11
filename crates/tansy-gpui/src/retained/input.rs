@@ -792,6 +792,10 @@ impl Renderer {
         else {
             return false;
         };
+        // A pointer caret command closes grouping even when it lands on the same caret.
+        if tree.edit_state(id).is_some() {
+            let _ = tree.edit_input(id, EditCommand::CloseHistory);
+        }
         let Some((offset, current)) = self.input_offset(tree, id, position.x) else {
             return false;
         };
@@ -964,6 +968,13 @@ pub(crate) fn key_action(name: &str, modifiers: gpui::Modifiers) -> Option<KeyAc
         ("right", false) => EditCommand::MoveRight { extend },
         ("home", false) | ("left", true) => EditCommand::Home { extend },
         ("end", false) | ("right", true) => EditCommand::End { extend },
+        ("z", true) => {
+            if extend {
+                EditCommand::Redo
+            } else {
+                EditCommand::Undo
+            }
+        }
         ("a", true) if !extend => EditCommand::SelectAll,
         ("backspace", true) if !extend => EditCommand::BackspaceToStart,
         ("c", true) if !extend => return Some(KeyAction::Copy { cut: false }),

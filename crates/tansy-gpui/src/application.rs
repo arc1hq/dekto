@@ -33,6 +33,7 @@ pub(crate) struct Surface {
     /// The window this surface draws in, for resets that run outside its updates.
     window: gpui::AnyWindowHandle,
     pub(crate) session: crate::input_method::Session,
+    history_input: Option<NodeId>,
 }
 
 impl Surface {
@@ -78,6 +79,7 @@ impl Surface {
             diagnostic: Rc::new(|_| {}),
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
+            history_input: None,
         }
     }
 
@@ -414,11 +416,17 @@ impl Surface {
                     let selected = edit.selected_text();
                     (!selected.is_empty()).then(|| selected.to_owned())
                 });
+                let has_selection = selected.is_some();
                 if let Some(text) = selected {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                    if cut {
-                        self.input_edit_command(id, EditCommand::Backspace, window, cx);
-                    }
+                }
+                if cut {
+                    let command = if has_selection {
+                        EditCommand::Cut
+                    } else {
+                        EditCommand::CloseHistory
+                    };
+                    self.input_edit_command(id, command, window, cx);
                 }
             }
             crate::retained::KeyAction::Paste => {
@@ -427,15 +435,7 @@ impl Surface {
                     .as_ref()
                     .and_then(crate::retained::KeyAction::clipboard_text)
                 {
-                    self.input_edit_command(
-                        id,
-                        EditCommand::Replace {
-                            range: None,
-                            text: &text,
-                        },
-                        window,
-                        cx,
-                    );
+                    self.input_edit_command(id, EditCommand::Paste { text: &text }, window, cx);
                 }
             }
             crate::retained::KeyAction::Submit => self.renderer.post_submit(&self.tree, id),
@@ -499,6 +499,16 @@ impl Surface {
     /// holds the mark (a commit replaced it). Call after anything that can move focus or
     /// change an input outside the platform handler.
     pub(crate) fn settle_composition(&mut self, cx: &mut Context<Self>) {
+        let focused = self.renderer.focused_input(&self.tree);
+        if self.history_input != focused {
+            for id in self.history_input.into_iter().chain(focused) {
+                // The previous target may have been destroyed by this commit.
+                if self.tree.edit_state(id).is_some() {
+                    let _ = self.tree.edit_input(id, EditCommand::CloseHistory);
+                }
+            }
+            self.history_input = focused;
+        }
         let Some(owner) = self.session.owner() else {
             return;
         };

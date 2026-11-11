@@ -309,3 +309,29 @@ fn controlled_paste_posts_native_revision_and_stale_requests_cannot_erase_it() -
     assert_eq!(kinds(&field.take_events()), ["sync:2"]);
     Ok(())
 }
+
+#[test]
+fn undo_posts_native_revision_echo_keeps_history_and_js_replacement_is_a_barrier() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = controlled(&mut app, "", false)?;
+    field.type_text("a");
+    field.type_text("b");
+    let revision = field.state().3;
+    field.commit(vec![request(revision, "ab")?])?;
+    field.take_events();
+    field.keys("cmd-z");
+    assert_eq!(field.text(), "");
+    assert_eq!(field.state().3, revision + 1);
+    let events = field.take_events();
+    assert!(events.iter().any(|event| matches!(&event.kind,
+        EventKind::ChangeText(change) if change.text().is_empty()
+            && change.revision() == revision + 1 && !change.sync())));
+    field.keys("cmd-shift-z");
+    assert_eq!(field.text(), "ab");
+    let revision = field.state().3;
+    field.commit(vec![request(revision, "JS")?])?;
+    let before = field.state();
+    field.keys("cmd-z cmd-shift-z");
+    assert_eq!(field.state(), before);
+    Ok(())
+}

@@ -68,7 +68,7 @@ fn replacement_precedence_composition_commit_and_cancel() -> Result<(), EditErro
     state.select_all()?;
     state.replace_and_mark_text_in_range(None, "cancel", None)?;
     state.replace_text_in_range(None, "")?;
-    assert_eq!(state.text(), "");
+    assert_eq!(state.text(), "Apred");
     assert_eq!(state.marked_range(), None);
     state.replace_and_mark_text_in_range(None, "commit", None)?;
     let before = state.text().to_owned();
@@ -597,6 +597,266 @@ fn oversized_raw_native_text_is_rejected_before_normalization() -> Result<(), Ed
     assert_eq!(
         state.replace_text_in_range(None, &"\r\n".repeat(MAX_TEXT_BYTES / 2 + 1)),
         Err(EditError::TextTooLong)
+    );
+    assert_eq!(state, before);
+    Ok(())
+}
+
+fn command(state: &mut EditState, edit: EditCommand<'_>) -> Result<EditEffect, EditError> {
+    state.apply(edit, MAX_TEXT_BYTES)
+}
+
+fn type_piece(state: &mut EditState, text: &str) -> Result<(), EditError> {
+    command(state, EditCommand::Replace { range: None, text })?;
+    Ok(())
+}
+
+#[test]
+fn history_groups_typing_and_restores_backward_selection() -> Result<(), EditError> {
+    let mut state = EditState::new("", None)?;
+    type_piece(&mut state, "a")?;
+    type_piece(&mut state, "😀")?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "");
+    assert_eq!(state.selection(), Selection::caret(0));
+    command(&mut state, EditCommand::Redo)?;
+    assert_eq!(state.text(), "a😀");
+    command(
+        &mut state,
+        EditCommand::Select {
+            anchor: Utf16Offset(3),
+            head: Utf16Offset(0),
+        },
+    )?;
+    let selection = state.selection();
+    type_piece(&mut state, "x")?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "a😀");
+    assert_eq!(state.selection(), selection);
+    command(&mut state, EditCommand::Redo)?;
+    assert_eq!(state.text(), "x");
+    assert_eq!(state.selection(), Selection::caret(1));
+    Ok(())
+}
+
+#[test]
+fn history_structural_boundaries_do_not_merge_typing() -> Result<(), EditError> {
+    for boundary in [
+        EditCommand::Paste { text: "p" },
+        EditCommand::BackspaceWord,
+        EditCommand::Backspace,
+        EditCommand::Delete,
+        EditCommand::CloseHistory,
+        EditCommand::MoveLeft { extend: false },
+        EditCommand::SelectAll,
+        EditCommand::Cut,
+    ] {
+        let mut state = EditState::new("seed ", None)?;
+        type_piece(&mut state, "a")?;
+        command(&mut state, boundary.clone())?;
+        let before = state.text().to_owned();
+        let selection = state.selection();
+        type_piece(&mut state, "b")?;
+        command(&mut state, EditCommand::Undo)?;
+        assert_eq!(state.text(), before, "{boundary:?}");
+        assert_eq!(state.selection(), selection, "{boundary:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn history_deletions_group_by_direction_and_new_edit_clears_redo() -> Result<(), EditError> {
+    let mut state = EditState::new("abcd", None)?;
+    command(&mut state, EditCommand::Backspace)?;
+    command(&mut state, EditCommand::Backspace)?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "abcd");
+    type_piece(&mut state, "e")?;
+    assert_eq!(
+        command(&mut state, EditCommand::Redo)?,
+        EditEffect::Unchanged
+    );
+    command(&mut state, EditCommand::Home { extend: false })?;
+    command(&mut state, EditCommand::Delete)?;
+    command(&mut state, EditCommand::Delete)?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "abcde");
+    Ok(())
+}
+
+#[test]
+fn history_composition_commit_and_cancel_restore_baseline() -> Result<(), EditError> {
+    let mut state = EditState::new("base", None)?;
+    command(&mut state, EditCommand::SelectAll)?;
+    let baseline = state.selection();
+    for text in ["p", "pre", "preedit"] {
+        command(
+            &mut state,
+            EditCommand::ReplaceAndMark {
+                range: None,
+                text,
+                selected: None,
+            },
+        )?;
+    }
+    type_piece(&mut state, "final")?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "base");
+    assert_eq!(state.selection(), baseline);
+    command(&mut state, EditCommand::Redo)?;
+    assert_eq!(state.text(), "final");
+    command(
+        &mut state,
+        EditCommand::ReplaceAndMark {
+            range: None,
+            text: "pre",
+            selected: None,
+        },
+    )?;
+    command(&mut state, EditCommand::CancelComposition)?;
+    assert_eq!(state.text(), "final");
+    assert_eq!(state.marked_range(), None);
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "base");
+    // Unmark also closes exactly one composition unit.
+    command(
+        &mut state,
+        EditCommand::ReplaceAndMark {
+            range: None,
+            text: "mark",
+            selected: None,
+        },
+    )?;
+    command(&mut state, EditCommand::Unmark)?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "base");
+    Ok(())
+}
+
+#[test]
+fn history_refused_redo_is_atomic_and_refused_edit_keeps_redo() -> Result<(), EditError> {
+    let mut state = EditState::new("", None)?;
+    type_piece(&mut state, "😀abc")?;
+    command(&mut state, EditCommand::Undo)?;
+    state.set_max_length(Some(2));
+    let before = state.clone();
+    assert_eq!(
+        command(&mut state, EditCommand::Redo),
+        Err(EditError::MaxLengthExceeded { limit: 2 })
+    );
+    assert_eq!(state, before);
+    assert!(type_piece(&mut state, "long").is_err());
+    state.set_max_length(None);
+    command(&mut state, EditCommand::Redo)?;
+    assert_eq!(state.text(), "😀abc");
+    Ok(())
+}
+
+#[test]
+fn history_drops_oldest_at_count_and_byte_bounds() -> Result<(), EditError> {
+    use super::history::MAX_HISTORY_ENTRIES;
+    let mut state = EditState::new("", None)?;
+    for _ in 0..MAX_HISTORY_ENTRIES + 3 {
+        command(&mut state, EditCommand::Paste { text: "x" })?;
+    }
+    for _ in 0..MAX_HISTORY_ENTRIES {
+        command(&mut state, EditCommand::Undo)?;
+    }
+    assert_eq!(state.text(), "xxx");
+    assert_eq!(
+        command(&mut state, EditCommand::Undo)?,
+        EditEffect::Unchanged
+    );
+    let mut state = EditState::new("", None)?;
+    let chunk = "x".repeat(MAX_TEXT_BYTES / 2);
+    command(&mut state, EditCommand::Paste { text: &chunk })?;
+    command(&mut state, EditCommand::SelectAll)?;
+    command(
+        &mut state,
+        EditCommand::Paste {
+            text: &"y".repeat(chunk.len()),
+        },
+    )?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), chunk);
+    assert_eq!(
+        command(&mut state, EditCommand::Undo)?,
+        EditEffect::Unchanged
+    );
+    Ok(())
+}
+
+#[test]
+fn controlled_echo_barrier_and_rollback_preserve_history() -> Result<(), EditError> {
+    let mut state = EditState::new("", None)?;
+    type_piece(&mut state, "native")?;
+    let original = state.clone();
+    let replaced = state.replace_state(Some("JS".into()), Selection::caret(2))?;
+    assert_eq!(
+        command(&mut state, EditCommand::Undo)?,
+        EditEffect::Unchanged
+    );
+    state.restore_state(replaced);
+    assert_eq!(state, original);
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "");
+    Ok(())
+}
+
+#[test]
+fn history_typing_among_repeated_characters_uses_the_actual_caret() -> Result<(), EditError> {
+    let mut state = EditState::new("aaa", None)?;
+    command(
+        &mut state,
+        EditCommand::Select {
+            anchor: Utf16Offset(1),
+            head: Utf16Offset(1),
+        },
+    )?;
+    type_piece(&mut state, "a")?;
+    type_piece(&mut state, "b")?;
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "aaa");
+    assert_eq!(state.selection(), Selection::caret(1));
+    command(&mut state, EditCommand::Redo)?;
+    assert_eq!(state.text(), "aabaa");
+    Ok(())
+}
+
+#[test]
+fn history_direction_change_at_an_interior_caret_closes_deletion_group() -> Result<(), EditError> {
+    let mut state = EditState::new("abcd", None)?;
+    command(
+        &mut state,
+        EditCommand::Select {
+            anchor: Utf16Offset(2),
+            head: Utf16Offset(2),
+        },
+    )?;
+    command(&mut state, EditCommand::Backspace)?;
+    command(&mut state, EditCommand::Delete)?;
+    assert_eq!(state.text(), "ad");
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "acd");
+    command(&mut state, EditCommand::Undo)?;
+    assert_eq!(state.text(), "abcd");
+    Ok(())
+}
+
+#[test]
+fn history_oversized_single_unit_is_dropped_whole() -> Result<(), EditError> {
+    let mut state = EditState::new(&"x".repeat(MAX_TEXT_BYTES), None)?;
+    command(&mut state, EditCommand::SelectAll)?;
+    command(
+        &mut state,
+        EditCommand::Paste {
+            text: &"y".repeat(MAX_TEXT_BYTES),
+        },
+    )?;
+    let before = state.clone();
+    assert_eq!(
+        command(&mut state, EditCommand::Undo)?,
+        EditEffect::Unchanged
     );
     assert_eq!(state, before);
     Ok(())

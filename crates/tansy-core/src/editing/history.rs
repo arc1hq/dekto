@@ -1,0 +1,311 @@
+//! Delta history: bounded records plus one bounded composition baseline.
+use std::{collections::VecDeque, ops::Range, sync::Arc};
+
+use super::{EditEffect, EditError, EditState, MAX_TEXT_BYTES, Selection, validate_length};
+
+/// Includes a reserved one-field composition baseline in addition to delta payloads.
+pub(super) const MAX_HISTORY_BYTES: usize = 2 * MAX_TEXT_BYTES;
+pub(super) const MAX_HISTORY_ENTRIES: usize = 256;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Origin {
+    #[default]
+    Typing,
+    Backward,
+    Forward,
+    Separate,
+    Replay,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    start: usize,
+    removed: String,
+    inserted: String,
+    before: Selection,
+    after: Selection,
+    origin: Origin,
+}
+
+struct ReplacementRanges {
+    removed: Range<usize>,
+    inserted: Range<usize>,
+}
+
+impl Entry {
+    fn bytes(&self) -> usize {
+        self.removed.len() + self.inserted.len()
+    }
+
+    // Prefix/suffix are scalar boundaries computed from these exact strings.
+    #[allow(clippy::indexing_slicing)]
+    fn between(
+        before: &str,
+        after: &str,
+        selection: Selection,
+        resulting: Selection,
+        origin: Origin,
+    ) -> Self {
+        // Prefer the native caret transaction to a textual diff: repeated characters
+        // otherwise move the apparent insertion to EOF and break adjacent typing.
+        let caret = selection.head.0;
+        let native_range = match origin {
+            Origin::Typing if after.len() >= before.len() => Some(ReplacementRanges {
+                removed: caret..caret,
+                inserted: caret..resulting.head.0,
+            }),
+            Origin::Backward if before.len() >= after.len() => Some(ReplacementRanges {
+                removed: resulting.head.0..caret,
+                inserted: resulting.head.0..resulting.head.0,
+            }),
+            Origin::Forward if before.len() >= after.len() => Some(ReplacementRanges {
+                removed: caret..caret + before.len() - after.len(),
+                inserted: caret..caret,
+            }),
+            _ => None,
+        };
+        if selection.anchor == selection.head
+            && let Some(ReplacementRanges { removed, inserted }) = native_range
+            && before.get(..removed.start) == after.get(..inserted.start)
+            && before.get(removed.end..) == after.get(inserted.end..)
+            && let (Some(old), Some(new)) = (before.get(removed.clone()), after.get(inserted))
+        {
+            return Self {
+                start: removed.start,
+                removed: old.to_owned(),
+                inserted: new.to_owned(),
+                before: selection,
+                after: resulting,
+                origin,
+            };
+        }
+        let prefix = before
+            .chars()
+            .zip(after.chars())
+            .take_while(|(left, right)| left == right)
+            .map(|(character, _)| character.len_utf8())
+            .sum::<usize>();
+        debug_assert!(before.is_char_boundary(prefix) && after.is_char_boundary(prefix));
+        let suffix = before[prefix..]
+            .chars()
+            .rev()
+            .zip(after[prefix..].chars().rev())
+            .take_while(|(left, right)| left == right)
+            .map(|(character, _)| character.len_utf8())
+            .sum::<usize>();
+        Self {
+            start: prefix,
+            removed: before[prefix..before.len() - suffix].to_owned(),
+            inserted: after[prefix..after.len() - suffix].to_owned(),
+            before: selection,
+            after: resulting,
+            origin,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Baseline {
+    text: String,
+    selection: Selection,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct History {
+    undo: VecDeque<Arc<Entry>>,
+    redo: VecDeque<Arc<Entry>>,
+    baseline: Option<Arc<Baseline>>,
+    open: bool,
+}
+
+impl History {
+    pub(super) fn close(&mut self) {
+        self.open = false;
+    }
+
+    #[allow(clippy::too_many_arguments)] // Both ends of one validated transaction are needed.
+    pub(super) fn record(
+        &mut self,
+        before: &str,
+        after: &str,
+        selection: Selection,
+        resulting: Selection,
+        was_marked: bool,
+        marked: bool,
+        origin: Origin,
+    ) {
+        if origin == Origin::Replay {
+            return;
+        }
+        if marked && !was_marked {
+            self.close();
+            self.baseline = Some(Arc::new(Baseline {
+                text: before.to_owned(),
+                selection,
+            }));
+        }
+        if before != after {
+            self.redo.clear();
+        }
+        if marked {
+            return;
+        }
+        if let Some(baseline) = self.baseline.take() {
+            if baseline.text != after {
+                self.push(Entry::between(
+                    &baseline.text,
+                    after,
+                    baseline.selection,
+                    resulting,
+                    Origin::Separate,
+                ));
+            }
+            self.close();
+        } else if before != after {
+            let origin = if selection.anchor == selection.head {
+                origin
+            } else {
+                Origin::Separate
+            };
+            self.push(Entry::between(before, after, selection, resulting, origin));
+        } else if selection != resulting || was_marked || origin == Origin::Separate {
+            self.close();
+        }
+    }
+
+    fn push(&mut self, mut entry: Entry) {
+        if self.open
+            && let Some(previous) = self.undo.back()
+            && previous.origin == entry.origin
+            && previous.after == entry.before
+        {
+            let mut merged = (**previous).clone();
+            let compatible = match entry.origin {
+                Origin::Typing
+                    if previous.removed.is_empty()
+                        && entry.removed.is_empty()
+                        && previous.start + previous.inserted.len() == entry.start =>
+                {
+                    merged.inserted.push_str(&entry.inserted);
+                    true
+                }
+                Origin::Backward
+                    if previous.inserted.is_empty()
+                        && entry.inserted.is_empty()
+                        && entry.start + entry.removed.len() == previous.start =>
+                {
+                    entry.removed.push_str(&previous.removed);
+                    merged.removed.clone_from(&entry.removed);
+                    merged.start = entry.start;
+                    true
+                }
+                Origin::Forward
+                    if previous.inserted.is_empty()
+                        && entry.inserted.is_empty()
+                        && previous.start == entry.start =>
+                {
+                    merged.removed.push_str(&entry.removed);
+                    true
+                }
+                _ => false,
+            };
+            if compatible {
+                merged.after = entry.after;
+                entry = merged;
+                self.undo.pop_back();
+            }
+        }
+        self.open = entry.origin != Origin::Separate;
+        self.undo.push_back(Arc::new(entry));
+        debug_assert!(
+            self.redo.is_empty(),
+            "new edits clear redo before recording"
+        );
+        while self.undo.len() > MAX_HISTORY_ENTRIES
+            || self.undo.iter().map(|entry| entry.bytes()).sum::<usize>()
+                > MAX_HISTORY_BYTES - MAX_TEXT_BYTES
+        {
+            self.undo.pop_front();
+        }
+        if self.undo.is_empty() {
+            self.close();
+        }
+    }
+}
+
+impl EditState {
+    pub(super) fn replay(&mut self, redo: bool, max_bytes: usize) -> Result<EditEffect, EditError> {
+        // AppKit has first refusal. A forwarded undo cancels the current preedit.
+        if self.marked.is_some() {
+            return self.cancel_composition(max_bytes);
+        }
+        let stack = if redo {
+            &self.history.redo
+        } else {
+            &self.history.undo
+        };
+        let Some(entry) = stack.back().cloned() else {
+            return Ok(EditEffect::Unchanged);
+        };
+        let removed = if redo {
+            &entry.removed
+        } else {
+            &entry.inserted
+        };
+        let inserted = if redo {
+            &entry.inserted
+        } else {
+            &entry.removed
+        };
+        let selection = if redo { entry.after } else { entry.before };
+        // Only this private history constructs entries; the live text is their exact
+        // after/before side until replay, a new edit or a JS barrier changes the stack.
+        debug_assert_eq!(
+            self.text.get(entry.start..entry.start + removed.len()),
+            Some(removed.as_str())
+        );
+        let mut candidate = self.text.clone();
+        candidate.replace_range(entry.start..entry.start + removed.len(), inserted);
+        if candidate.len() > MAX_TEXT_BYTES {
+            return Err(EditError::TextTooLong);
+        }
+        if candidate.len() > max_bytes {
+            return Err(EditError::TreeTextBudget);
+        }
+        if !inserted.is_empty() {
+            validate_length(&candidate, self.max_length_utf16)?;
+        }
+        let origin = self.origin;
+        self.origin = Origin::Replay;
+        let result = self.publish(Some(candidate), selection, None);
+        self.origin = origin;
+        let effect = result?;
+        if redo {
+            self.history.redo.pop_back();
+            self.history.undo.push_back(entry);
+        } else {
+            self.history.undo.pop_back();
+            self.history.redo.push_back(entry);
+        }
+        self.history.close();
+        Ok(effect)
+    }
+
+    pub(super) fn cancel_composition(&mut self, max_bytes: usize) -> Result<EditEffect, EditError> {
+        let Some(baseline) = self.history.baseline.clone() else {
+            return Ok(EditEffect::Unchanged);
+        };
+        if baseline.text.len() > max_bytes {
+            return Err(EditError::TreeTextBudget);
+        }
+        // Cancellation restores the already admitted baseline, even after a lowered limit.
+        let origin = self.origin;
+        self.origin = Origin::Replay;
+        let result = self.publish(Some(baseline.text.clone()), baseline.selection, None);
+        self.origin = origin;
+        let effect = result?;
+        self.history.baseline = None;
+        self.history.close();
+        Ok(effect)
+    }
+}
