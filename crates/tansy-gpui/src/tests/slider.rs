@@ -4,7 +4,7 @@
 //! callback.
 use super::{fixtures::*, *};
 use gpui::{Pixels, VisualTestContext};
-use tansy_core::{Color, Edges, Patch, PropsPatch, SliderPatch, SliderProps};
+use tansy_core::{Color, Edges, Overlay, Patch, PropsPatch, SliderPatch, SliderProps};
 
 const SLIDER: u64 = 65_536;
 
@@ -222,34 +222,64 @@ impl Window {
                 .painted_quads()
                 .into_iter()
                 .filter(|quad| {
-                    quad.background.as_solid().is_some_and(|solid| {
-                        let rgba = gpui::Rgba::from(solid);
-                        // Channels are in 0..=1, so the rounded products fit in u8.
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let channel = |value: f32| (value * 255.0).round() as u8;
-                        Color::from([
-                            channel(rgba.r),
-                            channel(rgba.g),
-                            channel(rgba.b),
-                            channel(rgba.a),
-                        ]) == color
-                    })
+                    quad.background
+                        .as_solid()
+                        .is_some_and(|solid| rgba8(solid) == color)
+                })
+                .map(|quad| logical(quad.bounds, scale))
+                .collect()
+        })
+    }
+
+    /// The focus rings of the latest frame: quads with a clear fill and a border in
+    /// `color`, with their border width, in logical points.
+    fn rings(&mut self, color: Color) -> Vec<(Bounds<Pixels>, f32)> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    rgba8(quad.border_color) == color
+                        && quad
+                            .background
+                            .as_solid()
+                            .is_some_and(|solid| solid.a == 0.0)
                 })
                 .map(|quad| {
-                    Bounds::new(
-                        point(
-                            px(quad.bounds.origin.x.0 / scale),
-                            px(quad.bounds.origin.y.0 / scale),
-                        ),
-                        size(
-                            px(quad.bounds.size.width.0 / scale),
-                            px(quad.bounds.size.height.0 / scale),
-                        ),
+                    (
+                        logical(quad.bounds, scale),
+                        quad.border_widths.top.0 / scale,
                     )
                 })
                 .collect()
         })
     }
+}
+
+/// `color` with its channels rounded to bytes.
+fn rgba8(color: gpui::Hsla) -> Color {
+    let rgba = gpui::Rgba::from(color);
+    // Channels are in 0..=1, so the rounded products fit in u8.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let channel = |value: f32| (value * 255.0).round() as u8;
+    Color::from([
+        channel(rgba.r),
+        channel(rgba.g),
+        channel(rgba.b),
+        channel(rgba.a),
+    ])
+}
+
+/// Scene `bounds` drawn at `scale`, in logical points.
+fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
+        size(
+            px(bounds.size.width.0 / scale),
+            px(bounds.size.height.0 / scale),
+        ),
+    )
 }
 
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -911,5 +941,196 @@ fn controlled_unsubscribed_slider_posts_native_changes_and_sync_replies() -> Tes
     );
     window.commit(vec![request(5, 10.0)?, hide(SLIDER)])?;
     assert_eq!(window.posted(), ["value:65536=10@6 sync", "blur:65536"]);
+    Ok(())
+}
+
+/// The thumb of `declaration(padded(), 50.0)`.
+fn thumb_at_half() -> Bounds<Pixels> {
+    bounds(60.0, 10.0, 20.0, 20.0)
+}
+
+/// The 2-point ring just outside `thumb_at_half`, with its border width.
+fn ring_at_half() -> (Bounds<Pixels>, f32) {
+    (bounds(58.0, 8.0, 24.0, 24.0), 2.0)
+}
+
+/// A slider at 50 followed by a focusable 10 × 10 view, so Tab can move focus away.
+fn slider_then_view(props: SliderProps) -> Vec<Op> {
+    vec![
+        create(SLIDER, props),
+        append(0, SLIDER),
+        view(
+            OTHER,
+            Props {
+                focusable: true,
+                style: sized(10.0, 10.0),
+                ..Props::default()
+            },
+        ),
+        append(0, OTHER),
+    ]
+}
+
+#[test]
+fn tab_focus_rings_the_thumb_in_the_fill_colour_and_blur_removes_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, slider_then_view(declaration(padded()?, 50.0)))?;
+    assert_eq!(window.rings(FILL), []);
+    let unfocused = (window.quads(TRACK), window.quads(FILL), window.quads(THUMB));
+    window.key("tab");
+    assert_eq!(window.posted(), ["focus:65536"]);
+    // Outside the thumb, which keeps its geometry, as do the track and the fill.
+    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    assert_eq!(
+        (window.quads(TRACK), window.quads(FILL), window.quads(THUMB)),
+        unfocused
+    );
+    assert_eq!(window.quads(THUMB), [thumb_at_half()]);
+    // The ring follows the thumb in the frame a key moves it.
+    window.key("right");
+    assert_eq!(window.adjusted(), ["value:65536=60@1"]);
+    let (ring, width) = ring_at_half();
+    assert_eq!(
+        window.rings(FILL),
+        [(
+            Bounds::new(point(ring.origin.x + px(10.0), ring.origin.y), ring.size),
+            width
+        )]
+    );
+    // Tab to the next node blurs the slider and removes the ring.
+    window.key("tab");
+    assert_eq!(
+        window.adjusted(),
+        ["blur:65536", "focus:65537"],
+        "focus moved on"
+    );
+    assert_eq!(window.rings(FILL), []);
+    Ok(())
+}
+
+#[test]
+fn the_ring_uses_the_default_fill_colour_and_carries_the_opacity() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut faded = declaration(padded()?, 50.0);
+    faded.fill_color = None;
+    faded.props.style.opacity = Some(tansy_core::Opacity::new(0.5)?);
+    let mut window = focused(&mut app, faded)?;
+    let half = Color {
+        a: 128,
+        ..SliderProps::DEFAULT_FILL_COLOR
+    };
+    assert_eq!(window.rings(half), [ring_at_half()]);
+    assert_eq!(window.rings(SliderProps::DEFAULT_FILL_COLOR), []);
+    Ok(())
+}
+
+#[test]
+fn click_focus_shows_no_ring_until_a_key_makes_it_visible() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, slider_then_view(declaration(padded()?, 50.0)))?;
+    // A press on the thumb focuses the slider without moving its value.
+    window.press(70.0, 20.0);
+    window.release(70.0, 20.0);
+    assert_eq!(window.posted(), ["focus:65536", "start:65536", "end:65536"]);
+    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.quads(THUMB), [thumb_at_half()]);
+    // Any key on a pointer-focused node makes its focus visible, as for every node.
+    window.key("left");
+    assert_eq!(window.adjusted(), ["value:65536=40@1"]);
+    let (ring, width) = ring_at_half();
+    assert_eq!(
+        window.rings(FILL),
+        [(
+            Bounds::new(point(ring.origin.x - px(10.0), ring.origin.y), ring.size),
+            width
+        )]
+    );
+    // A click elsewhere moves pointer focus away and the ring goes with it.
+    window.press(5.0, 45.0);
+    window.release(5.0, 45.0);
+    assert_eq!(window.adjusted(), ["blur:65536", "focus:65537"]);
+    assert_eq!(window.rings(FILL), []);
+    Ok(())
+}
+
+#[test]
+fn a_declared_focus_style_replaces_the_ring() -> TestResult {
+    const HIGHLIGHT: Color = Color {
+        r: 255,
+        g: 255,
+        b: 0,
+        a: 255,
+    };
+    let mut app = TestAppContext::single();
+    let mut styled = declaration(padded()?, 50.0);
+    styled.props.focus_style = Overlay::new(Style {
+        background: Some(HIGHLIGHT),
+        ..Style::default()
+    });
+    let mut window = focused(&mut app, styled)?;
+    assert_eq!(window.quads(HIGHLIGHT), [bounds(0.0, 0.0, 140.0, 40.0)]);
+    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.quads(THUMB), [thumb_at_half()]);
+    Ok(())
+}
+
+#[test]
+fn disabled_hidden_and_empty_sliders_never_show_the_ring() -> TestResult {
+    let mut app = TestAppContext::single();
+    // As JS declares it: not focusable, so Tab skips it to the view.
+    let mut disabled = declaration(padded()?, 50.0);
+    disabled.disabled = true;
+    disabled.props.focusable = false;
+    let mut window = Window::new(&mut app, slider_then_view(disabled))?;
+    window.key("tab");
+    assert_eq!(window.posted(), ["focus:65537"]);
+    assert_eq!(window.rings(FILL), []);
+    // A raw bundle may leave a disabled slider focusable; it still draws no ring, and
+    // the ring returns once the slider is enabled while focused.
+    let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
+    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    window.commit(vec![patch(
+        SLIDER,
+        SliderPatch {
+            disabled: Patch::Set(true),
+            ..SliderPatch::default()
+        },
+    )])?;
+    assert_eq!(window.rings(FILL), []);
+    window.commit(vec![patch(
+        SLIDER,
+        SliderPatch {
+            disabled: Patch::Set(false),
+            ..SliderPatch::default()
+        },
+    )])?;
+    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    // A slider whose box has no area draws no thumb and so no ring.
+    let mut window = focused(&mut app, declaration(sized(0.0, 0.0), 50.0))?;
+    assert_eq!(window.quads(THUMB), []);
+    assert_eq!(window.rings(FILL), []);
+    // Hiding the focused slider blurs it and paints neither.
+    let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
+    window.commit(vec![hide(SLIDER)])?;
+    assert_eq!(window.posted(), ["blur:65536"]);
+    assert_eq!(window.rings(FILL), []);
+    Ok(())
+}
+
+#[test]
+fn deactivation_hides_the_ring_and_activation_restores_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
+    // The test platform starts with no active window; deactivation needs one.
+    window.cx.update(|window, _| window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(window.rings(FILL), []);
+    window.cx.update(|window, _| window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    assert!(window.posted().is_empty(), "no events for activation");
     Ok(())
 }

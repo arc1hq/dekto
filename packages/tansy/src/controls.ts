@@ -286,6 +286,8 @@ const renewSlider = (_: object) => ({});
  * when hidden mid-slide, unless unmounted. Completion uses the last native value
  * observed by JS, using the current completion callback or the callback present
  * at slide start if it was removed. The default height is 20 points; user style wins.
+ * Keyboard focus (Tab, not a click) draws a native ring in minimumTrackTintColor
+ * around the thumb, like the Checkbox and Switch rings; a focusStyle replaces it.
  */
 export function Slider(props: SliderProps): ReactNode {
   const [, reconcileInput] = useReducer(renewSlider, {});

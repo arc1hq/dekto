@@ -11,6 +11,16 @@
 //! vertically and inset by D/2 at both ends, so the thumb never leaves the box; the
 //! fill runs from the track start to the thumb centre.
 //!
+//! Focus ring: while a slider that is not disabled is the keyboard-visible focus
+//! target of an active window (the rule that applies `focus_style`: Tab, or a key on a
+//! pointer-focused node, never a click alone), paint draws a ring in the fill colour
+//! around the thumb, outside it, as the platform does around a knob. It is paint only:
+//! the thumb, track and hit area keep their geometry. Checkbox and Switch draw theirs
+//! as a JS `focus_style` border in their accent colour; a slider has no border to
+//! recolour, because a border would shrink the content box and so the thumb. A slider
+//! that declares its own `focus_style` owns its indicator and gets no native ring,
+//! exactly as a JS default overlay would be replaced.
+//!
 //! Pointer: a primary press-down on a slider that is not disabled starts a drag, posts
 //! `slide_start` when subscribed, then jumps the value to the pointer. Each move while
 //! the button is held maps the pointer's x onto the track, clamped to its ends, so a
@@ -38,6 +48,10 @@ const TRACK_THICKNESS: f32 = 4.0;
 /// Width of the thumb's outline, drawn in the track colour so a thumb whose colour
 /// matches the background (white on the default white window) still shows its edge.
 const THUMB_OUTLINE: f32 = 1.0;
+
+/// Width of the focus ring around the thumb: the width of the ring border Checkbox
+/// and Switch draw.
+const FOCUS_RING: f32 = 2.0;
 
 /// Share of the range one continuous step moves.
 const CONTINUOUS_STEP: f64 = 0.01;
@@ -254,13 +268,20 @@ fn solid(bounds: Bounds<Pixels>, color: Hsla, opacity: f32) -> PaintQuad {
     )
 }
 
+/// Whether `bounds` covers any area.
+fn has_area(bounds: Bounds<Pixels>) -> bool {
+    bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO
+}
+
 /// The track, fill and thumb quads, in paint order, of `slider` at its live value drawn
-/// in `content` with accumulated `opacity`. A part with no area is left out, so a
-/// slider at its minimum draws no fill and a box with no area draws nothing.
+/// in `content` with accumulated `opacity`, then the focus ring when `focus_ring`. A
+/// part with no area is left out, so a slider at its minimum draws no fill and a box
+/// with no area draws nothing, not even a ring.
 pub(super) fn quads(
     slider: &SliderProps,
     content: Bounds<Pixels>,
     opacity: f32,
+    focus_ring: bool,
 ) -> impl Iterator<Item = PaintQuad> {
     let parts = Track::new(content).parts(fraction(slider, slider.state.value()));
     let color = |declared: Option<tansy_core::Color>, default| {
@@ -270,6 +291,19 @@ pub(super) fn quads(
     let fill = color(slider.fill_color, SliderProps::DEFAULT_FILL_COLOR);
     let thumb = color(slider.thumb_color, SliderProps::DEFAULT_THUMB_COLOR);
     let outline = px(THUMB_OUTLINE).min(parts.thumb.size.width / 2.0);
+    let ring = (focus_ring && has_area(parts.thumb)).then(|| {
+        let bounds = parts.thumb.dilate(px(FOCUS_RING));
+        let mut clear = fill;
+        clear.a = 0.0;
+        quad(
+            bounds,
+            Corners::all(bounds.size.width / 2.0),
+            clear,
+            Edges::all(px(FOCUS_RING)),
+            fill.opacity(opacity),
+            BorderStyle::default(),
+        )
+    });
     let thumb = quad(
         parts.thumb,
         Corners::all(parts.thumb.size.width / 2.0),
@@ -284,7 +318,8 @@ pub(super) fn quads(
         thumb,
     ]
     .into_iter()
-    .filter(|part| part.bounds.size.width > Pixels::ZERO && part.bounds.size.height > Pixels::ZERO)
+    .filter(|part| has_area(part.bounds))
+    .chain(ring)
 }
 
 /// The slider declaration of live node `id`, if it is a slider.

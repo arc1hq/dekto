@@ -385,6 +385,7 @@ impl Renderer {
                 text,
                 tree,
                 focused: focus.target.filter(|_| !focus.inactive),
+                ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
                 frame: *frame,
                 scale,
             },
@@ -410,6 +411,9 @@ struct Traversal<'a> {
     tree: &'a Tree,
     /// The input that draws a caret: the focus target of an active window.
     focused: Option<tansy_core::NodeId>,
+    /// The node that shows its focus style: the keyboard-visible focus target of an
+    /// active window. A slider draws its native focus ring only then.
+    ring: Option<tansy_core::NodeId>,
     frame: u64,
     scale: f32,
 }
@@ -709,8 +713,10 @@ fn record_native_leaf(
     }
 }
 
-/// Queues a slider's track, fill and thumb between its background and its border, at
-/// the live value core holds, under the clip in effect at the node.
+/// Queues a slider's track, fill, thumb and focus ring between its background and its
+/// border, at the live value core holds, under the clip in effect at the node. The ring
+/// shows while the slider shows its focus style, unless it is disabled or declares a
+/// focus style of its own, which then is the indicator.
 fn record_slider(traversal: &Traversal<'_>, scratch: &mut Scratch, visited: &Visited) {
     let state = traversal.nodes.get(visited.slot);
     let Some(tansy_core::NodeKind::Element(tansy_core::Kind::Slider(slider))) =
@@ -724,7 +730,9 @@ fn record_slider(traversal: &Traversal<'_>, scratch: &mut Scratch, visited: &Vis
         visited.bounds,
         traversal.scale,
     );
-    for quad in super::slider::quads(slider, content, visited.opacity) {
+    let ring =
+        traversal.ring == Some(state.id) && !slider.disabled && slider.props.focus_style.is_empty();
+    for quad in super::slider::quads(slider, content, visited.opacity, ring) {
         scratch.quad(ClippedQuad {
             quad,
             clip: visited.context.clip,

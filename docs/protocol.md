@@ -795,6 +795,8 @@ value changes require `value_change` or controlled mode; sync replies always pos
 before a later slide_end, allowing completion callbacks to use that value.
 Events reach JS over each slider's `value` channel (docs/host.md). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); a focused slider also steps with the arrow keys (1% of the range when continuous), pages with PageUp and PageDown (10% of the range rounded to whole steps, at least one), and jumps to its ends with Home and End; assistive technology adjusts it through Increment, Decrement and SetValue. Keys and assistive technology post only `value_change` (`sync: false`), never `slide_*`. Controlled requests follow the revision rules below.
 
+While a slider that is not disabled is focus-visible (the rule that applies `focus_style`: Tab, or a key on a pointer-focused slider, never a click alone, and never in an inactive window), the renderer draws a 2-point ring in the fill colour just outside the thumb. The ring is paint only: thumb, track, layout and hit area keep their geometry. A slider that declares a non-empty `focus_style` gets no native ring; its overlay is the indicator.
+
 #### Controlled Slider (v18)
 
 A numeric `value` on create fixes controlled mode and initializes the native state
