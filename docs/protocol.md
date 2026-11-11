@@ -742,8 +742,8 @@ Slider is a leaf accepted by Root and View only, with no children. Common props 
 those of Image: style, hover/focus/pressed overlays, hidden, press, accessibility and
 focusable (default **true**). Scroll and list keys fail decode; Rust declarations
 carrying them fail apply with `kind`. A non-keep slider-only patch on another kind
-fails apply with `kind`. The current renderer draws its styled empty box; native
-paint, drag, keyboard and accessibility adjustments are subsequent stages.
+fails apply with `kind`. Native paint, pointer, keyboard and accessibility behaviour
+is described after the event shapes below.
 
 - `min`, `max`, `step`, `default_value`: finite numbers of magnitude at most
   9007199254740991 (2^53−1), including fractions. `step` must be nonnegative.
@@ -792,7 +792,7 @@ accessibility changes produce only value snapshots. Missing/extra fields and a
 contradictory priority fail decode. Slide events require the `slide` subscription;
 value changes require `value_change`. The transport must deliver the newest value
 before a later slide_end, allowing completion callbacks to use that value.
-Events reach JS over each slider's `value` channel (docs/host.md). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); keyboard and accessibility adjustments are not implemented yet. A later version adds controlled requests.
+Events reach JS over each slider's `value` channel (docs/host.md). The renderer paints the track, fill and thumb and handles pointer drags natively (press jumps to the pointer, then drags; `slide_start`, then `value_change` per snapped change, then `slide_end`); a focused slider also steps with the arrow keys (1% of the range when continuous), pages with PageUp and PageDown (10% of the range rounded to whole steps, at least one), and jumps to its ends with Home and End; assistive technology adjusts it through Increment, Decrement and SetValue. Keys and assistive technology post only `value_change` (`sync: false`), never `slide_*`. A later version adds controlled requests.
 There is no `set_slider_value` wire op in v17.
 
 ### TextInput (v10; controlled mode v13)

@@ -894,19 +894,22 @@ fn dispatch_key(
             .then(|| surface.renderer.focused_input(&surface.tree))
             .flatten();
         let modifiers = keystroke.modifiers;
-        surface.renderer.key(
-            &surface.tree,
-            &keystroke.key,
-            tansy_core::Modifiers {
-                control: modifiers.control,
-                alt: modifiers.alt,
-                shift: modifiers.shift,
-                platform: modifiers.platform,
-                function: modifiers.function,
-            },
-            down,
-            repeat,
-        );
+        let modifiers = tansy_core::Modifiers {
+            control: modifiers.control,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            platform: modifiers.platform,
+            function: modifiers.function,
+        };
+        surface
+            .renderer
+            .key(&surface.tree, &keystroke.key, modifiers, down, repeat);
+        // After the key's own events, so JS sees `key_down` before the value it caused.
+        if down {
+            surface
+                .renderer
+                .slider_key(&mut surface.tree, &keystroke.key, modifiers);
+        }
         let consumed = input.is_some_and(|id| surface.input_key(id, keystroke, window, cx));
         surface.settle_composition(cx);
         cx.notify();

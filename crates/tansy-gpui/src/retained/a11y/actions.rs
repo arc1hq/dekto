@@ -6,12 +6,18 @@
 //! re-resolves its target against the current tree and is a no-op when the target no
 //! longer qualifies. Listeners only queue native events; delivery to JS happens after
 //! the surface lease ends, through the same callback as keyboard and pointer events.
-use super::super::{Renderer, focus::can_focus, props, role};
-use gpui::accesskit::{self, Action, Node};
-use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, Props, Tree};
+use super::super::{
+    Renderer,
+    focus::can_focus,
+    props, role,
+    slider::{Adjustment, Direction},
+};
+use gpui::accesskit::{self, Action, ActionData, Node};
+use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, Tree};
 
-/// A platform accessibility request Tansy handles natively.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A platform accessibility request Tansy handles natively. `Copy`, so a listener
+/// closure owns its request without allocating.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AccessibilityAction {
     /// `AccessKit`'s default action: activation, or focusing a text field.
     Click,
@@ -21,25 +27,42 @@ pub(crate) enum AccessibilityAction {
     Blur,
     /// Reveal the node in every scroll ancestor without moving focus.
     ScrollIntoView,
+    /// Raise a slider by one step, as the Right arrow does.
+    Increment,
+    /// Lower a slider by one step, as the Left arrow does.
+    Decrement,
+    /// Move a slider to this value, clamped and snapped by core.
+    SetValue(f64),
 }
 
 impl AccessibilityAction {
-    fn accesskit(self) -> Action {
-        match self {
-            Self::Click => Action::Click,
-            Self::Focus => Action::Focus,
-            Self::Blur => Action::Blur,
-            Self::ScrollIntoView => Action::ScrollIntoView,
-        }
+    /// The request a platform `action` with `data` makes, or `None` for a combination
+    /// Tansy does not handle: `SetValue` needs `ActionData::NumericValue` (macOS also
+    /// sends string values, which a slider ignores). Other actions ignore their data.
+    pub(crate) fn request(action: Action, data: Option<&ActionData>) -> Option<Self> {
+        Some(match (action, data) {
+            (Action::Click, _) => Self::Click,
+            (Action::Focus, _) => Self::Focus,
+            (Action::Blur, _) => Self::Blur,
+            (Action::ScrollIntoView, _) => Self::ScrollIntoView,
+            (Action::Increment, _) => Self::Increment,
+            (Action::Decrement, _) => Self::Decrement,
+            (Action::SetValue, Some(&ActionData::NumericValue(value))) => Self::SetValue(value),
+            _ => return None,
+        })
     }
 }
 
 /// The actions one published node advertises, fixed when its frame was built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// One independent flag per advertised action group, each read once by `listened`.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Actions {
     click: bool,
     focus: bool,
     scroll_into_view: bool,
+    /// Increment, Decrement and `SetValue`, on a slider that is not disabled.
+    adjust: bool,
 }
 
 impl Actions {
@@ -55,16 +78,29 @@ impl Actions {
             click: input || properties.is_some_and(|props| props.press),
             focus: focusable,
             scroll_into_view: scrolled,
+            adjust: false,
+        }
+    }
+
+    /// These actions on a Slider declared as `slider`: no Click, since no activation
+    /// adjusts it, and Increment, Decrement and `SetValue` unless it is disabled.
+    pub(super) fn on_slider(self, slider: &SliderProps) -> Self {
+        Self {
+            click: false,
+            adjust: !slider.disabled,
+            ..self
         }
     }
 
     /// Adds the advertised actions to `node`. `AccessKit` treats a node as clickable or
-    /// focusable only when it advertises the action, and macOS offers
-    /// `AXScrollToVisible` only where `ScrollIntoView` is supported.
+    /// focusable only when it advertises the action, macOS offers
+    /// `AXScrollToVisible` only where `ScrollIntoView` is supported, and
+    /// `AXIncrement`, `AXDecrement` and a settable value only where the matching
+    /// action is.
     pub(super) fn advertise(self, node: &mut Node) {
         for action in self.listened() {
-            if action != AccessibilityAction::Blur {
-                node.add_action(action.accesskit());
+            if action != Action::Blur {
+                node.add_action(action);
             }
         }
     }
@@ -72,12 +108,15 @@ impl Actions {
     /// Every action a listener is registered for. Blur is listened on every published
     /// node but never advertised: GPUI's fallback for an unhandled Blur blurs the
     /// whole window, which would end keyboard input to the surface.
-    fn listened(self) -> impl Iterator<Item = AccessibilityAction> {
+    fn listened(self) -> impl Iterator<Item = Action> {
         [
-            (self.click, AccessibilityAction::Click),
-            (self.focus, AccessibilityAction::Focus),
-            (self.scroll_into_view, AccessibilityAction::ScrollIntoView),
-            (true, AccessibilityAction::Blur),
+            (self.click, Action::Click),
+            (self.focus, Action::Focus),
+            (self.scroll_into_view, Action::ScrollIntoView),
+            (self.adjust, Action::Increment),
+            (self.adjust, Action::Decrement),
+            (self.adjust, Action::SetValue),
+            (true, Action::Blur),
         ]
         .into_iter()
         .filter_map(|(listened, action)| listened.then_some(action))
@@ -93,13 +132,13 @@ pub(crate) struct Target {
 }
 
 impl Target {
-    /// The platform node, Tansy node and action of every listener this target needs.
-    pub(crate) fn listeners(
-        self,
-    ) -> impl Iterator<Item = (accesskit::NodeId, Action, NodeId, AccessibilityAction)> {
+    /// The platform node, platform action and Tansy node of every listener this
+    /// target needs. The listener turns the request's data into an
+    /// `AccessibilityAction` with `AccessibilityAction::request`.
+    pub(crate) fn listeners(self) -> impl Iterator<Item = (accesskit::NodeId, Action, NodeId)> {
         self.actions
             .listened()
-            .map(move |action| (self.node, action.accesskit(), self.id, action))
+            .map(move |action| (self.node, action, self.id))
     }
 }
 
@@ -121,12 +160,14 @@ impl Renderer {
     /// attached under this surface's root with no display-hidden or
     /// accessibility-hidden ancestor (itself included), and is not in a list row the
     /// list cannot lay out (beyond the content cap or in an empty viewport). Click
-    /// additionally needs `press` or a `TextInput`; Focus needs a focusable node. Blur
-    /// only clears: it acts when `target` is the focus target or the surface root
-    /// (the host node's request), whatever the target's state.
+    /// additionally needs `press` or a `TextInput` and no Slider; Focus needs a
+    /// focusable node; Increment, Decrement and `SetValue` need a Slider, which core
+    /// refuses to change while disabled, and post only `value_change`. Blur only
+    /// clears: it acts when `target` is the focus target or the surface root (the host
+    /// node's request), whatever the target's state.
     pub(crate) fn accessibility_action(
         &mut self,
-        tree: &Tree,
+        tree: &mut Tree,
         target: NodeId,
         action: AccessibilityAction,
     ) -> bool {
@@ -150,7 +191,25 @@ impl Renderer {
                 }
                 revealed
             }
+            AccessibilityAction::Increment => {
+                self.accessibility_adjust(tree, target, Adjustment::Step(Direction::Increase))
+            }
+            AccessibilityAction::Decrement => {
+                self.accessibility_adjust(tree, target, Adjustment::Step(Direction::Decrease))
+            }
+            AccessibilityAction::SetValue(value) => {
+                self.accessibility_adjust(tree, target, Adjustment::To(value))
+            }
         }
+    }
+
+    fn accessibility_adjust(
+        &mut self,
+        tree: &mut Tree,
+        target: NodeId,
+        adjustment: Adjustment,
+    ) -> bool {
+        self.actionable(tree, target) && self.adjust_slider(tree, target, adjustment)
     }
 
     fn accessibility_blur(&mut self, tree: &Tree, target: NodeId) -> bool {
@@ -172,7 +231,8 @@ impl Renderer {
             unreachable!("an actionable target is live");
         };
         let input = matches!(node.kind(), NodeKind::Element(Kind::TextInput(_)));
-        let press = props(node).is_some_and(|props| props.press);
+        let slider = matches!(node.kind(), NodeKind::Element(Kind::Slider(_)));
+        let press = !slider && props(node).is_some_and(|props| props.press);
         let focus = input && can_focus(node);
         if focus {
             self.focus_and_reveal(tree, target);
@@ -281,7 +341,7 @@ mod tests {
         let listeners: Vec<_> = targets
             .iter()
             .flat_map(|target| target.listeners())
-            .map(|(platform, action, node, _)| (platform.0, action, node.get()))
+            .map(|(platform, action, node)| (platform.0, action, node.get()))
             .collect();
         assert_eq!(
             listeners,

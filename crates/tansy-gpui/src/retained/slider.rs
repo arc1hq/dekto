@@ -18,9 +18,19 @@
 //! subscribed. Any release ends the drag and posts `slide_end` exactly when the drag
 //! posted `slide_start`, so JS always sees balanced pairs. A slider destroyed, detached
 //! or hidden mid-drag ends the drag silently: JS removed it and expects nothing more.
+//!
+//! Keys and assistive technology adjust the value too (`Adjustment`): one step (1% of
+//! the range when continuous), one page (10% of the range rounded to whole steps, at
+//! least one), either end, or an exact value. They compute a target in value space,
+//! clamp it into the range and let core snap it. They post `value_change` only, never
+//! `slide_*`, which stay pointer-only. Every native value change marks the published
+//! accessibility values stale, because it moves neither the tree revision nor the
+//! layout generation that otherwise invalidate the cached snapshot.
 use super::{Renderer, layout::LayoutTree, nodes::Slot};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, Point, px, quad};
-use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, SliderProps, Tree, ValueChange};
+use tansy_core::{
+    Event, EventKind, Kind, Modifiers, NodeId, NodeKind, SliderProps, Tree, ValueChange,
+};
 
 /// Track thickness in logical points, before clamping to the thumb diameter.
 const TRACK_THICKNESS: f32 = 4.0;
@@ -28,6 +38,95 @@ const TRACK_THICKNESS: f32 = 4.0;
 /// Width of the thumb's outline, drawn in the track colour so a thumb whose colour
 /// matches the background (white on the default white window) still shows its edge.
 const THUMB_OUTLINE: f32 = 1.0;
+
+/// Share of the range one continuous step moves.
+const CONTINUOUS_STEP: f64 = 0.01;
+
+/// Share of the range one page moves, before rounding to whole steps.
+const PAGE: f64 = 0.1;
+
+/// Which way an adjustment moves the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Direction {
+    Increase,
+    Decrease,
+}
+
+/// A keyboard or assistive-technology change of a slider's value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Adjustment {
+    /// One step: `step`, or 1% of the range when continuous.
+    Step(Direction),
+    /// One page: see `page_step`.
+    Page(Direction),
+    Minimum,
+    Maximum,
+    /// An exact value from assistive technology, clamped into the range; a value that
+    /// is not finite changes nothing.
+    To(f64),
+}
+
+impl Adjustment {
+    /// The adjustment a key named `name` makes on a focused slider. Shortcuts that hold
+    /// Control, Option, Command or Function are left alone; Shift is ignored. GPUI
+    /// reports no Function modifier for arrows and page keys on macOS.
+    fn of_key(name: &str, modifiers: Modifiers) -> Option<Self> {
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return None;
+        }
+        Some(match name {
+            "right" | "up" => Self::Step(Direction::Increase),
+            "left" | "down" => Self::Step(Direction::Decrease),
+            "pageup" => Self::Page(Direction::Increase),
+            "pagedown" => Self::Page(Direction::Decrease),
+            "home" => Self::Minimum,
+            "end" => Self::Maximum,
+            _ => return None,
+        })
+    }
+
+    /// The unsnapped value this adjustment asks of `slider`, clamped into its range so
+    /// `set_slider_value` accepts it; `None` for a value that is not finite.
+    fn target(self, slider: &SliderProps) -> Option<f64> {
+        let value = slider.state.value();
+        let moved = |delta: f64, direction| match direction {
+            Direction::Increase => value + delta,
+            Direction::Decrease => value - delta,
+        };
+        let target = match self {
+            Self::Step(direction) => moved(small_step(slider), direction),
+            Self::Page(direction) => moved(page_step(slider), direction),
+            Self::Minimum => slider.min,
+            Self::Maximum => slider.max,
+            Self::To(value) => value,
+        };
+        // Bounded inputs keep every sum finite; only `To` can carry a non-finite value.
+        target
+            .is_finite()
+            .then(|| target.clamp(slider.min, slider.max))
+    }
+}
+
+/// What one arrow key or `Increment` moves: the step, or 1% of the range when the
+/// slider is continuous.
+pub(super) fn small_step(slider: &SliderProps) -> f64 {
+    if slider.step > 0.0 {
+        slider.step
+    } else {
+        (slider.max - slider.min) * CONTINUOUS_STEP
+    }
+}
+
+/// What one page key moves, published as the jump: 10% of the range rounded to whole
+/// steps but at least one step, or exactly 10% of the range when continuous.
+pub(super) fn page_step(slider: &SliderProps) -> f64 {
+    let range = slider.max - slider.min;
+    if slider.step > 0.0 {
+        (range * PAGE / slider.step).round().max(1.0) * slider.step
+    } else {
+        range * PAGE
+    }
+}
 
 /// A pointer drag in progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +360,38 @@ impl Renderer {
             return false;
         };
         let value = value_at(slider, fraction);
-        let subscribed = slider.value_change;
+        self.set_slider_value(tree, id, value)
+    }
+
+    /// Applies `adjustment` to the focused slider when `name` is one of its keys, after
+    /// the key's own events were queued. Returns whether the value changed, which needs
+    /// a frame and no layout. Call on key-down only, repeats included.
+    pub(crate) fn slider_key(&mut self, tree: &mut Tree, name: &str, modifiers: Modifiers) -> bool {
+        match (self.focus.target, Adjustment::of_key(name, modifiers)) {
+            (Some(id), Some(adjustment)) => self.adjust_slider(tree, id, adjustment),
+            _ => false,
+        }
+    }
+
+    /// Moves slider `id`'s value as `adjustment` asks. Not a slider (a key on another
+    /// focused node, or a stale target): no-op. Returns whether the value changed.
+    pub(super) fn adjust_slider(
+        &mut self,
+        tree: &mut Tree,
+        id: NodeId,
+        adjustment: Adjustment,
+    ) -> bool {
+        let Some(value) = declaration(tree, id).and_then(|slider| adjustment.target(slider)) else {
+            return false;
+        };
+        self.set_slider_value(tree, id, value)
+    }
+
+    /// Sets live slider `id` to `value`, which lies in its range, through core, which
+    /// snaps it and refuses a disabled slider. A change marks the published value
+    /// stale and posts `value_change` (`sync: false`) when subscribed. Returns whether
+    /// the value changed.
+    fn set_slider_value(&mut self, tree: &mut Tree, id: NodeId, value: f64) -> bool {
         let changed = match tree.set_slider_value(id, value) {
             Ok(changed) => changed,
             Err(reason) => {
@@ -271,8 +401,11 @@ impl Renderer {
                 false
             }
         };
-        if changed && subscribed {
-            self.post_value_change(tree, id);
+        if changed {
+            self.a11y_values_changed();
+            if declaration(tree, id).is_some_and(|slider| slider.value_change) {
+                self.post_value_change(tree, id);
+            }
         }
         changed
     }

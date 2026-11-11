@@ -136,12 +136,15 @@ impl Element for SurfaceElement {
             );
         }
         let surface = self.surface.downgrade();
-        for (platform, action, node, request) in
-            targets.into_iter().flat_map(super::a11y::Target::listeners)
+        for (platform, action, node) in targets.into_iter().flat_map(super::a11y::Target::listeners)
         {
             let surface = surface.clone();
-            window.on_a11y_action(platform, action, move |_, window, cx| {
-                crate::application::accessibility_action(&surface, node, request, window, cx);
+            window.on_a11y_action(platform, action, move |data, window, cx| {
+                // The data is the platform's, decoded per request: a SetValue that
+                // carries no number is a no-op, as a stale target is.
+                if let Some(request) = super::a11y::AccessibilityAction::request(action, data) {
+                    crate::application::accessibility_action(&surface, node, request, window, cx);
+                }
             });
         }
         // GPUI's scrollable `div` converts line deltas with the painting element's

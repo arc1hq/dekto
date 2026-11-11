@@ -1,6 +1,7 @@
-//! Native Slider paint and pointer drag through the production element in GPUI's
-//! scale-2 test window: quad geometry from core's live value, snapping during a drag,
-//! and the events it posts, in order, to the surface's real event callback.
+//! Native Slider paint, pointer drag and keys through the production element in
+//! GPUI's scale-2 test window: quad geometry from core's live value, snapping during a
+//! drag or a key step, and the events they post, in order, to the surface's real event
+//! callback.
 use super::{fixtures::*, *};
 use gpui::{Pixels, VisualTestContext};
 use tansy_core::{Color, Edges, Patch, PropsPatch, SliderPatch, SliderProps};
@@ -133,6 +134,34 @@ impl Window {
             .simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
     }
 
+    /// One key press and release with `modifiers` through GPUI's dispatch to the
+    /// surface's key listeners.
+    fn key_with(&mut self, name: &str, modifiers: Modifiers) {
+        let keystroke = gpui::Keystroke {
+            key: name.to_owned(),
+            modifiers,
+            ..Default::default()
+        };
+        self.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    fn key(&mut self, name: &str) {
+        self.key_with(name, Modifiers::default());
+    }
+
+    /// Every event delivered since the last call, labelled, without key events.
+    fn adjusted(&mut self) -> Vec<String> {
+        self.posted()
+            .into_iter()
+            .filter(|label| !label.starts_with("down:") && !label.starts_with("up:"))
+            .collect()
+    }
+
     /// Every event delivered since the last call, labelled.
     fn posted(&mut self) -> Vec<String> {
         self.events
@@ -151,6 +180,10 @@ impl Window {
                 EventKind::Focus => format!("focus:{}", event.node.get()),
                 EventKind::Blur => format!("blur:{}", event.node.get()),
                 EventKind::Press => format!("press:{}", event.node.get()),
+                EventKind::KeyDown { key, .. } => {
+                    format!("down:{}:{}", event.node.get(), key.as_str())
+                }
+                EventKind::KeyUp { key, .. } => format!("up:{}:{}", event.node.get(), key.as_str()),
                 other => format!("{other:?}"),
             })
             .collect()
@@ -593,5 +626,243 @@ fn an_unsubscribed_slider_moves_and_posts_nothing() -> TestResult {
     window.release(120.0, 60.0);
     assert_eq!(window.posted(), ["start:65537", "end:65537"]);
     assert_eq!(window.value(OTHER), Some(100.0));
+    Ok(())
+}
+
+/// A 0..=100 slider in steps of 10 at `value`, focused by Tab, with its focus event
+/// drained.
+fn focused(app: &mut TestAppContext, props: SliderProps) -> Result<Window, Box<dyn Error>> {
+    let mut window = Window::new(app, vec![create(SLIDER, props), append(0, SLIDER)])?;
+    window.key("tab");
+    assert_eq!(window.posted(), ["focus:65536"]);
+    Ok(window)
+}
+
+#[test]
+fn arrow_keys_step_and_reach_js_before_the_value_they_cause() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
+    window.key("right");
+    assert_eq!(
+        window.posted(),
+        ["down:65536:right", "value:65536=60@1", "up:65536:right"]
+    );
+    // The thumb follows in the same frame: 60% of the 100-point travel from x 20.
+    assert_eq!(window.quads(THUMB), [bounds(70.0, 10.0, 20.0, 20.0)]);
+    window.key("up");
+    assert_eq!(window.adjusted(), ["value:65536=70@2"]);
+    window.key("left");
+    assert_eq!(window.adjusted(), ["value:65536=60@3"]);
+    window.key("down");
+    assert_eq!(window.adjusted(), ["value:65536=50@4"]);
+    assert_eq!(window.value(SLIDER), Some(50.0));
+    // A held key repeats its step.
+    window.cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            key: "right".to_owned(),
+            ..Default::default()
+        },
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert_eq!(window.adjusted(), ["value:65536=60@5"]);
+    Ok(())
+}
+
+#[test]
+fn page_keys_round_a_tenth_of_the_range_to_whole_steps_and_home_end_reach_the_ends() -> TestResult {
+    let mut app = TestAppContext::single();
+    // A tenth of 0..=100 is 10/3 steps of 3, which rounds to 3 steps: 9.
+    let mut thirds = declaration(padded()?, 0.0);
+    thirds.step = 3.0;
+    let mut window = focused(&mut app, thirds)?;
+    window.key("pageup");
+    window.key("pageup");
+    window.key("pagedown");
+    assert_eq!(
+        window.adjusted(),
+        ["value:65536=9@1", "value:65536=18@2", "value:65536=9@3"]
+    );
+    // The top step at or below an off-step max is 99; Home returns to min.
+    window.key("end");
+    window.key("home");
+    assert_eq!(window.adjusted(), ["value:65536=99@4", "value:65536=0@5"]);
+    // A step wider than a tenth of the range still pages by one step.
+    let mut app = TestAppContext::single();
+    let mut wide = declaration(padded()?, 0.0);
+    wide.step = 30.0;
+    let mut window = focused(&mut app, wide)?;
+    window.key("pageup");
+    window.key("end");
+    window.key("pagedown");
+    assert_eq!(
+        window.adjusted(),
+        ["value:65536=30@1", "value:65536=90@2", "value:65536=60@3"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_continuous_slider_steps_by_a_hundredth_and_pages_by_a_tenth_of_its_range() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut continuous = declaration(padded()?, 10.0);
+    continuous.min = -50.0;
+    continuous.max = 50.0;
+    continuous.step = 0.0;
+    let mut window = focused(&mut app, continuous)?;
+    window.key("right");
+    window.key("pageup");
+    window.key("left");
+    window.key("pagedown");
+    assert_eq!(
+        window.adjusted(),
+        [
+            "value:65536=11@1",
+            "value:65536=21@2",
+            "value:65536=20@3",
+            "value:65536=10@4"
+        ]
+    );
+    window.key("home");
+    window.key("end");
+    assert_eq!(window.adjusted(), ["value:65536=-50@5", "value:65536=50@6"]);
+    Ok(())
+}
+
+#[test]
+fn keys_at_a_bound_post_nothing_and_never_post_slide_events() -> TestResult {
+    let mut app = TestAppContext::single();
+    // The slider subscribes to `slide`, and full event lists show keys never post it.
+    let mut window = focused(&mut app, declaration(padded()?, 100.0))?;
+    for name in ["right", "up", "pageup", "end"] {
+        window.key(name);
+        assert_eq!(
+            window.posted(),
+            [format!("down:65536:{name}"), format!("up:65536:{name}")],
+            "{name}"
+        );
+    }
+    assert_eq!(window.value(SLIDER), Some(100.0));
+    window.key("home");
+    assert_eq!(window.adjusted(), ["value:65536=0@1"]);
+    for name in ["left", "down", "pagedown", "home"] {
+        window.key(name);
+        assert!(window.adjusted().is_empty(), "{name}");
+    }
+    assert_eq!(window.value(SLIDER), Some(0.0));
+    Ok(())
+}
+
+#[test]
+fn a_key_frame_repaints_without_layout_or_shaping() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = focused(&mut app, declaration(padded()?, 0.0))?;
+    let before = window.counters();
+    window.key("end");
+    let work = window.counters() - before;
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.shapes, 0);
+    assert!(work.painted > 0);
+    assert_eq!(window.quads(THUMB), [bounds(110.0, 10.0, 20.0, 20.0)]);
+    Ok(())
+}
+
+#[test]
+fn shortcuts_disabled_and_unsubscribed_sliders_and_other_targets_post_no_value() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
+    let mut shortcuts = Vec::new();
+    for modifiers in [
+        Modifiers::command(),
+        Modifiers::control(),
+        Modifiers::alt(),
+        Modifiers::function(),
+    ] {
+        window.key_with("right", modifiers);
+        shortcuts.extend(window.adjusted());
+    }
+    assert!(shortcuts.is_empty());
+    // Shift does not change what an arrow does.
+    window.key_with("right", Modifiers::shift());
+    assert_eq!(window.adjusted(), ["value:65536=60@1"]);
+    assert_eq!(window.value(SLIDER), Some(60.0));
+    // A disabled slider that JS left focusable still refuses every key.
+    window.commit(vec![patch(
+        SLIDER,
+        SliderPatch {
+            disabled: Patch::Set(true),
+            ..SliderPatch::default()
+        },
+    )])?;
+    for name in ["right", "left", "pageup", "pagedown", "home", "end"] {
+        window.key(name);
+    }
+    assert_eq!(
+        window
+            .posted()
+            .iter()
+            .filter(|label| label.starts_with("down:"))
+            .count(),
+        6,
+        "key events still reach JS"
+    );
+    assert_eq!(window.value(SLIDER), Some(60.0));
+    // Unsubscribed: the value moves and nothing is posted for it.
+    window.commit(vec![patch(
+        SLIDER,
+        SliderPatch {
+            disabled: Patch::Set(false),
+            value_change: Patch::Set(false),
+            ..SliderPatch::default()
+        },
+    )])?;
+    window.key("right");
+    assert!(window.adjusted().is_empty());
+    assert_eq!(window.value(SLIDER), Some(70.0));
+    // Arrows on a focused node that is not a slider change no slider.
+    let mut other = Window::new(
+        &mut app,
+        vec![
+            create(SLIDER, declaration(padded()?, 50.0)),
+            append(0, SLIDER),
+            view(
+                OTHER,
+                Props {
+                    focusable: true,
+                    style: sized(10.0, 10.0),
+                    ..Props::default()
+                },
+            ),
+            append(0, OTHER),
+        ],
+    )?;
+    other.key("tab");
+    other.key("tab");
+    other.posted();
+    other.key("right");
+    assert_eq!(other.adjusted(), Vec::<String>::new());
+    assert_eq!(other.value(SLIDER), Some(50.0));
+    Ok(())
+}
+
+#[test]
+fn space_and_enter_never_press_a_pressable_slider() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut pressable = declaration(padded()?, 50.0);
+    pressable.props.press = true;
+    let mut window = focused(&mut app, pressable)?;
+    window.key("enter");
+    window.key("space");
+    assert_eq!(
+        window.posted(),
+        [
+            "down:65536:enter",
+            "up:65536:enter",
+            "down:65536:space",
+            "up:65536:space"
+        ]
+    );
+    assert_eq!(window.value(SLIDER), Some(50.0));
     Ok(())
 }

@@ -36,6 +36,10 @@ struct Shared {
 pub(super) struct Cache {
     key: Option<Key>,
     snapshot: Option<Rc<Snapshot>>,
+    /// A native slider change (drag, key or assistive technology) since the cached
+    /// snapshot read its values. It moves neither the tree revision nor the layout,
+    /// so the next quiet frame refreshes only the published slider values.
+    stale_values: bool,
 }
 
 /// Changed frames own their nodes so publication can move them into GPUI. Only
@@ -81,7 +85,16 @@ impl SharedSnapshot {
                     .map(tansy_core::editing::EditState::revision)
             }),
         };
-        let changed = renderer.a11y_dirty || renderer.a11y_cache.key != Some(key);
+        let stale_values = std::mem::take(&mut renderer.a11y_cache.stale_values);
+        // A refresh rewrites cached slider entries in place, so it needs every one of
+        // them still live; the layout and focus key alone do not prove that.
+        let refreshable = !stale_values
+            || renderer
+                .a11y_cache
+                .snapshot
+                .as_ref()
+                .is_none_or(|snapshot| snapshot.sliders_live(tree));
+        let changed = renderer.a11y_dirty || renderer.a11y_cache.key != Some(key) || !refreshable;
         let snapshot = if changed {
             // Continuous scrolling/typing must pay only build + move, as before
             // caching. Discard stale data rather than cloning fresh nodes to keep it.
@@ -92,7 +105,13 @@ impl SharedSnapshot {
             renderer.a11y_dirty = false;
             FrameSnapshot::Fresh(snapshot)
         } else {
-            let snapshot = if let Some(snapshot) = &renderer.a11y_cache.snapshot {
+            let snapshot = if let Some(snapshot) = &mut renderer.a11y_cache.snapshot {
+                if stale_values {
+                    // A drag frame costs one write per published slider, not a build.
+                    // The previous frame's handoff has normally released its share;
+                    // if not, the snapshot is copied rather than changed under it.
+                    Rc::make_mut(snapshot).refresh_slider_values(tree);
+                }
                 Rc::clone(snapshot)
             } else {
                 renderer.counters.a11y_builds += 1;
@@ -130,6 +149,14 @@ impl SharedSnapshot {
     pub(crate) fn take_targets(&self, active: bool) -> Vec<actions::Target> {
         let targets = std::mem::take(&mut self.0.borrow_mut().targets);
         if active { targets } else { Vec::new() }
+    }
+}
+
+impl Renderer {
+    /// Records a native slider value change for the accessibility snapshot. Call it on
+    /// every change the renderer makes through `Tree::set_slider_value`.
+    pub(super) fn a11y_values_changed(&mut self) {
+        self.a11y_cache.stale_values = true;
     }
 }
 
@@ -174,7 +201,7 @@ impl Renderer {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Index(usize);
 
 /// One step of the snapshot walk.
@@ -197,6 +224,7 @@ struct Realized {
     row: Option<usize>,
 }
 
+#[derive(Clone)]
 struct Entry {
     id: NodeId,
     node: Node,
@@ -208,11 +236,14 @@ struct Entry {
 /// Entries can only be appended under an earlier entry (or the host). Each append
 /// creates exactly one incoming edge, so cycles, orphans and multiple parents cannot
 /// be expressed. Indices never escape the private builder.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Snapshot {
     entries: Vec<Entry>,
     roots: Vec<Index>,
     focus: Option<Index>,
+    /// Entries that publish a Slider's numeric value, refreshed in place after a
+    /// native value change.
+    sliders: Vec<Index>,
     // Debug-only: backs the uniqueness assertion without a per-node insert in release.
     #[cfg(debug_assertions)]
     identities: HashSet<NodeId>,
@@ -253,6 +284,33 @@ impl Snapshot {
     fn entry_mut(&mut self, index: Index) -> &mut Entry {
         debug_assert!(index.0 < self.entries.len());
         &mut self.entries[index.0]
+    }
+
+    /// Whether every published slider is still a live slider in `tree`, so
+    /// `refresh_slider_values` can rewrite them in place.
+    fn sliders_live(&self, tree: &Tree) -> bool {
+        self.sliders.iter().all(|index| {
+            self.entries
+                .get(index.0)
+                .is_some_and(|entry| tree.slider_state(entry.id).is_some())
+        })
+    }
+
+    /// Rewrites every published slider's numeric value from core. Callers first check
+    /// `sliders_live`; a snapshot that fails it is rebuilt instead.
+    fn refresh_slider_values(&mut self, tree: &Tree) {
+        let Self {
+            entries, sliders, ..
+        } = self;
+        for index in sliders.iter() {
+            let Some(entry) = entries.get_mut(index.0) else {
+                unreachable!("slider indices are issued by append");
+            };
+            let Some(state) = tree.slider_state(entry.id) else {
+                unreachable!("checked by sliders_live before every refresh");
+            };
+            entry.node.set_numeric_value(state.value());
+        }
     }
 
     fn build(tree: &Tree, renderer: &Renderer, bounds: Bounds<Pixels>, scale: f32) -> Self {
@@ -389,14 +447,11 @@ impl Snapshot {
             if let Some(position) = row {
                 node.set_position_in_set(position);
             }
-            let actions = actions::Actions::of(
-                matches!(state.content, Content::Input(_)),
-                properties,
-                super::focus::can_focus(core),
-                scrolled,
-            );
-            actions.advertise(&mut node);
+            let (actions, slider) = realized_actions(&mut node, core, state, scrolled);
             let index = self.append(state.id, node, actions, parent);
+            if slider {
+                self.sliders.push(index);
+            }
             if renderer.focus.target == Some(state.id) {
                 self.focus = Some(index);
             }
@@ -522,6 +577,49 @@ fn input_placeholder(node: &mut Node, core: tansy_core::NodeRef<'_>) {
     }
 }
 
+/// Advertises on `node` the actions realized `core` serves, adding a Slider's numeric
+/// semantics. Returns the actions and whether `core` is a Slider.
+fn realized_actions(
+    node: &mut Node,
+    core: tansy_core::NodeRef<'_>,
+    state: &super::NodeState,
+    scrolled: bool,
+) -> (actions::Actions, bool) {
+    let mut actions = actions::Actions::of(
+        matches!(state.content, Content::Input(_)),
+        props(core),
+        super::focus::can_focus(core),
+        scrolled,
+    );
+    let slider = match core.kind() {
+        tansy_core::NodeKind::Element(tansy_core::Kind::Slider(slider)) => Some(slider),
+        _ => None,
+    };
+    if let Some(slider) = slider {
+        slider_semantics(node, slider);
+        actions = actions.on_slider(slider);
+    }
+    actions.advertise(node);
+    (actions, slider.is_some())
+}
+
+/// A Slider's range, step, page jump, orientation and live value, and `disabled` from
+/// its native prop. The step is published only for a stepped slider: a continuous one
+/// moves by 1% of its range, which is not a value grid.
+fn slider_semantics(node: &mut Node, slider: &tansy_core::SliderProps) {
+    node.set_numeric_value(slider.state.value());
+    node.set_min_numeric_value(slider.min);
+    node.set_max_numeric_value(slider.max);
+    if slider.step > 0.0 {
+        node.set_numeric_value_step(slider.step);
+    }
+    node.set_numeric_value_jump(super::slider::page_step(slider));
+    node.set_orientation(accesskit::Orientation::Horizontal);
+    if slider.disabled {
+        node.set_disabled();
+    }
+}
+
 /// The published role of a declared role; `None` (the `none` role) is transparent.
 fn declared_role(role: AccessibilityRole) -> Option<Role> {
     Some(match role {
@@ -554,6 +652,7 @@ enum Shape {
     Paragraph,
     Input,
     Image,
+    Slider,
     Indicator { animating: bool },
 }
 
@@ -562,9 +661,8 @@ impl Shape {
     fn of_node(node: tansy_core::NodeRef<'_>) -> Self {
         match node.kind() {
             tansy_core::NodeKind::Root => Self::Root,
-            tansy_core::NodeKind::Element(
-                tansy_core::Kind::View(_) | tansy_core::Kind::Slider(_),
-            ) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::View(_)) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::Slider(_)) => Self::Slider,
             tansy_core::NodeKind::Element(tansy_core::Kind::ActivityIndicator(indicator)) => {
                 Self::Indicator {
                     animating: indicator.animating,
@@ -597,6 +695,7 @@ fn implicit_role(
         Shape::Indicator { animating: false } if labelled => Some(Role::Group),
         Shape::Paragraph => Some(Role::Label),
         Shape::Input => Some(Role::TextInput),
+        Shape::Slider => Some(Role::Slider),
         Shape::View | Shape::Image if press => Some(Role::Button),
         // A labelled picture is content even when nothing interacts with it.
         Shape::Image if labelled => Some(Role::Image),
@@ -1997,6 +2096,139 @@ pub mod measurement {
             harness.redraw();
             check(harness, 1);
             check(harness, 0);
+            Ok(())
+        }
+
+        /// The numeric value the latest publication carries for `node`.
+        fn published_value(harness: &Harness, node: NodeId) -> Option<f64> {
+            harness
+                .publication
+                .as_ref()
+                .and_then(|publication| {
+                    publication
+                        .nodes
+                        .iter()
+                        .find(|(platform, _)| *platform == platform_id(node))
+                })
+                .and_then(|(_, published)| published.numeric_value())
+        }
+
+        /// Draws a frame after a native slider change and checks that the cached
+        /// publication carries `value` without a rebuild.
+        fn check_value(harness: &mut Harness, slider: NodeId, value: f64) {
+            harness.redraw();
+            check(harness, 0);
+            assert_eq!(published_value(harness, slider), Some(value));
+        }
+
+        #[test]
+        fn cached_snapshots_carry_the_value_after_a_drag_a_key_and_an_action() -> TestResult {
+            let slider = id(65_536);
+            let mut harness = Harness::new()?;
+            let mut props = tansy_core::SliderProps {
+                max: 100.0,
+                step: 10.0,
+                ..tansy_core::SliderProps::default()
+            };
+            props.props.style = Style {
+                width: Some(Length::Points(NonNegative::new(200.0)?)),
+                height: Some(Length::Points(NonNegative::new(20.0)?)),
+                ..Style::default()
+            };
+            harness.apply(batch(create(
+                slider.get(),
+                Kind::Slider(Box::new(props)),
+                0,
+            )))?;
+            check(&mut harness, 1);
+            harness.redraw();
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            assert_eq!(published_value(&harness, slider), Some(0.0));
+            // The thumb centre travels from x 10 to x 190: x 100 is 50, x 150 snaps to 80.
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    let Surface { tree, renderer, .. } = surface;
+                    assert!(
+                        renderer.press_slider(tree, gpui::point(gpui::px(100.0), gpui::px(10.0)))
+                    );
+                });
+            });
+            check_value(&mut harness, slider, 50.0);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    let Surface { tree, renderer, .. } = surface;
+                    assert!(
+                        renderer.drag_slider(tree, gpui::point(gpui::px(150.0), gpui::px(10.0)))
+                    );
+                    renderer.end_slider_drag(tree);
+                });
+            });
+            check_value(&mut harness, slider, 80.0);
+            // Focus is in the cache key, so moving it rebuilds once; the key then only
+            // refreshes the value.
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    let Surface { tree, renderer, .. } = surface;
+                    renderer.change_focus(tree, Some(slider), true);
+                });
+            });
+            harness.redraw();
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    let Surface { tree, renderer, .. } = surface;
+                    assert!(renderer.slider_key(tree, "right", tansy_core::Modifiers::default()));
+                });
+            });
+            check_value(&mut harness, slider, 90.0);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    let Surface { tree, renderer, .. } = surface;
+                    assert!(renderer.accessibility_action(
+                        tree,
+                        slider,
+                        actions::AccessibilityAction::SetValue(21.0),
+                    ));
+                });
+            });
+            check_value(&mut harness, slider, 20.0);
+            // A frame with no change reuses the refreshed cache as it is.
+            check(&mut harness, 0);
+            assert_eq!(published_value(&harness, slider), Some(20.0));
+            Ok(())
+        }
+
+        #[test]
+        fn a_cached_snapshot_whose_slider_is_gone_is_not_refreshed_in_place() -> TestResult {
+            let slider = id(65_536);
+            let mut harness = Harness::new()?;
+            harness.apply(batch(create(slider.get(), Kind::Slider(Box::default()), 0)))?;
+            check(&mut harness, 1);
+            harness.redraw();
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            harness.context.update(|_, cx| -> TestResult {
+                harness.view.update(cx, |surface, _| -> TestResult {
+                    let Surface { tree, renderer, .. } = surface;
+                    let Some(snapshot) = renderer.a11y_cache.snapshot.as_ref() else {
+                        unreachable!("published snapshot is cached");
+                    };
+                    assert!(snapshot.sliders_live(tree));
+                    // Straight to core, bypassing the renderer: the guard must not rely
+                    // on a commit having invalidated the cache key.
+                    tree.apply(batch(vec![
+                        Op::Remove {
+                            parent: id(0),
+                            child: slider,
+                        },
+                        Op::Destroy { id: slider },
+                    ]))?;
+                    assert!(!snapshot.sliders_live(tree));
+                    Ok(())
+                })
+            })?;
             Ok(())
         }
 

@@ -655,3 +655,34 @@ it before any press the same release completes
 (crates/tansy-gpui/src/retained/element.rs:256). Headless tests cover the event path
 through `simulate_mouse_*` (crates/gpui/src/app/test_context.rs:935); real pointer
 capture outside the window on macOS was not exercised.
+
+## Slider keys and accessibility
+
+Keys reach a focused slider through the surface's ordinary key listener. After
+`Renderer::key` has queued `key_down`, `dispatch_key` calls `Renderer::slider_key`
+(crates/tansy-gpui/src/application.rs), so JS sees the key before the value change it
+caused. GPUI names the keys `right`, `left`, `up`, `down`, `pageup`, `pagedown`,
+`home` and `end` (crates/gpui_macos/src/events.rs:382), and it reports no Function
+modifier for them (crates/gpui_macos/src/events.rs:361). A key held with Control,
+Option, Command or Function is left alone; Shift is ignored.
+
+`Window::on_a11y_action` hands every listener the request's `Option<&ActionData>`
+(crates/gpui/src/window.rs:7314; crates/gpui/src/window.rs:7332). The paint closure
+decodes it with `AccessibilityAction::request`, and `SetValue` acts only on
+`ActionData::NumericValue`. accesskit_macos 0.26.3 sends a number as `NumericValue`
+and a string as `Value` (src/node.rs:556). It offers `AXIncrement`, `AXDecrement` and
+a settable value only when the node advertises the matching action (src/node.rs:1216;
+src/node.rs:1238), and it reads `AXValue` from `numeric_value` when the node has no
+string value (src/node.rs:335). A slider never advertises Click. accesskit_macos then
+sends no `AXPress` for it (src/node.rs:668), so GPUI's synthetic mouse down and up
+fallback for an unhandled Click (crates/gpui/src/window.rs:7350) cannot jump the value.
+
+The value changes without a commit or a relayout, so neither the a11y dirty flag nor
+the snapshot cache key notices it. `Renderer::a11y_values_changed` marks the cached
+values stale. On the next quiet frame `SharedSnapshot::build` rewrites only the
+`numeric_value` of each published slider (`Snapshot::sliders`), in place through
+`Rc::make_mut`, so a drag frame does not rebuild the snapshot. A changed frame
+rebuilds from the tree as before. A focused slider inside an unrealized list row is
+published by `lists.rs` with its role but without numeric values or adjust actions.
+Real VoiceOver adjustment has not been exercised; the headless tests call the
+listener body.

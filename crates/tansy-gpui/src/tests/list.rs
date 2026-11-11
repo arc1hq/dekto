@@ -4050,7 +4050,7 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
                     entity.update(cx, |surface, cx| {
                         cx.notify();
                         surface.renderer.accessibility_action(
-                            &surface.tree,
+                            &mut surface.tree,
                             id(FIRST + 10),
                             AccessibilityAction::ScrollIntoView,
                         )
@@ -4776,7 +4776,7 @@ fn navigate(
                         false,
                     ),
                     Navigation::ScrollIntoView => assert!(surface.renderer.accessibility_action(
-                        &surface.tree,
+                        &mut surface.tree,
                         id(FIRST + 10),
                         AccessibilityAction::ScrollIntoView,
                     )),

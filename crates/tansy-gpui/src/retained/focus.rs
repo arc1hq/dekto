@@ -25,11 +25,12 @@ pub(super) struct Focus {
 }
 
 /// Whether Enter and Space activate `node` when it is focused: it has `press` and is
-/// not a `TextInput`, where both keys enter text (Enter submits, Space types a space).
+/// neither a `TextInput`, where both keys enter text (Enter submits, Space types a
+/// space), nor a Slider, which only adjusts its value from the keyboard.
 fn activates(node: NodeRef<'_>) -> bool {
     !matches!(
         node.kind(),
-        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_))
+        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_) | tansy_core::Kind::Slider(_))
     ) && props(node).is_some_and(|props| props.press)
 }
 
