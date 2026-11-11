@@ -21,6 +21,7 @@ pub(crate) struct Surface {
     pub(crate) image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
     _activation_subscription: gpui::Subscription,
+    motion: Option<crate::motion::Preference>,
     pub(crate) tree: Tree,
     pub(crate) renderer: Renderer,
     pub(crate) root: NodeId,
@@ -49,6 +50,11 @@ impl Surface {
         window.focus(&focus_handle, cx);
         let activation_subscription =
             cx.observe_window_activation(window, |surface, window, cx| {
+                if window.is_window_active()
+                    && let Some(motion) = &surface.motion
+                {
+                    motion.refresh(cx);
+                }
                 surface
                     .renderer
                     .window_active(&surface.tree, window.is_window_active());
@@ -61,6 +67,7 @@ impl Surface {
             image_roots: None,
             focus_handle,
             _activation_subscription: activation_subscription,
+            motion: None,
             tree,
             renderer,
             root,
@@ -72,6 +79,15 @@ impl Surface {
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
         }
+    }
+
+    pub(crate) fn follow_motion(
+        &mut self,
+        preference: crate::motion::Preference,
+        cx: &mut Context<Self>,
+    ) {
+        preference.refresh(cx);
+        self.motion = Some(preference);
     }
 
     fn image_events(&self, events: Vec<Event>, cx: &mut Context<Self>) {
@@ -944,6 +960,7 @@ pub fn run(
                 cx.new(|cx| {
                     let mut surface =
                         Surface::new(tree, root, options.background, event, window, cx);
+                    surface.follow_motion(crate::motion::Preference::platform(), cx);
                     surface.retired = callbacks.retired;
                     surface.diagnostic = Rc::from(callbacks.diagnostic);
                     surface.image_roots = options.image_roots;

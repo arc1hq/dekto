@@ -578,3 +578,18 @@ works. Automated checks do not establish actual AppKit IME behavior, VoiceOver
 presentation, GPU image output/retirement, or Linux/Windows behavior. No live checks
 of those surfaces were performed for this document. The atlas-retirement gap is
 reported for follow-up; this docs-only change does not fix it.
+
+## macOS Reduce motion
+
+Tansy reads `NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion`
+when the production surface starts and whenever its window becomes active, then
+updates `App::set_reduce_motion`. ActivityIndicator becomes a static arc and native
+transitions snap without requesting animation frames. Reads run on GPUI's main
+thread outside layout/paint. Headless surfaces use an injected reader in tests.
+
+At objc2-app-kit 0.3.2, `NSWorkspace::sharedWorkspace` (generated/NSWorkspace.rs:50)
+and the setting getter (generated/NSAccessibility.rs:166) are safe bindings, enabled
+by `NSWorkspace` and `NSAccessibility`. Notification registration in the paired
+objc2-foundation 0.3.2 requires unsafe calls (generated/NSNotification.rs:145,212),
+so Tansy uses activation refresh: changing the setting while Tansy stays active is
+observed on its next activation. Non-macOS readers leave GPUI's default flag alone.

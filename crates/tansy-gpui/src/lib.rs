@@ -2,6 +2,7 @@
 mod application;
 mod image_loading;
 mod input_method;
+mod motion;
 mod overlay;
 mod paragraph;
 mod retained;

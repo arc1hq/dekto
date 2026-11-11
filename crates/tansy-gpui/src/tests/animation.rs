@@ -103,6 +103,66 @@ fn reduce_motion_is_static_and_resumes_on_flag_change() -> TestResult {
 }
 
 #[test]
+fn platform_motion_is_read_at_startup_and_activation_and_stops_frames() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let setting = Rc::new(std::cell::Cell::new(Some(true)));
+    let reads = Rc::new(std::cell::Cell::new(0));
+    let captured_setting = setting.clone();
+    let captured_reads = reads.clone();
+    cx.update(|_, cx| {
+        view.update(cx, |surface, cx| {
+            surface.follow_motion(
+                crate::motion::Preference::new(move || {
+                    captured_reads.set(captured_reads.get() + 1);
+                    captured_setting.get()
+                }),
+                cx,
+            );
+        });
+        assert!(cx.reduce_motion());
+    });
+    assert_eq!(reads.get(), 1);
+    commit(
+        cx,
+        &view,
+        vec![spinner(65536, spinner_props()), append(0, 65536)],
+    )?;
+    let static_arc = vertices(cx);
+    assert_eq!(next(cx), 0);
+
+    // Deactivation never reads AppKit; the next activation observes the new value.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let before = reads.get();
+    cx.deactivate_window();
+    assert_eq!(reads.get(), before);
+    setting.set(Some(false));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(reads.get(), before + 1);
+    cx.update(|_, cx| assert!(!cx.reduce_motion()));
+    assert_eq!(next(cx), 1);
+
+    cx.deactivate_window();
+    setting.set(Some(true));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(cx.reduce_motion()));
+    next(cx); // Drain the one callback queued before the setting changed.
+    assert_eq!(next(cx), 0);
+    assert_eq!(vertices(cx), static_arc);
+
+    // An unsupported platform leaves even an explicitly enabled flag alone.
+    cx.deactivate_window();
+    setting.set(None);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(cx.reduce_motion()));
+    Ok(())
+}
+
+#[test]
 fn stopped_hidden_detached_and_destroyed_indicators_go_idle() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
