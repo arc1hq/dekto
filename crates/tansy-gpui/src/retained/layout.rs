@@ -300,6 +300,12 @@ impl LayoutTree {
         self.row_bounds.insert(node, placement);
     }
 
+    /// The `force_row_bounds` override of `node`, without counting a placement read.
+    #[cfg(test)]
+    pub(super) fn forced_row_bounds(&self, node: LayoutNode) -> Option<Placement> {
+        self.row_bounds.get(&node).copied()
+    }
+
     /// Drops any `force_row_bounds` override of `node`, so its placement is Taffy's
     /// again. A no-op for nodes without one.
     pub(super) fn clear_row_bounds(&mut self, node: LayoutNode) {

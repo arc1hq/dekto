@@ -143,6 +143,29 @@ impl Row {
     }
 }
 
+/// Everything outside the index that an estimated window's candidate order reads:
+/// the main-axis offset, the list geometry it is bounded and ranked by, and the
+/// direct row holding a pending focus reveal. Floats are compared by bits, so a
+/// cached order is reused only for the exact inputs that produced it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WindowKey {
+    pub(super) offset: u64,
+    pub(super) gap: u64,
+    pub(super) padding_start: u32,
+    pub(super) viewport: u32,
+    pub(super) overscan: u64,
+    /// Whether the list has a positive cross extent; without one no row is a candidate.
+    pub(super) measurable: bool,
+    pub(super) focus_row: Option<NodeId>,
+}
+
+/// A computed candidate order and the inputs outside the index it was computed from.
+#[derive(Clone)]
+struct CachedWindow {
+    key: WindowKey,
+    candidates: Vec<(NodeId, u8)>,
+}
+
 /// One complete binary tree, with core-order rows at its power-of-two leaf base.
 /// Slots beyond the last row and slot zero remain empty. Identity positions never
 /// escape this type; changes replace a leaf and recompute, never add float deltas.
@@ -156,6 +179,15 @@ pub(super) struct RowIndex {
     capacity: usize,
     pub(super) mode: ExtentMode,
     diagnostics: Option<Box<ExtentDiagnostics>>,
+    // Candidate order for the latest window key. Candidates read only row
+    // visibility and extents from the index, and every change to either goes
+    // through `update`, which drops this; a rebuilt index starts without one.
+    // Boxed so that indices held inline (restore snapshots) stay small.
+    window: Option<Box<CachedWindow>>,
+    // Bumped by every change to what a window placement reads from the index: row
+    // visibility, extents and measurement validity. Never reset, so equal revisions
+    // of one index mean no such change happened in between.
+    revision: u64,
     constraints: Constraints,
     generation: u64,
     pub(super) intrinsic_layouts: usize,
@@ -255,6 +287,8 @@ impl RowIndex {
         Self {
             mode,
             diagnostics: None,
+            window: None,
+            revision: 0,
             intrinsic_layouts: 0,
             constraints: Constraints::default(),
             generation: 0,
@@ -332,6 +366,8 @@ impl RowIndex {
     // A valid leaf's ancestors have both children in the complete tree allocation.
     #[allow(clippy::indexing_slicing)]
     fn update(&mut self, position: RowPosition) {
+        self.window = None;
+        self.touch();
         let mut cursor = self.capacity + position.0;
         debug_assert!(position.0 < self.rows.len());
         self.nodes[cursor] = TreeNode {
@@ -364,6 +400,29 @@ impl RowIndex {
             self.row_mut(position).visible = visible;
             self.update(position);
         }
+    }
+
+    /// The candidate order cached for `key`, if no visibility or extent changed since
+    /// it was stored.
+    pub(super) fn cached_window(&self, key: WindowKey) -> Option<&[(NodeId, u8)]> {
+        self.window
+            .as_ref()
+            .filter(|window| window.key == key)
+            .map(|window| window.candidates.as_slice())
+    }
+
+    /// Placement-relevant revision; see the `revision` field.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Stores the candidate order computed for `key`, replacing any earlier one.
+    pub(super) fn cache_window(&mut self, key: WindowKey, candidates: Vec<(NodeId, u8)>) {
+        self.window = Some(Box::new(CachedWindow { key, candidates }));
     }
 
     /// Number of core-order rows, hidden ones included.
@@ -540,6 +599,7 @@ impl RowIndex {
     }
 
     fn retain_shared_state(&mut self, previous: &Self) {
+        self.touch();
         self.constraints.clone_from(&previous.constraints);
         self.generation = previous.generation;
         self.diagnostics = previous
@@ -551,6 +611,7 @@ impl RowIndex {
     /// Changes list-wide validity in constant row work, retaining all extent hints.
     pub(super) fn constrain(&mut self, constraints: Constraints) {
         if self.constraints != constraints {
+            self.touch();
             self.constraints = constraints;
             self.generation = self.generation.wrapping_add(1);
         }
@@ -558,6 +619,7 @@ impl RowIndex {
 
     /// Invalidates one known row without touching its provisional extent.
     pub(super) fn invalidate(&mut self, id: NodeId) {
+        self.touch();
         let row = self.row_mut(self.position(id));
         if let Measurement::Valid(signature) = row.measurement {
             row.measurement = Measurement::Stale(signature);
@@ -599,6 +661,7 @@ impl RowIndex {
     /// under an unchanged signature stays silent and a changed signature reports
     /// again. The queue holds at most [`MAX_EXTENT_DIAGNOSTICS`], dropping the oldest.
     pub(super) fn accept_measurement(&mut self, id: NodeId, extent: f64) -> bool {
+        self.touch();
         let signature = Signature {
             generation: self.generation,
             cross: self.row(self.position(id)).cross,
@@ -627,6 +690,7 @@ impl RowIndex {
     pub(super) fn estimate(&mut self, estimate: f64) {
         // Core validates EstimatedItemExtent before any config reaches the renderer.
         debug_assert!(estimate.is_finite() && estimate > 0.0 && estimate <= MAX_MAGNITUDE);
+        self.touch();
         self.mode = ExtentMode::Estimated(estimate);
         for row in self.identities().collect::<Vec<_>>() {
             self.set_extent(row, estimate);

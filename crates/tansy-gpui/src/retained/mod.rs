@@ -330,6 +330,7 @@ pub(crate) struct Renderer {
     measurement_pending: bool,
     row_work: list::RowWorkBudget,
     row_phase: u8,
+    placements: list::PlacementMemo,
     continuation_frame: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     measurement_work: list::MeasurementCounters,
@@ -372,6 +373,7 @@ impl Renderer {
             measurement_pending: false,
             row_work: list::RowWorkBudget::default(),
             row_phase: 0,
+            placements: list::PlacementMemo::default(),
             continuation_frame: None,
             #[cfg(any(test, feature = "test-support"))]
             measurement_work: list::MeasurementCounters::default(),
@@ -960,7 +962,7 @@ impl Renderer {
         let retry = self.measurement_retry.take();
         self.measurement_frame = retry.unwrap_or(self.frame);
         if retry.is_none() {
-            self.row_work = list::RowWorkBudget::default();
+            self.row_work.reset();
         }
         self.measurement_pending = false;
         let scale = window.scale_factor();

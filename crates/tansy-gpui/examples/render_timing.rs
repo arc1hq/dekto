@@ -571,6 +571,9 @@ fn main() -> Result<()> {
     if std::env::args().any(|argument| argument == "--a11y") {
         return report_accessibility();
     }
+    if let Ok(frames) = std::env::var("TANSY_PROFILE_MEASURED") {
+        return profile_measured(frames.parse()?);
+    }
     if std::env::args().any(|argument| argument == "--list-measured-only") {
         return report_measured_lists();
     }
@@ -1259,6 +1262,44 @@ const FRACTIONAL_EXTENT: f64 = 25.25;
 
 fn fractional_extent(_row: usize) -> f64 {
     FRACTIONAL_EXTENT
+}
+
+/// Profiler target, selected by `TANSY_PROFILE_MEASURED=<frames>`: a settled uniform
+/// 20k estimated list at its middle, alternating no-change frames with 1pt wheel
+/// scrolls so a sampling profiler sees only steady-state measured-list frames.
+fn profile_measured(frames: usize) -> Result<()> {
+    let rows = 20_000;
+    let shape = MeasuredShape {
+        name: "list_measured_uniform",
+        extent: Some(shapes::uniform_extent),
+        estimate: Some(25.0),
+        item_extent: 25.0,
+    };
+    let mut window = Headless::new()?;
+    let list = shape.build(&window, rows)?;
+    mount_measured(&mut window, &list, shape.estimate)?;
+    let middle = middle_offset(rows, shapes::uniform_extent)?;
+    converge(&mut window, |window| {
+        window.scroll_node(list.viewport, 0.0, -middle - 7.0);
+        Ok(())
+    })?;
+    let start = Instant::now();
+    for frame in 0..frames {
+        if frame % 2 == 0 {
+            window.render_pass();
+        } else {
+            let delta = if frame % 4 == 1 { -1.0 } else { 1.0 };
+            converge(&mut window, |window| {
+                window.scroll_node(list.viewport, 0.0, delta);
+                Ok(())
+            })?;
+        }
+    }
+    println!(
+        "profile,{frames},{:.3}",
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    Ok(())
 }
 
 /// Measured-extent List B shapes, beside lean fixed baselines with the same rows.

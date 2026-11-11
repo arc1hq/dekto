@@ -5300,3 +5300,64 @@ fn verify_fixed_and_removed_modes(
     );
     Ok(())
 }
+
+/// Quiet frames reuse each estimated window's candidate order and placement; a
+/// scroll, a visibility change or a row edit after one is still measured and placed.
+#[::core::prelude::v1::test]
+fn quiet_estimated_frames_reuse_the_window_and_still_see_every_change() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.height = Some(points(40.0));
+        }
+    }
+    estimated_commit(cx, &entity, ops, 20.0)?;
+    let skipped = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.skipped_placements())
+    };
+    let redraw = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+    };
+    assert_eq!(top(cx, &entity, FIRST + 1), Some(40.0));
+    let before = skipped(cx);
+    redraw(cx);
+    // Only the first of the four phases places a settled window.
+    assert_eq!(skipped(cx) - before, 3);
+    assert_eq!(top(cx, &entity, FIRST + 1), Some(40.0));
+    wheel(cx, 1.0, false);
+    assert_eq!(top(cx, &entity, FIRST + 1), Some(39.0));
+    redraw(cx);
+    commit(cx, &entity, vec![hide(FIRST + 1, true)])?;
+    assert!(painted(cx, &entity, id(FIRST + 1)).is_none());
+    assert_eq!(top(cx, &entity, FIRST + 2), Some(39.0));
+    redraw(cx);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                style: Patch::Set(Style {
+                    height: Some(points(60.0)),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    let (extent, measured, _) =
+        cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
+    assert!((extent - 60.0).abs() < 1e-6);
+    assert!(measured);
+    // The anchor row grew below the offset, so its successors move down.
+    assert_eq!(top(cx, &entity, FIRST + 2), Some(59.0));
+    Ok(())
+}

@@ -2,7 +2,7 @@
 //! Geometry never walks omitted rows.
 use super::layout::{self, TextLeaf};
 use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position};
-use super::list_index::{Constraints, ExtentMode};
+use super::list_index::{Constraints, ExtentMode, WindowKey};
 use super::nodes::{Content, Slot};
 use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
@@ -55,6 +55,20 @@ impl Default for RowWorkBudget {
 }
 
 impl RowWorkBudget {
+    /// Starts a new surface frame: full tokens and empty admission, as `default`
+    /// gives, but keeping the admission sets' storage. A list that admitted nothing
+    /// in the ending frame drops its set, so destroyed lists hold no memory.
+    pub(super) fn reset(&mut self) {
+        self.remaining = ROW_COMPUTATIONS_PER_FRAME;
+        self.admitted.retain(|_, rows| {
+            let used = !rows.is_empty();
+            rows.clear();
+            used
+        });
+        #[cfg(test)]
+        self.computations.clear();
+    }
+
     fn admit(&mut self, list: NodeId, row: NodeId) -> bool {
         let admitted = self.admitted.entry(list).or_default();
         if admitted.contains(&row) {
@@ -71,6 +85,54 @@ impl RowWorkBudget {
         true
     }
 }
+
+/// Lets a later phase of one `layout_list_set` pass skip re-placing an estimated
+/// window when nothing the placement reads or writes changed since that list's
+/// previous placement in the pass, so a quiet frame places each window once
+/// instead of once per phase.
+///
+/// Invalidation: an entry is reused only while (1) the surface `epoch` is unchanged,
+/// which every row realization, release and layout and every executed placement
+/// bumps, so slots, Taffy dirtiness and forced row bounds are as recorded; (2) the
+/// index `revision` is unchanged, so visibility, extents and measurement validity
+/// are; (3) the window key and list geometry bits are equal; and (4) admission is
+/// not full, since full admission changes the candidate order. Entries live for one
+/// pass. The final phase also releases rows and requests continuations, so it skips
+/// only after a placement that kept no stale row and found every admitted row ready.
+#[derive(Default)]
+pub(super) struct PlacementMemo {
+    epoch: u64,
+    placed: HashMap<NodeId, Placed>,
+    /// Placements skipped (and verified as no-ops) so far.
+    #[cfg(test)]
+    skipped: usize,
+}
+
+impl PlacementMemo {
+    fn touch(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+}
+
+/// Inputs of one executed placement; see `PlacementMemo`.
+#[derive(Clone, Copy, PartialEq)]
+struct PlacementInputs {
+    epoch: u64,
+    revision: u64,
+    key: WindowKey,
+    geometry: [u64; GEOMETRY_BITS],
+}
+
+#[derive(Clone, Copy)]
+struct Placed {
+    inputs: PlacementInputs,
+    /// The placement kept no row outside the ready set and every admitted candidate
+    /// was ready, so a final-phase placement would release nothing and request no
+    /// continuation.
+    settled: bool,
+}
+
+const GEOMETRY_BITS: usize = 24;
 
 impl Renderer {
     /// Seeds a retained zero run without realizing its rows for cursor tests.
@@ -130,6 +192,12 @@ impl Renderer {
                 .max()
                 .unwrap_or(0),
         )
+    }
+
+    /// Estimated-window placements the memo skipped so far.
+    #[cfg(test)]
+    pub(crate) fn skipped_placements(&self) -> usize {
+        self.placements.skipped
     }
 
     /// Returns cumulative measurement work without changing native state.
@@ -715,6 +783,7 @@ impl Renderer {
     /// nonzero scroll offsets dormant for re-entry. A nested list costs its realized
     /// window, never its row count.
     pub(super) fn release_row(&mut self, tree: &Tree, root: Slot) {
+        self.placements.touch();
         let mut slots = Vec::new();
         let mut stack = vec![self.nodes.get(root).id];
         let mut seen = HashSet::new();
@@ -754,6 +823,7 @@ impl Renderer {
     }
 
     pub(super) fn realize_row(&mut self, tree: &Tree, id: NodeId, parent: Slot) -> Slot {
+        self.placements.touch();
         let mut pending = Pending::default();
         let root = self.queue_realize_row(tree, id, parent, &mut pending);
         self.finish(tree, pending, &[]);
@@ -835,6 +905,7 @@ impl Renderer {
         window: &Window,
     ) {
         let initial: Vec<_> = lists.iter().map(|&slot| self.nodes.ticket(slot)).collect();
+        self.placements.placed.clear();
         let phases = if self.estimated_lists.is_empty() {
             1
         } else {
@@ -1322,9 +1393,8 @@ impl Renderer {
         let old_extent = anchor_row(position)
             .and_then(|row| index.row_info(row))
             .map_or(0.0, |(_, extent)| extent);
-        let mut processed = HashSet::new();
-        let mut candidates: VecDeque<_> =
-            self.measured_candidates(tree, id, geometry, offset).into();
+        let mut candidates: VecDeque<_> = self.window_candidates(tree, id, geometry, offset).into();
+        let mut processed = HashSet::with_capacity(candidates.len());
         while let Some((row_id, priority)) = candidates.pop_front() {
             if priority != self.row_phase || !processed.insert(row_id) {
                 continue;
@@ -1414,9 +1484,7 @@ impl Renderer {
                 ));
                 scroll.place_logical(along(axis, corrected));
                 if previous_extent.to_bits() != measured.to_bits() {
-                    candidates = self
-                        .measured_candidates(tree, id, geometry, corrected)
-                        .into();
+                    candidates = self.window_candidates(tree, id, geometry, corrected).into();
                 }
             } else {
                 let extent = self
@@ -1440,6 +1508,51 @@ impl Renderer {
             }
         }
         self.place_measured_window(tree, slot, geometry, window);
+    }
+
+    /// `measured_candidates`, reused while its inputs are unchanged. Every layout phase
+    /// of every frame asks for the window, but a quiet frame changes none of them.
+    /// The order is cached in the list's index against a `WindowKey` of every input
+    /// outside the index; any visibility or extent change drops it (see `RowIndex`).
+    /// A list whose admission is full ranks only its admitted rows, which the key
+    /// does not cover, so its order is never cached or reused.
+    fn window_candidates(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+    ) -> Vec<(NodeId, u8)> {
+        let bounded = self
+            .row_work
+            .admitted
+            .get(&id)
+            .is_some_and(|rows| rows.len() == MAX_ADMITTED_ROWS);
+        if bounded {
+            return self.measured_candidates(tree, id, geometry, offset);
+        }
+        let key = window_key(tree, id, geometry, offset, self.focus.reveal);
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        if let Some(cached) = index.cached_window(key) {
+            #[cfg(test)]
+            {
+                debug_assert_eq!(
+                    cached,
+                    self.measured_candidates(tree, id, geometry, offset),
+                    "a cached window order matches a fresh one"
+                );
+            }
+            return cached.to_vec();
+        }
+        let candidates = self.measured_candidates(tree, id, geometry, offset);
+        self.list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"))
+            .cache_window(key, candidates.clone());
+        candidates
     }
 
     /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work.
@@ -1547,6 +1660,9 @@ impl Renderer {
         candidates
     }
 
+    /// Places list `slot`'s ready rows, unless `PlacementMemo` shows that this pass
+    /// already placed them from the same inputs. Test builds place anyway and assert
+    /// that the skipped placement would have changed nothing.
     fn place_measured_window(
         &mut self,
         tree: &Tree,
@@ -1556,8 +1672,110 @@ impl Renderer {
     ) {
         let id = self.nodes.get(slot).id;
         let offset = main_axis(self.list_offset(id), geometry.axis);
-        let candidates = self.measured_candidates(tree, id, geometry, offset);
+        let inputs = self.placement_inputs(tree, id, geometry, offset);
+        let unchanged = self.placements.placed.get(&id).is_some_and(|placed| {
+            Some(placed.inputs) == inputs && (self.row_phase < 3 || placed.settled)
+        });
+        if unchanged {
+            #[cfg(test)]
+            self.verify_skipped_placement(tree, slot, geometry, window);
+            return;
+        }
+        let settled = self.place_window_rows(tree, slot, geometry, offset, window);
+        self.placements.touch();
+        // Recomputed after the bump, so the next phase compares against this state.
+        match self.placement_inputs(tree, id, geometry, offset) {
+            Some(inputs) => {
+                self.placements
+                    .placed
+                    .insert(id, Placed { inputs, settled });
+            }
+            None => {
+                self.placements.placed.remove(&id);
+            }
+        }
+    }
+
+    /// Everything a placement of list `id` at `offset` reads besides admission, or
+    /// nothing when admission is full and so no placement may be skipped.
+    fn placement_inputs(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+    ) -> Option<PlacementInputs> {
+        if self
+            .row_work
+            .admitted
+            .get(&id)
+            .is_some_and(|rows| rows.len() == MAX_ADMITTED_ROWS)
+        {
+            return None;
+        }
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        Some(PlacementInputs {
+            epoch: self.placements.epoch,
+            revision: index.revision(),
+            key: window_key(tree, id, geometry, offset, self.focus.reveal),
+            geometry: geometry.bits(),
+        })
+    }
+
+    /// Runs a placement the memo skipped and asserts it changed nothing.
+    #[cfg(test)]
+    fn verify_skipped_placement(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        window: &Window,
+    ) {
+        let id = self.nodes.get(slot).id;
+        let snapshot = |renderer: &Self| {
+            let state = renderer.nodes.get(slot);
+            (
+                state.children.clone(),
+                state
+                    .children
+                    .iter()
+                    .map(|&row| {
+                        renderer
+                            .layout
+                            .forced_row_bounds(renderer.nodes.get(row).layout)
+                    })
+                    .collect::<Vec<_>>(),
+                renderer.row_work.admitted.get(&id).map(HashSet::len),
+                renderer.measurement_pending,
+            )
+        };
+        let before = snapshot(self);
+        let offset = main_axis(self.list_offset(id), geometry.axis);
+        self.place_window_rows(tree, slot, geometry, offset, window);
+        assert!(
+            before == snapshot(self),
+            "a skipped placement must be a no-op"
+        );
+        self.placements.skipped += 1;
+    }
+
+    /// Places the ready rows of list `slot` at `offset` and, in the final phase,
+    /// releases the rest. Returns whether the window is settled (see `Placed`).
+    fn place_window_rows(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        offset: f64,
+        window: &Window,
+    ) -> bool {
+        let id = self.nodes.get(slot).id;
+        let candidates = self.window_candidates(tree, id, geometry, offset);
         let mut ready = Vec::new();
+        let mut settled = true;
         for (row_id, _) in candidates {
             if !self.row_work.admit(id, row_id) {
                 continue;
@@ -1575,13 +1793,18 @@ impl Renderer {
                     start: index.start(row_id, geometry.gap, f64::from(geometry.start)),
                     extent: row_extent(index, row_id, geometry),
                 });
-            } else if self.row_phase == 3 {
-                self.measurement_pending = true;
+            } else {
+                settled = false;
+                if self.row_phase == 3 {
+                    self.measurement_pending = true;
+                }
             }
         }
-        let wanted: HashSet<_> = ready.iter().map(|placement| placement.row).collect();
+        let mut wanted = HashSet::with_capacity(ready.len());
+        wanted.extend(ready.iter().map(|placement| placement.row));
         for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
             if !wanted.contains(&self.nodes.get(row).id) {
+                settled = false;
                 if self.row_phase == 3 {
                     self.release_row(tree, row);
                 } else {
@@ -1612,6 +1835,7 @@ impl Renderer {
                 .force_row_bounds(self.nodes.get(row).layout, local);
             self.nodes.get_mut(slot).children.push(row);
         }
+        settled
     }
 
     /// The direct rows list `slot` publishes to assistive technology, in visible order:
@@ -1739,6 +1963,7 @@ impl Renderer {
         geometry: ListGeometry,
         window: &Window,
     ) -> Option<f64> {
+        self.placements.touch();
         self.counters.list_rows += 1;
         let scale = window.scale_factor();
         let id = self.nodes.get(row).id;
@@ -1904,6 +2129,26 @@ fn constrain_intrinsic_cross(style: &mut taffy::Style, cross: f32, horizontal: b
     style.inset = taffy::Rect::auto();
 }
 
+/// The inputs outside the index of list `id`'s candidate order at `offset`, with
+/// `reveal` the pending focus reveal target.
+fn window_key(
+    tree: &Tree,
+    id: NodeId,
+    geometry: ListGeometry,
+    offset: f64,
+    reveal: Option<NodeId>,
+) -> WindowKey {
+    WindowKey {
+        offset: offset.to_bits(),
+        gap: geometry.gap.to_bits(),
+        padding_start: geometry.start.to_bits(),
+        viewport: geometry.viewport.to_bits(),
+        overscan: geometry.overscan.to_bits(),
+        measurable: list_cross(geometry) > 0.0,
+        focus_row: list_row_of(tree, id, reveal),
+    }
+}
+
 fn row_start(index: &RowIndex, row: NodeId, geometry: ListGeometry) -> f64 {
     match index.mode {
         ExtentMode::Fixed(_) => {
@@ -1995,6 +2240,58 @@ struct ListGeometry {
 }
 
 impl ListGeometry {
+    /// Every field's bits, so equal arrays mean bit-identical geometry.
+    fn bits(&self) -> [u64; GEOMETRY_BITS] {
+        let Self {
+            axis,
+            horizontal,
+            placement,
+            padding,
+            border,
+            viewport,
+            start,
+            end,
+            gap,
+            extent,
+            stride,
+            count,
+            length,
+            overscan,
+            estimated,
+        } = *self;
+        let rect = |rect: taffy::Rect<f32>| {
+            [rect.left, rect.right, rect.top, rect.bottom].map(|side| u64::from(side.to_bits()))
+        };
+        let [padding_left, padding_right, padding_top, padding_bottom] = rect(padding);
+        let [border_left, border_right, border_top, border_bottom] = rect(border);
+        [
+            u64::from(axis == ListAxis::Horizontal),
+            u64::from(horizontal),
+            u64::from(placement.x.to_bits()),
+            u64::from(placement.y.to_bits()),
+            u64::from(placement.width.to_bits()),
+            u64::from(placement.height.to_bits()),
+            padding_left,
+            padding_right,
+            padding_top,
+            padding_bottom,
+            border_left,
+            border_right,
+            border_top,
+            border_bottom,
+            u64::from(viewport.to_bits()),
+            u64::from(start.to_bits()),
+            u64::from(end.to_bits()),
+            gap.to_bits(),
+            extent.to_bits(),
+            stride.to_bits(),
+            u64::try_from(count).unwrap_or(u64::MAX),
+            length.to_bits(),
+            overscan.to_bits(),
+            u64::from(estimated),
+        ]
+    }
+
     /// Fractional visible ranks `[first, last)` of the rows intersecting the viewport
     /// at logical `offset`, extended by `overscan` points on both sides, clamped to
     /// the visible row count. Rows past the content cap are still inside the span;
