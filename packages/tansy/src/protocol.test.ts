@@ -126,7 +126,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 14,
+          version: 15,
           ops: [
             {
               op: "create",
@@ -254,7 +254,7 @@ test("shared Image source byte boundaries", () => {
   for (const { variant, limit } of fixture.source_boundaries) {
     for (const excess of [0, 1]) {
       const batch = {
-        version: 14,
+        version: 15,
         ops: [
           {
             op: "create",
@@ -286,7 +286,7 @@ describe("set_input_state schema", () => {
   const accepts = (changes: Record<string, unknown>, remove: string[] = []) => {
     const candidate: Record<string, unknown> = { ...op, ...changes };
     for (const key of remove) delete candidate[key];
-    return isBatch({ version: 14, ops: [candidate] });
+    return isBatch({ version: 15, ops: [candidate] });
   };
 
   test("accepts text, selection or both", () => {
@@ -339,7 +339,7 @@ describe("set_input_state schema", () => {
   test("controlled value keeps the string rules of default_value", () => {
     const create = (text_input: Record<string, unknown>) =>
       isBatch({
-        version: 14,
+        version: 15,
         ops: [{ op: "create", id: 65536, kind: { text_input } }],
       });
     expect(create({ value: "a\u{1F600}" })).toBe(true);
@@ -377,3 +377,30 @@ test("indicator fixture batches round trip through the TypeScript schema", () =>
       expect(batchSchema.parse(step.batch)).toEqual(step.batch);
   }
 });
+
+for (const fields of [
+  {},
+  { item_extent: 40, estimated_item_extent: 40 },
+  { estimated_item_extent: null },
+  { estimated_item_extent: undefined },
+  { estimated_item_extent: 40, item_extent: undefined },
+  { estimated_item_extent: 40, extra: 1 },
+  ...[0, -1, NaN, Infinity, 16777217].map((estimated_item_extent) => ({
+    estimated_item_extent,
+  })),
+]) {
+  test(`estimated list rejects ${JSON.stringify(fields)}`, () => {
+    expect(
+      isBatch({
+        version: 15,
+        ops: [
+          {
+            op: "create",
+            id: 65536,
+            kind: { view: { list: { axis: "vertical", ...fields } } },
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+}

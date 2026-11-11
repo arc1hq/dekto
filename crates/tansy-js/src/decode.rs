@@ -184,6 +184,7 @@ pub(crate) struct Keys {
     press: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
     axis: Persistent<Atom<'static>>,
+    estimated_item_extent: Persistent<Atom<'static>>,
     item_extent: Persistent<Atom<'static>>,
     overscan: Persistent<Atom<'static>>,
     scroll: Persistent<Atom<'static>>,
@@ -293,6 +294,7 @@ impl Keys {
             list: key("list")?,
             axis: key("axis")?,
             item_extent: key("item_extent")?,
+            estimated_item_extent: key("estimated_item_extent")?,
             overscan: key("overscan")?,
             scroll: key("scroll")?,
             set: key("set")?,
@@ -1136,20 +1138,39 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn list(&self, value: Value<'_>) -> Result<Box<ListConfig>, DecodeError> {
         let (object, present) = self.scan(
             value,
-            &[&self.keys.axis, &self.keys.item_extent, &self.keys.overscan],
+            &[
+                &self.keys.axis,
+                &self.keys.item_extent,
+                &self.keys.overscan,
+                &self.keys.estimated_item_extent,
+            ],
         )?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
             "vertical" => ListAxis::Vertical,
             "horizontal" => ListAxis::Horizontal,
             _ => return Err(fail(Reason::UnknownVariant)),
         };
-        let item_extent = ItemExtent::new(number(
-            self.get(&object, &self.keys.item_extent)
+        let extent = match (present & (1 << 1) != 0, present & (1 << 3) != 0) {
+            (true, false) => tansy_core::ListExtent::Fixed(
+                ItemExtent::new(number(
+                    self.get(&object, &self.keys.item_extent)
+                        .field("item_extent")?,
+                )?)
+                .map_err(Reason::from)
+                .map_err(fail)
                 .field("item_extent")?,
-        )?)
-        .map_err(Reason::from)
-        .map_err(fail)
-        .field("item_extent")?;
+            ),
+            (false, true) => tansy_core::ListExtent::Estimated(
+                tansy_core::EstimatedItemExtent::new(number(
+                    self.get(&object, &self.keys.estimated_item_extent)
+                        .field("estimated_item_extent")?,
+                )?)
+                .map_err(Reason::from)
+                .map_err(fail)
+                .field("estimated_item_extent")?,
+            ),
+            _ => return Err(fail(Reason::VariantCount)),
+        };
         let overscan = if present & (1 << 2) != 0 {
             Some(
                 Overscan::new(number(
@@ -1164,7 +1185,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         };
         Ok(Box::new(ListConfig {
             axis,
-            item_extent,
+            extent,
             overscan,
         }))
     }

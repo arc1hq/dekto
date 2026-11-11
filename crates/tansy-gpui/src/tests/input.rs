@@ -571,7 +571,7 @@ fn inputs_outside_a_list_window_are_never_shaped() -> TestResult {
             Props {
                 list: Some(Box::new(ListConfig {
                     axis: ListAxis::Vertical,
-                    item_extent: ItemExtent::new(20.0)?,
+                    extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
                 })),
                 style: sized(200.0, 100.0),

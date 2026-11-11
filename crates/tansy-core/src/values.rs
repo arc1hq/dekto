@@ -337,3 +337,10 @@ list_scalar!(
     false,
     "finite, at least 0 and at most 16777216"
 );
+
+list_scalar!(
+    EstimatedItemExtent,
+    "estimated_item_extent",
+    true,
+    "finite, greater than 0 and at most 16777216"
+);

@@ -390,6 +390,7 @@ export function createEmitter(
     const listChanged =
       list?.axis !== previousList?.axis ||
       list?.item_extent !== previousList?.item_extent ||
+      list?.estimated_item_extent !== previousList?.estimated_item_extent ||
       list?.overscan !== previousList?.overscan;
     const scrollChanged = scroll !== (instance.props.scroll ?? "none");
     const accessibility = accessibilityDeclaration(props);

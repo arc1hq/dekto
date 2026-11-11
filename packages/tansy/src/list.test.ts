@@ -96,3 +96,36 @@ test("production List bundles omit duplicate key checks", async () => {
   expect(result.outputFiles[0]?.text).not.toContain("duplicate key");
   expect(result.outputFiles[0]?.text).not.toContain("new Set");
 });
+
+test("List accepts a measured sizing hint and emits the exclusive wire shape", () => {
+  const { itemExtent: _, ...common } = props;
+  const element = List({ ...common, estimatedItemExtent: 56 });
+  expect(
+    isValidElement<{ list: unknown }>(element) && element.props.list,
+  ).toEqual({ axis: "vertical", estimated_item_extent: 56 });
+});
+
+for (const value of [0, -1, NaN, Infinity, 16777217, null, undefined]) {
+  test(`estimatedItemExtent rejects ${value}`, () => {
+    const { itemExtent: _, ...common } = props;
+    // Reflect simulates an untyped JavaScript caller without weakening the public type.
+    expect(() =>
+      Reflect.apply(List, undefined, [
+        { ...common, estimatedItemExtent: value },
+      ]),
+    ).toThrow(/estimatedItemExtent/);
+  });
+}
+
+test("List rejects both and neither extent even from untyped callers", () => {
+  const { itemExtent: _, ...common } = props;
+  for (const invalid of [
+    common,
+    { ...props, estimatedItemExtent: 40 },
+    { ...props, estimatedItemExtent: undefined },
+  ]) {
+    expect(() => Reflect.apply(List, undefined, [invalid])).toThrow(
+      /exactly one/,
+    );
+  }
+});

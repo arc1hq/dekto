@@ -149,7 +149,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
             Props {
                 list: Some(Box::new(ListConfig {
                     axis: ListAxis::Vertical,
-                    item_extent: ItemExtent::new(extent)?,
+                    extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
                     overscan: Some(Overscan::new(0.0)?),
                 })),
                 style: sized(200.0, 100.0),
@@ -750,7 +750,7 @@ const TEXT_RAW: u64 = 400_000;
 fn list_config(extent: f64, overscan: Option<f64>) -> Result<ListConfig, Box<dyn Error>> {
     Ok(ListConfig {
         axis: ListAxis::Vertical,
-        item_extent: ItemExtent::new(extent)?,
+        extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
         overscan: overscan.map(Overscan::new).transpose()?,
     })
 }

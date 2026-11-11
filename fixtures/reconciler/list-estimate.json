@@ -1,0 +1,81 @@
+{
+  "scenario": "list-estimate",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 15,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 40
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "raw": "a"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 15,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "list": {
+              "set": {
+                "axis": "vertical",
+                "estimated_item_extent": 50
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

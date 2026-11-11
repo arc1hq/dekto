@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 14 as const;
+export const PROTOCOL_VERSION = 15 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -58,12 +58,14 @@ export interface Accessibility {
   hidden?: boolean;
   state?: AccessibilityState;
 }
-/** Fixed-extent native list declaration. */
-export interface ListConfig {
+/** Exclusive fixed or naturally measured native list declaration. */
+export type ListConfig = {
   axis: "vertical" | "horizontal";
-  item_extent: number;
   overscan?: number;
-}
+} & (
+  | { item_extent: number; estimated_item_extent?: never }
+  | { estimated_item_extent: number; item_extent?: never }
+);
 export type Length =
   | "auto"
   | { points: number; percent?: never }

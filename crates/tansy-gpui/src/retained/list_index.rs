@@ -2,14 +2,10 @@
 use std::collections::{HashMap, VecDeque};
 use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, Style};
 
-/// Native extent interpretation; the protocol selects only fixed mode until tasks 1/2.
+/// Native extent interpretation selected by the exclusive wire config.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ExtentMode {
     Fixed(f64),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "List B tasks 1/2 wire estimated mode")
-    )]
     Estimated(f64),
 }
 
@@ -519,6 +515,13 @@ impl RowIndex {
         self.row_mut(self.position(id)).attempted_frame = Some(frame);
     }
 
+    /// Whether a surviving row has a measured hint, even if its signature is stale.
+    pub(super) fn has_extent_hint(&self, id: NodeId) -> bool {
+        self.positions.get(&id).is_some_and(|&position| {
+            !matches!(self.row(position).measurement, Measurement::Unknown)
+        })
+    }
+
     /// Lazy generation mismatches are stale even for evicted or hidden rows.
     pub(super) fn measured(&self, id: NodeId) -> bool {
         matches!(self.row(self.position(id)).measurement,
@@ -554,8 +557,7 @@ impl RowIndex {
             .flat_map(|diagnostics| diagnostics.queue.drain(..))
     }
 
-    /// Narrow test-only selector until protocol tasks 1/2 expose estimated lists.
-    #[cfg(test)]
+    /// Resets incompatible measurements to the declared provisional hint.
     pub(super) fn estimate(&mut self, estimate: f64) {
         assert!(estimate.is_finite() && estimate > 0.0 && estimate <= MAX_MAGNITUDE);
         self.mode = ExtentMode::Estimated(estimate);

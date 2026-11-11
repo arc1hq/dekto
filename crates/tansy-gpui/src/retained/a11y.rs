@@ -1090,7 +1090,7 @@ mod frame_tests {
                 kind: Kind::View(Props {
                     list: Some(Box::new(ListConfig {
                         axis: ListAxis::Vertical,
-                        item_extent: ItemExtent::new(20.0)?,
+                        extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: Some(Overscan::new(0.0)?),
                     })),
                     style: Style {
@@ -1246,7 +1246,7 @@ mod frame_tests {
         };
         list_props.list = Some(Box::new(ListConfig {
             axis: ListAxis::Vertical,
-            item_extent: ItemExtent::new(20.0)?,
+            extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
             overscan: Some(Overscan::new(80.0)?),
         }));
         ops.extend(tests::create(65_552, Kind::View(list_props), 65_536));

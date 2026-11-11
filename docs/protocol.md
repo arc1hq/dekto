@@ -1,4 +1,4 @@
-# Tansy protocol version 14
+# Tansy protocol version 15
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":14,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":14}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":15,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":15}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -200,9 +200,11 @@
 ## Lists
 
 `list` is a View-only optional prop. Its exact shape is
-`{"axis":"vertical","item_extent":40,"overscan":120}`. `axis` is required and
-is `"vertical"` or `"horizontal"`. `item_extent` is required, finite, greater
-than zero and at most 2^24 points. `overscan` is optional, finite, at least zero
+`{"axis":"vertical","item_extent":40,"overscan":120}` (fixed) or
+`{"axis":"vertical","estimated_item_extent":40,"overscan":120}` (measured).
+`axis` is required and is `"vertical"` or `"horizontal"`. Exactly one extent
+field is required; both are finite, greater than zero and at most 2^24 points.
+Both fields together, even with one explicitly undefined, fail decode. `overscan` is optional, finite, at least zero
 and at most 2^24 points; absence selects the native default. Null, undefined,
 missing required fields and unknown keys fail decode. Text has no `list` field.
 A Rust-built Text with a list, or a non-keep list patch on Text, fails apply
@@ -217,11 +219,11 @@ mode with the other in one patch is legal. Separate ops cannot temporarily
 violate this rule, even if a later op would fix it. Failure rolls back the
 whole batch.
 
-The native windowing contract for stage A2 is:
+The native windowing contract in version 15 is:
 
 - Each direct child is one row, in child order. Rows lie back to back along
   `axis`, separated by the list's `gap`, inside its padding box.
-- Every row's main-axis size is exactly `item_extent`. Its own main-axis size,
+- In fixed mode every row's main-axis size is exactly `item_extent`. Its own main-axis size,
   min/max, basis, grow, shrink and main-axis margins are ignored.
 - Rows stretch across the list's content box. Their cross-axis size styles
   are ignored; cross-axis margins still apply. Layout inside a row is ordinary.
@@ -261,10 +263,10 @@ The native windowing contract for stage A2 is:
   content. Content shorter than the viewport, or too short to hold the anchor at
   its position, scrolls only as far as it can. Reaching the end does not make the
   list follow later appends: rows appended below keep the current content in
-  place. A change of `axis`, and turning a View into a list, start at offset
+  place. A change of `axis` or fixed/measured mode, and turning a View into a list, start at offset
   zero. A list hidden by `hidden` keeps its anchor and restores it when shown.
   A rejected batch changes neither offset nor anchor. A `list` patch that keeps
-  `item_extent` (an `overscan` or `axis` change) does not rebuild the row index.
+  the extent mode and value (an `overscan` or `axis` change) does not rebuild the row index.
   Hover, pressed and focus overlays that change gap or padding are not commits
   and are not anchored. A focus reveal, applied after anchoring, still moves the
   list.
@@ -282,7 +284,7 @@ The native windowing contract for stage A2 is:
   revealed as in any scroll container, and the window follows the resulting
   offset in the same frame. A focused row leaving the window keeps focus.
 
-Stage A retains every React row in the core tree; stage A2 realizes only the
+Both modes retain every React row in the core tree and realize only the
 native window described above. Leaving that window is not a hide or detach:
 focus and a held press survive, but release can complete a press only on a
 currently hit-tested target. Nested native scroll offsets survive window eviction;
@@ -290,8 +292,49 @@ layout and shaped text are released and rebuilt on re-entry. Rows beyond the
 content cap, or in a zero-sized viewport, remain in Tab order and may hold
 focus, but cannot be revealed or draw a focus ring.
 JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
-itemExtent, optional horizontal, overscan (points), style and hidden. It emits
+exactly one of itemExtent or estimatedItemExtent, optional horizontal, overscan (points), style and hidden. It emits
 one list View with scroll none and one keyed host View wrapper per item.
+
+In measured mode, `estimated_item_extent` is a provisional border-box main-axis
+hint, excluding gap, for never-measured rows. Native Taffy layout uses definite
+cross space and intrinsic main space, respecting the row's main size/min/max;
+main margins and sibling flex grow/shrink/basis do not participate. Actual row
+extents may be zero. Hidden rows contribute neither extent nor gap. Dirty and
+evicted rows retain their last measured extent as a hint. An estimate edit
+updates only never-measured rows; same-axis edits preserve measured hints.
+Mode changes discard all measurements. Axis changes retain the index but reset incompatible measurement hints to the
+declared estimate.
+
+The surface shares a budget of 32 row-island computations per native frame,
+including nested lists, re-entry and focus retries. Each measured list admits
+at most 512 distinct candidates/ready islands per frame. Focus destinations
+come first, then visible anchors, viewport rows and overscan; lists share work
+fairly across continuation frames. Unready rows reserve native placeholder
+space and show the list background, without hit targets, press completion or
+focus rings. Cached clean rows can paint. Native continuation frames stop when
+eligible admitted work is complete; pathological dense windows may remain
+partly placeholders. No JS callback or per-frame wire message is involved.
+
+Measurement corrections preserve the leading keyed anchor's screen position,
+subject to content clamping, using f64 prefix geometry before narrowing to
+device coordinates. Content inside the anchor may reflow. During pending focus
+reveal, the destination row instead holds its screen position while measurements
+settle. A commit re-establishes the canonical leading anchor. A focus destination
+that cannot become ready this frame remains pending and gets priority on the
+next frame. New navigation supersedes it; moving wheel input or pointer press
+cancels the old reveal. An unreachable destination (content cap, empty main
+viewport, or zero cross extent in an estimated list) drops the reveal while
+keeping focus. Native window selection uses logical visible/overscan intervals independently
+of which rows have ready islands. Accessibility uses logical viewport rows
+plus their neighbours, including placeholders.
+
+Invalid measured geometry keeps the prior hint and reports the native-only
+`RenderDiagnostic::InvalidExtent { list, row }`, at most once per row/signature,
+after layout/paint outside the surface lease. This is neither an ApplyError nor
+a wire event; no measurement or offset crosses the protocol. The rejected row
+can render clipped to its retained hint. All list content is capped at 2^24
+points; f64 prefix sums and subtract-before-narrowing keep placement precision
+independent of long scroll offsets.
 
 ## Focus and keyboard
 
@@ -355,7 +398,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":14,"ops":[]}`. Both fields are required.
+A Batch is `{"version":15,"ops":[]}`. Both fields are required.
 
 | Op              | Exact example                                                                                              | Semantics                                                                                     |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -376,7 +419,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 14,
+  "version": 15,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -775,7 +818,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":14}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":15}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -853,3 +896,9 @@ Version 12 adds the retained, patchable `accessibility` declaration on View, Tex
 Version 13 adds controlled TextInput: `value` on create selects controlled mode; the conditional `set_input_state` op with stale/echo/composition rules; the `input_revision` error; the required `sync` field of `change_text` with its coalescing rule; and the `NodeChange::input_reply` (ack/resync) change-set field. Native reply posting and the JS controlled wrapper are the next stage.
 
 Version 14 adds the ActivityIndicator leaf with the `animating` declaration, common props, and the `indicator` change-set flag. No new error codes or events.
+
+Version 15 adds exclusive `estimated_item_extent` / `estimatedItemExtent` sizing,
+native measured placeholders and budgeted convergence. Existing fixed declarations
+keep their wire shape; update version constants in bundles and native binaries
+together. Both modes use keyed commit anchoring; changing mode or axis resets to
+the new mode's clamped start. There is no version fallback or new host function.

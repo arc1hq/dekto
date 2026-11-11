@@ -440,3 +440,41 @@ export type ControlledInputTypeChecks = [
       : false
   >,
 ];
+
+type CommonList = Omit<ListProps<number>, "itemExtent" | "estimatedItemExtent">;
+export type EstimatedListTypeChecks = [
+  Reject<
+    {
+      axis: "vertical";
+      item_extent: number;
+      estimated_item_extent: number;
+    } extends Wire.ListConfig
+      ? true
+      : false
+  >,
+  Reject<{ axis: "vertical" } extends Wire.ListConfig ? true : false>,
+  Reject<CommonList extends ListProps<number> ? true : false>,
+  Reject<
+    CommonList & {
+      itemExtent: number;
+      estimatedItemExtent: number;
+    } extends ListProps<number>
+      ? true
+      : false
+  >,
+  Reject<
+    CommonList & {
+      itemExtent: undefined;
+      estimatedItemExtent: number;
+    } extends ListProps<number>
+      ? true
+      : false
+  >,
+];
+const measuredRows: ListProps<{ id: string }> = {
+  data: typedRows.data,
+  estimatedItemExtent: 56,
+  keyExtractor: typedRows.keyExtractor,
+  renderItem: typedRows.renderItem,
+};
+List(measuredRows);

@@ -4,7 +4,7 @@ Each JSON file is an independent runtime session:
 `{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
 Register roots in order, then process steps in order on the same Tree.
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
-An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 14 stable codes);
+An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 15 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
 
 Snapshots include every retained node in ascending ID order, including detached

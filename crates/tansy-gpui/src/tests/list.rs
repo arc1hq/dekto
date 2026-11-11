@@ -12,7 +12,7 @@ fn config(
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
         axis,
-        item_extent: ItemExtent::new(extent)?,
+        extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
         overscan: overscan.map(Overscan::new).transpose()?,
     }))
 }
@@ -5142,5 +5142,161 @@ fn fixed_to_estimated_through_the_seam_and_back_keeps_geometry_and_modes_apart()
     assert_eq!(top(cx, &entity, FIRST + 21), Some(25.0));
     assert_eq!(measurements(cx), settled, "fixed mode never measures");
     assert_eq!(cx.update(gpui::Window::simulate_next_frame), 0);
+    Ok(())
+}
+
+fn measured_config(
+    axis: ListAxis,
+    extent: f64,
+    overscan: f64,
+) -> Result<Box<ListConfig>, Box<dyn Error>> {
+    Ok(Box::new(ListConfig {
+        axis,
+        extent: tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(extent)?),
+        overscan: Some(Overscan::new(overscan)?),
+    }))
+}
+
+#[::core::prelude::v1::test]
+fn wire_estimated_modes_measure_reset_and_remove_native_state() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.height = Some(points(35.0));
+            props.style.width = Some(points(50.0));
+        }
+    }
+    commit(cx, &entity, ops)?;
+    wheel(cx, 600.0, false);
+    let patch = |list| Op::Patch {
+        id: id(LIST),
+        props: PropsPatch {
+            list,
+            ..PropsPatch::default()
+        },
+    };
+    commit(
+        cx,
+        &entity,
+        vec![patch(Patch::Set(measured_config(
+            ListAxis::Vertical,
+            20.0,
+            0.0,
+        )?))],
+    )?;
+    settle(cx);
+    assert_offset(cx, &entity, 0.0);
+    assert_eq!(top(cx, &entity, FIRST + 1), Some(35.0));
+    cx.update(|_, cx| {
+        let renderer = &entity.read(cx).renderer;
+        assert_eq!(renderer.estimated_list_count(), 1);
+        assert_eq!(
+            renderer.measured_row(id(LIST), id(FIRST)).0.to_bits(),
+            35.0_f64.to_bits()
+        );
+        assert!(renderer.measured_row(id(LIST), id(FIRST)).1);
+        assert!(!renderer.measured_row(id(LIST), id(FIRST + 99)).1);
+    });
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    commit(
+        cx,
+        &entity,
+        vec![patch(Patch::Set(measured_config(
+            ListAxis::Vertical,
+            60.0,
+            0.0,
+        )?))],
+    )?;
+    cx.update(|_, cx| {
+        let renderer = &entity.read(cx).renderer;
+        assert_eq!(
+            renderer.measured_row(id(LIST), id(FIRST)).0.to_bits(),
+            35.0_f64.to_bits()
+        );
+        assert_eq!(
+            renderer.measured_row(id(LIST), id(FIRST + 99)).0.to_bits(),
+            60.0_f64.to_bits()
+        );
+    });
+    let edited = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(edited.list_rebuilds, before.list_rebuilds + 1);
+    wheel(cx, 300.0, false);
+    assert_offset(cx, &entity, 300.0);
+    for axis in [ListAxis::Vertical, ListAxis::Horizontal] {
+        commit(
+            cx,
+            &entity,
+            vec![patch(Patch::Set(measured_config(axis, 60.0, 10.0)?))],
+        )?;
+    }
+    let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    assert_eq!(
+        after.list_rebuilds, edited.list_rebuilds,
+        "overscan and axis preserve the index"
+    );
+    assert_offset(cx, &entity, 0.0);
+    wheel(cx, 300.0, true);
+    verify_fixed_and_removed_modes(cx, &entity)
+}
+
+fn verify_fixed_and_removed_modes(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+) -> TestResult {
+    let patch = |list| Op::Patch {
+        id: id(LIST),
+        props: PropsPatch {
+            list,
+            ..PropsPatch::default()
+        },
+    };
+    commit(
+        cx,
+        entity,
+        vec![patch(Patch::Set(config(
+            ListAxis::Vertical,
+            25.0,
+            Some(0.0),
+        )?))],
+    )?;
+    assert_offset(cx, entity, 0.0);
+    assert_eq!(top(cx, entity, FIRST + 1), Some(25.0));
+    let measurements = cx.update(|_, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .measurement_counters()
+            .list_measurements
+    });
+    wheel(cx, 300.0, false);
+    assert_eq!(
+        cx.update(|_, cx| entity
+            .read(cx)
+            .renderer
+            .measurement_counters()
+            .list_measurements),
+        measurements
+    );
+    commit(
+        cx,
+        entity,
+        vec![patch(Patch::Set(measured_config(
+            ListAxis::Vertical,
+            20.0,
+            0.0,
+        )?))],
+    )?;
+    commit(cx, entity, vec![patch(Patch::Reset)])?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.estimated_list_count()),
+        0
+    );
     Ok(())
 }

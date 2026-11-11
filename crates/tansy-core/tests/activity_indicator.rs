@@ -88,7 +88,7 @@ fn rust_declarations_reject_container_props() {
         Props {
             list: Some(Box::new(ListConfig {
                 axis: ListAxis::Vertical,
-                item_extent: ItemExtent::new(20.0).unwrap(),
+                extent: ListExtent::Fixed(ItemExtent::new(20.0).unwrap()),
                 overscan: None,
             })),
             ..Props::default()

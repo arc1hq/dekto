@@ -156,7 +156,7 @@ fn wrong_version_is_batch_error() {
         Err(ApplyError::Batch {
             reason: Reason::Version {
                 actual: 1,
-                expected: 14
+                expected: 15
             }
         })
     );
@@ -585,7 +585,7 @@ fn rust_text_cannot_carry_or_patch_list() {
     let node = id(65536);
     let config = ListConfig {
         axis: ListAxis::Vertical,
-        item_extent: ItemExtent::new(40.0).unwrap(),
+        extent: ListExtent::Fixed(ItemExtent::new(40.0).unwrap()),
         overscan: None,
     };
     let mut tree = Tree::new();
@@ -634,4 +634,40 @@ fn rust_text_cannot_carry_or_patch_list() {
         );
         assert_eq!(tree, before);
     }
+}
+
+#[test]
+fn estimated_mode_switch_rolls_back_and_preserves_conflict_precedence() {
+    let mut tree = Tree::new();
+    tree.apply(
+        serde_json::from_value(json!({"version":15,"ops":[
+            {"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":40}}}}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let before = tree.clone();
+    let switched: Batch = serde_json::from_value(json!({"version":15,"ops":[
+        {"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","estimated_item_extent":40}}}},
+        {"op":"patch","id":65536,"props":{"scroll":{"set":"vertical"}}}
+    ]})).unwrap();
+    assert_eq!(
+        tree.apply(switched),
+        Err(ApplyError::Op {
+            op: 1,
+            reason: Reason::Conflict { id: id(65536) }
+        })
+    );
+    assert_eq!(tree, before);
+    let conflict: Batch = serde_json::from_value(json!({"version":15,"ops":[
+        {"op":"create","id":65537,"kind":{"view":{"list":{"axis":"vertical","estimated_item_extent":40},"scroll":"vertical"}}}
+    ]})).unwrap();
+    assert_eq!(
+        tree.apply(conflict),
+        Err(ApplyError::Op {
+            op: 0,
+            reason: Reason::Conflict { id: id(65537) }
+        })
+    );
+    assert_eq!(tree, before);
 }

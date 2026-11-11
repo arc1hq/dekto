@@ -40,7 +40,7 @@ globalThis.api={
  controlled(policy,initial,extra={},record=()=>{}){root.render(h(Controlled,{policy,initial,extra,record}))},
  setParentValue(value){setParentValue(value)},
  queueEditorText(text){queueEditorText(text)},
- virtualList(values,extent=40,decorated=false){root.render(h(List,{data:values,itemExtent:extent,...(decorated?{overscan:0}:{}),keyExtractor:String,renderItem:({item})=>decorated?h(View,{hidden:item==='3',accessibilityElementsHidden:item==='4',focusable:Number(item)%2===0,accessibilityLabel:'Declared row '+item,onPress:()=>{},onFocus:()=>{},onBlur:()=>{},focusStyle:{backgroundColor:'#ffaaaa'},style:{height:36,justifyContent:'center'}},h(Text,null,'List text '+item)):h(Text,null,item)}))},
+ virtualList(values,extent=40,decorated=false,estimated=false){root.render(h(List,{data:values,...(estimated?{estimatedItemExtent:extent}:{itemExtent:extent}),...(decorated?{overscan:0}:{}),keyExtractor:String,renderItem:({item})=>decorated?h(View,{hidden:item==='3',accessibilityElementsHidden:item==='4',focusable:Number(item)%2===0,accessibilityLabel:'Declared row '+item,onPress:()=>{},onFocus:()=>{},onBlur:()=>{},focusStyle:{backgroundColor:'#ffaaaa'},style:{height:36,justifyContent:'center'}},h(Text,null,'List text '+item)):h(Text,null,item)}))},
  show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
  text(value){root.render(h(Text,null,value))},
  list(values){root.render(h(View,null,values.map(value=>h(Text,{key:value},value))))},
@@ -98,7 +98,12 @@ type API = {
   ): void;
   setParentValue(value: string): void;
   queueEditorText(text: string): void;
-  virtualList(values: string[], extent?: number, decorated?: boolean): void;
+  virtualList(
+    values: string[],
+    extent?: number,
+    decorated?: boolean,
+    estimated?: boolean,
+  ): void;
   rawActivity(mode: string, value: string): void;
   hiddenProp(hidden: boolean): void;
   second(): void;
@@ -135,9 +140,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 14, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 15, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(14);
+      expect(ack.version).toBe(15);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -1140,7 +1145,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(21);
+  ).toHaveLength(22);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -1796,4 +1801,21 @@ test("List item accessibility labels wrapper rows and equal callback results sen
     { op: "patch", props: { accessibility: { set: { label: "Item a" } } } },
     { op: "patch", props: { accessibility: { set: { label: "Item b" } } } },
   ]);
+});
+
+scenario("list-estimate", (runtime) => {
+  runtime.api.virtualList(["a"], 40, false, true);
+  runtime.drain();
+  runtime.api.virtualList(["a"], 50, false, true);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { list: { set: { axis: "vertical", estimated_item_extent: 50 } } },
+    },
+  ]);
+  runtime.api.virtualList(["a"], 50, false, true);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
 });

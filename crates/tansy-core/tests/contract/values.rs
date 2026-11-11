@@ -408,6 +408,11 @@ fn list_measurements_enforce_every_bound_and_name_the_field() {
         if let Err(error) = extent {
             assert!(error.to_string().contains("item_extent"));
         }
+        let estimate = EstimatedItemExtent::new(value);
+        assert_eq!(estimate.is_ok(), value == MAX_MAGNITUDE);
+        if let Err(error) = estimate {
+            assert!(error.to_string().contains("estimated_item_extent"));
+        }
         let overscan = Overscan::new(value);
         assert_eq!(overscan.is_ok(), value == 0.0 || value == MAX_MAGNITUDE);
         if let Err(error) = overscan {
@@ -620,4 +625,32 @@ fn change_text_wire_is_exact_and_rejects_lone_surrogates() {
     let mut invalid = wire;
     invalid["priority"] = json!("default");
     assert!(serde_json::from_value::<Event>(invalid).is_err());
+}
+
+#[test]
+fn estimated_list_flat_wire_is_strict_and_round_trips() {
+    for value in [
+        json!({"axis":"vertical"}),
+        json!({"axis":"vertical","item_extent":40,"estimated_item_extent":40}),
+        json!({"axis":"vertical","estimated_item_extent":null}),
+        json!({"axis":"vertical","estimated_item_extent":40,"extra":0}),
+        json!({"axis":"vertical","estimated_item_extent":40,"overscan":null}),
+    ] {
+        assert!(serde_json::from_value::<ListConfig>(value).is_err());
+    }
+    for extent in [0.0, -1.0, MAX_MAGNITUDE + 1.0] {
+        assert!(
+            serde_json::from_value::<ListConfig>(
+                json!({"axis":"vertical","estimated_item_extent":extent})
+            )
+            .is_err()
+        );
+    }
+    let wire = json!({"axis":"horizontal","estimated_item_extent":40.0,"overscan":0.0});
+    let config: ListConfig = serde_json::from_value(wire.clone()).unwrap();
+    assert!(matches!(config.extent, ListExtent::Estimated(_)));
+    assert_eq!(serde_json::to_value(config).unwrap(), wire);
+    assert_eq!(size_of::<ListConfig>(), 40);
+    assert_eq!(size_of::<Op>(), 448);
+    assert_eq!(size_of::<Props>(), 392);
 }

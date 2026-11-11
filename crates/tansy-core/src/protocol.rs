@@ -1187,7 +1187,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
     }
 }
 
-/// Main axis of a fixed-extent list.
+/// Main axis of a native fixed or measured list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -1198,25 +1198,111 @@ pub enum ListAxis {
     Horizontal,
 }
 
-/// Validated fixed-extent list declaration; offsets remain native state.
+/// Exactly one validated sizing mode for a native list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ListExtent {
+    /// Every row has this exact main-axis border-box size.
+    Fixed(crate::ItemExtent),
+    /// Never-measured rows use this hint until native layout replaces it.
+    Estimated(crate::EstimatedItemExtent),
+}
+
+impl ListExtent {
+    /// Returns the declared fixed size or provisional estimate in points.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        match self {
+            Self::Fixed(value) => value.get(),
+            Self::Estimated(value) => value.get(),
+        }
+    }
+}
+
+/// Validated list declaration; offsets and measurements remain native state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "serde", serde(from = "ListWire", into = "ListWire"))]
 pub struct ListConfig {
     /// Axis along which rows advance and scroll.
     pub axis: ListAxis,
-    /// Exact main-axis row size, strictly positive and at most 2^24 points.
-    pub item_extent: crate::ItemExtent,
+    /// Exclusive fixed or estimated main-axis sizing declaration.
+    pub extent: ListExtent,
     /// Window extension on either side; absent means one viewport length.
-    #[cfg_attr(
-        feature = "serde",
-        serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "decode_overscan"
-        )
-    )]
     pub overscan: Option<crate::Overscan>,
+}
+
+// Separate strict variants preserve the flat wire shape and reject both/neither,
+// including explicit nulls, without allowing invalid public Rust configurations.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum ListWire {
+    Fixed(FixedListWire),
+    Estimated(EstimatedListWire),
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixedListWire {
+    axis: ListAxis,
+    item_extent: crate::ItemExtent,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "decode_overscan"
+    )]
+    overscan: Option<crate::Overscan>,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EstimatedListWire {
+    axis: ListAxis,
+    estimated_item_extent: crate::EstimatedItemExtent,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "decode_overscan"
+    )]
+    overscan: Option<crate::Overscan>,
+}
+
+#[cfg(feature = "serde")]
+impl From<ListWire> for ListConfig {
+    fn from(value: ListWire) -> Self {
+        match value {
+            ListWire::Fixed(value) => Self {
+                axis: value.axis,
+                extent: ListExtent::Fixed(value.item_extent),
+                overscan: value.overscan,
+            },
+            ListWire::Estimated(value) => Self {
+                axis: value.axis,
+                extent: ListExtent::Estimated(value.estimated_item_extent),
+                overscan: value.overscan,
+            },
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<ListConfig> for ListWire {
+    fn from(value: ListConfig) -> Self {
+        match value.extent {
+            ListExtent::Fixed(item_extent) => Self::Fixed(FixedListWire {
+                axis: value.axis,
+                item_extent,
+                overscan: value.overscan,
+            }),
+            ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
+                axis: value.axis,
+                estimated_item_extent,
+                overscan: value.overscan,
+            }),
+        }
+    }
 }
 
 #[cfg(feature = "serde")]

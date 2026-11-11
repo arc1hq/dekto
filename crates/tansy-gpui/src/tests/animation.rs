@@ -250,7 +250,7 @@ fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
             list: if virtualized {
                 Some(Box::new(tansy_core::ListConfig {
                     axis: tansy_core::ListAxis::Vertical,
-                    item_extent: tansy_core::ItemExtent::new(20.0)?,
+                    extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
                     overscan: Some(tansy_core::Overscan::new(0.0)?),
                 }))
             } else {

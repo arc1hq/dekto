@@ -165,6 +165,12 @@ impl Renderer {
         )
     }
 
+    /// Membership seam detects stale estimated state even after list mode removal.
+    #[cfg(test)]
+    pub(crate) fn estimated_list_count(&self) -> usize {
+        self.estimated_lists.len()
+    }
+
     /// Follows only changed ancestry, including nodes without realized slots.
     pub(super) fn invalidate_measurements(
         &mut self,
@@ -246,14 +252,13 @@ impl Renderer {
         for node in tree.nodes() {
             if props(node).is_some_and(|props| props.list.is_some()) {
                 self.lists.insert(node.id());
-                self.rebuild_list_index(node);
+                self.rebuild_list_index(node, false);
             }
         }
     }
 
-    fn rebuild_list_index(&mut self, node: NodeRef<'_>) {
+    fn rebuild_list_index(&mut self, node: NodeRef<'_>, configuration_changed: bool) {
         self.counters.list_rebuilds += 1;
-        let extent = list_extent(node);
         let previous = self.list_indices.get(&node.id()).or_else(|| {
             self.list_restores
                 .get(&node.id())
@@ -262,10 +267,14 @@ impl Renderer {
                     PresentedRows::Edited(_) => None,
                 })
         });
-        let mode = previous.map_or(ExtentMode::Fixed(extent), |index| match index.mode {
-            ExtentMode::Fixed(_) => ExtentMode::Fixed(extent),
-            measured @ ExtentMode::Estimated(_) => measured,
-        });
+        let mode = list_mode(node);
+        // Structural edits preserve native sizing; explicit config patches select
+        // the declared mode. This also keeps the legacy headless selector useful.
+        let mode = if configuration_changed {
+            mode
+        } else {
+            previous.map_or(mode, |index| index.mode)
+        };
         let axis = props(node)
             .and_then(|props| props.list.as_deref())
             .unwrap_or_else(|| unreachable!("list config"))
@@ -274,13 +283,18 @@ impl Renderer {
             .list_restores
             .get(&node.id())
             .is_none_or(|restore| restore.presented.configuration.axis == axis);
-        let retained = previous.filter(|_| compatible && matches!(mode, ExtentMode::Estimated(_)));
+        let retained = previous.filter(|index| {
+            compatible
+                && matches!(mode, ExtentMode::Estimated(_))
+                && matches!(index.mode, ExtentMode::Estimated(_))
+        });
         let mut index = RowIndex::build_extents(node.children().map(|child| {
             self.counters.child_reads += 1;
             let fallback = match mode {
                 ExtentMode::Fixed(value) | ExtentMode::Estimated(value) => value,
             };
             let extent = retained
+                .filter(|index| index.has_extent_hint(child.id()))
                 .and_then(|index| index.row_info(child.id()))
                 .map_or(fallback, |(_, extent)| extent);
             (
@@ -354,26 +368,14 @@ impl Renderer {
             }
             // One rebuild per list per commit, from its final children: the core
             // change set names each node once, however many sibling ops it took.
-            // Every row stores `item_extent`, so only a list patch that changes it
-            // rebuilds. Estimated axis changes also discard incompatible extent hints;
-            // fixed axis and all overscan patches keep the index.
+            // Mode and declared-value changes rebuild once; axis and overscan
+            // preserve the index. Axis signatures invalidate incompatible measurements.
             let rebuild = change.created
                 || change.children
-                || self.list_indices.get(&change.id).is_none_or(|index| {
-                    change.list
-                        && (indexed_extent(index) != Some(list_extent(node).to_bits())
-                            || (matches!(index.mode, ExtentMode::Estimated(_))
-                                && self
-                                    .list_presented
-                                    .get(&change.id)
-                                    .is_some_and(|presented| {
-                                        props(node)
-                                            .and_then(|props| props.list.as_deref())
-                                            .is_some_and(|config| {
-                                                config.axis != presented.configuration.axis
-                                            })
-                                    })))
-                });
+                || self
+                    .list_indices
+                    .get(&change.id)
+                    .is_none_or(|index| change.list && index.mode != list_mode(node));
             if !change.created && (rebuild || change.list || change.style) {
                 // Only a child-list change can drop the anchor row from membership.
                 let kind = if change.children {
@@ -383,8 +385,23 @@ impl Renderer {
                 };
                 self.begin_restore(change.id, kind, rebuild);
             }
+            if change.list
+                && !rebuild
+                && self
+                    .list_presented
+                    .get(&change.id)
+                    .is_some_and(|presented| {
+                        props(node)
+                            .and_then(|props| props.list.as_deref())
+                            .is_some_and(|config| config.axis != presented.configuration.axis)
+                    })
+                && let Some(index) = self.list_indices.get_mut(&change.id)
+                && let ExtentMode::Estimated(estimate) = index.mode
+            {
+                index.estimate(estimate);
+            }
             if rebuild {
-                self.rebuild_list_index(node);
+                self.rebuild_list_index(node, change.list);
             }
         }
         // Detach each old parent once before releasing any moved islands. This also
@@ -912,7 +929,7 @@ impl Renderer {
         let style = super::overlay::effective(list_props, self.activity(state.id, list_props));
         let gap = style.gap.map_or(0.0, tansy_core::NonNegative::get);
         let axis = config.axis;
-        let extent = config.item_extent.get();
+        let extent = config.extent.get();
         let stride = extent + gap;
         let index = self
             .list_indices
@@ -2017,24 +2034,16 @@ fn device_position(position: f64, offset: f64, scale: f32) -> f32 {
     crate::style::number((position - offset) * f64::from(scale))
 }
 
-/// Declared `item_extent` of list `node`.
-fn list_extent(node: NodeRef<'_>) -> f64 {
-    props(node)
+/// Exclusive native interpretation of a validated list declaration.
+fn list_mode(node: NodeRef<'_>) -> ExtentMode {
+    match props(node)
         .and_then(|props| props.list.as_deref())
         .unwrap_or_else(|| unreachable!("indexed nodes are lists"))
-        .item_extent
-        .get()
-}
-
-/// Bits of the extent a fixed list's index was built with, or None for no rows.
-/// `rebuild_list_index` is the only writer of fixed lists' extents and gives every
-/// row the same one, so the first row speaks for all of them.
-fn indexed_extent(index: &RowIndex) -> Option<u64> {
-    let first = index.identities().next()?;
-    let (_, extent) = index
-        .row_info(first)
-        .unwrap_or_else(|| unreachable!("indexed identities have rows"));
-    Some(extent.to_bits())
+        .extent
+    {
+        tansy_core::ListExtent::Fixed(value) => ExtentMode::Fixed(value.get()),
+        tansy_core::ListExtent::Estimated(value) => ExtentMode::Estimated(value.get()),
+    }
 }
 
 fn count_points(count: usize) -> f64 {

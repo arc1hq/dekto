@@ -511,7 +511,7 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
                     props.scroll = Scroll::None;
                     props.list = Some(Box::new(tansy_core::ListConfig {
                         axis: tansy_core::ListAxis::Vertical,
-                        item_extent: tansy_core::ItemExtent::new(25.0)?,
+                        extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(25.0)?),
                         overscan: None,
                     }));
                 }

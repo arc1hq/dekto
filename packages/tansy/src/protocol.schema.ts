@@ -38,13 +38,22 @@ export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "bold"]);
 export const overflow = z.enum(["visible", "hidden"]);
 export const scroll = z.enum(["none", "vertical", "horizontal", "both"]);
-export const list = z
-  .strictObject({
-    axis: z.enum(["vertical", "horizontal"]),
-    item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
-    overscan: nonnegative.optional(),
-  })
-  .refine((value) => !("overscan" in value) || value.overscan !== undefined);
+export const list = z.union([
+  z
+    .strictObject({
+      axis: z.enum(["vertical", "horizontal"]),
+      item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
+      overscan: nonnegative.optional(),
+    })
+    .refine((value) => !("overscan" in value) || value.overscan !== undefined),
+  z
+    .strictObject({
+      axis: z.enum(["vertical", "horizontal"]),
+      estimated_item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
+      overscan: nonnegative.optional(),
+    })
+    .refine((value) => !("overscan" in value) || value.overscan !== undefined),
+]);
 export const cursor = z.enum(["default", "pointer", "text"]);
 export const accessibilityRole = z.enum([
   "none",

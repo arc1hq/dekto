@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "create",
@@ -25,7 +25,7 @@
       ]
     },
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "patch",
@@ -41,7 +41,7 @@
       ]
     },
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "patch",
@@ -55,7 +55,7 @@
       ]
     },
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "remove",
@@ -93,7 +93,7 @@
       ]
     },
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "text",
@@ -139,7 +139,7 @@
       ]
     },
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "remove",
@@ -186,7 +186,7 @@
       ]
     },
     {
-      "version": 14,
+      "version": 15,
       "ops": [
         {
           "op": "remove",

@@ -673,7 +673,7 @@ fn text_only_commits_and_reused_marks_survive_empty_failed_and_root_commits() {
 fn focus_props_decode_change_reset_keep_and_rollback() {
     for kind in ["view", "text"] {
         let mut tree = Tree::new();
-        let create: Batch = serde_json::from_value(json!({"version":14,"ops":[{"op":"create","id":65536,"kind":{kind:{"focusable":true,"focus_style":{"opacity":0.5}}}}]})).unwrap();
+        let create: Batch = serde_json::from_value(json!({"version":15,"ops":[{"op":"create","id":65536,"kind":{kind:{"focusable":true,"focus_style":{"opacity":0.5}}}}]})).unwrap();
         tree.apply(create).unwrap();
         for (props, changed) in [
             (json!({"focusable":"keep","focus_style":"keep"}), false),
@@ -689,7 +689,7 @@ fn focus_props_decode_change_reset_keep_and_rollback() {
             ),
         ] {
             let decoded: Batch = serde_json::from_value(
-                json!({"version":14,"ops":[{"op":"patch","id":65536,"props":props}]}),
+                json!({"version":15,"ops":[{"op":"patch","id":65536,"props":props}]}),
             )
             .unwrap();
             let before = tree.clone();
@@ -764,11 +764,24 @@ fn list_changes_only_when_retained_configuration_changes() {
         (json!({"set":{"axis":"vertical","item_extent":40}}), true),
         (json!("keep"), false),
         (json!({"set":{"axis":"vertical","item_extent":40}}), false),
+        (
+            json!({"set":{"axis":"vertical","estimated_item_extent":40}}),
+            true,
+        ),
+        (
+            json!({"set":{"axis":"vertical","estimated_item_extent":40}}),
+            false,
+        ),
+        (
+            json!({"set":{"axis":"vertical","estimated_item_extent":50}}),
+            true,
+        ),
+        (json!({"set":{"axis":"vertical","item_extent":50}}), true),
         (json!("reset"), true),
         (json!("reset"), false),
     ] {
         let batch = serde_json::from_value(
-            json!({"version":14,"ops":[{"op":"patch","id":65536,"props":{"list":value}}]}),
+            json!({"version":15,"ops":[{"op":"patch","id":65536,"props":{"list":value}}]}),
         )
         .unwrap();
         let report = tree.apply(batch).unwrap();
