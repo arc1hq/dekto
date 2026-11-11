@@ -412,14 +412,14 @@ fn platform_ranges_inside_a_surrogate_pair_are_adjusted_never_split() -> TestRes
         );
     });
     assert_eq!(field.text(), "a😀");
-    // Geometry is withheld between an edit and the frame that paints it.
+    // Geometry remains available between an edit and the frame that paints it.
     let stale = field.handler(|surface, window, cx| {
         surface.replace_text_in_range(None, "c", window, cx);
         let stale = surface.bounds_for_range(0..1, Bounds::default(), window, cx);
         surface.replace_text_in_range(Some(3..4), "", window, cx);
         stale
     });
-    assert_eq!(stale, None);
+    assert!(stale.is_some());
     assert_eq!(field.text(), "a😀");
     field.redraw();
     let length = field.handler(Surface::text_length_utf16);
@@ -723,5 +723,140 @@ fn key_events_still_reach_js_for_consumed_editing_keys() -> TestResult {
         labels(&field.take_events()),
         ["down:backspace", "down:left", "down:a"]
     );
+    Ok(())
+}
+
+#[test]
+fn ime_geometry_survives_edits_and_refreshes_only_after_changed_focused_paints() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "old", |_| {})?;
+    let invalidations = |field: &mut Field| {
+        let entity = field.entity.clone();
+        field.cx.update(|_, cx| {
+            entity
+                .read(cx)
+                .renderer
+                .input_coordinate_invalidations(id(INPUT))
+        })
+    };
+    let before = invalidations(&mut field).ok_or("no input")?;
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(before));
+    field.handler(|surface, window, cx| {
+        surface.replace_and_mark_text_in_range(
+            Some(0..3),
+            "かな".repeat(100).as_str(),
+            Some(200..200),
+            window,
+            cx,
+        );
+        let content = surface
+            .renderer
+            .input_content_bounds(id(INPUT))
+            .ok_or("no content")?;
+        for range in [0..0, 0..200, 200..200, usize::MAX..usize::MAX] {
+            let rect = surface
+                .bounds_for_range(range, Bounds::default(), window, cx)
+                .ok_or("missing fallback")?;
+            assert!(rect.size.height > px(0.0));
+            assert!(rect.origin.x >= content.origin.x && rect.right() <= content.right());
+            assert!(rect.origin.y >= content.origin.y && rect.bottom() <= content.bottom());
+        }
+        let point = gpui::point(content.origin.x + px(1.0), content.origin.y + px(1.0));
+        assert!(
+            surface
+                .character_index_for_point(point, window, cx)
+                .is_some()
+        );
+        Ok::<_, Box<dyn Error>>(())
+    })?;
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(before + 1));
+    let caret = field.handler(|surface, window, cx| {
+        surface.bounds_for_range(200..200, Bounds::default(), window, cx)
+    });
+    let entity = field.entity.clone();
+    let painted = field
+        .cx
+        .update(|_, cx| entity.read(cx).renderer.painted_input(id(INPUT)))
+        .ok_or("not painted")?;
+    assert_eq!(caret, painted.caret);
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(before + 1));
+    field.handler(|surface, window, cx| {
+        surface.set_selected_text_range(0..0, window, cx);
+        let rect = surface
+            .bounds_for_range(0..0, Bounds::default(), window, cx)
+            .ok_or("no fallback after selection")?;
+        let content = surface
+            .renderer
+            .input_content_bounds(id(INPUT))
+            .ok_or("no content")?;
+        assert!(rect.origin.x >= content.origin.x && rect.right() <= content.right());
+        Ok::<_, Box<dyn Error>>(())
+    })?;
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(before + 2));
+    // Restyling drops the old shaping's validity but must retain fallback coordinates.
+    commit(
+        &mut field.cx,
+        &field.entity.clone(),
+        vec![Op::Patch {
+            id: id(INPUT),
+            props: PropsPatch {
+                style: Patch::Set(sized(80.0, 40.0)),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(before + 3));
+    field.keys("tab");
+    let unfocused = invalidations(&mut field);
+    field.redraw();
+    assert_eq!(invalidations(&mut field), unfocused);
+    assert_eq!(
+        field.handler(|surface, window, cx| surface.bounds_for_range(
+            0..0,
+            Bounds::default(),
+            window,
+            cx
+        )),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn a_never_recorded_input_without_a_known_content_box_returns_none() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "", |_| {})?;
+    field.handler(|surface, window, cx| {
+        // Rebuild renderer storage without painting, then focus through the native key path.
+        surface.renderer = crate::retained::Renderer::new(&surface.tree, id(0));
+        surface.renderer.key(
+            &surface.tree,
+            "tab",
+            tansy_core::Modifiers::default(),
+            true,
+            false,
+        );
+        assert_eq!(surface.renderer.input_content_bounds(id(INPUT)), None);
+        assert_eq!(
+            surface.renderer.input_range_bounds(
+                &surface.tree,
+                id(INPUT),
+                tansy_core::editing::Utf16Offset(0)..tansy_core::editing::Utf16Offset(0)
+            ),
+            None
+        );
+        let content = Bounds {
+            origin: gpui::point(px(20.0), px(30.0)),
+            size: size(px(200.0), px(30.0)),
+        };
+        // Registration can use the surface box before the field has geometry;
+        // that box does not establish the field's content box.
+        assert_eq!(surface.bounds_for_range(0..0, content, window, cx), None);
+    });
     Ok(())
 }

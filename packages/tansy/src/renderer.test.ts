@@ -446,7 +446,7 @@ test("TextInput dispatch uses committed handlers and passes metadata unchanged",
   expect(runtime.errors).toEqual([]);
 });
 
-test("TextInput drops events with absent handlers or unavailable targets", () => {
+test("TextInput snapshots survive hiding while interactions and unmounted targets are dropped", () => {
   const runtime = realm(script);
   let calls = 0;
   const props = {
@@ -469,8 +469,12 @@ test("TextInput drops events with absent handlers or unavailable targets", () =>
   runtime.drain();
   deliver();
   expect(calls).toBe(2);
+  runtime.api.inputTree({});
+  runtime.drain();
+  deliver();
+  expect(calls).toBe(2);
+  let expected = 2;
   for (const render of [
-    () => runtime.api.inputTree({}),
     () => runtime.api.inputTree({ ...props, hidden: true }),
     () => runtime.api.inputTree(props, true),
     () => runtime.api.inputTree(props, false, "hidden"),
@@ -478,19 +482,61 @@ test("TextInput drops events with absent handlers or unavailable targets", () =>
     render();
     runtime.drain();
     deliver();
-    expect(calls).toBe(2);
+    expect(calls).toBe(++expected);
   }
   runtime.api.inputTree(props);
   runtime.drain();
   deliver();
-  expect(calls).toBe(4);
+  expect(calls).toBe(expected + 2);
   runtime.api.unmount();
   runtime.drain();
   deliver();
   deliver(123456);
-  expect(calls).toBe(4);
+  expect(calls).toBe(expected + 2);
   expect(runtime.errors).toEqual([]);
 });
+
+test.each(["input", "ancestor", "activity"] as const)(
+  "a final composition snapshot reaches a %s-hidden input after blur",
+  (hiddenBy) => {
+    const runtime = realm(script);
+    const calls: unknown[] = [];
+    const props = {
+      onBlur: () => calls.push("blur"),
+      onChangeText: (text: string, metadata: unknown) =>
+        calls.push([text, metadata]),
+    };
+    runtime.api.inputTree(props);
+    runtime.drain();
+    const snapshot = {
+      node: 65537,
+      kind: "change_text" as const,
+      priority: "discrete" as const,
+      text: "にほn",
+      revision: 1,
+      selection: { anchor: 3, head: 3 },
+      composing: { start: 0, end: 3 },
+    };
+    runtime.event(snapshot);
+    calls.length = 0;
+    runtime.api.inputTree(
+      hiddenBy === "input" ? { ...props, hidden: true } : props,
+      hiddenBy === "ancestor",
+      hiddenBy === "activity" ? "hidden" : "visible",
+    );
+    runtime.drain();
+    runtime.event({ node: 65537, kind: "blur", priority: "discrete" });
+    runtime.event({ ...snapshot, revision: 2, composing: null });
+    expect(calls).toEqual([
+      "blur",
+      [
+        "にほn",
+        { revision: 2, selection: snapshot.selection, composing: null },
+      ],
+    ]);
+    expect(runtime.errors).toEqual([]);
+  },
+);
 
 test("TextInput handler errors are contained and later events still dispatch", () => {
   const runtime = realm(script);

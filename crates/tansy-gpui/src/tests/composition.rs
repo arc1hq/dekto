@@ -51,11 +51,12 @@ fn pair_with(
     let discarded = Rc::new(Cell::new(0));
     let (hook_prepared, hook_discarded) = (prepared.clone(), discarded.clone());
     let (entity, cx) = app.add_window_view(move |window, cx| {
-        let mut surface = surface(
-            Rc::new(move |event| emitted.borrow_mut().push(event)),
-            window,
-            cx,
-        );
+        let callbacks = Callbacks {
+            event: Box::new(move |event| emitted.borrow_mut().push(event)),
+            retired: Box::new(|_| {}),
+            error: Box::new(|error| unreachable!("valid composition fixture: {error}")),
+        };
+        let mut surface = surface(Rc::from(callbacks.event), window, cx);
         surface
             .session
             .set_reset(Some(Rc::new(move |_: &gpui::Window| {
@@ -297,7 +298,15 @@ fn commit_ends_composition(ops: Vec<Op>, survives: bool) -> TestResult {
     assert!(pair.resetting());
     if survives {
         assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
-        assert_eq!(pair.take_marks(), [(A, false)]);
+        let events = pair.take_events();
+        assert_eq!(kinds(&events), ["blur", "text"]);
+        assert!(events.iter().all(|event| event.node == id(A)));
+        let EventKind::ChangeText(change) = &events.get(1).ok_or("missing final snapshot")?.kind
+        else {
+            return Err("expected final text snapshot".into());
+        };
+        assert_eq!(change.text(), COMPOSED);
+        assert_eq!(change.composing(), None);
     } else {
         assert_eq!(pair.state(A), None);
         assert!(pair.take_marks().is_empty());
@@ -583,5 +592,50 @@ fn inputs_show_the_i_beam_unless_their_style_sets_a_cursor() -> TestResult {
     assert_eq!(cursor_at(&mut pair, B)?, Cursor::Pointer);
     assert_eq!(cursor_at(&mut pair, OTHER)?, Cursor::Default);
     assert_eq!(cursor_at(&mut pair, A)?, Cursor::Text);
+    Ok(())
+}
+
+#[test]
+fn hiding_an_ancestor_delivers_the_final_snapshot_after_blur() -> TestResult {
+    const PARENT: u64 = 65_539;
+    let mut app = TestAppContext::single();
+    let mut pair = pair(&mut app)?;
+    commit(
+        &mut pair.cx,
+        &pair.entity.clone(),
+        vec![
+            view(PARENT, Props::default()),
+            append(0, PARENT),
+            Op::Remove {
+                parent: id(0),
+                child: id(A),
+            },
+            append(PARENT, A),
+        ],
+    )?;
+    // Reparenting loses focus; B, OTHER, then A are the traversal order.
+    pair.cx.simulate_keystrokes("tab tab tab");
+    assert_eq!(pair.focused(), Some(id(A)));
+    pair.mark(COMPOSED);
+    pair.take_events();
+    commit(
+        &mut pair.cx,
+        &pair.entity.clone(),
+        vec![Op::Patch {
+            id: id(PARENT),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    let events = pair.take_events();
+    assert_eq!(kinds(&events), ["blur", "text"]);
+    assert!(events.iter().all(|event| event.node == id(A)));
+    let EventKind::ChangeText(change) = &events.get(1).ok_or("missing final snapshot")?.kind else {
+        return Err("expected final snapshot".into());
+    };
+    assert_eq!(change.text(), COMPOSED);
+    assert_eq!(change.composing(), None);
     Ok(())
 }

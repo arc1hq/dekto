@@ -69,7 +69,7 @@
 | PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value              |
 | Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                             |
 
-- `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
+- `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
 - Setting style replaces the whole object. JS merges declarative style fields before sending it.
 - `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
@@ -451,6 +451,7 @@ alone emit nothing when event interest stays the same.
 - **Rules held on every native route:** `editable: false` refuses every text change (selection and unmarking still work); `max_length_utf16` and `MAX_TEXT_BYTES` refuse an over-limit insertion atomically; growth never exceeds the tree's combined text budget.
 - **`change_text`** is posted after every native change of the text, selection or mark, and only when it changed and the input subscribes.
 - **Composition (macOS):** one platform focus serves every input, so whenever the input holding marked text stops being the routed input (focus moves by Tab, pointer or a commit; the input is hidden, detached, destroyed or made non-focusable) or a primary press lands anywhere, its marked text is first committed as plain text in that input (its `change_text` with `composing: null` is posted, after the focus events of a commit that caused it), then the platform input-method session is discarded. Until that discard has run, input-method set/commit/unmark callbacks are dropped, so the old composition never reaches another input. A press then places the caret as usual; if the input method committed the text itself before the press, no discard is needed. Window deactivation leaves composition to the platform. On other platforms the commit happens and there is no session to discard.
+- **Platform text geometry:** between an edit and the next paint, range queries use the last painted shaping, map UTF-16 ranges onto that text and clamp the rectangle into its content box. The next focused paint invalidates character coordinates when shaping, scroll, placement or caret geometry changes. Before the first recording, an unknown content box yields no geometry.
 - **Marked text** is underlined: one logical pixel in the text colour along the bottom of the line box, exactly under the marked range.
 - `NodeChange::input` flags changes to the input declaration independently of common style/focus invalidations.
 
@@ -503,7 +504,8 @@ The following rules are normative for every transport between native and JS. Her
 2. For every key K and every delivered ordered event D, the most recent K value JS received before D is the value K had when D was posted. If K had not been posted since its last delivery, JS has already seen that value.
 3. After the queue drains, JS has received each live key's newest posted value.
 4. Between two consecutive ordered events, latest values for different keys may arrive in any relative order. Intermediate values of one key may be skipped. A key's values arrive in post order, so a stale value never follows a newer one.
-5. Latest values for a node destroyed by an applied batch may still be delivered. JS discards them, as it does for any event whose target is unmounted.
+5. `change_text` snapshots for live mounted inputs are delivered even when the input or an ancestor is hidden, so a final composition commit clears JS metadata. Hidden interaction events are discarded.
+6. Latest values for a node destroyed by an applied batch may still be delivered. JS discards them, as it does for any event whose target is unmounted.
 
 Rule 2 makes text typed before a later ordered event (blur, press, or a later submit) arrive before it, for every field, not only the event's own node, and it does so without sequence numbers on the wire. `change_text` is discrete so that React commits its state before the handler of any later discrete event runs. Delivery semantics are implemented and tested in Rust only; the shared fixtures cover payload decoding, not delivery order.
 

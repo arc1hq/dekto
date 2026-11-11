@@ -190,7 +190,8 @@ function session(host: Host) {
       if (stopped) return;
       const instance = live.get(event.node);
       if (!instance) return;
-      // Native events already queued before a hide must also be dropped.
+      // Snapshots synchronize retained edit state even after a hide; interaction
+      // events queued before a hide must still be dropped.
       for (
         let ancestor: Node | null = instance;
         ancestor;
@@ -198,6 +199,7 @@ function session(host: Host) {
       )
         if (
           event.kind !== "blur" &&
+          event.kind !== "change_text" &&
           ancestor.type !== "Root" &&
           (ancestor.hidden ||
             (ancestor.type !== "Raw" && ancestor.props.hidden))

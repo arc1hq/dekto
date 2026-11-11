@@ -141,10 +141,27 @@ pub(crate) struct PaintedInput {
     pub(crate) line: std::sync::Arc<gpui::LineLayout>,
 }
 
+/// Only the focused input compares this key after paint; frame numbers and mark
+/// decoration do not affect the coordinates the platform queries.
+#[derive(PartialEq)]
+struct Coordinates {
+    generation: u64,
+    content: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    scale: f32,
+    head: usize,
+}
+
 pub(super) struct InputState {
     look: Look,
     shaped: Option<Shaped>,
     generations: u64,
+    shape_dirty: bool,
+    coordinates: Option<Coordinates>,
+    #[cfg(test)]
+    coordinate_invalidations: u64,
     /// Logical horizontal offset of the line inside the content box, never negative.
     scroll: Pixels,
     scroll_key: Option<ScrollKey>,
@@ -159,6 +176,10 @@ impl InputState {
             look: Look::of(&Props::default(), Activity::IDLE, ""),
             shaped: None,
             generations: 0,
+            shape_dirty: true,
+            coordinates: None,
+            #[cfg(test)]
+            coordinate_invalidations: 0,
             scroll: Pixels::ZERO,
             scroll_key: None,
             placement: None,
@@ -167,7 +188,7 @@ impl InputState {
         }
     }
 
-    /// Re-reads the effective text style and placeholder. Drops the shaping when they
+    /// Re-reads the effective text style and placeholder. Invalidates the shaping when they
     /// changed; returns whether the line height changed, which changes the measure.
     pub(super) fn refresh(&mut self, props: &Props, activity: Activity, placeholder: &str) -> bool {
         let look = Look::of(props, activity, placeholder);
@@ -176,13 +197,13 @@ impl InputState {
         }
         let remeasure = look.metrics != self.look.metrics;
         self.look = look;
-        self.shaped = None;
+        self.shape_dirty = true;
         remeasure
     }
 
-    /// Drops the shaping, for a change of display scale.
+    /// Invalidates shaping for a scale change, retaining the last geometry for IME queries.
     pub(super) fn forget_shapes(&mut self) {
-        self.shaped = None;
+        self.shape_dirty = true;
     }
 
     /// The content height of one line in device pixels; the width is zero, so an input
@@ -264,13 +285,15 @@ impl InputState {
         text: &WindowTextSystem,
         counters: &mut Counters,
     ) {
-        if let Some(shaped) = &mut self.shaped
+        if !self.shape_dirty
+            && let Some(shaped) = &mut self.shaped
             && shaped.opacity.to_bits() == opacity.to_bits()
             && shaped.shows(edit)
         {
             shaped.revision = edit.revision();
             return;
         }
+        self.shape_dirty = false;
         counters.shapes += 1;
         let placeholder = edit.text().is_empty();
         let (content, color) = if placeholder {
@@ -309,6 +332,9 @@ impl InputState {
     /// The placement and line of the latest frame, if that frame painted this input
     /// and its shaping still shows `edit`'s text.
     fn current(&self, edit: &EditState, frame: u64) -> Option<(&Placement, &Shaped)> {
+        if self.shape_dirty {
+            return None;
+        }
         let placement = self
             .placement
             .as_ref()
@@ -338,11 +364,10 @@ impl InputState {
     /// The grapheme boundary closest to window x `x`, as a byte offset. Positions
     /// outside the line clamp to its ends; a hit inside a grapheme cluster snaps to
     /// whichever edge of the cluster is nearer, so it never lands inside one.
-    fn byte_for_x(placement: &Placement, shaped: &Shaped, edit: &EditState, x: Pixels) -> usize {
+    fn byte_for_x(placement: &Placement, shaped: &Shaped, text: &str, x: Pixels) -> usize {
         if shaped.placeholder {
             return 0;
         }
-        let text = edit.text();
         let local = x - placement.origin.x;
         // GPUI's estimate is a glyph start, which can be inside a cluster, and is the
         // line end for any x past the last glyph's start; the true nearest boundary is
@@ -396,45 +421,91 @@ impl InputState {
         x: Pixels,
     ) -> Option<Utf16Offset> {
         let (placement, shaped) = self.current(edit, frame)?;
-        let bytes = Self::byte_for_x(placement, shaped, edit, x);
+        let bytes = Self::byte_for_x(placement, shaped, edit.text(), x);
         Some(editing::utf8_to_utf16(edit.text(), ByteOffset(bytes)))
     }
 
     /// Window-space bounds of UTF-16 `range` on the line, after the conversion rule
     /// rounds both ends out of surrogate pairs: the caret bar for an empty range.
-    /// `None` when the latest frame did not paint the current text.
+    /// Between frames, map onto the last shaping and clamp into its content box.
     fn range_bounds(
         &self,
         edit: &EditState,
         frame: u64,
         range: Range<Utf16Offset>,
     ) -> Option<Bounds<Pixels>> {
-        let (placement, shaped) = self.current(edit, frame)?;
-        let bytes = editing::utf16_range_to_utf8(edit.text(), range);
-        if bytes.start == bytes.end {
-            return Some(Self::caret_rect(placement, shaped, bytes.start.0));
+        let placement = self.placement.as_ref()?;
+        let Some(shaped) = self.shaped.as_ref() else {
+            unreachable!("recorded placement retains its shaping until the next recording");
+        };
+        let current = self.current(edit, frame).is_some() && shaped.revision == edit.revision();
+        let text = if shaped.placeholder {
+            ""
+        } else {
+            shaped.line.text.as_ref()
+        };
+        // A new composition can extend beyond every old glyph. Use the last
+        // painted caret there rather than inventing a position in unshaped text.
+        if !current && range.start.0.min(range.end.0) > text.encode_utf16().count() {
+            let head = placement
+                .focus
+                .as_ref()
+                .map_or(text.len(), |(_, head)| *head);
+            return Some(clamp_bounds(
+                Self::caret_rect(placement, shaped, head),
+                placement.content,
+            ));
         }
-        let left = Self::x_for_byte(placement, shaped, bytes.start.0);
-        let right = Self::x_for_byte(placement, shaped, bytes.end.0);
-        Some(Bounds {
-            origin: gpui::point(left, placement.origin.y),
-            size: gpui::size(right - left, placement.line_height),
+        let bytes = editing::utf16_range_to_utf8(text, range);
+        let bounds = if bytes.start == bytes.end {
+            Self::caret_rect(placement, shaped, bytes.start.0)
+        } else {
+            let left = Self::x_for_byte(placement, shaped, bytes.start.0);
+            let right = Self::x_for_byte(placement, shaped, bytes.end.0);
+            Bounds {
+                origin: gpui::point(left, placement.origin.y),
+                size: gpui::size(right - left, placement.line_height),
+            }
+        };
+        Some(if current {
+            bounds
+        } else {
+            clamp_bounds(bounds, placement.content)
         })
     }
 
-    /// The UTF-16 offset of the grapheme boundary nearest `point`, when the point is
-    /// inside the visible content of the latest frame that painted the current text.
+    /// Exact hit testing inside the current clip, or a best-effort old-shaping hit
+    /// mapped back to a live grapheme boundary while geometry is stale.
     fn index_for_point(
         &self,
         edit: &EditState,
         frame: u64,
         point: Point<Pixels>,
     ) -> Option<Utf16Offset> {
-        let (placement, _) = self.current(edit, frame)?;
-        if !placement.clip.contains(&point) {
-            return None;
+        if self.current(edit, frame).is_some() {
+            let placement = self.placement.as_ref()?;
+            return placement
+                .clip
+                .contains(&point)
+                .then(|| self.utf16_for_x(edit, frame, point.x))
+                .flatten();
         }
-        self.utf16_for_x(edit, frame, point.x)
+        let placement = self.placement.as_ref()?;
+        let Some(shaped) = self.shaped.as_ref() else {
+            unreachable!("recorded placement retains its shaping until the next recording");
+        };
+        let text = if shaped.placeholder {
+            ""
+        } else {
+            shaped.line.text.as_ref()
+        };
+        let byte = Self::byte_for_x(placement, shaped, text, point.x);
+        let offset = editing::utf8_to_utf16(text, ByteOffset(byte));
+        let live = editing::utf16_to_utf8(edit.text(), offset);
+        Some(editing::utf8_to_utf16(
+            edit.text(),
+            editing::grapheme_range(edit.text(), live).start,
+        ))
     }
 
     /// The caret bar at the selection head in window coordinates, for IME candidate
@@ -508,6 +579,27 @@ impl InputState {
                 }
             },
         );
+        if let Some((_, head)) = &placement.focus {
+            let coordinates = Coordinates {
+                generation: shaped.generation,
+                content: placement.content,
+                clip: placement.clip,
+                origin: placement.origin,
+                line_height: placement.line_height,
+                scale: placement.scale,
+                head: *head,
+            };
+            if self.coordinates.as_ref() != Some(&coordinates) {
+                self.coordinates = Some(coordinates);
+                // AppKit may have queried immediately after setMarkedText, before
+                // this paint could replace the fallback with exact coordinates.
+                window.invalidate_character_coordinates();
+                #[cfg(test)]
+                {
+                    self.coordinate_invalidations += 1;
+                }
+            }
+        }
         #[cfg(test)]
         {
             self.painted = Some(PaintedInput {
@@ -524,6 +616,27 @@ impl InputState {
             });
         }
     }
+}
+
+/// Keep fallback geometry inside the last content box, including its caret width.
+fn clamp_bounds(mut bounds: Bounds<Pixels>, content: Bounds<Pixels>) -> Bounds<Pixels> {
+    bounds.size.width = bounds.size.width.max(Pixels::ZERO).min(content.size.width);
+    bounds.size.height = bounds
+        .size
+        .height
+        .max(Pixels::ZERO)
+        .min(content.size.height);
+    bounds.origin.x = bounds
+        .origin
+        .x
+        .max(content.origin.x)
+        .min(content.right() - bounds.size.width);
+    bounds.origin.y = bounds
+        .origin
+        .y
+        .max(content.origin.y)
+        .min(content.bottom() - bounds.size.height);
+    bounds
 }
 
 /// The smallest change to `scroll` that shows a caret at line x `head` in a content box
@@ -637,7 +750,7 @@ impl Renderer {
         let state = self.nodes.get(self.nodes.slot(id)?);
         let (placement, shaped) = state.input_ref()?.current(edit, self.frame)?;
         Some((
-            InputState::byte_for_x(placement, shaped, edit, x),
+            InputState::byte_for_x(placement, shaped, edit.text(), x),
             edit.selection(),
         ))
     }
@@ -696,6 +809,17 @@ impl Renderer {
             self.post_text_change(tree, id);
         }
         changed
+    }
+
+    /// Number of post-paint coordinate refreshes requested for this input.
+    #[cfg(test)]
+    pub(crate) fn input_coordinate_invalidations(&self, id: NodeId) -> Option<u64> {
+        Some(
+            self.nodes
+                .get(self.nodes.slot(id)?)
+                .input_ref()?
+                .coordinate_invalidations,
+        )
     }
 
     /// What input `id` drew in the latest frame it painted.
