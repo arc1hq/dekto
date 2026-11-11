@@ -37,7 +37,10 @@ pub(super) fn report<'js>(
     rejection: bool,
 ) {
     // After exhaustion every exception is the interrupt or a consequence of it.
-    if session.exhausted() || (out_of_memory(ctx, value) && session.exhaust()) {
+    if session.exhausted()
+        || (out_of_memory(ctx, value) && session.exhaust())
+        || session.exhaust_if_interrupted_full(ctx, value)
+    {
         let _ = ctx.catch();
         return;
     }

@@ -265,3 +265,155 @@ fn an_allocation_spike_under_the_limit_is_not_fatal() -> TestResult {
     handle.join()?;
     Ok(())
 }
+
+/// Stops the runtime from another thread and waits for its final output. A runtime
+/// that never stops fails the test instead of hanging it: the thread that dropped the
+/// last handle stays blocked in its join, and the test returns the deadline error.
+fn drop_within_deadline(
+    handle: Handle,
+    receiver: &Receiver<Output>,
+) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let dropper = thread::spawn(move || drop(handle));
+    let outputs = until_stopped(receiver)?;
+    dropper.join().map_err(|_| "dropping the handle panicked")?;
+    Ok(outputs)
+}
+
+/// Waits for the empty commit a bundle sends once its heap is full, skipping startup.
+fn until_full(receiver: &Receiver<Output>) -> TestResult {
+    loop {
+        match receiver.recv_timeout(DEADLINE)? {
+            Output::Batch(batch) if batch.ops.is_empty() => return Ok(()),
+            Output::Acknowledged(_) | Output::Ready => {}
+            other => {
+                return Err(format!("unexpected output before the heap filled: {other:?}").into());
+            }
+        }
+    }
+}
+
+#[test]
+fn mounting_rows_that_fill_the_heap_stops_the_session() -> TestResult {
+    // The original incident: the first render mounts 8000 rows under a 16 MiB heap.
+    // Before the reserve this spun forever with no output. Where the failures land
+    // depends on the exact heap layout: at this size React now reports the failure to
+    // `caught` and the session stops by itself, while at some nearby sizes it keeps
+    // swallowing them until native stops it (the next test covers that mechanism).
+    let bundle = bundle_app(include_bytes!("memory-mount.js"))?;
+    let mut config = limited(&format!("globalThis.rowCount=8000;{bundle}"), SMALL_HEAP);
+    config.startup.roots = vec![NodeId::new(0)?];
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(config, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let outputs = match until_stopped(&receiver) {
+        Ok(outputs) => outputs,
+        Err(error) => {
+            // Dropping a handle whose thread still runs JS would join it and hang.
+            std::mem::forget(handle);
+            return Err(error);
+        }
+    };
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::OutOfMemory {
+            limit_bytes: SMALL_HEAP
+        }),
+        "{outputs:?}"
+    );
+    handle.join()?;
+    Ok(())
+}
+
+#[test]
+fn stopping_a_bundle_that_swallows_exhaustion_on_a_full_heap_returns() -> TestResult {
+    // The heap is retained to its last object; the loop then retries an allocation and
+    // swallows every failure. Without headroom the engine's interrupt is a catchable
+    // `null`. QuickJS checks for interrupts on calls and backward jumps, once every
+    // 10,000 checks: here the inner back edge sits inside the outer `try`, and after
+    // any interrupt the count lands on the `grow()` call, inside the inner `try`, so
+    // no interrupt escapes and the drop below never returns.
+    let source = format!(
+        "__tansy.acknowledge({{version:{version}}});\
+         const full={{version:{version},ops:[]}};\
+         let head=null,told=false;\
+         const grow=()=>{{head={{next:head}}}};\
+         for(;;){{try{{for(;;){{try{{grow()}}catch(_){{\
+           if(!told){{told=true;__tansy.commit(full)}}}}}}}}catch(_){{}}}}",
+        version = tansy_core::PROTOCOL_VERSION
+    );
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(limited(&source, SMALL_HEAP), move |output| {
+        let _ = sender.send(output);
+    })?;
+    until_full(&receiver)?;
+    let outputs = drop_within_deadline(handle, &receiver)?;
+    // The bundle never let a failure escape; the stop found the heap with no headroom.
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::OutOfMemory {
+            limit_bytes: SMALL_HEAP
+        }),
+        "{outputs:?}"
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. })),
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn stopping_ordinary_running_js_with_headroom_is_a_shutdown() -> TestResult {
+    // Releasing the reserve leaves a heap with room to spare, so the probe does not
+    // mistake an ordinary stop for exhaustion.
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(
+        limited(
+            "globalThis.kept=[];for(let i=0;i<20000;i++)kept.push({i});console.log('looping');for(;;){}",
+            SMALL_HEAP,
+        ),
+        move |output| {
+            let _ = sender.send(output);
+        },
+    )?;
+    assert!(matches!(
+        receiver.recv_timeout(DEADLINE)?,
+        Output::Console { .. }
+    ));
+    let outputs = drop_within_deadline(handle, &receiver)?;
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::Shutdown),
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_interrupt_inside_a_commit_getter_keeps_unwinding() -> TestResult {
+    // Stopping JS while `commit` decodes must not turn the engine's interrupt into a
+    // catchable decode error that the bundle could swallow and that would misreport
+    // the stop as a bad batch.
+    let source = format!(
+        "__tansy.acknowledge({{version:{}}});\
+         const batch={{get version(){{console.log('decoding');for(;;){{}}}},ops:[]}};\
+         for(;;){{try{{__tansy.commit(batch)}}catch(_){{console.log('swallowed')}}}}",
+        tansy_core::PROTOCOL_VERSION
+    );
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(limited(&source, SMALL_HEAP), move |output| {
+        let _ = sender.send(output);
+    })?;
+    while !matches!(receiver.recv_timeout(DEADLINE)?, Output::Console { .. }) {}
+    let outputs = drop_within_deadline(handle, &receiver)?;
+    assert_eq!(console_text(&outputs), Vec::<&str>::new(), "{outputs:?}");
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::Shutdown),
+        "{outputs:?}"
+    );
+    Ok(())
+}

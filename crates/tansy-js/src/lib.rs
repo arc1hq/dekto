@@ -7,6 +7,7 @@ use scheduler::{Scheduler, Source};
 mod diagnostics;
 mod host;
 mod log;
+mod reserve;
 mod runtime;
 mod session;
 mod transport;
@@ -16,11 +17,12 @@ pub use log::{
     ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
     SEALED_STATE_BYTES,
 };
+use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
 use session::Session;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -44,6 +46,8 @@ pub use transport::{Handle, spawn};
 #[derive(Debug, Clone)]
 pub struct Limits {
     /// `QuickJS` heap ceiling; host-side batches are governed by protocol budgets.
+    /// Up to 64 KiB of it (at most a sixteenth) is held back from the bundle so that
+    /// the engine can always stop JS, however full the bundle leaves the rest.
     pub memory_bytes: usize,
     /// Maximum engine stack usage, below the OS thread stack size.
     pub stack_bytes: usize,
@@ -105,6 +109,8 @@ pub enum StopReason {
     /// The engine heap reached its limit. `QuickJS` could not allocate, or could not
     /// even allocate the error describing the failure, so the bundle's state is
     /// unknown and no further JS runs. The last applied native tree stays on screen.
+    /// Also reported when a native stop interrupts running JS whose heap had no
+    /// headroom left, which is how a bundle that swallowed every failure ends.
     OutOfMemory {
         /// The configured [`Limits::memory_bytes`] that was reached.
         limit_bytes: usize,
@@ -198,5 +204,3 @@ pub enum StateResource {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-use std::cell::Cell;

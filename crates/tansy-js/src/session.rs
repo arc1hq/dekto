@@ -1,6 +1,6 @@
 use super::{
-    Arc, AtomicBool, Ctx, Exception, Ordering, Output, RefCell, StopReason, Value, decode,
-    diagnostics::out_of_memory, encode,
+    Arc, AtomicBool, Ctx, Exception, Ordering, Output, Rc, RefCell, Reserve, StopReason, Value,
+    decode, diagnostics::out_of_memory, encode,
 };
 
 pub(super) enum Phase {
@@ -18,13 +18,20 @@ pub(super) struct Session {
     memory_bytes: usize,
     // The engine interrupt handler and the event loop both read this flag.
     interrupt: Arc<AtomicBool>,
+    // The interrupt handler releases it; the session reads what releasing it revealed.
+    reserve: Rc<Reserve>,
 }
 impl Session {
-    pub(super) fn new(memory_bytes: usize, interrupt: Arc<AtomicBool>) -> Self {
+    pub(super) fn new(
+        memory_bytes: usize,
+        interrupt: Arc<AtomicBool>,
+        reserve: Rc<Reserve>,
+    ) -> Self {
         Self {
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
             interrupt,
+            reserve,
         }
     }
     pub(super) fn stopped(&self) -> bool {
@@ -64,6 +71,14 @@ impl Session {
         self.interrupt.store(true, Ordering::Release);
         true
     }
+    /// Stops the session for heap exhaustion when `value`, the exception that ended a
+    /// JS entry, is the engine's interrupt and the heap had no headroom left when it
+    /// fired. This classifies a native stop of a bundle that swallowed every
+    /// allocation failure. Returns false, changing nothing, otherwise.
+    pub(super) fn exhaust_if_interrupted_full(&self, ctx: &Ctx<'_>, value: &Value<'_>) -> bool {
+        value.is_uncatchable_error() && self.reserve.exhausted(ctx) && self.exhaust()
+    }
+
     pub(super) fn reason(&self) -> StopReason {
         match &*self.phase.borrow() {
             Phase::Stopped { reason, .. } => reason.clone(),
@@ -128,9 +143,13 @@ impl Session {
                 Ok(())
             }
             Err(error) => {
-                // A getter that ran out of memory is heap exhaustion, not a bad batch.
+                // A getter that ran out of memory is heap exhaustion, not a bad batch, and
+                // an interrupt must keep unwinding: a catchable TypeError would let the
+                // bundle swallow it.
                 let pending = ctx.catch();
-                if out_of_memory(ctx, &pending) && self.exhaust() {
+                if pending.is_uncatchable_error()
+                    || (out_of_memory(ctx, &pending) && self.exhaust())
+                {
                     return Err(ctx.throw(pending));
                 }
                 let message = error.to_string();

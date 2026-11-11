@@ -58,7 +58,22 @@ tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted`
   swallowed the failure runs only until QuickJS next checks for interrupts, and the
   resulting interrupt is not reported as an exception.
 - An allocation failure that the bundle catches and never hands to `caught` is not
-  detected, nor is one QuickJS absorbs internally without throwing.
+  detected, nor is one QuickJS absorbs internally without throwing. Such a bundle,
+  or React retrying its own error handling, can keep the JS thread busy on a full
+  heap; native rendering is unaffected and events are refused once the queue fills.
+- Stopping always works. QuickJS stops JS by throwing an uncatchable
+  `InternalError: interrupted` that it must allocate; on a full heap it would throw a
+  catchable `null` instead, which a loop that swallows exceptions survives forever.
+  Native therefore holds back up to 64 KiB of `Limits::memory_bytes` (at most a
+  sixteenth) as one engine string and frees it inside the interrupt handler just
+  before the engine allocates that error. The stop flag stays raised, so every later
+  interrupt check unwinds again. `Handle::shutdown` and the last `Handle` drop return
+  once the interrupted JS has unwound, whatever the heap holds.
+- When a native stop interrupts running JS, native allocates twice the reserve to
+  check the headroom left after unwinding. If that fails, the bundle had less than one
+  reserve of its own budget free, and the stop is reported as `OutOfMemory` instead of
+  `Shutdown`. A bundle that stops while legitimately that close to its limit is also
+  reported as exhausted.
 
 - Empty batches are accepted and advance the revision.
 - Malformed acknowledgement throws without acknowledging; nested acknowledgement is rejected; duplicate acknowledgement throws without stopping the session. A version mismatch stops it.

@@ -1,7 +1,7 @@
 use super::{
     ApplyError, Arc, AtomicBool, Clock, Context, Message, Options, Ordering, Output, Rc, Receiver,
-    RefCell, RejectionGuard, Rejections, Runtime, Scheduler, Session, Source, StopReason, checked,
-    decode, deliver, drain, encode, install,
+    RefCell, RejectionGuard, Rejections, Reserve, ReserveGuard, Runtime, Scheduler, Session,
+    Source, StopReason, checked, decode, deliver, drain, encode, install,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -24,13 +24,28 @@ pub(super) fn run(
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(options.limits.memory_bytes);
     runtime.set_max_stack_size(options.limits.stack_bytes);
-    let interrupt = shutdown.clone();
-    runtime.set_interrupt_handler(Some(Box::new(move || interrupt.load(Ordering::Acquire))));
     let rejections = Rejections::install(&runtime);
     let _rejection_guard = RejectionGuard(&runtime);
     let context = Context::full(&runtime)?;
+    let reserve = Rc::new(Reserve::arm(&context, options.limits.memory_bytes)?);
+    let _reserve_guard = ReserveGuard(&reserve);
+    let interrupt = shutdown.clone();
+    let interrupt_reserve = reserve.clone();
+    // Once raised the flag stays raised, so every later interrupt check unwinds again.
+    // Releasing the reserve first gives the engine room for its uncatchable error.
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        let stop = interrupt.load(Ordering::Acquire);
+        if stop {
+            interrupt_reserve.release();
+        }
+        stop
+    })));
     // Heap exhaustion raises the shutdown flag, so the interrupt handler above stops JS.
-    let state = Rc::new(Session::new(options.limits.memory_bytes, shutdown.clone()));
+    let state = Rc::new(Session::new(
+        options.limits.memory_bytes,
+        shutdown.clone(),
+        reserve.clone(),
+    ));
     let scheduler = Rc::new(RefCell::new(Scheduler::default()));
     let keys = context.with(|ctx| decode::Keys::new(&ctx).map(Rc::new))?;
     let control = install(&context, options, &state, sink, clock, &scheduler, &keys)?;
