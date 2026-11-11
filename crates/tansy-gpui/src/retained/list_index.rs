@@ -291,8 +291,56 @@ impl RowIndex {
     )
 )]
 impl RowIndex {
+    /// Looks up visibility and retained extent without requiring membership.
+    pub(super) fn row_info(&self, id: NodeId) -> Option<(bool, f64)> {
+        self.positions.get(&id).map(|&position| {
+            let row = self.row(position);
+            (row.visible, row.extent)
+        })
+    }
+
+    /// Core order, including hidden and zero rows; one pass costs O(n).
+    pub(super) fn identities(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.rows.iter().map(|row| row.id)
+    }
+
+    /// Last positive visible row in O(log n), skipping entire zero subtrees.
+    pub(super) fn last_positive(&self) -> Option<NodeId> {
+        self.positive_descendant(1, false)
+    }
+
+    fn positive_descendant(&self, mut cursor: usize, first: bool) -> Option<NodeId> {
+        if self.summary(cursor).extent_sum <= 0.0 {
+            return None;
+        }
+        while cursor < self.capacity {
+            let preferred = cursor * 2 + usize::from(!first);
+            cursor = if self.summary(preferred).extent_sum > 0.0 {
+                preferred
+            } else {
+                cursor * 2 + usize::from(first)
+            };
+        }
+        Some(self.row(RowPosition(cursor - self.capacity)).id)
+    }
+
+    /// Strict positive neighbor in core order, in O(log n). The key must exist.
+    pub(super) fn positive_neighbor(&self, id: NodeId, after: bool) -> Option<NodeId> {
+        let mut cursor = self.capacity + self.position(id).0;
+        while cursor > 1 {
+            if (cursor & 1 == 0) == after {
+                let sibling = if after { cursor + 1 } else { cursor - 1 };
+                if let Some(id) = self.positive_descendant(sibling, after) {
+                    return Some(id);
+                }
+            }
+            cursor /= 2;
+        }
+        None
+    }
+
     /// Replaces a validated finite extent; invalid measurements leave the tree intact.
-    fn set_extent(&mut self, id: NodeId, extent: f64) -> bool {
+    pub(super) fn set_extent(&mut self, id: NodeId, extent: f64) -> bool {
         if !extent.is_finite() || !(0.0..=MAX_MAGNITUDE).contains(&extent) {
             return false;
         }
@@ -302,17 +350,19 @@ impl RowIndex {
         true
     }
 
-    fn start(&self, id: NodeId, gap: f64, padding_start: f64) -> f64 {
+    /// Uncapped logical start of an indexed row.
+    pub(super) fn start(&self, id: NodeId, gap: f64, padding_start: f64) -> f64 {
         padding_start + self.prefix_summary(self.position(id)).points(gap)
     }
 
-    fn end(&self, id: NodeId, gap: f64, padding_start: f64) -> f64 {
+    /// Uncapped logical end; hidden rows have zero effective extent.
+    pub(super) fn end(&self, id: NodeId, gap: f64, padding_start: f64) -> f64 {
         let row = self.row(self.position(id));
         self.start(id, gap, padding_start) + if row.visible { row.extent } else { 0.0 }
     }
 
     /// Caps only exposed length. Internal summaries retain uncapped navigation data.
-    fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
+    pub(super) fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
         let summary = self.summary(1);
         (padding_start
             + padding_end
@@ -323,7 +373,7 @@ impl RowIndex {
 
     /// First positive row whose end is strictly after offset, or None after all rows.
     /// Gaps select the following positive row; zero rows still count for gap spacing.
-    fn seek(&self, offset: f64, gap: f64, padding_start: f64) -> Option<NodeId> {
+    pub(super) fn seek(&self, offset: f64, gap: f64, padding_start: f64) -> Option<NodeId> {
         if offset.is_nan() {
             return None;
         }

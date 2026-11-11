@@ -1,0 +1,1013 @@
+// Test fixtures use bounded vector positions and exact binary fractions where possible.
+#![allow(clippy::indexing_slicing)]
+use super::*;
+use tansy_core::MAX_MAGNITUDE;
+
+#[derive(Clone, Debug)]
+struct Row {
+    key: RowKey,
+    visible: bool,
+    extent: f64,
+    binding: Option<NodeId>,
+}
+
+fn key(value: u64) -> RowKey {
+    RowKey(NodeId::new(value).unwrap_or_else(|_| unreachable!("nonzero fixture identity")))
+}
+
+fn rows(extents: &[f64]) -> Vec<Row> {
+    extents
+        .iter()
+        .enumerate()
+        .map(|(position, &extent)| Row {
+            key: key(
+                u64::try_from(position + 1).unwrap_or_else(|_| unreachable!("bounded fixture"))
+            ),
+            visible: true,
+            extent,
+            binding: None,
+        })
+        .collect()
+}
+
+fn index(rows: &[Row]) -> RowIndex {
+    let mut index = RowIndex::build(rows.iter().map(|row| (row.key.0, row.visible)));
+    for row in rows {
+        assert!(index.set_extent(row.key.0, row.extent));
+    }
+    index
+}
+
+fn geometry() -> Geometry {
+    Geometry {
+        gap: 0.0,
+        padding_start: 0.0,
+        padding_end: 0.0,
+        viewport: 5.0,
+    }
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() <= 1e-6, "{actual} != {expected}");
+}
+
+fn anchor(position: Position) -> Anchor {
+    match position {
+        Position::Row(anchor) => anchor,
+        Position::Absolute(offset) => unreachable!("expected row, got absolute {offset}"),
+    }
+}
+
+fn transition(
+    old: &[Row],
+    new: &[Row],
+    before: Geometry,
+    after: Geometry,
+    offset: f64,
+    change: Change,
+) -> Restored {
+    let old = index(old);
+    let new = index(new);
+    Position::capture(&old, before, offset).restore(&old, before, &new, after, change)
+}
+
+fn assert_position(result: &Restored, expected_key: u64, within: f64, offset: f64) {
+    close(result.offset, offset);
+    let actual = anchor(
+        result
+            .position
+            .unwrap_or_else(|| unreachable!("list stays enabled")),
+    );
+    assert_eq!(actual.key, key(expected_key));
+    close(actual.within_row_points, within);
+}
+
+#[test]
+fn above_growth_shrink_and_estimate_correction_preserve_screen_position() {
+    let old = rows(&[20.0, 20.0, 20.0, 100.0]);
+    for extent in [3.25, 40.5, 20.0] {
+        let mut new = old.clone();
+        new[0].extent = extent;
+        let result = transition(
+            &old,
+            &new,
+            geometry(),
+            geometry(),
+            25.0,
+            Change::GeometryOnly,
+        );
+        assert_position(&result, 2, 5.0, extent + 5.0);
+    }
+}
+
+#[test]
+fn anchor_growth_keeps_points_and_shrink_normalizes_exact_end() {
+    let old = rows(&[20.0, 20.0, 100.0]);
+    for (extent, shrank) in [(40.0, false), (12.0, true)] {
+        let mut new = old.clone();
+        new[1].extent = extent;
+        assert_position(
+            &transition(
+                &old,
+                &new,
+                geometry(),
+                geometry(),
+                35.0,
+                Change::GeometryOnly,
+            ),
+            if shrank { 3 } else { 2 },
+            if shrank { 0.0 } else { 15.0 },
+            if shrank { 32.0 } else { 35.0 },
+        );
+    }
+    let mut new = old.clone();
+    new[1].extent = 0.0;
+    assert_position(
+        &transition(
+            &old,
+            &new,
+            geometry(),
+            geometry(),
+            25.0,
+            Change::GeometryOnly,
+        ),
+        3,
+        0.0,
+        20.0,
+    );
+}
+
+#[test]
+fn edits_below_and_noop_leave_offset_unchanged() {
+    let old = rows(&[20.0, 20.0, 100.0]);
+    for extent in [1.0, 1000.0, 100.0] {
+        let mut new = old.clone();
+        new[2].extent = extent;
+        assert_position(
+            &transition(
+                &old,
+                &new,
+                geometry(),
+                geometry(),
+                25.0,
+                Change::GeometryOnly,
+            ),
+            2,
+            5.0,
+            25.0,
+        );
+    }
+    // A rejected batch leaves the previously presented model intact.
+    assert_position(
+        &transition(&old, &old, geometry(), geometry(), 25.0, Change::Structural),
+        2,
+        5.0,
+        25.0,
+    );
+}
+
+#[test]
+fn insert_delete_move_hide_unhide_above() {
+    let old = rows(&[20.0, 20.0, 20.0, 100.0]);
+    let mut inserted = old.clone();
+    inserted.insert(
+        0,
+        Row {
+            key: key(99),
+            visible: true,
+            extent: 7.5,
+            binding: None,
+        },
+    );
+    assert_position(
+        &transition(
+            &old,
+            &inserted,
+            geometry(),
+            geometry(),
+            45.0,
+            Change::Structural,
+        ),
+        3,
+        5.0,
+        52.5,
+    );
+    let mut deleted = old.clone();
+    deleted.remove(0);
+    assert_position(
+        &transition(
+            &old,
+            &deleted,
+            geometry(),
+            geometry(),
+            45.0,
+            Change::Structural,
+        ),
+        3,
+        5.0,
+        25.0,
+    );
+    let mut moved = old.clone();
+    let first = moved.remove(0);
+    moved.push(first);
+    assert_position(
+        &transition(
+            &old,
+            &moved,
+            geometry(),
+            geometry(),
+            45.0,
+            Change::Structural,
+        ),
+        3,
+        5.0,
+        25.0,
+    );
+    let mut hidden = old.clone();
+    hidden[0].visible = false;
+    assert_position(
+        &transition(
+            &old,
+            &hidden,
+            geometry(),
+            geometry(),
+            45.0,
+            Change::GeometryOnly,
+        ),
+        3,
+        5.0,
+        25.0,
+    );
+    assert_position(
+        &transition(
+            &hidden,
+            &old,
+            geometry(),
+            geometry(),
+            25.0,
+            Change::GeometryOnly,
+        ),
+        3,
+        5.0,
+        45.0,
+    );
+}
+
+#[test]
+fn atomic_changes_restore_once_against_final_geometry() {
+    let old = rows(&[20.0, 20.0, 20.0, 100.0]);
+    let mut new = old.clone();
+    new[0].extent = 1.0;
+    new[1].visible = false;
+    new.insert(
+        0,
+        Row {
+            key: key(88),
+            visible: true,
+            extent: 40.0,
+            binding: None,
+        },
+    );
+    new.swap(0, 1);
+    assert_position(
+        &transition(&old, &new, geometry(), geometry(), 45.0, Change::Structural),
+        3,
+        5.0,
+        46.0,
+    );
+}
+
+#[test]
+fn deleted_hidden_successor_preserves_old_screen_coordinate_without_gap_bound() {
+    let old = rows(&[30.0, 30.0, 30.0, 100.0]);
+    let mut hidden = old.clone();
+    hidden[1].visible = false;
+    // Successor was 25 points below the leading edge; restoration preserves that.
+    let result = transition(
+        &old,
+        &hidden,
+        geometry(),
+        geometry(),
+        35.0,
+        Change::GeometryOnly,
+    );
+    assert_position(&result, 1, 5.0, 5.0);
+    let mut deleted = old.clone();
+    deleted.remove(1);
+    assert_position(
+        &transition(
+            &old,
+            &deleted,
+            geometry(),
+            geometry(),
+            35.0,
+            Change::Structural,
+        ),
+        1,
+        5.0,
+        5.0,
+    );
+    // New order puts the old successor after a newly inserted row: old order wins.
+    deleted.swap(1, 2);
+    assert_position(
+        &transition(
+            &old,
+            &deleted,
+            geometry(),
+            geometry(),
+            35.0,
+            Change::Structural,
+        ),
+        4,
+        75.0,
+        105.0,
+    );
+}
+
+#[test]
+fn nearest_predecessor_fallback_and_bounds_clamp() {
+    let old = rows(&[30.0, 30.0, 30.0]);
+    let mut new = old.clone();
+    new[2].visible = false;
+    assert_position(
+        &transition(
+            &old,
+            &new,
+            geometry(),
+            geometry(),
+            65.0,
+            Change::GeometryOnly,
+        ),
+        2,
+        25.0,
+        55.0,
+    );
+    new.remove(2);
+    assert_position(
+        &transition(&old, &new, geometry(), geometry(), 65.0, Change::Structural),
+        2,
+        25.0,
+        55.0,
+    );
+}
+
+#[test]
+fn all_deleted_replaced_or_hidden_resets_start() {
+    let old = rows(&[20.0, 30.0]);
+    let mut replaced = rows(&[100.0]);
+    replaced[0].key = key(99);
+    let result = transition(
+        &old,
+        &replaced,
+        geometry(),
+        geometry(),
+        25.0,
+        Change::Structural,
+    );
+    assert_position(&result, 99, 0.0, 0.0);
+    for new in [
+        Vec::new(),
+        old.iter()
+            .cloned()
+            .map(|mut row| {
+                row.visible = false;
+                row
+            })
+            .collect(),
+    ] {
+        let result = transition(&old, &new, geometry(), geometry(), 25.0, Change::Structural);
+        close(result.offset, 0.0);
+        assert_eq!(result.position, Some(Position::Absolute(0.0)));
+    }
+}
+
+#[test]
+fn gap_and_padding_capture_and_edit_bounds() {
+    let old = rows(&[20.0, 20.0, 100.0]);
+    let before = Geometry {
+        gap: 10.0,
+        padding_start: 12.0,
+        padding_end: 30.0,
+        ..geometry()
+    };
+    let source = index(&old);
+    for (offset, expected, within) in [
+        (3.0, 1, -9.0),
+        (32.0, 2, -10.0),
+        (37.0, 2, -5.0),
+        (42.0, 2, 0.0),
+        (62.0, 3, -10.0),
+    ] {
+        let captured = anchor(Position::capture(&source, before, offset));
+        assert_eq!(captured.key, key(expected));
+        close(captured.within_row_points, within);
+    }
+    let after = Geometry {
+        gap: 2.0,
+        padding_start: 4.0,
+        ..before
+    };
+    assert_position(
+        &transition(&old, &old, before, after, 37.0, Change::GeometryOnly),
+        2,
+        -2.0,
+        24.0,
+    );
+    assert_position(
+        &transition(&old, &old, before, after, 3.0, Change::GeometryOnly),
+        1,
+        -4.0,
+        0.0,
+    );
+    let after = Geometry {
+        gap: 20.0,
+        padding_start: 22.0,
+        ..before
+    };
+    assert_position(
+        &transition(&old, &old, before, after, 47.0, Change::GeometryOnly),
+        2,
+        5.0,
+        67.0,
+    );
+}
+
+#[test]
+fn trailing_padding_and_end_append_do_not_follow_tail() {
+    let old = rows(&[20.0, 20.0]);
+    let before = Geometry {
+        padding_end: 30.0,
+        ..geometry()
+    };
+    let after = Geometry {
+        padding_end: 3.0,
+        ..before
+    };
+    assert_position(
+        &transition(&old, &old, before, after, 55.0, Change::GeometryOnly),
+        2,
+        18.0,
+        38.0,
+    );
+    let mut new = old.clone();
+    new.push(Row {
+        key: key(3),
+        visible: true,
+        extent: 100.0,
+        binding: None,
+    });
+    assert_position(
+        &transition(&old, &new, geometry(), geometry(), 35.0, Change::Structural),
+        2,
+        15.0,
+        35.0,
+    );
+    let same = transition(&old, &old, before, before, 55.0, Change::GeometryOnly);
+    assert_position(&same, 2, 35.0, 55.0);
+}
+
+#[test]
+fn zero_rows_exact_boundaries_and_short_content() {
+    let model = rows(&[0.0, 20.0, 0.0, 20.0, 0.0]);
+    let source = index(&model);
+    assert_eq!(
+        anchor(Position::capture(&source, geometry(), 20.0)).key,
+        key(4)
+    );
+    let spaced = Geometry {
+        gap: 5.0,
+        ..geometry()
+    };
+    let captured = anchor(Position::capture(&source, spaced, 27.0));
+    assert_eq!(captured.key, key(4));
+    close(captured.within_row_points, -8.0);
+    let zeros = index(&rows(&[0.0, 0.0, 0.0]));
+    assert_eq!(
+        Position::capture(&zeros, spaced, 7.0),
+        Position::Absolute(5.0)
+    );
+    let short = Geometry {
+        viewport: 100.0,
+        ..geometry()
+    };
+    close(
+        transition(
+            &model,
+            &model,
+            geometry(),
+            short,
+            25.0,
+            Change::GeometryOnly,
+        )
+        .offset,
+        0.0,
+    );
+    let empty = index(&[]);
+    assert_eq!(
+        Position::capture(&empty, geometry(), 100.0),
+        Position::Absolute(0.0)
+    );
+}
+
+#[test]
+fn cap_crossing_and_fractional_large_prefixes() {
+    let old = rows(&[MAX_MAGNITUDE - 100.25, 70.125, 300.0]);
+    let mut new = old.clone();
+    new[0].extent += 40.0625;
+    let result = transition(
+        &old,
+        &new,
+        geometry(),
+        geometry(),
+        MAX_MAGNITUDE - 90.125,
+        Change::GeometryOnly,
+    );
+    assert_position(&result, 2, 10.125, MAX_MAGNITUDE - 50.0625);
+    new[0].extent = MAX_MAGNITUDE;
+    close(
+        transition(
+            &old,
+            &new,
+            geometry(),
+            geometry(),
+            MAX_MAGNITUDE - 90.125,
+            Change::GeometryOnly,
+        )
+        .offset,
+        MAX_MAGNITUDE - 5.0,
+    );
+    let model = rows(&vec![1000.0 / 7.0; 50_000]);
+    let source = index(&model);
+    let offset = 49_990.0 * 1000.0 / 7.0 + 0.125;
+    let captured = Position::capture(&source, geometry(), offset);
+    let result = captured.restore(
+        &source,
+        geometry(),
+        &source,
+        geometry(),
+        Change::GeometryOnly,
+    );
+    close(result.offset, offset);
+    close(anchor(captured).within_row_points, 0.125);
+}
+
+#[test]
+fn mode_axis_and_list_removal_reset() {
+    let source = index(&rows(&[20.0, 100.0]));
+    let original = Configuration {
+        axis: ListAxis::Vertical,
+        mode: Mode::Fixed,
+    };
+    assert!(reset(Some(original), Some(original), &source, geometry()).is_none());
+    for config in [
+        None,
+        Some(Configuration {
+            axis: ListAxis::Horizontal,
+            ..original
+        }),
+        Some(Configuration {
+            mode: Mode::Measured,
+            ..original
+        }),
+    ] {
+        let result = reset(Some(original), config, &source, geometry())
+            .unwrap_or_else(|| unreachable!("configuration changed"));
+        close(result.offset, 0.0);
+        assert_eq!(result.position.is_some(), config.is_some());
+    }
+}
+
+#[test]
+fn logical_key_survives_missing_mounted_binding() {
+    let mut model = rows(&[20.0, 30.0, 100.0]);
+    model[1].binding = Some(key(99).0);
+    let mut unmounted = model.clone();
+    unmounted[1].binding = None;
+    assert_position(
+        &transition(
+            &model,
+            &unmounted,
+            geometry(),
+            geometry(),
+            25.0,
+            Change::GeometryOnly,
+        ),
+        2,
+        5.0,
+        25.0,
+    );
+    unmounted[1].binding = Some(key(100).0);
+    close(
+        index(&model).total(0.0, 0.0, 0.0),
+        index(&unmounted).total(0.0, 0.0, 0.0),
+    );
+    assert_position(
+        &transition(
+            &model,
+            &unmounted,
+            geometry(),
+            geometry(),
+            25.0,
+            Change::GeometryOnly,
+        ),
+        2,
+        5.0,
+        25.0,
+    );
+    unmounted.remove(1);
+    assert_position(
+        &transition(
+            &model,
+            &unmounted,
+            geometry(),
+            geometry(),
+            25.0,
+            Change::Structural,
+        ),
+        1,
+        0.0,
+        0.0,
+    );
+}
+
+#[test]
+fn newest_user_delta_wins_between_corrections_and_zero_viewport_retains_position() {
+    let old = rows(&[20.0, 30.0, 100.0]);
+    let mut current = old.clone();
+    let mut offset = 25.0;
+    for delta in [1.25, 0.625, -0.25, 0.125] {
+        offset += delta;
+        let mut next = current.clone();
+        next[0].extent += 2.5;
+        let result = transition(
+            &current,
+            &next,
+            geometry(),
+            geometry(),
+            offset,
+            Change::GeometryOnly,
+        );
+        close(result.offset, offset + 2.5);
+        offset = result.offset;
+        current = next;
+    }
+    let source = index(&current);
+    let persistent = Position::capture(&source, geometry(), offset);
+    // Hiding the viewport retains this value; no capture is requested until shown.
+    let zero = Geometry {
+        viewport: 0.0,
+        ..geometry()
+    };
+    let result = persistent.restore(&source, geometry(), &source, zero, Change::GeometryOnly);
+    assert_eq!(result.position, Some(persistent));
+    close(result.offset, offset);
+    let shown = persistent.restore(&source, zero, &source, geometry(), Change::GeometryOnly);
+    close(shown.offset, offset);
+    // Logical anchoring is independent of device scale; narrowing belongs to placement.
+    for scale in [1.0, 1.25, 2.0] {
+        let screen = (geometry().start(&source, key(2)) - offset) * scale;
+        close(screen / scale, -anchor(persistent).within_row_points);
+    }
+}
+
+// Reference geometry is a linear walk and never invokes any RowIndex query.
+fn boxes(model: &[Row], geometry: Geometry) -> Vec<(RowKey, f64, f64)> {
+    let mut start = geometry.padding_start;
+    let mut output = Vec::new();
+    for row in model.iter().filter(|row| row.visible) {
+        output.push((row.key, start, start + row.extent));
+        start += row.extent + geometry.gap;
+    }
+    output
+}
+
+fn reference_clamp(model: &[Row], geometry: Geometry, offset: f64) -> f64 {
+    let boxes = boxes(model, geometry);
+    let end = boxes.last().map_or(geometry.padding_start, |row| row.2);
+    let total = (end + geometry.padding_end).min(MAX_MAGNITUDE);
+    offset.max(0.0).min((total - geometry.viewport).max(0.0))
+}
+
+fn reference_capture(model: &[Row], geometry: Geometry, offset: f64) -> Position {
+    let offset = reference_clamp(model, geometry, offset);
+    let positive: Vec<_> = boxes(model, geometry)
+        .into_iter()
+        .filter(|row| row.2 > row.1)
+        .collect();
+    match positive
+        .iter()
+        .find(|row| row.2 > offset)
+        .or_else(|| positive.last())
+    {
+        Some(&(key, start, _)) => Position::Row(Anchor {
+            key,
+            within_row_points: offset - start,
+        }),
+        None => Position::Absolute(offset),
+    }
+}
+
+fn reference_restore(
+    old: &[Row],
+    new: &[Row],
+    before: Geometry,
+    after: Geometry,
+    offset: f64,
+) -> (f64, Position) {
+    let old_boxes = boxes(old, before);
+    let new_boxes = boxes(new, after);
+    let position = reference_capture(old, before, offset);
+    let requested = match position {
+        Position::Absolute(offset) => offset,
+        Position::Row(anchor) => {
+            let old_box = old_boxes
+                .iter()
+                .find(|row| row.0 == anchor.key)
+                .unwrap_or_else(|| unreachable!("captured row exists"));
+            if let Some(new_box) = new_boxes.iter().find(|row| row.0 == anchor.key) {
+                let within = anchor.within_row_points;
+                let distance = if within < 0.0 {
+                    let previous_end = new_boxes
+                        .iter()
+                        .take_while(|row| row.0 != anchor.key)
+                        .filter(|row| row.2 > row.1)
+                        .last()
+                        .map_or(0.0, |row| row.2);
+                    within.max(previous_end - new_box.1)
+                } else if within < old_box.2 - old_box.1 {
+                    within.min(new_box.2 - new_box.1)
+                } else {
+                    new_box.2 - new_box.1
+                        + (within - (old_box.2 - old_box.1)).min(after.padding_end)
+                };
+                new_box.1 + distance
+            } else {
+                let anchor_position = old
+                    .iter()
+                    .position(|row| row.key == anchor.key)
+                    .unwrap_or_else(|| unreachable!("captured identity"));
+                let eligible = |row: &&Row| {
+                    new_boxes
+                        .iter()
+                        .any(|entry| entry.0 == row.key && entry.2 > entry.1)
+                };
+                let fallback = old
+                    .iter()
+                    .skip(anchor_position + 1)
+                    .find(eligible)
+                    .or_else(|| old.iter().take(anchor_position).rev().find(eligible));
+                fallback.map_or(0.0, |row| {
+                    let old_start = old_boxes
+                        .iter()
+                        .find(|entry| entry.0 == row.key)
+                        .map_or_else(
+                            || {
+                                // A previously hidden row still has its old prefix coordinate.
+                                let prefix: Vec<_> = old
+                                    .iter()
+                                    .take_while(|entry| entry.key != row.key)
+                                    .cloned()
+                                    .collect();
+                                let prefix_boxes = boxes(&prefix, before);
+                                prefix_boxes
+                                    .last()
+                                    .map_or(before.padding_start, |entry| entry.2 + before.gap)
+                            },
+                            |entry| entry.1,
+                        );
+                    let new_start = new_boxes
+                        .iter()
+                        .find(|entry| entry.0 == row.key)
+                        .unwrap_or_else(|| unreachable!("eligible fallback"))
+                        .1;
+                    new_start - (old_start - offset)
+                })
+            }
+        }
+    };
+    let offset = reference_clamp(new, after, requested);
+    (offset, reference_capture(new, after, offset))
+}
+
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        u32::try_from(self.0 >> 32).unwrap_or_else(|_| unreachable!("upper 32 bits"))
+    }
+
+    fn position(&mut self, length: usize) -> usize {
+        usize::try_from(self.next()).unwrap_or_else(|_| unreachable!("u32 fits usize")) % length
+    }
+
+    fn points(&mut self) -> f64 {
+        f64::from(self.next() % 1000) / 7.0
+    }
+}
+
+#[test]
+fn seeded_atomic_mutation_stream_matches_naive_key_and_screen_offset() {
+    let mut random = Random(0x8123_7712_1111_0913);
+    let mut model = rows(&[20.0, 30.0, 40.0, 50.0, 60.0]);
+    let mut before = geometry();
+    let mut offset = 25.0;
+    let mut identity = 100;
+    for step in 0..4000 {
+        let mut next = model.clone();
+        let mut after = before;
+        // Multiple edits form one atomic update, with no intermediate restore.
+        for _ in 0..=random.position(5) {
+            let position = random.position(next.len().max(1));
+            match random.next() % 9 {
+                0 => {
+                    identity += 1;
+                    next.insert(
+                        position,
+                        Row {
+                            key: key(identity),
+                            visible: true,
+                            extent: random.points(),
+                            binding: None,
+                        },
+                    );
+                }
+                1 if !next.is_empty() => {
+                    next.remove(position);
+                }
+                2 if !next.is_empty() => next[position].visible = !next[position].visible,
+                3 if !next.is_empty() => next[position].extent = random.points(),
+                4 if !next.is_empty() => {
+                    let other = random.position(next.len());
+                    next.swap(position, other);
+                }
+                5 => after.gap = random.points() / 10.0,
+                6 => after.padding_start = random.points(),
+                7 => after.padding_end = random.points(),
+                _ => after.viewport = random.points(),
+            }
+        }
+        // Explicit user/navigation position always captures the newest presented geometry.
+        offset = reference_clamp(&model, before, offset + random.points() - 65.0);
+        let expected = reference_restore(&model, &next, before, after, offset);
+        let result = transition(&model, &next, before, after, offset, Change::Structural);
+        assert!(
+            (result.offset - expected.0).abs() <= 1e-6,
+            "step {step}: {result:?}, expected {expected:?}"
+        );
+        match (result.position, expected.1) {
+            (Some(Position::Row(actual)), Position::Row(expected)) => {
+                assert_eq!(actual.key, expected.key, "step {step}");
+                // The row's screen-leading coordinate is -within.
+                close(-actual.within_row_points, -expected.within_row_points);
+            }
+            (Some(Position::Absolute(actual)), Position::Absolute(expected)) => {
+                close(actual, expected);
+            }
+            mismatch => unreachable!("step {step}: position mismatch {mismatch:?}"),
+        }
+        offset = result.offset;
+        model = next;
+        before = after;
+    }
+}
+
+#[test]
+fn shrink_to_zero_and_to_exact_end_with_gap_recanonicalize() {
+    let old = rows(&[20.0, 20.0, 100.0]);
+    let spaced = Geometry {
+        gap: 10.0,
+        ..geometry()
+    };
+    let mut new = old.clone();
+    new[1].extent = 0.0;
+    assert_position(
+        &transition(&old, &new, spaced, spaced, 35.0, Change::GeometryOnly),
+        3,
+        -10.0,
+        30.0,
+    );
+    new[1].extent = 5.0;
+    assert_position(
+        &transition(&old, &new, spaced, spaced, 45.0, Change::GeometryOnly),
+        3,
+        -10.0,
+        35.0,
+    );
+}
+
+#[test]
+fn positive_neighbors_skip_long_hidden_zero_runs_in_both_directions() {
+    let mut model = rows(&vec![0.0; 50_000]);
+    model[0].extent = 10.0;
+    model[49_999].extent = 20.0;
+    for row in model.iter_mut().skip(1).take(20_000) {
+        row.visible = false;
+    }
+    let source = index(&model);
+    assert_eq!(
+        source.positive_neighbor(key(25_000).0, false),
+        Some(key(1).0)
+    );
+    assert_eq!(
+        source.positive_neighbor(key(25_000).0, true),
+        Some(key(50_000).0)
+    );
+    assert_eq!(source.positive_neighbor(key(1).0, false), None);
+    assert_eq!(source.positive_neighbor(key(50_000).0, true), None);
+    assert_eq!(source.last_positive(), Some(key(50_000).0));
+    let source = index(&rows(&vec![0.0; 50_000]));
+    assert_eq!(source.last_positive(), None);
+    assert_eq!(source.positive_neighbor(key(25_000).0, true), None);
+    assert_eq!(source.positive_neighbor(key(25_000).0, false), None);
+}
+
+#[test]
+fn predecessor_fallback_preserves_screen_position_without_tail_clamping() {
+    let old = rows(&[30.0, 30.0, 30.0]);
+    let mut new = old.clone();
+    new[2].visible = false;
+    let padded = Geometry {
+        padding_end: 100.0,
+        ..geometry()
+    };
+    assert_position(
+        &transition(&old, &new, padded, padded, 65.0, Change::GeometryOnly),
+        2,
+        35.0,
+        65.0,
+    );
+    new.remove(2);
+    new.push(Row {
+        key: key(99),
+        visible: true,
+        extent: 200.0,
+        binding: None,
+    });
+    // The new row cannot be a fallback: only old survivors qualify. The predecessor
+    // stays at -35 points and the final canonical anchor happens to be the new row.
+    assert_position(
+        &transition(&old, &new, geometry(), geometry(), 65.0, Change::Structural),
+        99,
+        5.0,
+        65.0,
+    );
+}
+
+#[test]
+fn empty_absolute_offset_is_clamped_then_recanonicalized_when_rows_arrive() {
+    let empty = Vec::new();
+    let padded = Geometry {
+        padding_start: 50.0,
+        padding_end: 50.0,
+        ..geometry()
+    };
+    let result = transition(
+        &empty,
+        &rows(&[100.0]),
+        padded,
+        padded,
+        40.0,
+        Change::Structural,
+    );
+    assert_position(&result, 1, -10.0, 40.0);
+    let source = index(&[]);
+    let captured = Position::capture(&source, padded, 80.0);
+    let reduced = Geometry {
+        padding_start: 10.0,
+        padding_end: 10.0,
+        ..geometry()
+    };
+    let result = captured.restore(&source, padded, &source, reduced, Change::GeometryOnly);
+    assert_eq!(result.position, Some(Position::Absolute(15.0)));
+    close(result.offset, 15.0);
+}
+
+#[test]
+fn suspended_viewport_retains_anchor_until_geometry_is_presented_again() {
+    let old = rows(&[20.0, 30.0, 100.0]);
+    let source = index(&old);
+    let persistent = Position::capture(&source, geometry(), 25.0);
+    let mut changed = old.clone();
+    changed[0].extent = 40.0;
+    let destination = index(&changed);
+    // Hidden/zero viewports do not capture or normalize: the caller holds the same
+    // position and last-presented index until it can present the corrected content.
+    assert_eq!(anchor(persistent).key, key(2));
+    close(anchor(persistent).within_row_points, 5.0);
+    assert_position(
+        &persistent.restore(
+            &source,
+            geometry(),
+            &destination,
+            geometry(),
+            Change::GeometryOnly,
+        ),
+        2,
+        5.0,
+        45.0,
+    );
+}
