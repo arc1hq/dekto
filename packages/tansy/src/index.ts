@@ -6,6 +6,8 @@ export {
   type ActivityIndicatorProps,
   Checkbox,
   type CheckboxProps,
+  Slider,
+  type SliderProps,
   Switch,
   type SwitchProps,
 } from "./controls.js";

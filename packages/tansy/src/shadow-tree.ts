@@ -17,6 +17,10 @@ import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
     AccessibilityProps {
+  slider?: import("./protocol.js").SliderNodeProps;
+  onValueChange?: (value: number) => void;
+  onSlidingStart?: (value: number) => void;
+  onSlidingComplete?: (value: number) => void;
   animating?: boolean;
   source?: import("./protocol.js").ImageSource;
   resizeMode?: import("./protocol.js").ResizeMode;
@@ -142,7 +146,36 @@ export interface ActivityIndicatorNode
   type: "ActivityIndicator";
   props: HostProps;
 }
+/** Latest native slider snapshot; retained independently of callback subscriptions. */
+export interface SliderNode extends ChildLinks, Children, Styles, Semantics {
+  type: "Slider";
+  props: HostProps;
+  native: { value: number; revision: number };
+}
+
+/** Mirrors native initialization until the first value snapshot arrives. */
+function initialSlider(props: import("./protocol.js").SliderNodeProps) {
+  const minimum = props.min ?? 0;
+  const maximum = props.max ?? 1;
+  const step = props.step ?? 0;
+  const clamp = (value: number) => Math.min(maximum, Math.max(minimum, value));
+  let value = clamp(props.default_value ?? minimum);
+  const quotient = (value - minimum) / step;
+  if (step > 0 && minimum < maximum && Number.isFinite(quotient)) {
+    const maximumCount = (maximum - minimum) / step;
+    const rounded = Math.round(maximumCount);
+    const lastStep =
+      Math.abs(maximumCount - rounded) <=
+      Math.abs(maximumCount) * Number.EPSILON
+        ? rounded
+        : Math.floor(maximumCount);
+    value = clamp(minimum + Math.min(Math.round(quotient), lastStep) * step);
+  }
+  return { value, revision: 0 };
+}
+
 export type ElementNode =
+  | SliderNode
   | ViewNode
   | TextNode
   | TextInputNode
@@ -152,7 +185,13 @@ export type ChildNode = ElementNode | RawNode;
 export type ParentNode = RootNode | ElementNode;
 export type Node = RootNode | ChildNode;
 export function makeElement(
-  type: "View" | "Text" | "TextInput" | "Image" | "ActivityIndicator",
+  type:
+    | "View"
+    | "Text"
+    | "TextInput"
+    | "Image"
+    | "ActivityIndicator"
+    | "Slider",
   props: HostProps,
 ): ElementNode {
   const fields = {
@@ -186,6 +225,8 @@ export function makeElement(
     attached: false,
     hidden: false,
   };
+  if (type === "Slider")
+    return { ...fields, type, native: initialSlider(props.slider ?? {}) };
   if (type === "Image") {
     const source = validateImageProps(props, fields);
     return { ...fields, type, request: 1, source };

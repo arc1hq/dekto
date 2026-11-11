@@ -1,8 +1,14 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
+import type { FocusProps } from "./focus-props.js";
 import type { AccessibilityRole } from "./protocol.js";
 import { Pressable, type PressableProps, Text, View } from "./renderer.js";
-import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
+import {
+  parseColor,
+  type StyleInput,
+  StyleSheet,
+  type ViewStyle,
+} from "./style.js";
 
 /** Props shared by Checkbox and Switch. */
 interface ToggleProps
@@ -229,5 +235,109 @@ export function ActivityIndicator(props: ActivityIndicatorProps): ReactNode {
       style,
       color === undefined ? false : { color },
     ],
+  });
+}
+
+/** Uncontrolled native range control, with React Native colour and callback names. */
+export interface SliderProps extends FocusProps<ViewStyle>, AccessibilityProps {
+  /** Initial value only; defaults to minimumValue. Later changes are ignored. */
+  defaultValue?: number;
+  /** Lower bound, default 0. */
+  minimumValue?: number;
+  /** Upper bound, default 1. */
+  maximumValue?: number;
+  /** Step anchored at minimumValue; default 0 means continuous. */
+  step?: number;
+  disabled?: boolean;
+  minimumTrackTintColor?: string;
+  maximumTrackTintColor?: string;
+  thumbTintColor?: string;
+  style?: StyleInput<ViewStyle>;
+  hoverStyle?: StyleInput<ViewStyle>;
+  pressedStyle?: StyleInput<ViewStyle>;
+  hidden?: boolean;
+  onValueChange?: (value: number) => void;
+  onSlidingStart?: (value: number) => void;
+  onSlidingComplete?: (value: number) => void;
+}
+
+/**
+ * Native uncontrolled slider: dragging and painting continue while JS is busy.
+ * Every delivered onSlidingStart is paired with one onSlidingComplete, including
+ * when hidden mid-slide, unless unmounted. Completion uses the last native value
+ * observed by JS, using the current completion callback or the callback present
+ * at slide start if it was removed. The default height is 20 points; user style wins.
+ */
+export function Slider(props: SliderProps): ReactNode {
+  const {
+    defaultValue,
+    minimumValue = 0,
+    maximumValue = 1,
+    step = 0,
+    disabled = false,
+    minimumTrackTintColor,
+    maximumTrackTintColor,
+    thumbTintColor,
+    style,
+    ...common
+  } = props;
+  for (const value of [
+    minimumValue,
+    maximumValue,
+    step,
+    defaultValue === undefined ? minimumValue : defaultValue,
+  ])
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      Math.abs(value) > Number.MAX_SAFE_INTEGER
+    )
+      throw new TypeError(
+        "Slider numbers must be finite and within the safe magnitude bound",
+      );
+  if (step < 0 || maximumValue < minimumValue)
+    throw new TypeError(
+      "Slider requires nonnegative step and maximumValue >= minimumValue",
+    );
+  if (typeof disabled !== "boolean")
+    throw new TypeError("Slider disabled must be boolean");
+  return createElement("Slider", {
+    ...common,
+    focusable: !disabled && (props.focusable ?? true),
+    style: [{ height: 20 }, style],
+    slider: {
+      min: minimumValue,
+      max: maximumValue,
+      step,
+      default_value: defaultValue ?? minimumValue,
+      disabled,
+      value_change: Boolean(
+        props.onValueChange || props.onSlidingStart || props.onSlidingComplete,
+      ),
+      slide: Boolean(props.onSlidingStart || props.onSlidingComplete),
+      ...(minimumTrackTintColor === undefined
+        ? {}
+        : {
+            fill_color: parseColor(
+              minimumTrackTintColor,
+              "Slider",
+              "minimumTrackTintColor",
+            ),
+          }),
+      ...(maximumTrackTintColor === undefined
+        ? {}
+        : {
+            track_color: parseColor(
+              maximumTrackTintColor,
+              "Slider",
+              "maximumTrackTintColor",
+            ),
+          }),
+      ...(thumbTintColor === undefined
+        ? {}
+        : {
+            thumb_color: parseColor(thumbTintColor, "Slider", "thumbTintColor"),
+          }),
+    },
   });
 }

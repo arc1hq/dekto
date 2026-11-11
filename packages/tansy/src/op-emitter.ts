@@ -136,6 +136,10 @@ export function createEmitter(
 ) {
   let nextId = 65536;
   let ops: Op[] = [];
+  const sliding = new Map<
+    import("./shadow-tree.js").SliderNode,
+    (value: number) => void
+  >();
   const live = new Map<number, ChildNode>();
   function detach(child: ChildNode): void {
     if (child.attached) {
@@ -222,35 +226,47 @@ export function createEmitter(
         if (current.type === "View" && scroll !== "none") props.scroll = scroll;
       }
       const kind: Kind =
-        current.type === "ActivityIndicator"
+        current.type === "Slider"
           ? {
-              activity_indicator: {
+              slider: {
                 ...props,
-                ...(current.props.animating === undefined
-                  ? {}
-                  : { animating: current.props.animating }),
+                ...current.props.slider,
+                default_value:
+                  current.props.slider?.default_value ??
+                  current.props.slider?.min ??
+                  0,
+                focusable: current.props.focusable ?? true,
               },
             }
-          : current.type === "Image"
+          : current.type === "ActivityIndicator"
             ? {
-                image: {
+                activity_indicator: {
                   ...props,
-                  source: { request: current.request, value: current.source },
-                  ...(current.props.resizeMode === undefined
+                  ...(current.props.animating === undefined
                     ? {}
-                    : { resize_mode: current.props.resizeMode }),
-                  ...(current.props.onLoadStart ? { load_start: true } : {}),
-                  ...(current.props.onLoad ? { load: true } : {}),
-                  ...(current.props.onError ? { error: true } : {}),
+                    : { animating: current.props.animating }),
                 },
               }
-            : current.type === "Raw"
-              ? { raw: current.hidden ? "" : current.text }
-              : current.type === "TextInput"
-                ? { text_input: props }
-                : current.type === "Text"
-                  ? { text: props }
-                  : { view: props };
+            : current.type === "Image"
+              ? {
+                  image: {
+                    ...props,
+                    source: { request: current.request, value: current.source },
+                    ...(current.props.resizeMode === undefined
+                      ? {}
+                      : { resize_mode: current.props.resizeMode }),
+                    ...(current.props.onLoadStart ? { load_start: true } : {}),
+                    ...(current.props.onLoad ? { load: true } : {}),
+                    ...(current.props.onError ? { error: true } : {}),
+                  },
+                }
+              : current.type === "Raw"
+                ? { raw: current.hidden ? "" : current.text }
+                : current.type === "TextInput"
+                  ? { text_input: props }
+                  : current.type === "Text"
+                    ? { text: props }
+                    : { view: props };
       ops.push({
         op: "create",
         id: nativeId(current),
@@ -299,6 +315,7 @@ export function createEmitter(
       if (!current)
         throw new Error("Tansy internal invariant: empty traversal");
       if (current.id !== null) live.delete(current.id);
+      if (current.type === "Slider") sliding.delete(current);
       if (current.type === "Raw") continue;
       for (
         let descendant = current.first;
@@ -441,6 +458,22 @@ export function createEmitter(
       if (Boolean(props.onSubmit) !== Boolean(instance.props.onSubmit))
         inputPatch.submit = { set: Boolean(props.onSubmit) };
     }
+    if (instance.type === "Slider") {
+      const previous = instance.props.slider ?? {};
+      const next = props.slider ?? {};
+      for (const key of ["min", "max", "step", "default_value"] as const)
+        if (next[key] !== previous[key])
+          inputPatch[key] =
+            next[key] === undefined ? "reset" : { set: next[key] };
+      for (const key of ["disabled", "value_change", "slide"] as const)
+        if (next[key] !== previous[key])
+          inputPatch[key] =
+            next[key] === undefined ? "reset" : { set: next[key] };
+      for (const key of ["track_color", "fill_color", "thumb_color"] as const)
+        if (JSON.stringify(next[key]) !== JSON.stringify(previous[key]))
+          inputPatch[key] =
+            next[key] === undefined ? "reset" : { set: next[key] };
+    }
     if (instance.type === "Image") {
       const source = validateImageProps(props, {
         style,
@@ -537,6 +570,7 @@ export function createEmitter(
   }
   return {
     live,
+    sliding,
     place,
     remove,
     visibility,

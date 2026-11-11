@@ -1,6 +1,7 @@
 import type {
   ActivityIndicatorProps,
   CheckboxProps,
+  SliderProps,
   SwitchProps,
 } from "./controls.js";
 
@@ -62,4 +63,40 @@ export const indicatorTypeChecks = [
   indicator,
   badIndicatorSize,
   stoppedVisibility,
+];
+
+const slider: SliderProps = {
+  defaultValue: 0.5,
+  minimumValue: 0,
+  maximumValue: 1,
+  step: 0.1,
+  disabled: false,
+  minimumTrackTintColor: "#fff",
+  maximumTrackTintColor: "#000",
+  thumbTintColor: "red",
+  onValueChange: (value) => void value,
+  onSlidingStart: (value) => void value,
+  onSlidingComplete: (value) => void value,
+  focusable: true,
+  "aria-label": "Volume",
+};
+// @ts-expect-error: controlled sliders require a later protocol version.
+const controlledSlider: SliderProps = { value: 0.5 };
+// @ts-expect-error: numeric range values only.
+const badSliderRange: SliderProps = { minimumValue: "0" };
+const badSliderCallback: SliderProps = {
+  // @ts-expect-error: callbacks receive numbers.
+  onSlidingComplete: (value: string) => void value,
+};
+// @ts-expect-error: colours use strings.
+const badSliderColor: SliderProps = { thumbTintColor: [255, 0, 0, 255] };
+// @ts-expect-error: disabled is boolean.
+const badSliderDisabled: SliderProps = { disabled: 1 };
+export const sliderTypeChecks = [
+  slider,
+  controlledSlider,
+  badSliderRange,
+  badSliderCallback,
+  badSliderColor,
+  badSliderDisabled,
 ];

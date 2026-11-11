@@ -10,7 +10,7 @@ import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import { type ChangeTextEvent, PROTOCOL_VERSION } from "./protocol.js";
-import type { Node, RootNode } from "./shadow-tree.js";
+import type { ChildNode, Node, RootNode } from "./shadow-tree.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -30,6 +30,18 @@ const hostElement: ForwardHostElement =
   process.env.NODE_ENV === "production"
     ? (jsx as (type: string, props: unknown) => ReactNode)
     : createElement;
+
+/** Visibility of an interaction target, including retained hidden ancestors. */
+function hiddenTarget(instance: ChildNode): boolean {
+  for (
+    let ancestor: Node | null = instance;
+    ancestor && ancestor.type !== "Root";
+    ancestor = ancestor.parent
+  )
+    if (ancestor.hidden || (ancestor.type !== "Raw" && ancestor.props.hidden))
+      return true;
+  return false;
+}
 
 export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
   children?: ReactNode;
@@ -227,6 +239,27 @@ function session(host: Host) {
     console.error(fatalMessage(error));
   }
   const config = createHostConfig(emitter, priority);
+  const flushCommit = config.resetAfterCommit;
+  config.resetAfterCommit = () => {
+    flushCommit();
+    // Only active gestures are visited; idle sliders add no per-commit tree work.
+    for (const [slider, complete] of emitter.sliding) {
+      if (!hiddenTarget(slider)) continue;
+      emitter.sliding.delete(slider);
+      const value = slider.native.value;
+      const callback = slider.props.onSlidingComplete ?? complete;
+      // React is still committing: callbacks may update state only after it exits.
+      queueMicrotask(() => {
+        if (!stopped && slider.id !== null && live.has(slider.id))
+          dispatchAtPriority(
+            "discrete",
+            priority,
+            () => callback(value),
+            (callback) => reconciler.flushSyncFromReconciler(callback),
+          );
+      });
+    }
+  };
   const reconciler = Reconciler(config);
   host.listen({
     fatal,
@@ -236,19 +269,13 @@ function session(host: Host) {
       if (!instance) return;
       // Snapshots synchronize retained edit state even after a hide; interaction
       // events queued before a hide must still be dropped.
-      for (
-        let ancestor: Node | null = instance;
-        ancestor;
-        ancestor = ancestor.type === "Root" ? null : ancestor.parent
+      if (
+        event.kind !== "blur" &&
+        event.kind !== "change_text" &&
+        event.kind !== "value_change" &&
+        hiddenTarget(instance)
       )
-        if (
-          event.kind !== "blur" &&
-          event.kind !== "change_text" &&
-          ancestor.type !== "Root" &&
-          (ancestor.hidden ||
-            (ancestor.type !== "Raw" && ancestor.props.hidden))
-        )
-          return;
+        return;
       if (instance.type === "Raw") return;
       const props = instance.props;
       let handler: (() => void) | undefined;
@@ -268,6 +295,35 @@ function session(host: Host) {
             handler = () => callback({ code: event.code });
           }
           break;
+        case "value_change": {
+          if (instance.type !== "Slider") break;
+          instance.native = { value: event.value, revision: event.revision };
+          const callback = props.onValueChange;
+          if (callback) handler = () => callback(event.value);
+          break;
+        }
+        case "slide_start": {
+          if (
+            instance.type !== "Slider" ||
+            emitter.sliding.has(instance) ||
+            !(props.onSlidingStart || props.onSlidingComplete)
+          )
+            break;
+          emitter.sliding.set(instance, props.onSlidingComplete ?? (() => {}));
+          const value = instance.native.value;
+          const callback = props.onSlidingStart;
+          if (callback) handler = () => callback(value);
+          break;
+        }
+        case "slide_end": {
+          if (instance.type !== "Slider") break;
+          const started = emitter.sliding.get(instance);
+          const complete = started && (props.onSlidingComplete ?? started);
+          emitter.sliding.delete(instance);
+          const value = instance.native.value;
+          if (complete) handler = () => complete(value);
+          break;
+        }
         case "press":
           handler = props.onPress;
           break;

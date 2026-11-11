@@ -6,11 +6,12 @@ import {
   Pressable,
   render,
   ScrollView,
+  Slider,
   StyleSheet,
   Switch,
   Text,
-  type ViewStyle,
   View,
+  type ViewStyle,
 } from "tansy";
 
 // Every section is a numbered, titled card with its own accent colour, so the same
@@ -851,6 +852,7 @@ function FocusSection(): ReactNode {
 function ControlsSection(): ReactNode {
   const [remember, setRemember] = useState<boolean | "mixed">("mixed");
   const [wifi, setWifi] = useState(false);
+  const [volume, setVolume] = useState(50);
   return (
     <Card number={14} title="Checkbox and Switch" accent={accents.controls}>
       <Text style={styles.caption}>
@@ -863,6 +865,16 @@ function ControlsSection(): ReactNode {
       <Switch value={wifi} onValueChange={setWifi}>
         <Text style={{ fontSize: 13 }}>{`Wi-Fi ${wifi ? "on" : "off"}`}</Text>
       </Switch>
+      <Text style={styles.caption}>{`Native Slider: ${volume}`}</Text>
+      <Slider
+        defaultValue={50}
+        maximumValue={100}
+        step={1}
+        onValueChange={setVolume}
+        accessibilityLabel="Volume"
+        minimumTrackTintColor="#2563eb"
+        style={{ width: 220 }}
+      />
     </Card>
   );
 }
