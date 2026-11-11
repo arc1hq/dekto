@@ -976,8 +976,9 @@ impl Renderer {
 
     /// Whether some list on the path from `target` to the root cannot lay out the row
     /// that holds `target`, so that a focus reveal must leave `target` without layout:
-    /// the row starts beyond the content cap, the viewport is empty, or float
-    /// precision collapses the viewport or a subnormal row extent to nothing.
+    /// the row starts beyond the content cap, the viewport is empty, float precision
+    /// collapses the viewport or a subnormal row extent to nothing, or an estimated
+    /// list has no cross extent to measure its rows at.
     pub(super) fn focus_unreachable(&self, tree: &Tree, target: NodeId) -> bool {
         let mut child = live(tree, target);
         while let Some(parent) = child.parent() {
@@ -1006,6 +1007,10 @@ impl Renderer {
                     || offset + f64::from(geometry.viewport) <= offset
                     || position + extent <= position
                     || crate::style::number(extent) == 0.0
+                    // An estimated list schedules no candidates without a cross extent
+                    // (`measured_bounds`), so its row could never become ready and a
+                    // pending reveal would request continuation frames forever.
+                    || (geometry.estimated && list_cross(geometry) <= 0.0)
                 {
                     return true;
                 }
@@ -1141,6 +1146,12 @@ impl Renderer {
         scroll.clamp_logical(along(axis, max));
         if let Some(anchored) = anchored {
             scroll.place_logical(along(axis, anchored));
+            // A commit re-establishes this list's keyed anchor, which supersedes a
+            // completed reveal's hold: holding a row the commit moved, possibly out of
+            // view, would let later corrections slide the visible rows instead.
+            if list_row_of(tree, id, self.focus.revealed).is_some() {
+                self.focus.revealed = None;
+            }
         }
         self.list_presented.insert(id, presented);
         self.reveal_list_row(tree, slot, geometry);

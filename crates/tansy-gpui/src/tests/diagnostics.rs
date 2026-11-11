@@ -316,3 +316,54 @@ fn diagnostics_name_both_identities() {
         "list 65536 row 65537 measured an invalid extent; keeping its previous extent"
     );
 }
+
+#[::core::prelude::v1::test]
+fn deduplication_survives_index_rebuilds_and_a_returning_row_reports_again() -> TestResult {
+    const NEW: u64 = 80_000;
+    let mut app = TestAppContext::single();
+    let (log, sink) = recorder();
+    let (entity, mut cx) = measured(&mut app, sink)?;
+    let rebuilds = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.counters().list_rebuilds)
+    };
+    let before = (rebuilds(&mut cx), measurements(&mut cx, &entity));
+    // A structural commit rebuilds the index while a content edit makes BAD stale
+    // under its unchanged signature: it is remeasured, rejected and stays silent.
+    commit(
+        &mut cx,
+        &entity,
+        vec![
+            view(NEW, styled(sized(10.0, 5.0))),
+            Op::Insert {
+                parent: id(LIST),
+                child: id(NEW),
+                before: id(GOOD),
+            },
+            Op::Patch {
+                id: id(TALL),
+                props: PropsPatch {
+                    style: Patch::Set(sized(20.0, MAX_MAGNITUDE)),
+                    ..PropsPatch::default()
+                },
+            },
+        ],
+    )?;
+    assert!(rebuilds(&mut cx) > before.0);
+    assert!(measurements(&mut cx, &entity) > before.1);
+    assert_eq!(*log.borrow(), [invalid()]);
+    // Removed, its dedup state goes with it; returning, it is a new row again.
+    commit(
+        &mut cx,
+        &entity,
+        vec![Op::Remove {
+            parent: id(LIST),
+            child: id(BAD),
+        }],
+    )?;
+    assert_eq!(log.borrow().len(), 1);
+    commit(&mut cx, &entity, vec![append(LIST, BAD)])?;
+    assert_eq!(*log.borrow(), [invalid(), invalid()]);
+    redraw(&mut cx, &entity);
+    assert_eq!(log.borrow().len(), 2);
+    Ok(())
+}
