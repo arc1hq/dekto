@@ -16,9 +16,18 @@ class Boundary extends React.Component { state = {failed:false}; static getDeriv
 function Throw(){throw Error('render failure')}
 let ready = false; const pending = new Promise(()=>{});
 function Suspend(){if(!ready) throw pending; return h(Text,null,'ready')}
+let queueEditorText;
+function Editor({submitted}){
+ const [text,setText]=useState('initial');
+ queueEditorText=setText;
+ return h(View,null,h(TextInput,{onChangeText:setText,onSubmit:()=>submitted(text)}),h(Text,null,text));
+}
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
  input(props){root.render(h(TextInput,props))},
+ inputTree(props,hidden=false,mode='visible'){root.render(h(View,{hidden},h(Activity,{mode},h(TextInput,props))))},
+ editor(submitted){root.render(h(Editor,{submitted}))},
+ queueEditorText(text){queueEditorText(text)},
  virtualList(values,extent=40){root.render(h(List,{data:values,itemExtent:extent,keyExtractor:item=>item,renderItem:({item})=>h(Text,null,item)}))},
  show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
  text(value){root.render(h(Text,null,value))},
@@ -59,6 +68,13 @@ if (!script) throw new Error("Missing test bundle");
 
 type API = {
   input(props: Record<string, unknown>): void;
+  inputTree(
+    props: Record<string, unknown>,
+    hidden?: boolean,
+    mode?: string,
+  ): void;
+  editor(submitted: (text: string) => void): void;
+  queueEditorText(text: string): void;
   virtualList(values: string[], extent?: number): void;
   rawActivity(mode: string, value: string): void;
   hiddenProp(hidden: boolean): void;
@@ -235,6 +251,161 @@ scenario("text-input", (runtime) => {
     { op: "destroy", id: 65536 },
   ]);
 });
+test.each([false, true])(
+  "change_text commits before submit with pending default work: %s",
+  (pendingDefaultWork) => {
+    const runtime = realm(script);
+    const submitted: string[] = [];
+    runtime.api.editor((text) => submitted.push(text));
+    runtime.drain();
+    const mountedBatches = runtime.batches.length;
+    if (pendingDefaultWork) {
+      runtime.api.queueEditorText("pending default update");
+      expect(runtime.batches).toHaveLength(mountedBatches);
+    }
+    runtime.event({
+      node: 65537,
+      kind: "change_text",
+      priority: "discrete",
+      text: "typed😀",
+      revision: 7,
+      selection: { anchor: 7, head: 5 },
+      composing: null,
+    });
+    // No task drain between delivery and the assertions: native delivery must flush.
+    expect(runtime.batches).toHaveLength(mountedBatches + 1);
+    expect(runtime.batches.at(-1)?.ops).toEqual([
+      { op: "text", id: 65539, text: "typed😀" },
+    ]);
+    runtime.event({ node: 65537, kind: "submit", priority: "discrete" });
+    expect(submitted).toEqual(["typed😀"]);
+    runtime.drain();
+    runtime.event({ node: 65537, kind: "submit", priority: "discrete" });
+    expect(submitted).toEqual(["typed😀", "typed😀"]);
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("TextInput dispatch uses committed handlers and passes metadata unchanged", () => {
+  const runtime = realm(script);
+  const calls: unknown[] = [];
+  runtime.api.input({
+    onChangeText: () => calls.push("old change"),
+    onSubmit: () => calls.push("old submit"),
+  });
+  runtime.drain();
+  runtime.api.input({
+    onChangeText: (...args: unknown[]) => calls.push(args),
+    onSubmit: (...args: unknown[]) => calls.push(args),
+  });
+  // A scheduled render must not publish its handlers before commit.
+  runtime.event({ node: 65536, kind: "submit", priority: "discrete" });
+  expect(calls).toEqual(["old submit"]);
+  runtime.drain();
+  for (const composing of [{ start: 1, end: 3 }, null]) {
+    const selection = { anchor: 3, head: 1 };
+    runtime.event({
+      node: 65536,
+      kind: "change_text",
+      priority: "discrete",
+      text: "a😀",
+      revision: Number.MAX_SAFE_INTEGER,
+      selection,
+      composing,
+    });
+    expect(calls.at(-1)).toEqual([
+      "a😀",
+      { revision: Number.MAX_SAFE_INTEGER, selection, composing },
+    ]);
+    const latest = calls.at(-1) as [
+      string,
+      { selection: unknown; composing: unknown },
+    ];
+    expect(latest[1].selection).toBe(selection);
+    expect(latest[1].composing).toBe(composing);
+  }
+  runtime.event({ node: 65536, kind: "submit", priority: "discrete" });
+  expect(calls.at(-1)).toEqual([]);
+  expect(calls).toHaveLength(4);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("TextInput drops events with absent handlers or unavailable targets", () => {
+  const runtime = realm(script);
+  let calls = 0;
+  const props = {
+    onChangeText: () => calls++,
+    onSubmit: () => calls++,
+  };
+  function deliver(node = 65537) {
+    runtime.event({
+      node,
+      kind: "change_text",
+      priority: "discrete",
+      text: "a",
+      revision: 1,
+      selection: { anchor: 1, head: 1 },
+      composing: null,
+    });
+    runtime.event({ node, kind: "submit", priority: "discrete" });
+  }
+  runtime.api.inputTree(props);
+  runtime.drain();
+  deliver();
+  expect(calls).toBe(2);
+  for (const render of [
+    () => runtime.api.inputTree({}),
+    () => runtime.api.inputTree({ ...props, hidden: true }),
+    () => runtime.api.inputTree(props, true),
+    () => runtime.api.inputTree(props, false, "hidden"),
+  ]) {
+    render();
+    runtime.drain();
+    deliver();
+    expect(calls).toBe(2);
+  }
+  runtime.api.inputTree(props);
+  runtime.drain();
+  deliver();
+  expect(calls).toBe(4);
+  runtime.api.unmount();
+  runtime.drain();
+  deliver();
+  deliver(123456);
+  expect(calls).toBe(4);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("TextInput handler errors are contained and later events still dispatch", () => {
+  const runtime = realm(script);
+  let submits = 0;
+  runtime.api.input({
+    onChangeText: () => {
+      throw Error("change failed");
+    },
+    onSubmit: () => {
+      submits++;
+      throw Error("submit failed");
+    },
+  });
+  runtime.drain();
+  runtime.event({
+    node: 65536,
+    kind: "change_text",
+    priority: "discrete",
+    text: "",
+    revision: 0,
+    selection: { anchor: 0, head: 0 },
+    composing: null,
+  });
+  runtime.event({ node: 65536, kind: "submit", priority: "discrete" });
+  expect(submits).toBe(1);
+  expect(runtime.errors.map((error) => error[0])).toEqual([
+    "Tansy event handler failed",
+    "Tansy event handler failed",
+  ]);
+});
+
 scenario("text-lifecycle", (runtime) => {
   runtime.api.text("0");
   runtime.drain();

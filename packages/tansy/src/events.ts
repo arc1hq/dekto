@@ -22,7 +22,7 @@ export function dispatchAtPriority(
     if (kind === "discrete") flush(handler);
     else handler();
   } catch (error) {
-    console.error("Tansy onPress failed", error);
+    console.error("Tansy event handler failed", error);
   } finally {
     priority.current = previous;
   }

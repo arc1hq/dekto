@@ -188,6 +188,20 @@ function session(host: Host) {
         case "press":
           handler = props.onPress;
           break;
+        case "change_text": {
+          const callback = props.onChangeText;
+          if (instance.type === "TextInput" && callback)
+            handler = () =>
+              callback(event.text, {
+                revision: event.revision,
+                selection: event.selection,
+                composing: event.composing,
+              });
+          break;
+        }
+        case "submit":
+          if (instance.type === "TextInput") handler = props.onSubmit;
+          break;
         case "focus":
           handler = props.onFocus;
           break;
