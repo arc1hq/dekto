@@ -1,24 +1,214 @@
-//! Surface-local native loops. No clock, allocation or frame demand while idle.
-use gpui::{App, Bounds, Hsla, Path, PathBuilder, Pixels, Window, point, px};
-use std::{collections::HashMap, time::Instant};
-use tansy_core::{Color, Kind, NodeId, NodeKind, NodeRef};
+//! Surface-local native loops and paint-field transitions. No clock, allocation or
+//! frame demand while idle.
+//!
+//! A transition runs one animatable paint field (`background`, `border_color`,
+//! `opacity`) of one node from the value displayed when a change was observed to the
+//! node's current decoration, which always holds the target. Its clock starts at the
+//! first frame that draws it, so commit latency never shortens it. It lives only while
+//! drawn: the end of every painted frame drops each transition its final recording did
+//! not draw (hidden, culled, detached, outside a list window), so its node shows the
+//! target from then on.
+use super::nodes::Decoration;
+use gpui::{App, Bounds, Hsla, Path, PathBuilder, Pixels, Rgba, Window, point, px};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+use tansy_core::{Color, Kind, NodeId, NodeKind, NodeRef, TransitionEasing};
 
 enum Running {
     Loop { color: Hsla },
 }
 
+/// A colour in straight sRGB with each channel multiplied by alpha, the space CSS
+/// interpolates legacy colours in. No colour is transparent black.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Premultiplied {
+    red: f32,
+    green: f32,
+    blue: f32,
+    alpha: f32,
+}
+
+impl Premultiplied {
+    fn of(color: Option<Hsla>) -> Self {
+        let Some(color) = color else {
+            return Self {
+                red: 0.0,
+                green: 0.0,
+                blue: 0.0,
+                alpha: 0.0,
+            };
+        };
+        let rgba = Rgba::from(color);
+        Self {
+            red: rgba.r * rgba.a,
+            green: rgba.g * rgba.a,
+            blue: rgba.b * rgba.a,
+            alpha: rgba.a,
+        }
+    }
+
+    /// Un-premultiplies; fully transparent draws nothing, like an absent colour.
+    fn color(self) -> Option<Hsla> {
+        if self.alpha <= 0.0 {
+            return None;
+        }
+        let straight = |channel: f32| (channel / self.alpha).clamp(0.0, 1.0);
+        Some(Hsla::from(Rgba {
+            r: straight(self.red),
+            g: straight(self.green),
+            b: straight(self.blue),
+            a: self.alpha.min(1.0),
+        }))
+    }
+}
+
+/// Linear interpolation of a transitioned value.
+trait Mix: Copy + PartialEq {
+    /// `self` at weight 0, `target` at weight 1.
+    fn mix(self, target: Self, weight: f32) -> Self;
+}
+
+impl Mix for f32 {
+    fn mix(self, target: Self, weight: f32) -> Self {
+        self + (target - self) * weight
+    }
+}
+
+impl Mix for Premultiplied {
+    fn mix(self, target: Self, weight: f32) -> Self {
+        Self {
+            red: self.red.mix(target.red, weight),
+            green: self.green.mix(target.green, weight),
+            blue: self.blue.mix(target.blue, weight),
+            alpha: self.alpha.mix(target.alpha, weight),
+        }
+    }
+}
+
+/// GPUI's easing curve for a protocol easing (crates/gpui/src/elements/animation.rs:
+/// `linear` 490, `quadratic` 495, `ease_in_out` 500, `ease_out_quint` 510).
+fn ease(easing: TransitionEasing, progress: f32) -> f32 {
+    match easing {
+        TransitionEasing::Linear => gpui::linear(progress),
+        TransitionEasing::EaseIn => gpui::quadratic(progress),
+        TransitionEasing::EaseOut => gpui::ease_out_quint()(progress),
+        TransitionEasing::EaseInOut => gpui::ease_in_out(progress),
+    }
+}
+
+/// When a transition runs and how it eases. Every timing has a positive duration.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Timing {
+    duration: Duration,
+    easing: TransitionEasing,
+}
+
+impl Timing {
+    /// The timing of a style's declarations; `None` when its duration is zero, which
+    /// means changes apply at once.
+    pub(super) fn of(style: &tansy_core::Style) -> Option<Self> {
+        let milliseconds = style.transition_duration.unwrap_or_default().get();
+        (milliseconds > 0).then(|| Self {
+            duration: Duration::from_millis(u64::from(milliseconds)),
+            easing: style.transition_easing.unwrap_or_default(),
+        })
+    }
+}
+
+/// One field in flight towards the decoration's value.
+#[derive(Clone, Copy, Debug)]
+struct Tween<T> {
+    /// Displayed when the change was observed.
+    from: T,
+    /// Drawn by the latest recording; an interruption continues from here.
+    shown: T,
+    timing: Timing,
+    /// The first frame that drew it; `None` until a recording reaches it.
+    start: Option<Instant>,
+}
+
+impl<T: Mix> Tween<T> {
+    fn new(from: T, timing: Timing) -> Self {
+        Self {
+            from,
+            shown: from,
+            timing,
+            start: None,
+        }
+    }
+}
+
+/// Advances `slot` to `now` and returns the value to draw while it is in flight. An
+/// ended (or, under reduce motion, every) tween is removed and draws `target`.
+fn step<T: Mix>(slot: &mut Option<Tween<T>>, target: T, now: Instant, snap: bool) -> Option<T> {
+    let tween = slot.as_mut()?;
+    let start = *tween.start.get_or_insert(now);
+    let elapsed = now.saturating_duration_since(start);
+    if snap || elapsed >= tween.timing.duration {
+        *slot = None;
+        return None;
+    }
+    let progress = elapsed.as_secs_f32() / tween.timing.duration.as_secs_f32();
+    tween.shown = tween.from.mix(target, ease(tween.timing.easing, progress));
+    Some(tween.shown)
+}
+
+/// Starts `slot` towards `target`, from what it last drew if it is in flight. A tween
+/// that would start at its target is not kept.
+fn retarget<T: Mix>(slot: &mut Option<Tween<T>>, previous: T, target: T, timing: Timing) {
+    let from = slot.as_ref().map_or(previous, |tween| tween.shown);
+    *slot = (from != target).then(|| Tween::new(from, timing));
+}
+
+/// Every paint field of one node in flight. At least one field is always present.
+#[derive(Default)]
+struct Transition {
+    background: Option<Tween<Premultiplied>>,
+    border_color: Option<Tween<Premultiplied>>,
+    opacity: Option<Tween<f32>>,
+    /// The recording that last drew it.
+    drawn: u64,
+}
+
+impl Transition {
+    fn is_empty(&self) -> bool {
+        self.background.is_none() && self.border_color.is_none() && self.opacity.is_none()
+    }
+}
+
+/// Whether two decorations draw the same animatable paint fields.
+pub(super) fn same_paint(previous: &Decoration, next: &Decoration) -> bool {
+    previous.background == next.background
+        && previous.border_color == next.border_color
+        && previous.opacity.to_bits() == next.opacity.to_bits()
+}
+
 #[derive(Default)]
 pub(super) struct Animations {
     running: HashMap<NodeId, Running>,
+    transitions: HashMap<NodeId, Transition>,
     epoch: Option<Instant>,
     frame_time: Option<Instant>,
     painted: bool,
     reduce_motion: bool,
+    /// Recordings begun so far; identifies the latest one.
+    recording: u64,
+    /// A recording of the frame being painted has run, so paint stamps already name it.
+    recorded: bool,
 }
 
 impl Animations {
-    pub(super) fn has_frame(&self) -> bool {
-        self.frame_time.is_some()
+    /// Whether this frame draws native loops; read once per recording.
+    pub(super) fn looping(&self) -> bool {
+        self.frame_time.is_some() && !self.running.is_empty()
+    }
+
+    /// Whether the frame being painted has recorded: a node it drew carries this
+    /// frame's stamp, and the frame before is the one on screen.
+    pub(super) fn recorded(&self) -> bool {
+        self.recorded
     }
 
     pub(super) fn refresh(&mut self, node: NodeRef<'_>) {
@@ -35,8 +225,102 @@ impl Animations {
         }
     }
 
+    /// Forgets everything animating `id`, which was destroyed.
     pub(super) fn remove(&mut self, id: NodeId) {
         self.running.remove(&id);
+        self.transitions.remove(&id);
+    }
+
+    /// Starts every animatable field that differs between `previous`, the decoration
+    /// on screen, and `next`, the node's new decoration, with `timing`. A field already
+    /// in flight continues from the value it last drew; others keep running.
+    pub(super) fn start(
+        &mut self,
+        id: NodeId,
+        previous: &Decoration,
+        next: &Decoration,
+        timing: Timing,
+    ) {
+        let transition = self.transitions.entry(id).or_default();
+        if previous.background != next.background {
+            retarget(
+                &mut transition.background,
+                Premultiplied::of(previous.background),
+                Premultiplied::of(next.background),
+                timing,
+            );
+        }
+        if previous.border_color != next.border_color {
+            retarget(
+                &mut transition.border_color,
+                Premultiplied::of(previous.border_color),
+                Premultiplied::of(next.border_color),
+                timing,
+            );
+        }
+        if previous.opacity.to_bits() != next.opacity.to_bits() {
+            retarget(
+                &mut transition.opacity,
+                previous.opacity,
+                next.opacity,
+                timing,
+            );
+        }
+        if transition.is_empty() {
+            self.transitions.remove(&id);
+        }
+    }
+
+    /// Snaps `id` to its decoration: drops every transition it has.
+    pub(super) fn cancel(&mut self, id: NodeId) {
+        // Restyles of every node pass through here; skip hashing while nothing runs.
+        if !self.transitions.is_empty() {
+            self.transitions.remove(&id);
+        }
+    }
+
+    /// The decoration to draw `id` with in this recording: `target` with each field in
+    /// flight at its eased value. Marks it drawn and, while any field is in flight,
+    /// the frame as needing a successor; a node whose fields all ended is forgotten.
+    /// Costs one emptiness test per painted node while nothing transitions.
+    pub(super) fn displayed(&mut self, id: NodeId, target: &Decoration) -> Decoration {
+        if self.transitions.is_empty() {
+            return *target;
+        }
+        let Some(transition) = self.transitions.get_mut(&id) else {
+            return *target;
+        };
+        let Some(now) = self.frame_time else {
+            unreachable!("paint initializes the clock before recording transitions");
+        };
+        transition.drawn = self.recording;
+        let snap = self.reduce_motion;
+        let mut shown = *target;
+        if let Some(value) = step(
+            &mut transition.background,
+            Premultiplied::of(target.background),
+            now,
+            snap,
+        ) {
+            shown.background = value.color();
+        }
+        if let Some(value) = step(
+            &mut transition.border_color,
+            Premultiplied::of(target.border_color),
+            now,
+            snap,
+        ) {
+            shown.border_color = value.color();
+        }
+        if let Some(value) = step(&mut transition.opacity, target.opacity, now, snap) {
+            shown.opacity = value;
+        }
+        if transition.is_empty() {
+            self.transitions.remove(&id);
+        } else {
+            self.painted = true;
+        }
+        shown
     }
 
     pub(super) fn set_color(&mut self, id: NodeId, color: Color) {
@@ -51,7 +335,7 @@ impl Animations {
 
     /// Called immediately before layout, once even if rehover lays out a second time.
     pub(super) fn begin_frame(&mut self, cx: &App) {
-        if self.running.is_empty() {
+        if self.running.is_empty() && self.transitions.is_empty() {
             self.frame_time = None;
             return;
         }
@@ -61,8 +345,29 @@ impl Animations {
         self.reduce_motion = cx.reduce_motion();
     }
 
-    pub(super) fn clear_painted(&mut self) {
+    /// Reads the clock for a frame whose prepaint found nothing animating, when its
+    /// layout or rehover has started something since; a no-op otherwise.
+    pub(super) fn ensure_clock(&mut self, cx: &App) {
+        if self.frame_time.is_none() {
+            self.begin_frame(cx);
+        }
+    }
+
+    /// Starts one recording of the frame; only the final one decides demand.
+    pub(super) fn begin_recording(&mut self) {
         self.painted = false;
+        self.recording += 1;
+        self.recorded = true;
+    }
+
+    /// Ends the painted frame: drops each transition its final recording did not draw.
+    pub(super) fn end_frame(&mut self) {
+        self.recorded = false;
+        if !self.transitions.is_empty() {
+            let latest = self.recording;
+            self.transitions
+                .retain(|_, transition| transition.drawn == latest);
+        }
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {

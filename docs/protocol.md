@@ -475,7 +475,7 @@ Initial mount example:
 
 - Transition fields are ordinary Style fields, including in focus, hover and pressed overlays. The after-change effective style supplies the transition, so an overlay can fade in and out with different timing. JS uses `transitionDuration` and `transitionEasing`.
 - Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
-- Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The current renderer accepts and stores transition fields but still applies every change instantly; animated transitions are not implemented yet.
+- Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. `margin` still changes instantly until a later stage.
 - Text-only fields on Views are stored without effect, and so is `overflow` on Text.
 - `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
@@ -988,6 +988,6 @@ keep their wire shape; update version constants in bundles and native binaries
 together. Both modes use keyed commit anchoring; changing mode or axis resets to
 the new mode's clamped start. There is no version fallback or new host function.
 
-Version 16 adds `transition_duration` and `transition_easing` Style fields, including overlay declarations, with bounded whole-millisecond durations and native easing curves. The renderer does not animate them yet.
+Version 16 adds `transition_duration` and `transition_easing` Style fields, including overlay declarations, with bounded whole-millisecond durations and native easing curves.
 
 Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_range`, and discrete `value_change`, `slide_start` and `slide_end` wire events. Controlled Slider requests are reserved for v18.

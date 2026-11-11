@@ -332,6 +332,23 @@ unrealized, detached and destroyed indicators request no further frames.
 `set_reduce_motion` refreshes windows (app.rs:1411). This stage uses only that GPUI flag,
 which is not connected to a platform preference at this pin.
 
+Paint-field transitions (`background`, `border_color`, `opacity`) share this clock
+and demand rule, in a second map of the same storage keyed by core identity, so an
+indicator can spin and fade at once and NodeState does not grow. `refresh_style`
+compares the old and new decoration; a changed field of a node painted in the previous
+drawn frame starts from the value it last drew, with the after-change effective
+style's timing. The decoration always holds the target and recording draws the eased
+value. GPUI's `linear`, `quadratic`, `ease_in_out` and `ease_out_quint`
+(elements/animation.rs:490,495,500,510) are the curves. A transition's clock starts at
+the first frame that draws it. Each painted frame then drops every transition its final
+recording did not draw, so hidden, culled, detached and unrealized nodes snap and
+request nothing. Reduce motion snaps without requesting. Because rehover can start a
+transition after prepaint found nothing animating, paint reads the clock again before
+each recording when prepaint did not (`ensure_clock`). Frames do no Taffy work.
+Opacity over text recolours each visible paragraph once per frame through
+`shape_text`, because §2 bakes opacity into run colours. Its glyph layout is a
+`LineLayoutCache` hit (text_system/line_layout.rs:597), and nothing is measured.
+
 Arc geometry uses `PathBuilder::stroke`, `arc_to` and `build`
 (path_builder.rs:88,155,244), then `Window::paint_path` (window.rs:5005), which applies
 the recorded content mask and scales the vertices. The arc is clipped to its content

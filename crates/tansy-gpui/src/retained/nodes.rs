@@ -79,6 +79,9 @@ impl Interest {
 pub(super) struct Painted {
     pub(super) frame: u64,
     pub(super) bounds: Bounds<Pixels>,
+    /// The frame before `frame` painted it too, so it was on screen when `frame` began.
+    /// Fits the padding `frame` already forces, so it costs no node storage.
+    pub(super) shown_before: bool,
 }
 
 /// Deduplication marks for work collected while one commit is processed.

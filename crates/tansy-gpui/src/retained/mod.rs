@@ -747,7 +747,8 @@ impl Renderer {
 
     /// Copies the paint style and clipping of `node`'s effective style. Clipping feeds
     /// layout too, so a change of it must also queue a restyle (overflow is a layout
-    /// field of every overlay that can change it).
+    /// field of every overlay that can change it). A change of an animatable paint field
+    /// transitions with the effective style's timing (see `transition`).
     fn refresh_style(&mut self, slot: Slot, node: NodeRef<'_>) {
         let Some(props) = props(node) else {
             unreachable!("only views and paragraphs have paint style");
@@ -760,7 +761,9 @@ impl Renderer {
                 .unwrap_or(tansy_core::ActivityIndicatorProps::DEFAULT_COLOR),
         );
         let state = self.nodes.get_mut(slot);
+        let previous = state.decoration;
         state.decoration = decoration(&style);
+        let next = state.decoration;
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
             let image = state
                 .image_mut()
@@ -778,6 +781,44 @@ impl Renderer {
         if matches!(state.content, Content::Input(_)) {
             self.refresh_input(slot, node);
         }
+        self.transition(slot, node.id(), &previous, &next, &style);
+    }
+
+    /// Starts, retargets or cancels `id`'s paint transitions after its decoration went
+    /// from `previous` to `next` under effective style `style`, whose timing applies (the
+    /// after-change style, as in CSS). A zero duration snaps everything in flight. Only
+    /// a node on screen in the previous drawn frame transitions; one created, revealed,
+    /// realized, re-attached or culled since shows `next` at once, as CSS never
+    /// transitions out of `display: none`.
+    fn transition(
+        &mut self,
+        slot: Slot,
+        id: NodeId,
+        previous: &Decoration,
+        next: &Decoration,
+        style: &Style,
+    ) {
+        let Some(timing) = animation::Timing::of(style) else {
+            self.animation.cancel(id);
+            return;
+        };
+        if animation::same_paint(previous, next) {
+            return;
+        }
+        if self.shown_last_frame(slot) {
+            self.animation.start(id, previous, next, timing);
+        } else {
+            self.animation.cancel(id);
+        }
+    }
+
+    /// Whether the previous drawn frame painted `slot`. Between frames that is the
+    /// latest frame; while a frame records (rehover), its stamps already name the
+    /// frame being drawn, so the node must also have been painted in the one before.
+    fn shown_last_frame(&self, slot: Slot) -> bool {
+        self.nodes.get(slot).painted.is_some_and(|painted| {
+            painted.frame == self.frame && (painted.shown_before || !self.animation.recorded())
+        })
     }
 
     fn queue_owner(&mut self, node: NodeRef<'_>, pending: &mut Pending) {

@@ -295,12 +295,17 @@ impl Renderer {
     ) {
         self.frame += 1;
         let text = window.text_system().clone();
+        // A recording that meets anything animating needs this frame's clock, and
+        // prepaint reads it only when something animated before layout ran.
+        self.animation.ensure_clock(cx);
         self.record_frame(tree, fill, bounds, window, &text);
         let effect = self.rehover(tree);
         if effect.relayout {
             self.layout(tree, bounds, window);
         }
         if effect.repaint || effect.relayout {
+            // Rehover can start a transition in a frame that had nothing animating.
+            self.animation.ensure_clock(cx);
             self.record_frame(tree, fill, bounds, window, &text);
         }
         let Self {
@@ -310,6 +315,7 @@ impl Renderer {
             ..
         } = self;
         emit(nodes, counters, paint, window.scale_factor(), window, cx);
+        self.animation.end_frame();
         self.animation.request_frame(window, cx);
     }
 
@@ -347,7 +353,7 @@ impl Renderer {
             animation,
             ..
         } = self;
-        animation.clear_painted();
+        animation.begin_recording();
         hits.begin(window.content_mask().bounds);
         paint.ops.clear();
         paint.quads.clear();
@@ -555,7 +561,7 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
     });
     let scale = traversal.scale;
     let viewport = traversal.hits.viewport();
-    let animating = traversal.animation.has_frame();
+    let looping = traversal.animation.looping();
     while let Some(visit) = stack.pop() {
         let (slot, context) = match visit {
             Visit::Quad(deferred) => {
@@ -568,20 +574,18 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         let state = traversal.nodes.get_mut(slot);
         let placement = traversal.layout.placed(state.layout, context.row_root);
         let (absolute, bounds) = context.parent.place(placement, scale);
-        state.painted = Some(Painted {
-            frame: traversal.frame,
-            bounds,
-        });
+        stamp(&mut state.painted, traversal.frame, bounds);
+        let decoration = traversal.animation.displayed(state.id, &state.decoration);
         let opacity = match state.content {
             Content::Root => context.opacity,
             Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_) => {
-                context.opacity * state.decoration.opacity
+                context.opacity * decoration.opacity
             }
         };
         record_decoration(
             scratch,
             &mut stack,
-            &state.decoration,
+            &decoration,
             bounds,
             opacity,
             context.clip,
@@ -593,7 +597,7 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
             opacity,
             context,
         };
-        record_native_leaf(traversal, scratch, &visited, animating);
+        record_native_leaf(traversal, scratch, &visited, looping);
         let state = traversal.nodes.get_mut(slot);
         match &state.content {
             Content::Root | Content::View | Content::Image(_) => {
@@ -643,6 +647,20 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
     scratch.stack = stack;
 }
 
+/// Records that `frame` paints a node at `bounds`, and whether the frame before
+/// painted it too: a second recording of one frame keeps the first one's answer.
+fn stamp(painted: &mut Option<Painted>, frame: u64, bounds: Bounds<Pixels>) {
+    let shown_before = painted.is_some_and(|previous| {
+        previous.frame.wrapping_add(1) == frame
+            || (previous.frame == frame && previous.shown_before)
+    });
+    *painted = Some(Painted {
+        frame,
+        bounds,
+        shown_before,
+    });
+}
+
 /// Queues a node's background now and its border after its content, so an image or
 /// children paint between them.
 #[inline]
@@ -669,12 +687,12 @@ fn record_native_leaf(
     traversal: &mut Traversal<'_>,
     scratch: &mut Scratch,
     visited: &Visited,
-    animating: bool,
+    looping: bool,
 ) {
     if matches!(traversal.nodes.get(visited.slot).content, Content::Image(_)) {
         record_image(traversal, scratch, visited);
     }
-    if animating {
+    if looping {
         record_indicator(traversal, scratch, visited);
     }
 }

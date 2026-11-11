@@ -1,7 +1,9 @@
 //! Fake-clock scene tests exercise the production surface with no JS engine.
 use super::{fixtures::*, *};
 use std::time::Duration;
-use tansy_core::{ActivityIndicatorProps, Color, Patch, PropsPatch};
+use tansy_core::{
+    ActivityIndicatorProps, Color, Opacity, Patch, PropsPatch, TransitionDuration, TransitionEasing,
+};
 
 fn spinner(value: u64, props: Props) -> Op {
     Op::Create {
@@ -429,5 +431,582 @@ fn default_gray_is_not_inherited_and_arc_uses_content_box() -> TestResult {
                 .scale(window.scale_factor())
         );
     });
+    Ok(())
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+/// A 40-point square with `background`, transitioning over `milliseconds`.
+fn fading(background: [u8; 4], milliseconds: f64, easing: TransitionEasing) -> Style {
+    Style {
+        width: Some(points(40.0)),
+        height: Some(points(40.0)),
+        shrink: Some(NonNegative::new(0.0).unwrap_or_else(|_| unreachable!("valid"))),
+        background: Some(Color::from(background)),
+        transition_duration: Some(
+            TransitionDuration::new(milliseconds).unwrap_or_else(|_| unreachable!("valid")),
+        ),
+        transition_easing: Some(easing),
+        ..Default::default()
+    }
+}
+
+fn restyle(node: u64, style: Style) -> Op {
+    Op::Patch {
+        id: id(node),
+        props: PropsPatch {
+            style: Patch::Set(style),
+            ..Default::default()
+        },
+    }
+}
+
+/// The colours of `node`'s background quad and border quad in the latest frame.
+fn quads(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    node: u64,
+) -> (Option<gpui::Rgba>, Option<gpui::Rgba>) {
+    let bounds = painted(cx, view, id(node));
+    cx.update(|window, _| {
+        let Some(bounds) = bounds.map(|bounds| bounds.scale(window.scale_factor())) else {
+            return (None, None);
+        };
+        let quads: Vec<_> = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds == bounds)
+            .collect();
+        let background = quads
+            .iter()
+            .find(|quad| quad.border_widths == gpui::Edges::default())
+            .and_then(|quad| quad.background.as_solid())
+            .map(gpui::Rgba::from);
+        let border = quads
+            .iter()
+            .find(|quad| quad.border_widths != gpui::Edges::default())
+            .map(|quad| gpui::Rgba::from(quad.border_color));
+        (background, border)
+    })
+}
+
+fn background(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+    node: u64,
+) -> gpui::Rgba {
+    quads(cx, view, node)
+        .0
+        .unwrap_or_else(|| unreachable!("expected a painted background"))
+}
+
+#[track_caller]
+fn assert_rgba(actual: gpui::Rgba, expected: [f32; 4]) {
+    let channels = [actual.r, actual.g, actual.b, actual.a];
+    for (channel, wanted) in channels.iter().zip(expected) {
+        assert!(
+            (channel - wanted).abs() < 0.01,
+            "painted {channels:?}, expected {expected:?}"
+        );
+    }
+}
+
+fn counters(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<Surface>,
+) -> crate::retained::Counters {
+    cx.update(|_, cx| view.read(cx).renderer.counters())
+}
+
+fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
+    cx.background_executor
+        .advance_clock(Duration::from_millis(milliseconds));
+}
+
+#[test]
+fn background_steps_from_start_to_target_on_a_js_free_surface() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(fading(RED, 150.0, TransitionEasing::Linear))),
+            append(0, 65536),
+        ],
+    )?;
+    assert_eq!(next(cx), 0, "a static tree requests nothing");
+    commit(
+        cx,
+        &view,
+        vec![restyle(
+            65536,
+            fading(BLUE, 150.0, TransitionEasing::Linear),
+        )],
+    )?;
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 1.0]);
+    let before = counters(cx, &view);
+    advance(cx, 75);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+    advance(cx, 75);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    let work = counters(cx, &view) - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.measures, 0);
+    assert_eq!(work.shapes, 0);
+    assert_eq!(work.paragraphs, 0);
+    assert_eq!(
+        work.painted, 4,
+        "two frames repaint the root and the square only"
+    );
+    assert_eq!(next(cx), 0, "an ended transition requests nothing");
+    Ok(())
+}
+
+#[test]
+fn border_color_and_opacity_ease_and_recolour_text_without_layout() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let style = |border: [u8; 4], opacity: f64| -> Result<Style, Box<dyn Error>> {
+        Ok(Style {
+            border_width: Some(NonNegative::new(4.0)?),
+            border_color: Some(Color::from(border)),
+            opacity: Some(Opacity::new(opacity)?),
+            ..fading([255, 255, 255, 255], 150.0, TransitionEasing::EaseIn)
+        })
+    };
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(style(RED, 1.0)?)),
+            append(0, 65536),
+            text(65537, Props::default()),
+            raw(65538, "fades"),
+            append(65537, 65538),
+            append(65536, 65537),
+        ],
+    )?;
+    commit(cx, &view, vec![restyle(65536, style(GREEN, 0.2)?)])?;
+    let before = counters(cx, &view);
+    advance(cx, 75);
+    assert_eq!(next(cx), 1);
+    // GPUI's quadratic ease-in at half time is a quarter of the way.
+    let (fill, border) = quads(cx, &view, 65536);
+    let fill = fill.unwrap_or_else(|| unreachable!("background"));
+    let border = border.unwrap_or_else(|| unreachable!("border"));
+    assert_rgba(fill, [1.0, 1.0, 1.0, 0.8]);
+    assert_rgba(border, [0.75, 0.25, 0.0, 0.8]);
+    let work = counters(cx, &view) - before;
+    // Paragraphs bake ancestor opacity into run colours (docs/gpui.md §2): each frame
+    // recolours the one paragraph through GPUI's cached line layout, measuring nothing.
+    assert_eq!(work.shapes, 1);
+    assert_eq!(work.measures, 0);
+    assert_eq!(work.paragraphs, 0);
+    assert_eq!(work.layout_writes, 0);
+    advance(cx, 75);
+    assert_eq!(next(cx), 1);
+    let (fill, border) = quads(cx, &view, 65536);
+    assert_rgba(
+        fill.unwrap_or_else(|| unreachable!("background")),
+        [1.0, 1.0, 1.0, 0.2],
+    );
+    assert_rgba(
+        border.unwrap_or_else(|| unreachable!("border")),
+        [0.0, 1.0, 0.0, 0.2],
+    );
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn colors_interpolate_premultiplied_from_and_to_no_background() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let clear = Style {
+        background: None,
+        ..fading(RED, 100.0, TransitionEasing::Linear)
+    };
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(clear.clone())),
+            append(0, 65536),
+        ],
+    )?;
+    commit(
+        cx,
+        &view,
+        vec![restyle(
+            65536,
+            fading([0, 0, 255, 128], 100.0, TransitionEasing::Linear),
+        )],
+    )?;
+    assert_eq!(quads(cx, &view, 65536).0, None, "starts with no background");
+    advance(cx, 50);
+    next(cx);
+    // Premultiplied: no colour darkens nothing; the hue stays blue as alpha rises.
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 0.25]);
+    advance(cx, 50);
+    next(cx);
+    commit(cx, &view, vec![restyle(65536, clear)])?;
+    advance(cx, 50);
+    next(cx);
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 0.25]);
+    advance(cx, 50);
+    next(cx);
+    assert_eq!(quads(cx, &view, 65536).0, None);
+    assert_eq!(next(cx), 0);
+    commit(
+        cx,
+        &view,
+        vec![restyle(65536, fading(RED, 100.0, TransitionEasing::Linear))],
+    )?;
+    advance(cx, 100);
+    next(cx);
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 1.0]);
+    commit(
+        cx,
+        &view,
+        vec![restyle(
+            65536,
+            fading([0, 0, 255, 0], 100.0, TransitionEasing::Linear),
+        )],
+    )?;
+    advance(cx, 50);
+    next(cx);
+    // A transparent target contributes no hue: red fades out rather than turning purple.
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 0.5]);
+    Ok(())
+}
+
+#[test]
+fn hover_fades_in_with_overlay_timing_and_out_with_base_timing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut props = styled(fading(RED, 200.0, TransitionEasing::Linear));
+    props.hover_style = Style {
+        background: Some(Color::from(BLUE)),
+        transition_duration: Some(TransitionDuration::new(100.0)?),
+        ..Default::default()
+    }
+    .into();
+    commit(
+        cx,
+        &view,
+        vec![fixtures::view(65536, props), append(0, 65536)],
+    )?;
+    cx.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 1.0]);
+    advance(cx, 50);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+    advance(cx, 50);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(next(cx), 0);
+    cx.simulate_mouse_move(point(px(300.0), px(300.0)), None, Modifiers::default());
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    advance(cx, 50);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [0.25, 0.0, 0.75, 1.0]);
+    advance(cx, 150);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn interrupted_transition_continues_from_the_displayed_value() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(fading(RED, 200.0, TransitionEasing::Linear))),
+            append(0, 65536),
+        ],
+    )?;
+    commit(
+        cx,
+        &view,
+        vec![restyle(
+            65536,
+            fading(BLUE, 200.0, TransitionEasing::Linear),
+        )],
+    )?;
+    advance(cx, 100);
+    next(cx);
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+    commit(
+        cx,
+        &view,
+        vec![restyle(
+            65536,
+            fading(GREEN, 200.0, TransitionEasing::Linear),
+        )],
+    )?;
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+    advance(cx, 100);
+    next(cx);
+    assert_rgba(background(cx, &view, 65536), [0.25, 0.5, 0.25, 1.0]);
+    advance(cx, 100);
+    next(cx);
+    assert_rgba(background(cx, &view, 65536), [0.0, 1.0, 0.0, 1.0]);
+    next(cx);
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut hidden = styled(fading(RED, 150.0, TransitionEasing::Linear));
+    hidden.hidden = true;
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(fading(RED, 150.0, TransitionEasing::Linear))),
+            append(0, 65536),
+            fixtures::view(65537, hidden),
+            append(0, 65537),
+        ],
+    )?;
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(next(cx), 0, "creation does not fade in from no background");
+    commit(
+        cx,
+        &view,
+        vec![Op::Patch {
+            id: id(65537),
+            props: PropsPatch {
+                hidden: Patch::Reset,
+                style: Patch::Set(fading(BLUE, 150.0, TransitionEasing::Linear)),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_rgba(background(cx, &view, 65537), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(
+        next(cx),
+        0,
+        "revealing does not transition from the hidden style"
+    );
+
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let list = Props {
+        list: Some(Box::new(tansy_core::ListConfig {
+            axis: tansy_core::ListAxis::Vertical,
+            extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(40.0)?),
+            overscan: Some(tansy_core::Overscan::new(0.0)?),
+        })),
+        ..styled(Style {
+            width: Some(points(40.0)),
+            height: Some(points(40.0)),
+            ..Default::default()
+        })
+    };
+    let mut ops = vec![fixtures::view(65536, list), append(0, 65536)];
+    for row in 0..4 {
+        ops.extend([
+            fixtures::view(
+                65537 + row,
+                styled(fading(RED, 150.0, TransitionEasing::Linear)),
+            ),
+            append(65536, 65537 + row),
+        ]);
+    }
+    commit(cx, &view, ops)?;
+    assert_eq!(
+        painted(cx, &view, id(65540)),
+        None,
+        "row 3 starts unrealized"
+    );
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(10.0), px(10.0)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+        ..Default::default()
+    });
+    assert_rgba(background(cx, &view, 65540), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(next(cx), 0, "a newly realized row does not fade in");
+    Ok(())
+}
+
+#[test]
+fn zero_duration_reset_and_hiding_snap_to_the_target() -> TestResult {
+    for case in 0..3 {
+        let mut app = TestAppContext::single();
+        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        commit(
+            cx,
+            &view,
+            vec![
+                fixtures::view(65536, styled(fading(RED, 150.0, TransitionEasing::Linear))),
+                append(0, 65536),
+            ],
+        )?;
+        commit(
+            cx,
+            &view,
+            vec![restyle(
+                65536,
+                fading(BLUE, 150.0, TransitionEasing::Linear),
+            )],
+        )?;
+        advance(cx, 75);
+        next(cx);
+        assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+        let patch = match case {
+            0 => restyle(65536, fading(BLUE, 0.0, TransitionEasing::Linear)),
+            1 => restyle(
+                65536,
+                Style {
+                    transition_duration: None,
+                    ..fading(BLUE, 150.0, TransitionEasing::Linear)
+                },
+            ),
+            _ => Op::Patch {
+                id: id(65536),
+                props: PropsPatch {
+                    hidden: Patch::Set(true),
+                    ..Default::default()
+                },
+            },
+        };
+        commit(cx, &view, vec![patch])?;
+        if case == 2 {
+            commit(
+                cx,
+                &view,
+                vec![Op::Patch {
+                    id: id(65536),
+                    props: PropsPatch {
+                        hidden: Patch::Reset,
+                        ..Default::default()
+                    },
+                }],
+            )?;
+        }
+        assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+        next(cx); // The mid-flight frame's request.
+        assert_eq!(next(cx), 0, "case {case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn reduce_motion_snaps_transitions_without_frame_requests() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(fading(RED, 150.0, TransitionEasing::Linear))),
+            append(0, 65536),
+        ],
+    )?;
+    commit(
+        cx,
+        &view,
+        vec![restyle(
+            65536,
+            fading(BLUE, 150.0, TransitionEasing::Linear),
+        )],
+    )?;
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn rehover_starts_transitions_once_per_frame_and_not_for_new_nodes() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
+    let mut hovered = styled(fading(RED, 100.0, TransitionEasing::Linear));
+    hovered.hover_style = Style {
+        background: Some(Color::from(BLUE)),
+        ..Default::default()
+    }
+    .into();
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, hovered),
+            append(0, 65536),
+            fixtures::view(65537, styled(fading(RED, 100.0, TransitionEasing::Linear))),
+            append(0, 65537),
+        ],
+    )?;
+    assert!(counters(cx, &view).painted >= 6, "rehover recorded twice");
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(
+        next(cx),
+        0,
+        "a node created under the pointer shows its hover style at once"
+    );
+    // A spacer pushes the hovered square from under the stationary pointer: nothing
+    // animated at prepaint, and this frame's rehover starts the fade out.
+    let before = counters(cx, &view);
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(
+                65538,
+                styled(Style {
+                    height: Some(points(40.0)),
+                    shrink: Some(NonNegative::new(0.0)?),
+                    ..Default::default()
+                }),
+            ),
+            Op::Insert {
+                parent: id(0),
+                child: id(65538),
+                before: id(65536),
+            },
+        ],
+    )?;
+    let work = counters(cx, &view) - before;
+    assert_eq!(work.painted, 8, "two recordings of four nodes");
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(next(cx), 1);
+    advance(cx, 50);
+    assert_eq!(next(cx), 1);
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+    advance(cx, 50);
+    assert_eq!(next(cx), 1);
+    assert_eq!(next(cx), 0);
+    commit(
+        cx,
+        &view,
+        vec![
+            restyle(65536, fading(GREEN, 100.0, TransitionEasing::Linear)),
+            restyle(65537, fading(GREEN, 100.0, TransitionEasing::Linear)),
+        ],
+    )?;
+    for _ in 0..3 {
+        advance(cx, 25);
+        assert_eq!(next(cx), 1, "two transitions request one frame per frame");
+    }
+    assert_rgba(background(cx, &view, 65536), [0.25, 0.75, 0.0, 1.0]);
+    assert_rgba(background(cx, &view, 65537), [0.25, 0.75, 0.0, 1.0]);
+    advance(cx, 25);
+    assert_eq!(next(cx), 1);
+    assert_eq!(next(cx), 0);
     Ok(())
 }
