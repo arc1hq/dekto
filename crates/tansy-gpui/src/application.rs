@@ -468,12 +468,21 @@ impl Surface {
         }
     }
 
-    /// Queues the diagnostics the renderer found while drawing for delivery after the
+    /// Queues final-frame range events and rendering diagnostics for delivery after the
     /// current entity lease and the frame end. GPUI draws inside `App::update`, whose
     /// final `flush_effects` runs deferred effects once the window is restored
     /// (gpui `app.rs` `update_window_erased`, `finish_update`, `apply_defer_effect`), so
     /// the callback never runs inside layout or paint and may re-enter handles.
-    pub(crate) fn deliver_diagnostics(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn deliver_frame_output(&mut self, cx: &mut Context<Self>) {
+        let events = self.renderer.list_requests(&self.tree);
+        if !events.is_empty() {
+            let callback = self.event.clone();
+            cx.defer(move |_| {
+                for event in events {
+                    callback(event);
+                }
+            });
+        }
         let diagnostics = self.renderer.take_diagnostics();
         if !diagnostics.is_empty() {
             let callback = self.diagnostic.clone();

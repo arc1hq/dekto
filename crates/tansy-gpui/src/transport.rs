@@ -29,7 +29,7 @@ impl Default for Options {
 
 /// Main-thread callbacks. Each must return immediately; handles may be used reentrantly.
 pub struct Callbacks {
-    /// Receives native primary-pointer activations.
+    /// Receives native input, control, image and list range events without waiting on JS.
     pub event: Box<dyn Fn(Event)>,
     /// Discards pending latest values for channel-owning nodes after successful destruction.
     /// Must return without waiting on the JS thread.

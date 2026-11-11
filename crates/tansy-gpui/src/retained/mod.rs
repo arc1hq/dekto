@@ -1239,7 +1239,10 @@ impl Renderer {
             let Some(state) = self.nodes.get_mut(slot).scroll.as_mut() else {
                 continue;
             };
+            let input = remaining;
             moved |= state.consume(&mut remaining);
+            let id = self.nodes.get(slot).id;
+            self.windowed_scrolled(id, input);
         }
         self.a11y_dirty |= moved;
         if moved {

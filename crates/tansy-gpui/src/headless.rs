@@ -101,6 +101,7 @@ pub struct Headless {
     hooks: super::RunHooks,
     error: Box<dyn Fn(tansy_core::ApplyError)>,
     diagnostics: Rc<std::cell::RefCell<Vec<super::RenderDiagnostic>>>,
+    events: Rc<std::cell::RefCell<Vec<tansy_core::Event>>>,
 }
 
 impl Headless {
@@ -160,6 +161,8 @@ impl Headless {
         tree.add_root(root)?;
         let diagnostics = Rc::new(std::cell::RefCell::new(Vec::new()));
         let captured = diagnostics.clone();
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded_events = events.clone();
         let window = context.open_window(
             gpui::size(gpui::px(640.0), gpui::px(480.0)),
             move |window, cx| {
@@ -167,7 +170,10 @@ impl Headless {
                     tree,
                     root,
                     super::Options::default().background,
-                    Rc::new(event),
+                    Rc::new(move |native_event| {
+                        recorded_events.borrow_mut().push(native_event.clone());
+                        event(native_event);
+                    }),
                     window,
                     cx,
                 );
@@ -192,7 +198,14 @@ impl Headless {
             hooks,
             error: Box::new(error),
             diagnostics,
+            events,
         })
+    }
+
+    /// Takes native events delivered through the production callback path since
+    /// the previous call, including deferred range requests after each frame.
+    pub fn take_events(&mut self) -> Vec<tansy_core::Event> {
+        std::mem::take(&mut *self.events.borrow_mut())
     }
 
     /// Takes the rendering diagnostics delivered since the last call, in delivery

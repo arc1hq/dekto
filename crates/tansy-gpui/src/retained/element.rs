@@ -124,7 +124,7 @@ impl Element for SurfaceElement {
             let cursor = renderer.cursor();
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
-            surface.deliver_diagnostics(cx);
+            surface.deliver_frame_output(cx);
             (cursor, input)
         });
         window.set_cursor_style(cursor_style(cursor), hitbox);

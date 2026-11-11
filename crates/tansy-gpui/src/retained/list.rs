@@ -157,6 +157,167 @@ pub(super) struct Windowed {
     /// Bounded by mounted children, for focus/hit coordinate conversion only.
     identities: HashMap<NodeId, LogicalRow>,
     geometry: Option<anchor::Geometry>,
+    config: tansy_core::ListConfig,
+    direction: i8,
+    shown: bool,
+    request_viewport: f64,
+    last_posted: Option<PostedRange>,
+}
+
+#[derive(Clone, Copy)]
+struct PostedRange {
+    range: tansy_core::ListRange,
+    offset: f64,
+    lead: f64,
+}
+
+fn live_axis(tree: &Tree, id: NodeId) -> ListAxis {
+    props(live(tree, id))
+        .and_then(|props| props.list.as_deref())
+        .unwrap_or_else(|| unreachable!("windowed list config"))
+        .axis
+}
+
+impl Windowed {
+    fn new(config: tansy_core::ListConfig, count: u32) -> Self {
+        Self {
+            axis: config.axis,
+            rows: core_invariant(LogicalRows::new(count, config.extent.get())),
+            binding: core_invariant(RunBinding::new(0, &[], [])),
+            identities: HashMap::new(),
+            geometry: None,
+            config,
+            direction: 0,
+            shown: false,
+            request_viewport: 0.0,
+            last_posted: None,
+        }
+    }
+
+    fn point_range(&self, geometry: ListGeometry, lower: f64, upper: f64) -> std::ops::Range<u32> {
+        let count = self.rows.count();
+        let first = self
+            .rows
+            .seek(lower.max(0.0), geometry.gap, f64::from(geometry.start))
+            .map_or(count, |row| row.0);
+        let end = self
+            .rows
+            .seek(upper.max(0.0), geometry.gap, f64::from(geometry.start))
+            .map_or(count, |row| {
+                row.0 + u32::from(row_start(&self.rows, row, geometry) < upper)
+            });
+        first..end.max(first)
+    }
+
+    fn request(
+        &mut self,
+        geometry: ListGeometry,
+        offset: f64,
+        focus: Option<LogicalRow>,
+        declaration: &tansy_core::ListRowsState,
+    ) -> Option<tansy_core::ListRange> {
+        let viewport = f64::from(geometry.viewport);
+        let ahead = (3.0 * viewport).max(geometry.overscan + viewport);
+        let behind = (1.5 * viewport).max(geometry.overscan + 0.5 * viewport);
+        let (before, after) = match self.direction {
+            1 => (behind, ahead),
+            -1 => (ahead, behind),
+            _ => (2.25 * viewport, 2.25 * viewport),
+        };
+        let target = self.point_range(geometry, offset - before, offset + viewport + after);
+        let visible = self.point_range(geometry, offset, offset + viewport);
+        let mut start = visible.start;
+        let mut end = visible.end.min(start + tansy_core::MAX_REQUEST_ROWS);
+        let remaining = tansy_core::MAX_REQUEST_ROWS - (end - start);
+        // Viewport first, then ahead, then behind. No work is proportional to N.
+        if self.direction < 0 {
+            start = start.saturating_sub(remaining).max(target.start);
+            end = (end + tansy_core::MAX_REQUEST_ROWS - (end - start)).min(target.end);
+        } else {
+            end = (end + remaining).min(target.end);
+            start = start
+                .saturating_sub(tansy_core::MAX_REQUEST_ROWS - (end - start))
+                .max(target.start);
+        }
+        let focus = focus
+            .map(|row| row.0)
+            .filter(|&row| row < start || row >= end);
+        let range = core_invariant(tansy_core::ListRange::new(
+            declaration.revision(),
+            start,
+            end,
+            focus,
+        ));
+        let (trigger_before, trigger_after) = match self.direction {
+            -1 => (1.5 * viewport, geometry.overscan),
+            1 => (geometry.overscan, 1.5 * viewport),
+            _ => (1.5 * viewport, 1.5 * viewport),
+        };
+        let coverage = self.point_range(
+            geometry,
+            offset - trigger_before,
+            offset + viewport + trigger_after,
+        );
+        let layout = self.point_range(
+            geometry,
+            offset - geometry.overscan,
+            offset + viewport + geometry.overscan,
+        );
+        let missing = |range: std::ops::Range<u32>| {
+            let mut covered = range.start;
+            // At most sixteen wire runs, even for a million tiny mounted rows.
+            for run in declaration.mounted() {
+                if run.start > covered {
+                    break;
+                }
+                covered = covered.max(run.start + run.count);
+                if covered >= range.end {
+                    return false;
+                }
+            }
+            covered < range.end
+        };
+        let trim = self.point_range(
+            geometry,
+            offset - before - viewport,
+            offset + viewport + after + viewport,
+        );
+        let need = missing(coverage)
+            || missing(layout)
+            || declaration
+                .mounted()
+                .iter()
+                .any(|run| run.start < trim.start || run.start + run.count > trim.end)
+            || focus.is_some_and(|row| !self.binding.is_mounted(LogicalRow(row)));
+        if !need {
+            return None;
+        }
+        let lead_row = if self.direction < 0 { start } else { end };
+        let lead = if lead_row < self.rows.count() {
+            row_start(&self.rows, LogicalRow(lead_row), geometry)
+        } else {
+            geometry.length
+        };
+        if let Some(last) = self.last_posted {
+            if last.range == range {
+                return None;
+            }
+            // Measure reservoir translation, so switching its directional margins
+            // cannot manufacture a viewport of travel on a one-point reversal.
+            if last.range.revision() == range.revision()
+                && last.range.focus() == range.focus()
+                && ((offset - last.offset).abs() < viewport || (lead - last.lead).abs() < viewport)
+            {
+                return None;
+            }
+        }
+        self.last_posted = Some(PostedRange {
+            range,
+            offset,
+            lead,
+        });
+        Some(range)
+    }
 }
 
 fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
@@ -164,6 +325,69 @@ fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
 }
 
 impl Renderer {
+    /// Captures only user scroll input, including deltas at a clamped edge;
+    /// anchoring, layout and focus reveals never change the preferred direction.
+    pub(super) fn windowed_scrolled(&mut self, id: NodeId, delta: LogicalAxes) {
+        if let Some(state) = self.windowed_lists.get_mut(&id) {
+            let delta = main_axis(delta, state.axis);
+            if delta != 0.0 {
+                state.direction = if delta < 0.0 { 1 } else { -1 };
+            }
+        }
+    }
+
+    /// Evaluates final frame geometry once, after paint's possible rehover layout.
+    /// The caller defers delivery until the surface lease and frame have ended.
+    pub(crate) fn list_requests(&mut self, tree: &Tree) -> Vec<tansy_core::Event> {
+        let mut lists: Vec<_> = self.windowed_lists.keys().copied().collect();
+        lists.sort_unstable();
+        let mut events = Vec::new();
+        for id in lists {
+            let mut ancestor = Some(live(tree, id));
+            let mut shown = true;
+            while let Some(node) = ancestor {
+                shown &= !props(node).is_some_and(|props| props.hidden);
+                ancestor = node.parent();
+            }
+            let geometry = self
+                .nodes
+                .slot(id)
+                .filter(|_| shown)
+                .map(|slot| self.list_geometry(tree, slot, self.scale.unwrap_or(1.0)));
+            let offset = main_axis(self.list_offset(id), live_axis(tree, id));
+            let focus_row = list_row_of(tree, id, self.focus.target);
+            let state = self
+                .windowed_lists
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("collected live windowed list"));
+            let Some(geometry) =
+                geometry.filter(|geometry| geometry.viewport > 0.0 && list_cross(*geometry) > 0.0)
+            else {
+                state.shown = false;
+                continue;
+            };
+            let viewport = f64::from(geometry.viewport);
+            if !state.shown
+                || (viewport - state.request_viewport).abs() > state.request_viewport / 2.0
+            {
+                state.last_posted = None;
+            }
+            state.shown = true;
+            state.request_viewport = viewport;
+            let focus = focus_row.and_then(|row| state.identities.get(&row).copied());
+            let declaration = tree
+                .list_rows(id)
+                .unwrap_or_else(|| unreachable!("windowed declaration"));
+            if let Some(range) = state.request(geometry, offset, focus, declaration) {
+                events.push(tansy_core::Event {
+                    node: id,
+                    kind: tansy_core::EventKind::ListRange(range),
+                });
+            }
+        }
+        events
+    }
+
     /// Takes the span-walk work since the preceding call on this test thread.
     #[cfg(test)]
     pub(crate) fn take_windowed_span_work() -> usize {
@@ -443,17 +667,16 @@ impl Renderer {
         let splices = if fresh { &[] } else { splices };
         let mut state = self.windowed_lists.remove(&node.id()).unwrap_or_else(|| {
             self.reset_list_offset(node.id());
-            Windowed {
-                axis: config.axis,
-                rows: core_invariant(LogicalRows::new(declaration.count(), config.extent.get())),
-                binding: core_invariant(RunBinding::new(0, &[], [])),
-                identities: HashMap::new(),
-                geometry: None,
-            }
+            Windowed::new(*config, declaration.count())
         });
+        if state.config != *config {
+            state.last_posted = None;
+            state.config = *config;
+        }
         if state.axis != config.axis {
             self.reset_list_offset(node.id());
             state.geometry = None;
+            state.direction = 0;
             state.axis = config.axis;
         }
         let old = state.rows.clone();
