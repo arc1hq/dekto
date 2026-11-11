@@ -9,6 +9,7 @@ fn invalid_window_geometry_returns_typed_error_before_startup() {
                 ..Default::default()
             },
             Callbacks {
+                retired: Box::new(|_| unreachable!("startup must not run")),
                 event: Box::new(|_| unreachable!("startup must not run")),
                 error: Box::new(|_| unreachable!("startup must not run")),
             },
@@ -89,5 +90,66 @@ fn headless_observes_applies_errors_and_frozen_revisions() -> TestResult {
         native.apply_next(),
         Err(crate::headless::ApplyNextError::Closed)
     ));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn successful_destruction_retires_only_existing_channel_owners() -> TestResult {
+    let mut cx = TestAppContext::single();
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let observed = retired.clone();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut surface = surface(Rc::new(|_| {}), window, cx);
+        surface.retired = Box::new(move |nodes| observed.borrow_mut().push(nodes.to_vec()));
+        surface
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            Op::Create {
+                id: id(65536),
+                kind: Kind::View(Props::default()),
+            },
+            Op::Create {
+                id: id(65537),
+                kind: Kind::TextInput(Box::default()),
+            },
+            Op::Append {
+                parent: id(65536),
+                child: id(65537),
+            },
+            Op::Create {
+                id: id(65538),
+                kind: Kind::TextInput(Box::default()),
+            },
+        ],
+    )?;
+    assert!(retired.borrow().is_empty());
+    commit(
+        cx,
+        &view,
+        vec![
+            Op::Destroy { id: id(65536) },
+            Op::Create {
+                id: id(65539),
+                kind: Kind::TextInput(Box::default()),
+            },
+            Op::Destroy { id: id(65539) },
+        ],
+    )?;
+    assert_eq!(*retired.borrow(), [vec![id(65537)]]);
+    assert!(
+        commit(
+            cx,
+            &view,
+            vec![Op::Destroy { id: id(65538) }, Op::Destroy { id: id(99999) },]
+        )
+        .is_err()
+    );
+    assert_eq!(*retired.borrow(), [vec![id(65537)]]);
+    assert!(cx.update(|_, cx| view.read(cx).tree.get(id(65538)).is_some()));
+    commit(cx, &view, vec![Op::Destroy { id: id(65538) }])?;
+    assert_eq!(retired.borrow().len(), 1, "frozen surfaces cannot retire");
     Ok(())
 }

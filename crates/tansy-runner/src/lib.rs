@@ -85,7 +85,7 @@ struct LiveSession {
 struct Session {
     phase: Phase,
     failed: Arc<AtomicBool>,
-    overflow: AtomicBool,
+    overflow: Overflow,
     stopping: Arc<AtomicBool>,
     measurement: Option<timings::Timings>,
 }
@@ -95,7 +95,7 @@ impl Session {
         Self {
             phase: Phase::Starting,
             failed: Arc::default(),
-            overflow: AtomicBool::new(false),
+            overflow: Overflow::default(),
             stopping: Arc::default(),
             measurement,
         }
@@ -152,7 +152,17 @@ impl Session {
     fn event(&mut self, event: tansy_core::Event) {
         self.refresh_failure();
         if let Phase::Running(live) = &self.phase {
-            forward_event(&live.runtime, event, &self.overflow);
+            forward_event(&live.runtime, event, &self.overflow, |warning| {
+                eprintln!("[warn] {warning}");
+            });
+        }
+    }
+
+    fn retired(&mut self, nodes: &[tansy_core::NodeId]) {
+        self.refresh_failure();
+        if let Phase::Running(live) = &self.phase {
+            // Retirement touches only the transport log, never the engine.
+            let _ = live.runtime.retire(nodes);
         }
     }
 
@@ -206,11 +216,52 @@ impl Session {
     }
 }
 
-fn forward_event(handle: &tansy_js::Handle, event: tansy_core::Event, overflow: &AtomicBool) {
-    if matches!(handle.event(event), Err(tansy_js::Error::QueueFull { .. }))
-        && !overflow.swap(true, Ordering::Relaxed)
-    {
-        eprintln!("[warn] JS event queue full; dropping input (reported once)");
+#[derive(Default)]
+struct Overflow {
+    capacity: AtomicBool,
+    state_budget: AtomicBool,
+    state_full: AtomicBool,
+}
+
+impl Overflow {
+    fn observe(&self, result: &Result<(), tansy_js::Error>) -> Option<&'static str> {
+        let (latch, warning) = match result {
+            Ok(()) => {
+                self.capacity.store(false, Ordering::Relaxed);
+                self.state_budget.store(false, Ordering::Relaxed);
+                self.state_full.store(false, Ordering::Relaxed);
+                return None;
+            }
+            Err(tansy_js::Error::QueueFull {
+                reason: tansy_js::QueueFullReason::Capacity,
+            }) => (
+                &self.capacity,
+                "JS ordered event capacity reached; dropping input",
+            ),
+            Err(tansy_js::Error::QueueFull {
+                reason: tansy_js::QueueFullReason::StateBudget,
+            }) => (
+                &self.state_budget,
+                "JS sealed state budget reached; dropping ordered input",
+            ),
+            Err(tansy_js::Error::StateFull { .. }) => (
+                &self.state_full,
+                "JS latest state backstop reached; dropping state",
+            ),
+            Err(_) => return None,
+        };
+        (!latch.swap(true, Ordering::Relaxed)).then_some(warning)
+    }
+}
+
+fn forward_event(
+    handle: &tansy_js::Handle,
+    event: tansy_core::Event,
+    overflow: &Overflow,
+    mut report: impl FnMut(&str),
+) {
+    if let Some(warning) = overflow.observe(&handle.event(event)) {
+        report(warning);
     }
 }
 
@@ -231,6 +282,7 @@ pub fn run(arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Er
         }))));
     let events = session.clone();
     let errors = session.clone();
+    let retired = session.clone();
     let ready = session.clone();
     let shutdown = session.clone();
     let applied = session
@@ -247,6 +299,7 @@ pub fn run(arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Er
         arguments.window,
         tansy_gpui::Callbacks {
             event: Box::new(move |event| events.borrow_mut().event(event)),
+            retired: Box::new(move |nodes| retired.borrow_mut().retired(nodes)),
             error: Box::new(move |error| errors.borrow_mut().apply_error(error)),
         },
         move |root, renderer| {

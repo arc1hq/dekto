@@ -196,16 +196,16 @@ fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
         }
     })?;
     paused.recv()?;
-    let warning = AtomicBool::new(false);
+    let warning = Overflow::default();
     let event = tansy_core::Event {
         node: tansy_core::NodeId::new(0)?,
         kind: tansy_core::EventKind::Press,
     };
-    forward_event(&runtime, event.clone(), &warning);
-    assert!(!warning.load(Ordering::Relaxed));
-    forward_event(&runtime, event.clone(), &warning);
-    assert!(warning.load(Ordering::Relaxed));
-    forward_event(&runtime, event.clone(), &warning);
+    forward_event(&runtime, event.clone(), &warning, |_| {});
+    assert!(!warning.capacity.load(Ordering::Relaxed));
+    forward_event(&runtime, event.clone(), &warning, |_| {});
+    assert!(warning.capacity.load(Ordering::Relaxed));
+    forward_event(&runtime, event.clone(), &warning, |_| {});
     let repeat = tansy_core::Event {
         node: event.node,
         kind: tansy_core::EventKind::KeyDown {
@@ -218,14 +218,14 @@ fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
         runtime.event(repeat.clone()),
         Err(tansy_js::Error::QueueFull { .. })
     ));
-    forward_event(&runtime, repeat, &warning);
-    assert!(warning.load(Ordering::Relaxed));
+    forward_event(&runtime, repeat, &warning, |_| {});
+    assert!(warning.capacity.load(Ordering::Relaxed));
     runtime.shutdown();
     resume.wait();
     runtime.join()?;
-    let warning = AtomicBool::new(false);
-    forward_event(&runtime, event, &warning);
-    assert!(!warning.load(Ordering::Relaxed));
+    let warning = Overflow::default();
+    forward_event(&runtime, event, &warning, |_| {});
+    assert!(!warning.capacity.load(Ordering::Relaxed));
     Ok(())
 }
 
@@ -311,7 +311,7 @@ fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
     assert_eq!(native.inspect(tansy_core::Tree::revision), 2);
     native.render_pass();
     assert!(native.click_node(tansy_core::NodeId::new(65_536)?));
-    assert!(!session.borrow().overflow.load(Ordering::Relaxed));
+    assert!(!session.borrow().overflow.capacity.load(Ordering::Relaxed));
     assert!(batches.try_recv().is_err());
     release.send(())?;
     // Failure watchdog only; channel delivery establishes ordering.
@@ -342,7 +342,7 @@ fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish()
         node: native.root(),
         kind: tansy_core::EventKind::Press,
     });
-    assert!(!session.overflow.load(Ordering::Relaxed));
+    assert!(!session.overflow.capacity.load(Ordering::Relaxed));
     assert_eq!(session.finish(Ok(())), Outcome::Failed);
     Ok(())
 }
@@ -358,4 +358,143 @@ fn dimension_errors_name_the_dimension() {
     }
     assert_eq!(Dimension::Width.to_string(), "width");
     assert_eq!(Dimension::Height.to_string(), "height");
+}
+
+#[test]
+fn overflow_reasons_report_independently_and_success_starts_a_new_episode() {
+    let overflow = Overflow::default();
+    for _ in 0..2 {
+        for repeat in 0..2 {
+            let first = repeat == 0;
+            for reason in [
+                tansy_js::QueueFullReason::Capacity,
+                tansy_js::QueueFullReason::StateBudget,
+            ] {
+                assert_eq!(
+                    overflow
+                        .observe(&Err(tansy_js::Error::QueueFull { reason }))
+                        .is_some(),
+                    first
+                );
+            }
+            // Inject the backstop error: real posts assert before returning it in debug builds.
+            for resource in [
+                tansy_js::StateResource::TailKeys,
+                tansy_js::StateResource::TailBytes,
+            ] {
+                let reported = overflow.observe(&Err(tansy_js::Error::StateFull { resource }));
+                assert_eq!(
+                    reported.is_some(),
+                    first && resource == tansy_js::StateResource::TailKeys
+                );
+            }
+        }
+        assert!(overflow.observe(&Err(tansy_js::Error::Stopped)).is_none());
+        assert!(overflow.capacity.load(Ordering::Relaxed));
+        assert!(overflow.observe(&Ok(())).is_none());
+    }
+}
+
+fn text_event(
+    node: tansy_core::NodeId,
+    revision: u64,
+    text: String,
+) -> Result<tansy_core::Event, Box<dyn std::error::Error>> {
+    Ok(tansy_core::Event {
+        node,
+        kind: tansy_core::EventKind::ChangeText(tansy_core::TextChange::new(
+            text,
+            revision,
+            tansy_core::TextSelection {
+                anchor: tansy_core::editing::Utf16Offset(0),
+                head: tansy_core::editing::Utf16Offset(0),
+            },
+            None,
+        )?),
+    })
+}
+
+#[test]
+fn latest_routing_and_session_retirement_free_pending_text_budget() -> TestResult {
+    use tansy_core::{Event, EventKind};
+    let native = Headless::new()?;
+    let mut session = Session::new(None);
+    let (entered, paused) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    session.start_with_output(
+        options("console.log('pause')"),
+        native.handle(),
+        move |output| {
+            if matches!(output, Output::Console { .. }) {
+                let _ = entered.send(());
+                let _ = resume.recv();
+            }
+        },
+    );
+    paused.recv()?;
+    let Phase::Running(live) = &session.phase else {
+        unreachable!("spawn succeeded")
+    };
+    let node = tansy_core::NodeId::new(65536)?;
+    let mut tree = tansy_core::Tree::default();
+    tree.add_root(native.root())?;
+    tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![tansy_core::Op::Create {
+            id: node,
+            kind: tansy_core::Kind::TextInput(Box::new(tansy_core::TextInputProps {
+                default_value: "x".repeat(tansy_core::MAX_TEXT_BYTES),
+                change_text: true,
+                ..Default::default()
+            })),
+        }],
+    })?;
+    let press = Event {
+        node,
+        kind: EventKind::Press,
+    };
+    let mut reports = Vec::new();
+    // Each snapshot is sealed behind a press until the byte budget refuses the press.
+    for revision in 0..8 {
+        forward_event(
+            &live.runtime,
+            text_event(node, revision, "x".repeat(tansy_core::MAX_TEXT_BYTES))?,
+            &session.overflow,
+            |warning| reports.push(warning.to_owned()),
+        );
+        forward_event(&live.runtime, press.clone(), &session.overflow, |warning| {
+            reports.push(warning.to_owned());
+        });
+    }
+    assert_eq!(reports.len(), 1);
+    assert!(session.overflow.state_budget.load(Ordering::Relaxed));
+    // Latest still succeeds while ordered admission is refused, and resets the episode.
+    session.event(text_event(node, 9, "y".repeat(tansy_core::MAX_TEXT_BYTES))?);
+    assert!(!session.overflow.state_budget.load(Ordering::Relaxed));
+    let Phase::Running(live) = &session.phase else {
+        unreachable!("session remains running")
+    };
+    assert!(matches!(
+        live.runtime.event(press.clone()),
+        Err(tansy_js::Error::QueueFull {
+            reason: tansy_js::QueueFullReason::StateBudget
+        })
+    ));
+    let changes = tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![tansy_core::Op::Destroy { id: node }],
+    })?;
+    assert_eq!(changes.retired_channels, [node]);
+    session.retired(&changes.retired_channels);
+    let Phase::Running(live) = &session.phase else {
+        unreachable!("session remains running")
+    };
+    assert!(
+        live.runtime.event(press).is_ok(),
+        "retire must free sealed as well as tail bytes"
+    );
+    live.runtime.shutdown();
+    release.send(())?;
+    assert_eq!(session.finish(Ok(())), Outcome::Success);
+    Ok(())
 }

@@ -18,6 +18,7 @@ pub(crate) struct Surface {
     pub(crate) background: tansy_core::Color,
     pub(crate) failed: bool,
     pub(crate) event: EventCallback,
+    pub(crate) retired: crate::transport::Retired,
 }
 
 impl Surface {
@@ -49,6 +50,7 @@ impl Surface {
             background,
             failed: false,
             event,
+            retired: Box::new(|_| {}),
         }
     }
 
@@ -65,7 +67,12 @@ impl Surface {
     pub(crate) fn apply(&mut self, batch: Batch, cx: &mut Context<Self>) -> Result<(), ApplyError> {
         if !self.failed {
             match self.tree.apply(batch) {
-                Ok(changes) => self.renderer.apply(&self.tree, &changes),
+                Ok(changes) => {
+                    self.renderer.apply(&self.tree, &changes);
+                    if !changes.retired_channels.is_empty() {
+                        (self.retired)(&changes.retired_channels);
+                    }
+                }
                 Err(error) => {
                     // The tree rolled back and the renderer never saw the batch, so
                     // frames keep drawing the last accepted tree.
@@ -244,7 +251,12 @@ pub fn run(
                 ..Default::default()
             },
             |window, cx| {
-                cx.new(|cx| Surface::new(tree, root, options.background, event, window, cx))
+                cx.new(|cx| {
+                    let mut surface =
+                        Surface::new(tree, root, options.background, event, window, cx);
+                    surface.retired = callbacks.retired;
+                    surface
+                })
             },
         );
         let window = match window {

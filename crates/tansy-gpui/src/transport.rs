@@ -28,6 +28,9 @@ impl Default for Options {
 pub struct Callbacks {
     /// Receives native primary-pointer activations.
     pub event: Box<dyn Fn(Event)>,
+    /// Discards pending latest values for channel-owning nodes after successful destruction.
+    /// Must return without waiting on the JS thread.
+    pub retired: Retired,
     /// Receives the first fatal apply error; later commits are discarded.
     pub error: Box<dyn Fn(ApplyError)>,
 }
@@ -137,3 +140,6 @@ pub struct RunHooks {
 
 /// One-shot synchronous teardown receiving the final renderer outcome.
 pub type Shutdown = Box<dyn FnOnce(Result<(), RunError>)>;
+
+/// Nonblocking retirement callback receiving only channel-owning destroyed identities.
+pub type Retired = Box<dyn Fn(&[tansy_core::NodeId])>;

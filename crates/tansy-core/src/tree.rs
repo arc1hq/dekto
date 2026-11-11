@@ -287,6 +287,9 @@ pub struct ChangeSet {
     /// Nodes created and destroyed within this commit are omitted: no consumer state
     /// existed for them. Slot reuse never merges different identities.
     pub destroyed: Vec<NodeId>,
+    /// Destroyed identities that owned latest-value channels before this commit.
+    /// This subset excludes nodes created and destroyed in the same commit.
+    pub retired_channels: Vec<NodeId>,
 }
 
 /// Final-state invalidations for one live identity. Content and parent flags compare
@@ -602,6 +605,7 @@ impl Tree {
                     vec![change]
                 },
                 destroyed: Vec::new(),
+                retired_channels: Vec::new(),
             };
         }
         let mut changes = ChangeSet::default();
@@ -619,6 +623,9 @@ impl Tree {
                 Undo::Destroyed { slot, node } => {
                     if !is_created(node.id) {
                         changes.destroyed.push(node.id);
+                        if matches!(node.kind, NodeKind::Element(Kind::TextInput(_))) {
+                            changes.retired_channels.push(node.id);
+                        }
                     }
                     self.marks.entry(*slot, self.revision).retired = Some(node.id);
                 }
