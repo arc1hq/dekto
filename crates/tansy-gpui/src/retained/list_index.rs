@@ -1,6 +1,6 @@
 //! Core-order row summaries. Fixed lists use counts; measured geometry uses f64 sums.
 use std::collections::{HashMap, VecDeque};
-use tansy_core::{MAX_MAGNITUDE, NodeId};
+use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, Style};
 
 /// Native extent interpretation; the protocol selects only fixed mode until tasks 1/2.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,12 +55,41 @@ struct TreeNode {
     branch: usize,
 }
 
+/// Shared constraints are compared once per list, never once per cached row.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Constraints {
+    /// Axis of intrinsic measurement, absent before the first layout.
+    pub(super) axis: Option<ListAxis>,
+    /// Device-space cross constraint bits after list padding and border.
+    pub(super) cross: u32,
+    /// Display scale bits; physical text metrics depend on this independently.
+    pub(super) scale: u32,
+    /// Effective text metrics along the core ancestor chain, including the list.
+    pub(super) inherited: Vec<Style>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Signature {
+    generation: u64,
+    cross: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Measurement {
+    #[default]
+    Unknown,
+    Valid(Signature),
+    Stale(Signature),
+}
+
 #[derive(Clone)]
 struct Row {
     id: NodeId,
     visible: bool,
     extent: f64,
-    measured: bool,
+    measurement: Measurement,
+    cross: u32,
+    attempted_frame: Option<u64>,
 }
 
 /// One complete binary tree, with core-order rows at its power-of-two leaf base.
@@ -76,6 +105,8 @@ pub(super) struct RowIndex {
     capacity: usize,
     pub(super) mode: ExtentMode,
     diagnostics: VecDeque<ExtentDiagnostic>,
+    constraints: Constraints,
+    generation: u64,
     pub(super) intrinsic_layouts: usize,
     #[cfg(test)]
     recomputations: usize,
@@ -105,7 +136,9 @@ impl RowIndex {
                     id,
                     visible,
                     extent,
-                    measured: false,
+                    measurement: Measurement::Unknown,
+                    cross: 0,
+                    attempted_frame: None,
                 }
             })
             .collect();
@@ -128,6 +161,8 @@ impl RowIndex {
             mode,
             diagnostics: VecDeque::new(),
             intrinsic_layouts: 0,
+            constraints: Constraints::default(),
+            generation: 0,
             rows,
             positions,
             nodes,
@@ -395,26 +430,70 @@ impl RowIndex {
     /// Keeps compatible measurements across a single structural rebuild. New
     /// identities remain unknown, and removed identities consume no retained state.
     pub(super) fn retain_measurements(&mut self, previous: &Self) {
+        self.constraints.clone_from(&previous.constraints);
+        self.generation = previous.generation;
         for row in &mut self.rows {
-            row.measured = previous
-                .positions
-                .get(&row.id)
-                .is_some_and(|&position| previous.row(position).measured);
+            if let Some(&position) = previous.positions.get(&row.id) {
+                let old = previous.row(position);
+                row.measurement = old.measurement;
+                row.cross = old.cross;
+                row.attempted_frame = old.attempted_frame;
+            }
         }
-        self.diagnostics.clone_from(&previous.diagnostics);
+        self.diagnostics
+            .extend(previous.diagnostics.iter().copied().filter(|diagnostic| {
+                let ExtentDiagnostic::InvalidExtent { row } = diagnostic;
+                self.positions.contains_key(row)
+            }));
     }
 
-    /// True after an attempted measurement, including a rejected result; eviction
-    /// does not reset this bit. Task 9 replaces it with invalidation signatures.
+    /// Changes list-wide validity in constant row work, retaining all extent hints.
+    pub(super) fn constrain(&mut self, constraints: Constraints) {
+        if self.constraints != constraints {
+            self.constraints = constraints;
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    /// Invalidates one known row without touching its provisional extent.
+    pub(super) fn invalidate(&mut self, id: NodeId) {
+        let row = self.row_mut(self.position(id));
+        if let Measurement::Valid(signature) = row.measurement {
+            row.measurement = Measurement::Stale(signature);
+        }
+    }
+
+    /// Applies the row's effective cross constraint and prevents same-frame retries.
+    pub(super) fn needs_measurement(&mut self, id: NodeId, cross: f32, frame: u64) -> bool {
+        let position = self.position(id);
+        let row = self.row_mut(position);
+        if row.cross != cross.to_bits() {
+            row.cross = cross.to_bits();
+            self.invalidate(id);
+        }
+        !self.measured(id) && self.row(position).attempted_frame != Some(frame)
+    }
+
+    /// Records the surface pass identity separately from validity and hint retention.
+    pub(super) fn attempted(&mut self, id: NodeId, frame: u64) {
+        self.row_mut(self.position(id)).attempted_frame = Some(frame);
+    }
+
+    /// Lazy generation mismatches are stale even for evicted or hidden rows.
     pub(super) fn measured(&self, id: NodeId) -> bool {
-        self.row(self.position(id)).measured
+        matches!(self.row(self.position(id)).measurement,
+            Measurement::Valid(signature) if signature.generation == self.generation)
     }
 
     /// Rejects hostile geometry before it can reach prefix or placement arithmetic.
     /// A bounded queue keeps at most one diagnostic per attempted row, up to
     /// [`MAX_EXTENT_DIAGNOSTICS`].
     pub(super) fn accept_measurement(&mut self, id: NodeId, extent: f64) -> bool {
-        self.row_mut(self.position(id)).measured = true;
+        let signature = Signature {
+            generation: self.generation,
+            cross: self.row(self.position(id)).cross,
+        };
+        self.row_mut(self.position(id)).measurement = Measurement::Valid(signature);
         if self.set_extent(id, extent) {
             true
         } else {
@@ -434,7 +513,9 @@ impl RowIndex {
         self.mode = ExtentMode::Estimated(estimate);
         for row in self.identities().collect::<Vec<_>>() {
             self.set_extent(row, estimate);
-            self.row_mut(self.position(row)).measured = false;
+            let record = self.row_mut(self.position(row));
+            record.measurement = Measurement::Unknown;
+            record.attempted_frame = None;
         }
     }
 

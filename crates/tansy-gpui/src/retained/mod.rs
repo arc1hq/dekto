@@ -302,6 +302,16 @@ pub(crate) struct Renderer {
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
     // merely because visibility changes. Source replacement and destruction release them.
     ready_images: HashMap<NodeId, image::ReadyImage>,
+    // Lists in estimated mode; empty means no measurement bookkeeping runs at all.
+    estimated_lists: HashSet<NodeId>,
+    // Only measured subtrees need old styles for off-window paint-only comparisons.
+    measurement_styles: HashMap<NodeId, Style>,
+    // Paint-time rehover shares the preceding prepaint's measurement identity.
+    measurement_frame: u64,
+    measurement_retry: Option<u64>,
+    measurement_pending: bool,
+    #[cfg(test)]
+    measurement_work: list::MeasurementCounters,
 }
 
 impl Renderer {
@@ -331,6 +341,13 @@ impl Renderer {
             focus: focus::Focus::default(),
             input_drag: None,
             ready_images: HashMap::new(),
+            estimated_lists: HashSet::new(),
+            measurement_styles: HashMap::new(),
+            measurement_frame: 0,
+            measurement_retry: None,
+            measurement_pending: false,
+            #[cfg(test)]
+            measurement_work: list::MeasurementCounters::default(),
         };
         debug_assert!(
             tree.get(root)
@@ -357,6 +374,10 @@ impl Renderer {
             .map(|change| (change, live(tree, change.id)))
             .collect();
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
+        self.invalidate_measurements(&live_changes);
+        for id in &changes.destroyed {
+            self.measurement_styles.remove(id);
+        }
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
         self.derive(&live_changes, &mut pending);
@@ -882,6 +903,8 @@ impl Renderer {
     /// Converts queued styles at the frame's scale and lays out the visible tree.
     /// Visits: queued nodes, then Taffy's dirtied paths and their direct children.
     pub(crate) fn layout(&mut self, tree: &Tree, bounds: Bounds<Pixels>, window: &Window) {
+        self.measurement_frame = self.measurement_retry.take().unwrap_or(self.frame);
+        self.measurement_pending = false;
         let scale = window.scale_factor();
         if self.scale.map(f32::to_bits) != Some(scale.to_bits()) {
             self.rescale(scale);
@@ -916,6 +939,10 @@ impl Renderer {
                 self.layout_list_set(tree, moved, scale, window);
                 self.clamp_scrollers(scale);
             }
+        }
+        if self.measurement_pending {
+            // One continuation for a row dirtied by rehover after its compute this frame.
+            window.request_animation_frame();
         }
     }
 

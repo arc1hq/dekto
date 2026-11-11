@@ -367,3 +367,82 @@ fn structural_metadata_retains_only_surviving_measurements() {
     assert_eq!(rebuilt.row_info(id(1)), Some((true, 33.0)));
     assert_eq!(rebuilt.row_info(id(0)), None);
 }
+
+#[test]
+fn signatures_invalidate_lazily_and_keep_provisional_extents() {
+    let mut index = RowIndex::build_extents((0..50_000).map(|rank| (id(rank), true, 20.0)));
+    index.mode = ExtentMode::Estimated(20.0);
+    assert!(index.accept_measurement(id(0), 35.0));
+    assert!(index.accept_measurement(id(49_999), 45.0));
+    let work = index.recomputations;
+    for constraints in [
+        Constraints {
+            cross: 200.0_f32.to_bits(),
+            ..Constraints::default()
+        },
+        Constraints {
+            cross: 100.0_f32.to_bits(),
+            ..Constraints::default()
+        },
+        Constraints {
+            scale: 2.0_f32.to_bits(),
+            ..Constraints::default()
+        },
+        Constraints {
+            axis: Some(ListAxis::Horizontal),
+            ..Constraints::default()
+        },
+        Constraints {
+            inherited: vec![Style {
+                font_size: Some(
+                    tansy_core::NonNegative::new(30.0)
+                        .unwrap_or_else(|error| unreachable!("test font: {error}")),
+                ),
+                ..Style::default()
+            }],
+            ..Constraints::default()
+        },
+    ] {
+        index.constrain(constraints.clone());
+        assert!(!index.measured(id(0)));
+        assert!(!index.measured(id(49_999)));
+        assert_eq!(index.row_info(id(0)), Some((true, 35.0)));
+        assert_eq!(index.recomputations, work);
+        // Only the admitted window changes status; omitted rows stay stale.
+        assert!(index.accept_measurement(id(0), 35.0));
+        index.constrain(constraints);
+        assert!(index.measured(id(0)));
+    }
+}
+
+#[test]
+fn row_revisions_cross_constraints_and_frame_retry_preserve_hints() {
+    let mut index = RowIndex::build_extents([(id(0), true, 20.0)].into_iter());
+    assert!(index.needs_measurement(id(0), 100.0, 1));
+    index.attempted(id(0), 1);
+    assert!(index.accept_measurement(id(0), 42.0));
+    index.invalidate(id(0));
+    assert!(!index.measured(id(0)));
+    assert!(!index.needs_measurement(id(0), 100.0, 1));
+    assert!(index.needs_measurement(id(0), 100.0, 2));
+    assert_eq!(index.row_info(id(0)), Some((true, 42.0)));
+    assert!(index.accept_measurement(id(0), 42.0));
+    assert!(!index.needs_measurement(id(0), 100.0, 3));
+    assert!(index.needs_measurement(id(0), 99.0, 3));
+    index.set_visible(id(0), false);
+    assert_eq!(index.row_info(id(0)), Some((false, 42.0)));
+    index.set_visible(id(0), true);
+    assert_eq!(index.row_info(id(0)), Some((true, 42.0)));
+}
+
+#[test]
+fn structural_rebuild_prunes_removed_measurements_and_diagnostics() {
+    let mut old = RowIndex::build_extents([(id(0), true, 20.0), (id(1), true, 20.0)].into_iter());
+    assert!(old.accept_measurement(id(0), 42.0));
+    assert!(!old.accept_measurement(id(1), f64::NAN));
+    let mut rebuilt = RowIndex::build_extents([(id(0), true, 42.0)].into_iter());
+    rebuilt.retain_measurements(&old);
+    assert!(rebuilt.measured(id(0)));
+    assert!(rebuilt.row_info(id(1)).is_none());
+    assert!(rebuilt.diagnostics().is_empty());
+}

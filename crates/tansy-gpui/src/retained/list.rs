@@ -2,7 +2,7 @@
 //! Geometry never walks omitted rows.
 use super::layout::{self, TextLeaf};
 use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position};
-use super::list_index::ExtentMode;
+use super::list_index::{Constraints, ExtentMode};
 use super::nodes::{Content, Slot};
 use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
@@ -12,7 +12,28 @@ use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeRef, Tree};
 
 pub(super) use super::list_index::RowIndex;
 
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+/// Deterministic work for measurement invalidation assertions.
+pub(crate) struct MeasurementCounters {
+    /// Completed intrinsic row computations.
+    pub(crate) list_measurements: u64,
+    /// Changed core ancestors visited, deduplicated within each batch.
+    pub(crate) measurement_ancestors: u64,
+    /// Core children read by the renderer.
+    pub(crate) child_reads: u64,
+}
+
 impl Renderer {
+    /// Returns cumulative measurement work without changing native state.
+    #[cfg(test)]
+    pub(crate) fn measurement_counters(&self) -> MeasurementCounters {
+        MeasurementCounters {
+            child_reads: self.counters.child_reads,
+            ..self.measurement_work
+        }
+    }
+
     /// Selects native estimated mode for headless tests until protocol tasks 1/2.
     #[cfg(test)]
     pub(crate) fn estimate_list(&mut self, id: NodeId, estimate: f64) {
@@ -20,6 +41,7 @@ impl Renderer {
             .get_mut(&id)
             .unwrap_or_else(|| unreachable!("test list exists"))
             .estimate(estimate);
+        self.estimated_lists.insert(id);
         self.list_presented.remove(&id);
         self.list_restores.remove(&id);
     }
@@ -38,6 +60,86 @@ impl Renderer {
             index.measured(row),
             index.intrinsic_layouts,
         )
+    }
+
+    /// Follows only changed ancestry, including nodes without realized slots.
+    pub(super) fn invalidate_measurements(
+        &mut self,
+        changes: &[(&tansy_core::NodeChange, NodeRef<'_>)],
+    ) {
+        if self.estimated_lists.is_empty() {
+            return;
+        }
+        let mut visited = HashSet::new();
+        for &(change, node) in changes {
+            let style_changed =
+                (change.style || change.hover_style || change.pressed_style || change.focus_style)
+                    && props(node).is_some_and(|props| {
+                        // A node outside every measured row has no remembered style; its
+                        // change is conservatively treated as layout-affecting.
+                        let effective =
+                            super::overlay::effective(props, self.activity(node.id(), props));
+                        let next = extent_style(&effective);
+                        self.measurement_styles
+                            .get_mut(&node.id())
+                            .is_none_or(|old| std::mem::replace(old, next) != *old)
+                    });
+            let children_changed = change.children && !self.lists.contains(&node.id());
+            let hidden_changed = change.hidden
+                && !node
+                    .parent()
+                    .is_some_and(|parent| self.lists.contains(&parent.id()));
+            if change.text
+                || children_changed
+                || hidden_changed
+                || change.input
+                || change.image
+                || style_changed
+            {
+                self.invalidate_row_ancestry(node, &mut visited);
+            }
+        }
+    }
+
+    /// Invalidates the nearest owning island and stops at nested list boundaries.
+    pub(super) fn invalidate_row_ancestry(
+        &mut self,
+        mut node: NodeRef<'_>,
+        visited: &mut HashSet<NodeId>,
+    ) {
+        if self.estimated_lists.is_empty() {
+            return;
+        }
+        while visited.insert(node.id()) {
+            #[cfg(test)]
+            {
+                self.measurement_work.measurement_ancestors += 1;
+            }
+            let Some(parent) = node.parent() else { break };
+            if let Some(index) = self.list_indices.get_mut(&parent.id()) {
+                if matches!(index.mode, ExtentMode::Estimated(_)) {
+                    index.invalidate(node.id());
+                }
+                // A nested list owns a fixed viewport; its rows cannot resize the outer row.
+                break;
+            }
+            node = parent;
+        }
+    }
+
+    fn remember_measurement_styles(&mut self, node: NodeRef<'_>) {
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            if let Some(props) = props(node) {
+                let effective = super::overlay::effective(props, self.activity(node.id(), props));
+                self.measurement_styles
+                    .insert(node.id(), extent_style(&effective));
+                if props.list.is_some() {
+                    continue;
+                }
+            }
+            pending.extend(node.children());
+        }
     }
 
     pub(super) fn initialize_list_indices(&mut self, tree: &Tree) {
@@ -88,6 +190,11 @@ impl Renderer {
             )
         }));
         index.mode = mode;
+        if matches!(mode, ExtentMode::Estimated(_)) {
+            self.estimated_lists.insert(node.id());
+        } else {
+            self.estimated_lists.remove(&node.id());
+        }
         if let Some(previous) = retained {
             index.retain_measurements(previous);
         }
@@ -116,6 +223,7 @@ impl Renderer {
                     }
                 } else if change.list {
                     self.lists.remove(&change.id);
+                    self.estimated_lists.remove(&change.id);
                     self.list_indices.remove(&change.id);
                     self.list_presented.remove(&change.id);
                     self.list_restores.remove(&change.id);
@@ -131,6 +239,7 @@ impl Renderer {
         }
         for id in &changes.destroyed {
             self.lists.remove(id);
+            self.estimated_lists.remove(id);
             self.list_indices.remove(id);
             self.list_presented.remove(id);
             self.list_restores.remove(id);
@@ -146,11 +255,24 @@ impl Renderer {
             // One rebuild per list per commit, from its final children: the core
             // change set names each node once, however many sibling ops it took.
             // Every row stores `item_extent`, so only a list patch that changes it
-            // rebuilds; an axis or overscan patch keeps the index.
+            // rebuilds. Estimated axis changes also discard incompatible extent hints;
+            // fixed axis and all overscan patches keep the index.
             let rebuild = change.created
                 || change.children
                 || self.list_indices.get(&change.id).is_none_or(|index| {
-                    change.list && indexed_extent(index) != Some(list_extent(node).to_bits())
+                    change.list
+                        && (indexed_extent(index) != Some(list_extent(node).to_bits())
+                            || (matches!(index.mode, ExtentMode::Estimated(_))
+                                && self
+                                    .list_presented
+                                    .get(&change.id)
+                                    .is_some_and(|presented| {
+                                        props(node)
+                                            .and_then(|props| props.list.as_deref())
+                                            .is_some_and(|config| {
+                                                config.axis != presented.configuration.axis
+                                            })
+                                    })))
                 });
             if !change.created && (rebuild || change.list || change.style) {
                 // Only a child-list change can drop the anchor row from membership.
@@ -919,6 +1041,28 @@ impl Renderer {
         }
     }
 
+    fn constrain_list(&mut self, tree: &Tree, id: NodeId, geometry: ListGeometry, window: &Window) {
+        let mut inherited = Vec::new();
+        let mut ancestor = Some(live(tree, id));
+        while let Some(node) = ancestor {
+            if let Some(props) = props(node) {
+                let effective = super::overlay::effective(props, self.activity(node.id(), props));
+                inherited.push(inherited_metrics(&effective));
+            }
+            ancestor = node.parent();
+        }
+        let index = self
+            .list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        index.constrain(Constraints {
+            axis: Some(geometry.axis),
+            cross: list_cross(geometry).to_bits(),
+            scale: window.scale_factor().to_bits(),
+            inherited,
+        });
+    }
+
     /// Corrects only current candidates. Each rank is scheduled at most once;
     /// changed bounds enqueue only the newly exposed intervals, not all siblings.
     fn layout_measured_list(
@@ -937,6 +1081,7 @@ impl Renderer {
             viewport: f64::from(geometry.viewport),
         };
         let offset = main_axis(self.list_offset(id), axis);
+        self.constrain_list(tree, id, geometry, window);
         let index = self
             .list_indices
             .get_mut(&id)
@@ -961,9 +1106,19 @@ impl Renderer {
             let row_id = index
                 .select(rank)
                 .unwrap_or_else(|| unreachable!("candidate ranks exist"));
-            if index.measured(row_id) {
+            let row_props = props(live(tree, row_id)).unwrap_or_else(|| unreachable!("row props"));
+            let effective = super::overlay::effective(row_props, self.activity(row_id, row_props));
+            let cross = row_cross(geometry, &effective, window.scale_factor());
+            let index = self
+                .list_indices
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("list index"));
+            if !index.needs_measurement(row_id, cross, self.measurement_frame) {
+                self.measurement_pending |= !index.measured(row_id);
                 continue;
             }
+            index.attempted(row_id, self.measurement_frame);
+            self.remember_measurement_styles(live(tree, row_id));
             let existing = self.nodes.slot(row_id).is_some();
             let row = self.realize_row(tree, row_id, slot);
             if !existing {
@@ -978,6 +1133,10 @@ impl Renderer {
                 .get_mut(&id)
                 .unwrap_or_else(|| unreachable!("list index"));
             index.intrinsic_layouts += 1;
+            #[cfg(test)]
+            {
+                self.measurement_work.list_measurements += 1;
+            }
             if !index.accept_measurement(row_id, measured) {
                 continue;
             }
@@ -1652,6 +1811,52 @@ fn along(axis: ListAxis, points: f64) -> LogicalAxes {
     match axis {
         ListAxis::Horizontal => LogicalAxes { x: points, y: 0.0 },
         ListAxis::Vertical => LogicalAxes { x: 0.0, y: points },
+    }
+}
+
+/// Paint and run alignment fields do not change paragraph metrics or Taffy sizes.
+fn extent_style(style: &tansy_core::Style) -> tansy_core::Style {
+    let mut metrics = style.clone();
+    metrics.background = None;
+    metrics.border_color = None;
+    metrics.border_radius = None;
+    metrics.opacity = None;
+    metrics.color = None;
+    metrics.text_align = None;
+    metrics.cursor = None;
+    metrics
+}
+
+fn inherited_metrics(style: &tansy_core::Style) -> tansy_core::Style {
+    tansy_core::Style {
+        font_size: style.font_size,
+        font_weight: style.font_weight,
+        line_height: style.line_height,
+        ..tansy_core::Style::default()
+    }
+}
+
+fn list_cross(geometry: ListGeometry) -> f32 {
+    let ListGeometry {
+        horizontal,
+        placement,
+        padding,
+        border,
+        ..
+    } = geometry;
+    if horizontal {
+        placement.height - padding.top - padding.bottom - border.top - border.bottom
+    } else {
+        placement.width - padding.left - padding.right - border.left - border.right
+    }
+}
+
+fn row_cross(geometry: ListGeometry, style: &tansy_core::Style, scale: f32) -> f32 {
+    let placement = geometry.row_placement(style, 0.0, scale);
+    if geometry.horizontal {
+        placement.height
+    } else {
+        placement.width
     }
 }
 

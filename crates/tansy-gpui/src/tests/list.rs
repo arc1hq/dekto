@@ -1,6 +1,6 @@
 //! Native list realization and geometry, independently of React mounting.
 use super::{fixtures::*, *};
-use tansy_core::{ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch};
+use tansy_core::{Color, ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch};
 
 const LIST: u64 = 65_536;
 const FIRST: u64 = 65_537;
@@ -2896,6 +2896,9 @@ fn fixed_mode_never_calls_intrinsic_layout() -> TestResult {
     });
     assert!(!measured);
     assert_eq!(count, 0);
+    let work = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    assert_eq!(work.list_measurements, 0);
+    assert_eq!(work.measurement_ancestors, 0);
     Ok(())
 }
 
@@ -2937,5 +2940,418 @@ fn measuring_overscan_above_the_viewport_keeps_the_original_anchor_fixed() -> Te
             .2
     });
     assert!(count <= 10);
+    Ok(())
+}
+
+fn measured_text_rows() -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = rows(100, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.min_height = Some(points(40.0));
+        }
+    }
+    ops.extend([
+        text(90_000, Props::default()),
+        raw(90_001, "short"),
+        append(90_000, 90_001),
+        append(FIRST, 90_000),
+    ]);
+    Ok(ops)
+}
+
+#[::core::prelude::v1::test]
+fn measured_text_edits_remeasure_visible_rows_and_keep_off_window_hints() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, measured_text_rows()?, 40.0)?;
+    let state = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
+    };
+    wheel(cx, 10.0, false);
+    let old_top = top(cx, &entity, FIRST);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Text {
+            id: id(90_001),
+            text: "wrapped text ".repeat(80),
+        }],
+    )?;
+    let tall = state(cx).0;
+    assert!(tall > 40.0);
+    assert_eq!(
+        top(cx, &entity, FIRST),
+        old_top,
+        "anchor inside edited row holds"
+    );
+    wheel(cx, 2000.0, false);
+    let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    commit(
+        cx,
+        &entity,
+        vec![Op::Text {
+            id: id(90_001),
+            text: "short".into(),
+        }],
+    )?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    assert!((state(cx).0 - tall).abs() < 1e-6);
+    assert!(!state(cx).1);
+    assert_eq!(after.list_measurements, before.list_measurements);
+    assert_eq!(after.child_reads, before.child_reads);
+    assert!(after.measurement_ancestors - before.measurement_ancestors <= 3);
+    wheel(cx, -10_000.0, false);
+    assert!((state(cx).0 - 40.0).abs() < 1e-6);
+    assert!(state(cx).1);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_paint_changes_and_compatible_moves_do_not_remeasure() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, measured_text_rows()?, 40.0)?;
+    let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                style: Patch::Set(Style {
+                    min_height: Some(points(40.0)),
+                    background: Some(Color::from([255, 0, 0, 255])),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.measurement_counters())
+            .list_measurements,
+        before.list_measurements
+    );
+    commit(
+        cx,
+        &entity,
+        vec![
+            remove(FIRST + 1),
+            Op::Insert {
+                parent: id(LIST),
+                child: id(FIRST + 1),
+                before: id(FIRST),
+            },
+        ],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.measurement_counters())
+            .list_measurements,
+        before.list_measurements
+    );
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert!(
+        (cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
+            .0
+            - 40.0)
+            .abs()
+            < 1e-6
+    );
+    let before_unhide = cx
+        .update(|_, cx| entity.read(cx).renderer.measurement_counters())
+        .list_measurements;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                hidden: Patch::Set(false),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.measurement_counters())
+            .list_measurements,
+        before_unhide
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_width_scale_and_inherited_font_changes_only_measure_the_window() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, measured_text_rows()?, 40.0)?;
+    // Measure a distant row, then evict it so global invalidation is observable.
+    wheel(cx, 2000.0, false);
+    wheel(cx, -10_000.0, false);
+    assert!(
+        cx.update(|_, cx| entity
+            .read(cx)
+            .renderer
+            .measured_row(id(LIST), id(FIRST + 50)))
+            .1
+    );
+    for font_size in [None, Some(NonNegative::new(30.0)?)] {
+        let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(LIST),
+                props: PropsPatch {
+                    style: Patch::Set(Style {
+                        font_size,
+                        ..sized(100.0, 100.0)
+                    }),
+                    ..PropsPatch::default()
+                },
+            }],
+        )?;
+        let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+        assert!((1..=3).contains(&(after.list_measurements - before.list_measurements)));
+        assert_eq!(after.child_reads, before.child_reads);
+        assert!(
+            !cx.update(|_, cx| entity
+                .read(cx)
+                .renderer
+                .measured_row(id(LIST), id(FIRST + 50)))
+                .1
+        );
+    }
+    let before = cx
+        .update(|_, cx| entity.read(cx).renderer.measurement_counters())
+        .list_measurements;
+    cx.update(|window, cx| {
+        window.set_scale_factor(1.25);
+        entity.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    let after = cx
+        .update(|_, cx| entity.read(cx).renderer.measurement_counters())
+        .list_measurements;
+    assert!((1..=3).contains(&(after - before)));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_native_hover_invalidates_layout_but_not_colour() -> TestResult {
+    for layout_change in [false, true] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = measured_text_rows()?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+                && *node == id(FIRST)
+            {
+                props.hover_style = tansy_core::Overlay::new(if layout_change {
+                    Style {
+                        min_height: Some(points(70.0)),
+                        ..Style::default()
+                    }
+                } else {
+                    Style {
+                        color: Some(Color::from([255, 0, 0, 255])),
+                        ..Style::default()
+                    }
+                });
+            }
+        }
+        estimated_commit(cx, &entity, ops, 40.0)?;
+        let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+        cx.simulate_mouse_move(point(px(20.0), px(20.0)), None, Modifiers::default());
+        cx.run_until_parked();
+        let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+        let extent = cx
+            .update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
+            .0;
+        assert!((extent - if layout_change { 70.0 } else { 40.0 }).abs() < 1e-6);
+        assert_eq!(
+            after.list_measurements - before.list_measurements,
+            u64::from(layout_change)
+        );
+        cx.simulate_mouse_move(point(px(300.0), px(300.0)), None, Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            (cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
+                .0
+                - 40.0)
+                .abs()
+                < 1e-6
+        );
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_nested_lists_own_independent_invalidations() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = measured_text_rows()?;
+    ops.extend([
+        view(
+            91_000,
+            Props {
+                list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
+                style: sized(150.0, 40.0),
+                ..Props::default()
+            },
+        ),
+        view(91_001, Props::default()),
+        text(91_002, Props::default()),
+        raw(91_003, "nested"),
+        append(91_002, 91_003),
+        append(91_001, 91_002),
+        append(91_000, 91_001),
+        append(FIRST, 91_000),
+    ]);
+    estimated_commit(cx, &entity, ops, 40.0)?;
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.renderer.estimate_list(id(91_000), 20.0);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let before = cx
+        .update(|_, cx| entity.read(cx).renderer.measurement_counters())
+        .list_measurements;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Text {
+            id: id(91_003),
+            text: "nested wrapped text ".repeat(20),
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.measurement_counters())
+            .list_measurements
+            - before,
+        1
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)))
+            .2,
+        0
+    );
+    let before = cx
+        .update(|_, cx| entity.read(cx).renderer.measurement_counters())
+        .list_measurements;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                style: Patch::Set(Style {
+                    min_height: Some(points(150.0)),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.measurement_counters())
+            .list_measurements
+            - before,
+        1
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity
+            .read(cx)
+            .renderer
+            .measured_row(id(91_000), id(91_001)))
+            .2,
+        0
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_batch_edits_deduplicate_shared_core_ancestry() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = measured_text_rows()?;
+    ops.extend([raw(90_004, "second"), append(90_000, 90_004)]);
+    estimated_commit(cx, &entity, ops, 40.0)?;
+    wheel(cx, 2000.0, false);
+    let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Text {
+                id: id(90_001),
+                text: "first edit".into(),
+            },
+            Op::Text {
+                id: id(90_004),
+                text: "second edit".into(),
+            },
+        ],
+    )?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    assert_eq!(
+        after.measurement_ancestors - before.measurement_ancestors,
+        4
+    );
+    assert_eq!(after.child_reads, before.child_reads);
+    assert_eq!(after.list_measurements, before.list_measurements);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn measured_rehover_defers_a_second_compute_to_the_next_native_frame() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.simulate_mouse_move(point(px(20.0), px(20.0)), None, Modifiers::default());
+    let mut ops = measured_text_rows()?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(FIRST)
+        {
+            props.hover_style = tansy_core::Overlay::new(Style {
+                min_height: Some(points(70.0)),
+                ..Style::default()
+            });
+        }
+    }
+    estimated_commit(cx, &entity, ops, 40.0)?;
+    let first = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
+    assert!(
+        !first.1,
+        "rehover leaves an already measured row stale until next frame"
+    );
+    assert!((first.0 - 40.0).abs() < 1e-6);
+    assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
+    cx.run_until_parked();
+    let next = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
+    assert!(next.1);
+    assert!((next.0 - 70.0).abs() < 1e-6);
     Ok(())
 }

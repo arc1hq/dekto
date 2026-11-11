@@ -223,7 +223,11 @@ impl Renderer {
             .interaction
             .pointer
             .and_then(|pointer| self.hits.hover_target_scan(pointer));
-        self.hover(tree, target)
+        let effect = self.hover(tree, target);
+        if effect.relayout {
+            self.measurement_retry = Some(self.measurement_frame);
+        }
+        effect
     }
 
     /// Moves hover to `target` and its ancestors.
@@ -366,6 +370,13 @@ impl Renderer {
             return;
         };
         let reach = overlay::reach(overlay);
+        if reach.layout
+            || overlay.font_size.is_some()
+            || overlay.font_weight.is_some()
+            || overlay.line_height.is_some()
+        {
+            self.invalidate_row_ancestry(node, &mut HashSet::new());
+        }
         let Some(slot) = self.nodes.slot(id) else {
             // A span draws through its paragraph's runs.
             if reach.text {
