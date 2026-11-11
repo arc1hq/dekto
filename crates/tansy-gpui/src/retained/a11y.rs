@@ -1657,6 +1657,13 @@ pub mod measurement {
             }
         }
 
+        /// Reads the GPUI window, for observing GPUI-owned state the harness does not
+        /// model (for example its frame profiler). Like every harness call it runs in one GPUI
+        /// update, which draws only a window that is already dirty.
+        pub fn read_window<R>(&mut self, read: impl FnOnce(&gpui::Window) -> R) -> R {
+            self.context.update(|window, _| read(window))
+        }
+
         /// Live entries retained by the modeled publication and paint handoff.
         /// Counts entries rather than allocator capacity; the memory test also checks
         /// actual live heap bytes with the existing counting allocator.

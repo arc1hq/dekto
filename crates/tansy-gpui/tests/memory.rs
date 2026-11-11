@@ -12,7 +12,7 @@
 //! under a moving pointer that hovers, presses and releases rows, and unmounted.
 //!
 //! Warm-up takes one cycle: the first remount grows the heap by about 0.4 MB while hash
-//! maps settle after mass removal, and every later cycle is within 512 bytes of it.
+//! maps settle after mass removal, and every later cycle is within 8 KiB of it.
 //! Before `Tree::apply` stopped reserving arena room that its free slots cover, the
 //! first remount of the app alone also grew core's slot arena by about 2.4 MB, and the
 //! app-only cycle needed two cycles to settle.
@@ -38,9 +38,15 @@ const CYCLES: usize = 8;
 /// Cycles before the baseline is taken; see the module documentation.
 const WARMUP: usize = 1;
 const UPDATES: usize = 64;
+/// Measured accessibility frames per workload.
+const FRAMES: usize = 192;
 /// Growth allowed after warm-up. Measured growth is tens of bytes per cycle; the slack
 /// absorbs hash-map tombstone rehashing and stays far below one mounted tree (megabytes).
 const SLACK_BYTES: i64 = 64 * 1024;
+
+/// Same-phase frames in the accessibility workload: it alternates three operations, and
+/// the scroll direction and label alternate every other frame.
+const PERIOD: usize = 6;
 
 // `stats_alloc` already folds each reallocation's size change into the allocated or
 // deallocated totals; `bytes_reallocated` repeats it and must not be added again.
@@ -49,6 +55,131 @@ fn live_bytes() -> i64 {
     let allocated = i64::try_from(stats.bytes_allocated).unwrap_or(i64::MAX);
     let freed = i64::try_from(stats.bytes_deallocated).unwrap_or(i64::MAX);
     allocated - freed
+}
+
+/// Counts-array length of each histogram GPUI's frame profiler keeps for one window:
+/// dirty-to-present, draw duration, present interval, input latency and events per
+/// frame, then draw duration, work and input work summed over refresh intervals.
+type Bins = [usize; 8];
+
+/// Live heap bytes and the GPUI profiler's histogram lengths, sampled together.
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    bytes: i64,
+    profiler: Bins,
+}
+
+/// Reads the histogram lengths of GPUI's frame profiler for `window`.
+///
+/// The `bench-support` dev-dependency enables GPUI's `profiler` feature, which records
+/// wall-clock draw, present and input durations into auto-resizing HDR histograms on
+/// this thread. A frame slower than every earlier one in a new power-of-two range
+/// lengthens a histogram, and once its counts array outgrows its capacity the array
+/// doubles: 128 KiB per histogram at the sizes seen here, and the two draw-duration
+/// histograms grow together. Machine load decides when; it is the only nondeterminism
+/// found in these samples above 1 KiB. Lengths never shrink, histograms are never
+/// removed, and capacity changes only when a length grows, so two samples with equal
+/// lengths hold byte-for-byte the same profiler heap.
+fn profiler_bins(window: &gpui::Window) -> Bins {
+    let frames = window.frame_duration_snapshot();
+    let input = window.input_latency_snapshot();
+    let mut bins = [
+        frames.dirty_to_present_histogram.distinct_values(),
+        frames.draw_duration_histogram.distinct_values(),
+        frames.present_interval_histogram.distinct_values(),
+        input.latency_histogram.distinct_values(),
+        input.events_per_frame_histogram.distinct_values(),
+        0,
+        0,
+        0,
+    ];
+    for interval in &frames.by_refresh_interval {
+        let [.., draw, work, input_work] = &mut bins;
+        *draw += interval.draw_duration.distinct_values();
+        *work += interval.work.distinct_values();
+        *input_work += interval.input_work.distinct_values();
+    }
+    bins
+}
+
+/// Reads the profiler first so its snapshot clones are freed before the heap is read.
+fn heap_sample(read_window: impl FnOnce(fn(&gpui::Window) -> Bins) -> Bins) -> Sample {
+    let profiler = read_window(profiler_bins);
+    Sample {
+        bytes: live_bytes(),
+        profiler,
+    }
+}
+
+fn sample_headless(window: &mut Headless) -> Sample {
+    heap_sample(|bins| window.read_window(bins))
+}
+
+/// An upper bound on the profiler's heap growth from `earlier` to `later`; zero when
+/// no histogram grew. Each counts array is a `Vec<u64>` that starts at exactly its
+/// length (resized from empty, or cloned) and grows only through `Vec::resize`, which
+/// reallocates to at most twice the old capacity or the new length. So its capacity
+/// stays below twice its length, and a histogram growing from `old` to `new` bins adds
+/// less than `8 * (2 * new - old)` bytes. Summed lengths over refresh intervals only
+/// loosen the bound.
+fn profiler_growth_bound(earlier: Sample, later: Sample) -> i64 {
+    let bytes: usize = earlier
+        .profiler
+        .iter()
+        .zip(later.profiler)
+        .filter(|&(&old, new)| new > old)
+        .map(|(&old, new)| size_of::<u64>() * (2 * new - old))
+        .sum();
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+/// Heap growth from `earlier` to `later`, or `None` when the profiler grew in between
+/// and the difference mixes its load-dependent reallocation into the measurement.
+fn comparable(earlier: Sample, later: Sample) -> Option<i64> {
+    (earlier.profiler == later.profiler).then_some(later.bytes - earlier.bytes)
+}
+
+/// Growth over consecutive samples of one workload phase, summing only comparable
+/// steps. Without profiler growth this is exactly `last - first`. A skipped step drops
+/// that step's own heap change, which between same-phase samples is a few hundred
+/// bytes to 8 KiB here, so the verdict does not depend on when the profiler grew; a
+/// leak still accumulates over every other step.
+fn drift(samples: impl IntoIterator<Item = Sample>) -> (i64, usize) {
+    let mut samples = samples.into_iter();
+    let Some(mut previous) = samples.next() else {
+        return (0, 0);
+    };
+    let (mut growth, mut skipped) = (0, 0);
+    for next in samples {
+        match comparable(previous, next) {
+            Some(step) => growth += step,
+            None => skipped += 1,
+        }
+        previous = next;
+    }
+    (growth, skipped)
+}
+
+/// Growth from `baseline` to the last of `frames`, chained over the frames of its phase.
+/// Without profiler growth this is exactly `last - baseline`. When the profiler grew
+/// between the baseline and the phase's first frame that offset is unmeasurable and
+/// counts as zero: here those offsets are between -1.6 MB (a frame that drops the
+/// cached snapshot) and +1.5 KB, so zero can hide at most that transient and can never
+/// fail a run.
+fn phase_growth(baseline: Sample, frames: &[Sample]) -> (i64, usize) {
+    let phase = frames.len().saturating_sub(1) % PERIOD;
+    let mut chain = frames
+        .iter()
+        .copied()
+        .skip(phase)
+        .step_by(PERIOD)
+        .peekable();
+    let offset = chain
+        .peek()
+        .and_then(|&first| comparable(baseline, first))
+        .unwrap_or(0);
+    let (growth, skipped) = drift(chain);
+    (offset + growth, skipped)
 }
 
 fn commit(window: &mut Headless, batch: Batch) -> TestResult {
@@ -121,9 +252,9 @@ fn scroll_with_hover(
 #[test]
 fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResult {
     let mut window = Headless::new()?;
-    let mut unmounted = Vec::new();
-    let mut mounted = Vec::new();
-    let mut scrolled = Vec::new();
+    let mut unmounted = Vec::with_capacity(CYCLES);
+    let mut mounted = Vec::with_capacity(CYCLES);
+    let mut scrolled = Vec::with_capacity(CYCLES);
     for cycle in 0..CYCLES {
         let shape = shapes::mount_from(
             Shape::App,
@@ -149,7 +280,7 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
             commit(&mut window, batch)?;
         }
         window.render_pass();
-        mounted.push(live_bytes());
+        mounted.push(sample_headless(&mut window));
         unmount(&mut window)?;
         let viewport = scroll_with_hover(&mut window, cycle * STRIDE + NODES + 8)?;
         if window
@@ -158,42 +289,38 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
         {
             return Err("the list did not scroll".into());
         }
-        scrolled.push(live_bytes());
+        scrolled.push(sample_headless(&mut window));
         unmount(&mut window)?;
         // Two frames age the old tree's text out of GPUI's two-frame layout cache.
         window.render_pass();
         window.render_pass();
-        unmounted.push(live_bytes());
+        unmounted.push(sample_headless(&mut window));
     }
-    eprintln!("live bytes with {NODES} nodes mounted, per cycle: {mounted:?}");
-    eprintln!("live bytes with a {ROWS}-row list scrolled, per cycle: {scrolled:?}");
-    eprintln!("live bytes after unmount, per cycle: {unmounted:?}");
-    let (Some(&baseline), Some(&mounted_baseline), Some(&scrolled_baseline)) = (
-        unmounted.get(WARMUP),
-        mounted.get(WARMUP),
-        scrolled.get(WARMUP),
-    ) else {
-        return Err("too few cycles ran".into());
-    };
+    eprintln!("with {NODES} nodes mounted, per cycle: {mounted:?}");
+    eprintln!("with a {ROWS}-row list scrolled, per cycle: {scrolled:?}");
+    eprintln!("after unmount, per cycle: {unmounted:?}");
     for cycle in WARMUP..CYCLES {
-        let (Some(&bytes), Some(&peak), Some(&list)) = (
-            unmounted.get(cycle),
-            mounted.get(cycle),
-            scrolled.get(cycle),
+        let (Some(list), Some(bytes), Some(peak)) = (
+            scrolled.get(WARMUP..=cycle),
+            unmounted.get(WARMUP..=cycle),
+            mounted.get(WARMUP..=cycle),
         ) else {
             return Err("missing cycle".into());
         };
+        let (list, list_skipped) = drift(list.iter().copied());
+        let (bytes, bytes_skipped) = drift(bytes.iter().copied());
+        let (peak, peak_skipped) = drift(peak.iter().copied());
         assert!(
-            (list - scrolled_baseline).abs() <= SLACK_BYTES,
-            "cycle {cycle}: {list} live bytes scrolled against {scrolled_baseline}"
+            list.abs() <= SLACK_BYTES,
+            "cycle {cycle}: scrolled list drifted {list} bytes ({list_skipped} steps skipped)"
         );
         assert!(
-            (bytes - baseline).abs() <= SLACK_BYTES,
-            "cycle {cycle}: {bytes} live bytes unmounted against a baseline of {baseline}"
+            bytes.abs() <= SLACK_BYTES,
+            "cycle {cycle}: unmounted heap drifted {bytes} bytes ({bytes_skipped} steps skipped)"
         );
         assert!(
-            (peak - mounted_baseline).abs() <= SLACK_BYTES,
-            "cycle {cycle}: {peak} live bytes mounted against {mounted_baseline}"
+            peak.abs() <= SLACK_BYTES,
+            "cycle {cycle}: mounted heap drifted {peak} bytes ({peak_skipped} steps skipped)"
         );
     }
     native_list_memory()?;
@@ -201,14 +328,46 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
     Ok(())
 }
 
+/// Visits every row of a 20,000-row native list down and back up, twice.
+///
+/// The first pass may grow the heap while the list's derived state warms; its bound is
+/// one-sided, so when the profiler grew its whole possible growth is taken off and the
+/// check can only become more lenient, by less than that bound, never fail because of
+/// the profiler. The second pass revisits the same rows and must leave the heap within
+/// the slack; measured second passes grew by 0 or 1,024 bytes. It is checked whenever
+/// the profiler stayed unchanged (16 of 30 runs under load), and then catches a leak of
+/// more than 28 bytes per scroll.
 fn native_list_memory() -> TestResult {
     let mut window = Headless::new()?;
     let shape = shapes::list(20_000, window.root(), 0)?;
     for batch in shape.batches {
         commit(&mut window, batch)?;
     }
-    let baseline = live_bytes();
-    // Advance by less than one default window, visiting every row in both directions.
+    let baseline = sample_headless(&mut window);
+    let first = scroll_end_to_end_and_back(&mut window);
+    let bound = profiler_growth_bound(baseline, first);
+    let growth = first.bytes - baseline.bytes - bound;
+    let second = scroll_end_to_end_and_back(&mut window);
+    let revisit = comparable(first, second);
+    eprintln!(
+        "20k native list after end-to-end-and-back scroll: {growth} bytes growth \
+         ({bound} bytes of possible profiler growth excluded); second pass: {revisit:?}"
+    );
+    assert!(
+        growth < 512 * 1024,
+        "derived rows grew by {growth} bytes ({bound} bytes of profiler growth excluded)"
+    );
+    if let Some(revisit) = revisit {
+        assert!(
+            revisit.abs() <= SLACK_BYTES,
+            "revisiting every row grew the heap by {revisit} bytes"
+        );
+    }
+    Ok(())
+}
+
+/// Advances by less than one default window, visiting every row in both directions.
+fn scroll_end_to_end_and_back(window: &mut Headless) -> Sample {
     for direction in [-1.0, 1.0] {
         for _ in 0..1_168 {
             window.scroll_at((100.0, 100.0), 0.0, direction * 480.0);
@@ -216,10 +375,7 @@ fn native_list_memory() -> TestResult {
     }
     window.render_pass();
     window.render_pass();
-    let growth = live_bytes() - baseline;
-    eprintln!("20k native list after end-to-end-and-back scroll: {growth} bytes growth");
-    assert!(growth < 512 * 1024, "derived rows grew by {growth} bytes");
-    Ok(())
+    sample_headless(window)
 }
 
 /// Uses the single allocator-observing test so no other test perturbs the baseline.
@@ -243,8 +399,11 @@ fn accessibility_memory() -> TestResult {
             harness.redraw();
             harness.publish(true);
         }
-        let baseline = live_bytes();
-        for frame in 0..192 {
+        // Allocated before the baseline so its storage is not measured as growth.
+        let mut frames = Vec::with_capacity(FRAMES);
+        let baseline = heap_sample(|bins| harness.read_window(bins));
+        let mut growth = (0, 0);
+        for frame in 0..FRAMES {
             match frame % 3 {
                 0 => harness.redraw(),
                 1 => {
@@ -277,15 +436,23 @@ fn accessibility_memory() -> TestResult {
                     "native list publication must stay window bounded"
                 );
             }
-            let growth = live_bytes() - baseline;
+            frames.push(heap_sample(|bins| harness.read_window(bins)));
+            growth = phase_growth(baseline, &frames);
             assert!(
-                growth <= SLACK_BYTES,
-                "{name} frame {frame}: accessibility heap grew by {growth} bytes"
+                growth.0 <= SLACK_BYTES,
+                "{name} frame {frame}: accessibility heap grew by {} bytes ({} steps skipped)",
+                growth.0,
+                growth.1
             );
         }
+        let profiler_growth = frames
+            .last()
+            .map_or(0, |&last| profiler_growth_bound(baseline, last));
         eprintln!(
-            "{name}: active accessibility 192 frames, live growth {} bytes, retained entries {}",
-            live_bytes() - baseline,
+            "{name}: active accessibility {FRAMES} frames, live growth {} bytes ({} steps \
+             skipped, profiler growth bound {profiler_growth} bytes), retained entries {}",
+            growth.0,
+            growth.1,
             harness.retained_entries()
         );
         // The last frame changed, so production has no reusable snapshot to retain.

@@ -499,6 +499,13 @@ impl Headless {
         })
     }
 
+    /// Reads the GPUI window, for observing GPUI-owned state the harness does not model
+    /// (for example its frame profiler). Like every harness call it runs in one GPUI update,
+    /// which draws only a window that is already dirty.
+    pub fn read_window<R>(&mut self, read: impl FnOnce(&gpui::Window) -> R) -> R {
+        self.context.update(|window, _| read(window))
+    }
+
     /// Frames the renderer has painted so far. Applying a commit draws exactly one
     /// frame, because GPUI's test harness draws dirty windows when an update ends.
     pub fn frames(&mut self) -> u64 {
