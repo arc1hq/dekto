@@ -1,24 +1,30 @@
 //! Pure keyed anchoring over logical rows, independent of mounted row islands.
+//! Capture, measurement correction and restoration are generic over [`ListRows`],
+//! so mounted lists (`RowIndex`) and windowed lists (`LogicalRows`) share one
+//! monomorphized implementation; only how old rows find their new rows differs.
 
 use tansy_core::{ListAxis, NodeId};
 
-use super::list_index::RowIndex;
+use super::list_index::{ListRows, RowIndex};
+use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, SpliceMap, Survivor};
 
-/// Stage B identity; never a visible rank, arena slot, or mounted-island handle.
+/// The anchor row's key in its index. A `NodeId` is the stage B identity of a mounted
+/// row: never a visible rank, arena slot, or mounted-island handle. A `LogicalRow`
+/// names a windowed list's row, which only splices renumber.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RowKey(pub(super) NodeId);
+pub(super) struct RowKey<K = NodeId>(pub(super) K);
 
 /// Signed logical points from a stable row's leading edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Anchor {
-    pub(super) key: RowKey,
+pub(super) struct Anchor<K = NodeId> {
+    pub(super) key: RowKey<K>,
     pub(super) within_row_points: f64,
 }
 
 /// Empty/all-zero content retains its absolute position instead of a fabricated key.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Position {
-    Row(Anchor),
+pub(super) enum Position<K = NodeId> {
+    Row(Anchor<K>),
     Absolute(f64),
 }
 
@@ -32,14 +38,38 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    fn clamp(self, index: &RowIndex, offset: f64) -> f64 {
+    fn clamp<R: ListRows>(self, index: &R, offset: f64) -> f64 {
         offset.max(0.0).min(
             (index.total(self.gap, self.padding_start, self.padding_end) - self.viewport).max(0.0),
         )
     }
 
-    fn start(self, index: &RowIndex, key: RowKey) -> f64 {
+    fn start<R: ListRows>(self, index: &R, key: RowKey<R::Key>) -> f64 {
         index.start(key.0, self.gap, self.padding_start)
+    }
+
+    /// Bounds an anchor's points within its row after the row's extent changed from
+    /// `old_extent` to `extent`: points before the row stop at the previous positive
+    /// row's end, points inside it stay inside it, and points past it keep at most
+    /// the trailing padding.
+    fn within<R: ListRows>(
+        self,
+        index: &R,
+        key: RowKey<R::Key>,
+        within: f64,
+        old_extent: f64,
+        extent: f64,
+    ) -> f64 {
+        if within < 0.0 {
+            let lower = index
+                .positive_neighbor(key.0, false)
+                .map_or(0.0, |id| index.end(id, self.gap, self.padding_start));
+            within.max(lower - self.start(index, key))
+        } else if within < old_extent {
+            within.min(extent)
+        } else {
+            extent + (within - old_extent).min(self.padding_end)
+        }
     }
 }
 
@@ -66,7 +96,7 @@ pub(super) enum Change {
 
 /// A final clamped offset and canonical anchor, or no anchor after leaving list mode.
 #[derive(Debug)]
-pub(super) struct Restored {
+pub(super) struct Restored<K = NodeId> {
     pub(super) offset: f64,
     #[cfg_attr(
         not(test),
@@ -75,13 +105,38 @@ pub(super) struct Restored {
             reason = "commits recapture from the presented index; measurement keeps it"
         )
     )]
-    pub(super) position: Option<Position>,
+    pub(super) position: Option<Position<K>>,
 }
 
-impl Position {
+/// A fallback row, named in the presented index and in the new one.
+#[derive(Clone, Copy, Debug)]
+struct Counterpart<K> {
+    old: K,
+    new: K,
+}
+
+/// How the rows of a presented index correspond to the rows of the index after a
+/// commit: by identity for mounted lists, by splices for windowed ones.
+trait Correspondence<K> {
+    /// The new row that the anchor row became, if it survived without moving. The
+    /// caller checks whether it is still visible.
+    fn kept(&self, anchor: K) -> Option<K>;
+
+    /// The row to keep still when the anchor row was removed, moved or hidden: the
+    /// nearest positive row after it, else before it, among rows that survived
+    /// without moving. Inserted rows never qualify. `kept` is what [`Self::kept`]
+    /// returned for this anchor.
+    fn fallback(&self, anchor: K, kept: Option<K>) -> Option<Counterpart<K>>;
+}
+
+impl<K: Copy + PartialEq + std::fmt::Debug> Position<K> {
     /// Captures half-open row intersections, signed gaps/padding, or absolute fallback.
     /// Hidden/zero viewports retain their existing position instead of recapturing.
-    pub(super) fn capture(index: &RowIndex, geometry: Geometry, offset: f64) -> Self {
+    pub(super) fn capture<R: ListRows<Key = K>>(
+        index: &R,
+        geometry: Geometry,
+        offset: f64,
+    ) -> Self {
         let offset = geometry.clamp(index, offset);
         match index
             .seek(offset, geometry.gap, geometry.padding_start)
@@ -97,9 +152,9 @@ impl Position {
 
     /// Restores repeated measurement corrections against one frame's original
     /// anchor extent, without cloning the index or recapturing between rows.
-    pub(super) fn measured_offset(
+    pub(super) fn measured_offset<R: ListRows<Key = K>>(
         self,
-        index: &RowIndex,
+        index: &R,
         geometry: Geometry,
         old_extent: f64,
     ) -> f64 {
@@ -109,25 +164,68 @@ impl Position {
                 let (_, extent) = index
                     .row_info(anchor.key.0)
                     .unwrap_or_else(|| unreachable!("measurement preserves row membership"));
-                let within = anchor.within_row_points;
-                let within = if within < 0.0 {
-                    let lower = index
-                        .positive_neighbor(anchor.key.0, false)
-                        .map_or(0.0, |id| {
-                            index.end(id, geometry.gap, geometry.padding_start)
-                        });
-                    within.max(lower - geometry.start(index, anchor.key))
-                } else if within < old_extent {
-                    within.min(extent)
-                } else {
-                    extent + (within - old_extent).min(geometry.padding_end)
-                };
+                let within = geometry.within(
+                    index,
+                    anchor.key,
+                    anchor.within_row_points,
+                    old_extent,
+                    extent,
+                );
                 geometry.start(index, anchor.key) + within
             }
         };
         geometry.clamp(index, requested)
     }
 
+    /// Restores once against final batch geometry; never clamps against the old
+    /// maximum. The correspondence is built only for a row anchor.
+    fn restore_with<R: ListRows<Key = K>, C: Correspondence<K>>(
+        self,
+        old: &R,
+        old_geometry: Geometry,
+        new: &R,
+        new_geometry: Geometry,
+        correspondence: impl FnOnce() -> C,
+    ) -> Restored<K> {
+        let requested = match self {
+            Self::Absolute(offset) => offset,
+            Self::Row(anchor) => {
+                let correspondence = correspondence();
+                let survived = correspondence.kept(anchor.key.0);
+                let kept = survived.and_then(|key| match new.row_info(key) {
+                    Some((true, extent)) => Some((RowKey(key), extent)),
+                    _ => None,
+                });
+                if let Some((key, extent)) = kept {
+                    let old_extent = old
+                        .row_info(anchor.key.0)
+                        .unwrap_or_else(|| unreachable!("captured anchors name old indexed rows"))
+                        .1;
+                    let bounded =
+                        new_geometry.within(new, key, anchor.within_row_points, old_extent, extent);
+                    new_geometry.start(new, key) + bounded
+                } else {
+                    correspondence
+                        .fallback(anchor.key.0, survived)
+                        .map_or(0.0, |fallback| {
+                            let old_offset =
+                                old_geometry.start(old, anchor.key) + anchor.within_row_points;
+                            let old_screen_start =
+                                old_geometry.start(old, RowKey(fallback.old)) - old_offset;
+                            new_geometry.start(new, RowKey(fallback.new)) - old_screen_start
+                        })
+                }
+            }
+        };
+        let offset = new_geometry.clamp(new, requested);
+        Restored {
+            offset,
+            position: Some(Self::capture(new, new_geometry, offset)),
+        }
+    }
+}
+
+impl Position {
     /// Restores once against final batch geometry; never clamps against the old maximum.
     /// `GeometryOnly` requires identical key order/membership (visibility may change).
     /// After a `Structural` change an anchor row that moved counts as removed, and
@@ -145,59 +243,147 @@ impl Position {
         new_geometry: Geometry,
         change: Change,
     ) -> Restored {
-        let requested = match self {
+        self.restore_with(old, old_geometry, new, new_geometry, || Identity {
+            old,
+            new,
+            change,
+            stationary: match change {
+                Change::GeometryOnly => Stationary::All,
+                Change::Structural => Stationary::compute(old, new),
+            },
+        })
+    }
+}
+
+impl Position<LogicalRow> {
+    /// Restores a windowed list's anchor after one commit's `splices`, which `new`
+    /// is `old` after; with no splices it is a geometry-only restore. An anchor
+    /// row that a splice removed, or moved (a removal plus an insertion), falls back
+    /// to the nearest positive surviving row after it, else before it, and keeps that
+    /// row's old screen position; inserted rows are never fallbacks. A list that was
+    /// at its start stays there, so rows inserted at the top become visible.
+    #[cfg_attr(not(test), expect(dead_code, reason = "integrated by List C stage C5"))]
+    pub(super) fn restore_spliced(
+        self,
+        old: &LogicalRows,
+        old_geometry: Geometry,
+        new: &LogicalRows,
+        new_geometry: Geometry,
+        splices: &SpliceMap,
+    ) -> Restored<LogicalRow> {
+        debug_assert_eq!(splices.old_count(), old.count());
+        debug_assert_eq!(splices.new_count(), new.count());
+        let old_offset = match self {
             Self::Absolute(offset) => offset,
-            Self::Row(anchor) => {
-                let stationary = match change {
-                    Change::GeometryOnly => Stationary::All,
-                    Change::Structural => Stationary::compute(old, new),
-                };
-                let kept = match new.row_info(anchor.key.0) {
-                    Some((true, extent)) if stationary.holds(old, anchor.key) => Some(extent),
-                    _ => None,
-                };
-                if let Some(extent) = kept {
-                    let old_extent = old
-                        .row_info(anchor.key.0)
-                        .unwrap_or_else(|| unreachable!("captured anchors name old indexed rows"))
-                        .1;
-                    let within = anchor.within_row_points;
-                    let bounded = if within < 0.0 {
-                        let lower = new
-                            .positive_neighbor(anchor.key.0, false)
-                            .map_or(0.0, |id| {
-                                new.end(id, new_geometry.gap, new_geometry.padding_start)
-                            });
-                        within.max(lower - new_geometry.start(new, anchor.key))
-                    } else if within < old_extent {
-                        within.min(extent)
-                    } else {
-                        extent + (within - old_extent).min(new_geometry.padding_end)
-                    };
-                    new_geometry.start(new, anchor.key) + bounded
-                } else {
-                    let fallback = match change {
-                        Change::GeometryOnly => new
-                            .positive_neighbor(anchor.key.0, true)
-                            .or_else(|| new.positive_neighbor(anchor.key.0, false))
-                            .map(RowKey),
-                        Change::Structural => {
-                            structural_fallback(old, new, anchor.key, &stationary)
-                        }
-                    };
-                    fallback.map_or(0.0, |key| {
-                        let old_offset =
-                            old_geometry.start(old, anchor.key) + anchor.within_row_points;
-                        let old_screen_start = old_geometry.start(old, key) - old_offset;
-                        new_geometry.start(new, key) - old_screen_start
-                    })
-                }
+            Self::Row(anchor) => old_geometry.start(old, anchor.key) + anchor.within_row_points,
+        };
+        if old_offset == 0.0 {
+            return Restored {
+                offset: 0.0,
+                position: Some(Self::capture(new, new_geometry, 0.0)),
+            };
+        }
+        self.restore_with(old, old_geometry, new, new_geometry, || Spliced {
+            new,
+            splices,
+        })
+    }
+}
+
+/// Mounted rows correspond by identity; after a structural change only rows outside
+/// every longest kept order count as moved.
+struct Identity<'rows> {
+    old: &'rows RowIndex,
+    new: &'rows RowIndex,
+    change: Change,
+    stationary: Stationary,
+}
+
+impl Correspondence<NodeId> for Identity<'_> {
+    fn kept(&self, anchor: NodeId) -> Option<NodeId> {
+        self.stationary
+            .holds(self.old, RowKey(anchor))
+            .then_some(anchor)
+    }
+
+    fn fallback(&self, anchor: NodeId, _kept: Option<NodeId>) -> Option<Counterpart<NodeId>> {
+        let key = match self.change {
+            Change::GeometryOnly => self
+                .new
+                .positive_neighbor(anchor, true)
+                .or_else(|| self.new.positive_neighbor(anchor, false)),
+            Change::Structural => {
+                structural_fallback(self.old, self.new, RowKey(anchor), &self.stationary)
+                    .map(|key| key.0)
             }
         };
-        let offset = new_geometry.clamp(new, requested);
-        Restored {
-            offset,
-            position: Some(Self::capture(new, new_geometry, offset)),
+        key.map(|key| Counterpart { old: key, new: key })
+    }
+}
+
+/// Logical rows correspond through one commit's splices. Every surviving row keeps
+/// its order, since JS already chose which rows moved.
+struct Spliced<'rows> {
+    new: &'rows LogicalRows,
+    splices: &'rows SpliceMap,
+}
+
+impl Correspondence<LogicalRow> for Spliced<'_> {
+    fn kept(&self, anchor: LogicalRow) -> Option<LogicalRow> {
+        match self.splices.map_row(anchor) {
+            Mapped::Kept(row) => Some(row),
+            Mapped::Removed { .. } => None,
+        }
+    }
+
+    fn fallback(
+        &self,
+        anchor: LogicalRow,
+        kept: Option<LogicalRow>,
+    ) -> Option<Counterpart<LogicalRow>> {
+        // A kept anchor here is hidden, so a walk from it starts past it.
+        let (next, previous) = match kept {
+            Some(row) => (Some(row), Some(row)),
+            None => match self.splices.map_row(anchor) {
+                Mapped::Removed { next, previous } => (
+                    next.map(|survivor| survivor.new),
+                    previous.map(|survivor| survivor.new),
+                ),
+                Mapped::Kept(_) => unreachable!("`kept` reported this anchor as removed"),
+            },
+        };
+        next.and_then(|row| self.positive_survivor(row, true))
+            .or_else(|| previous.and_then(|row| self.positive_survivor(row, false)))
+            .map(|survivor| Counterpart {
+                old: survivor.old,
+                new: survivor.new,
+            })
+    }
+}
+
+impl Spliced<'_> {
+    /// Nearest positive surviving row at or after (or before) new row `from`. Each
+    /// step past an inserted range moves beyond one splice, so this takes at most
+    /// S + 1 seeks.
+    fn positive_survivor(&self, from: LogicalRow, after: bool) -> Option<Survivor> {
+        let mut candidate = from;
+        loop {
+            let positive = if matches!(
+                ListRows::row_info(self.new, candidate),
+                Some((true, extent)) if extent > 0.0
+            ) {
+                candidate
+            } else {
+                ListRows::positive_neighbor(self.new, candidate, after)?
+            };
+            match self.splices.origin(positive) {
+                Origin::Survived(old) => {
+                    return Some(Survivor { old, new: positive });
+                }
+                Origin::Inserted { previous, next } => {
+                    candidate = if after { next } else { previous }?;
+                }
+            }
         }
     }
 }
@@ -337,12 +523,12 @@ fn increasing_lengths(values: impl Iterator<Item = usize>) -> Vec<usize> {
 
 /// Applies an axis/mode transition before any attempt to reuse row-relative points.
 /// Unchanged configuration returns None so the caller performs ordinary restoration.
-pub(super) fn reset(
+pub(super) fn reset<R: ListRows>(
     old: Option<Configuration>,
     new: Option<Configuration>,
-    index: &RowIndex,
+    index: &R,
     geometry: Geometry,
-) -> Option<Restored> {
+) -> Option<Restored<R::Key>> {
     if old == new {
         return None;
     }

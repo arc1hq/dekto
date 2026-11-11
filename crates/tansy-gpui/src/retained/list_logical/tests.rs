@@ -914,3 +914,306 @@ fn sizes_are_as_reported() {
     assert!(size_of::<Chunk>() <= 64, "{}", size_of::<Chunk>());
     assert_eq!(DENSE_ROW_BYTES, 5);
 }
+
+/// What a naive splice of a row vector says each row became.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tag {
+    Old(u32),
+    /// Inserted by the splice at this position in the commit.
+    Inserted(usize),
+}
+
+fn naive_splice(count: u32, splices: &[Splice]) -> Vec<Tag> {
+    let mut rows: Vec<Tag> = (0..count).map(Tag::Old).collect();
+    for (index, splice) in splices.iter().enumerate() {
+        let at = splice.at as usize;
+        rows.splice(
+            at..at + splice.remove as usize,
+            std::iter::repeat_n(Tag::Inserted(index), splice.insert as usize),
+        );
+    }
+    rows
+}
+
+fn naive_survivor(rows: &[Tag], old: u32) -> Option<Survivor> {
+    rows.iter()
+        .position(|&tag| tag == Tag::Old(old))
+        .map(|new| Survivor {
+            old: row(old),
+            new: row(new as u32),
+        })
+}
+
+fn naive_map(rows: &[Tag], count: u32, old: u32) -> Mapped {
+    match naive_survivor(rows, old) {
+        Some(survivor) => Mapped::Kept(survivor.new),
+        None => Mapped::Removed {
+            next: (old + 1..count).find_map(|candidate| naive_survivor(rows, candidate)),
+            previous: (0..old)
+                .rev()
+                .find_map(|candidate| naive_survivor(rows, candidate)),
+        },
+    }
+}
+
+fn naive_origin(rows: &[Tag], new: usize) -> Origin {
+    match rows[new] {
+        Tag::Old(old) => Origin::Survived(row(old)),
+        Tag::Inserted(splice) => {
+            let first = rows
+                .iter()
+                .position(|&tag| tag == Tag::Inserted(splice))
+                .unwrap_or_else(|| unreachable!("the row itself has the tag"));
+            let end = rows
+                .iter()
+                .rposition(|&tag| tag == Tag::Inserted(splice))
+                .unwrap_or_else(|| unreachable!("the row itself has the tag"))
+                + 1;
+            Origin::Inserted {
+                previous: first.checked_sub(1).map(|previous| row(previous as u32)),
+                next: (end < rows.len()).then(|| row(end as u32)),
+            }
+        }
+    }
+}
+
+#[test]
+fn splice_maps_match_a_naive_reference() -> Result<(), LogicalRowsError> {
+    let mut random = Random(0x0a11_c4c4);
+    for count in [0, 1, 2, 3, 7, 30, 200] {
+        for _ in 0..300 {
+            let length = 1 + random.below(8) as usize;
+            let splices = random_splices(&mut random, count, length);
+            let mut index = LogicalRows::new(count, 10.0)?;
+            let map = index.splice_map(&splices)?;
+            let rows = naive_splice(count, &splices);
+            assert_eq!(map.old_count(), count);
+            assert_eq!(map.new_count(), rows.len() as u32);
+            assert_eq!(index.splice(&splices)?, map.new_count());
+            for old in 0..count {
+                assert_eq!(
+                    map.map_row(row(old)),
+                    naive_map(&rows, count, old),
+                    "row {old} of {count} through {splices:?}"
+                );
+            }
+            for new in 0..rows.len() {
+                assert_eq!(
+                    map.origin(row(new as u32)),
+                    naive_origin(&rows, new),
+                    "new row {new} through {splices:?}"
+                );
+            }
+        }
+    }
+    // Touching splices: an insertion between two removals, and an insertion right
+    // after a removal, which a survivor search must step over.
+    let touching = [
+        Splice {
+            at: 2,
+            remove: 2,
+            insert: 0,
+        },
+        Splice {
+            at: 2,
+            remove: 0,
+            insert: 3,
+        },
+        Splice {
+            at: 5,
+            remove: 1,
+            insert: 0,
+        },
+    ];
+    let map = LogicalRows::new(8, 1.0)?.splice_map(&touching)?;
+    let rows = naive_splice(8, &touching);
+    for old in 0..8 {
+        assert_eq!(map.map_row(row(old)), naive_map(&rows, 8, old));
+    }
+    assert_eq!(
+        map.map_row(row(3)),
+        Mapped::Removed {
+            next: Some(Survivor {
+                old: row(5),
+                new: row(5),
+            }),
+            previous: Some(Survivor {
+                old: row(1),
+                new: row(1),
+            }),
+        }
+    );
+    let identity = LogicalRows::new(3, 1.0)?.splice_map(&[])?;
+    assert_eq!(identity.map_row(row(2)), Mapped::Kept(row(2)));
+    assert_eq!(identity.origin(row(2)), Origin::Survived(row(2)));
+    Ok(())
+}
+
+#[test]
+fn a_rejected_commit_has_no_splice_map() -> Result<(), LogicalRowsError> {
+    let index = LogicalRows::new(4, 1.0)?;
+    let cases = [
+        (
+            vec![Splice {
+                at: 0,
+                remove: 0,
+                insert: 0,
+            }],
+            LogicalRowsError::EmptySplice { splice: 0 },
+        ),
+        (
+            vec![
+                Splice {
+                    at: 1,
+                    remove: 0,
+                    insert: 2,
+                },
+                Splice {
+                    at: 2,
+                    remove: 1,
+                    insert: 0,
+                },
+            ],
+            LogicalRowsError::SpliceNotAscending { splice: 1 },
+        ),
+        (
+            vec![Splice {
+                at: 3,
+                remove: 2,
+                insert: 0,
+            }],
+            LogicalRowsError::SpliceOutOfRange { splice: 0 },
+        ),
+        (
+            vec![Splice {
+                at: 0,
+                remove: 0,
+                insert: MAX_LOGICAL_ROWS,
+            }],
+            LogicalRowsError::TooManyRows {
+                count: u64::from(MAX_LOGICAL_ROWS) + 4,
+            },
+        ),
+    ];
+    for (splices, error) in cases {
+        assert_eq!(
+            index.splice_map(&splices).map(|map| map.new_count()),
+            Err(error)
+        );
+        assert_eq!(index.clone().splice(&splices), Err(error));
+    }
+    Ok(())
+}
+
+#[test]
+fn mapping_costs_splices_not_rows() -> Result<(), LogicalRowsError> {
+    let mut random = Random(0xc057);
+    let splices = random_splices(&mut random, 1000, 256);
+    let bound = 2 * splices.len() + 2 * (usize::BITS - splices.len().leading_zeros()) as usize + 4;
+    let mut probes = Vec::new();
+    for count in [1000, 1_000_000] {
+        let map = LogicalRows::new(count, 10.0)?.splice_map(&splices)?;
+        let before = counter(&HUNK_PROBES);
+        for old in (0..1000).step_by(7) {
+            let start = counter(&HUNK_PROBES);
+            map.map_row(row(old));
+            assert!(counter(&HUNK_PROBES) - start <= bound);
+        }
+        for new in (0..1000).step_by(7) {
+            let start = counter(&HUNK_PROBES);
+            map.origin(row(new));
+            assert!(counter(&HUNK_PROBES) - start <= bound);
+        }
+        probes.push(counter(&HUNK_PROBES) - before);
+    }
+    // The same commit over a thousand times more rows costs exactly the same.
+    assert_eq!(probes[0], probes[1]);
+    // Worst case: 256 touching removals; finding the survivor after them walks each
+    // splice once, and still never looks at a row.
+    let run = vec![
+        Splice {
+            at: 0,
+            remove: 1,
+            insert: 0,
+        };
+        256
+    ];
+    let map = LogicalRows::new(1_000_000, 10.0)?.splice_map(&run)?;
+    let start = counter(&HUNK_PROBES);
+    assert_eq!(
+        map.map_row(row(0)),
+        Mapped::Removed {
+            next: Some(Survivor {
+                old: row(256),
+                new: row(0),
+            }),
+            previous: None,
+        }
+    );
+    assert!(counter(&HUNK_PROBES) - start <= bound);
+    let start = counter(&HUNK_PROBES);
+    assert_eq!(
+        map.map_row(row(255)),
+        Mapped::Removed {
+            next: Some(Survivor {
+                old: row(256),
+                new: row(0),
+            }),
+            previous: None,
+        }
+    );
+    assert!(counter(&HUNK_PROBES) - start <= bound);
+    // Touching removals of 300,000 rows on each side of a one-row removal: the
+    // survivors on both sides are found from the splices, never by stepping over
+    // removed rows.
+    let map = LogicalRows::new(1_000_000, 10.0)?.splice_map(&[
+        Splice {
+            at: 10,
+            remove: 300_000,
+            insert: 0,
+        },
+        Splice {
+            at: 10,
+            remove: 1,
+            insert: 0,
+        },
+        Splice {
+            at: 10,
+            remove: 300_000,
+            insert: 2,
+        },
+    ])?;
+    let start = counter(&HUNK_PROBES);
+    assert_eq!(
+        map.map_row(row(300_010)),
+        Mapped::Removed {
+            next: Some(Survivor {
+                old: row(600_011),
+                new: row(12),
+            }),
+            previous: Some(Survivor {
+                old: row(9),
+                new: row(9),
+            }),
+        }
+    );
+    assert!(counter(&HUNK_PROBES) - start <= 16);
+    Ok(())
+}
+
+#[test]
+fn last_positive_skips_trailing_zero_and_collapsed_rows() -> Result<(), LogicalRowsError> {
+    assert_eq!(LogicalRows::new(0, 10.0)?.last_positive(), None);
+    assert_eq!(LogicalRows::new(1000, 0.0)?.last_positive(), None);
+    let mut index = LogicalRows::new(100_000, 10.0)?;
+    assert_eq!(index.last_positive(), Some(row(99_999)));
+    for collapsed in 99_990..100_000 {
+        index.set_collapsed(row(collapsed), true)?;
+    }
+    index.set_extent(row(99_989), 0.0)?;
+    assert_eq!(index.last_positive(), Some(row(99_988)));
+    let mut zeros = LogicalRows::new(100_000, 0.0)?;
+    zeros.set_extent(row(17), 3.0)?;
+    assert_eq!(zeros.last_positive(), Some(row(17)));
+    Ok(())
+}

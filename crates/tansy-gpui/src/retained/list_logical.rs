@@ -7,6 +7,8 @@
 use std::mem::size_of;
 use tansy_core::MAX_MAGNITUDE;
 
+use super::list_index::ListRows;
+
 /// Largest logical row count a windowed list may declare (2^24, the wire count cap).
 pub(super) const MAX_LOGICAL_ROWS: u32 = 1 << 24;
 
@@ -30,6 +32,7 @@ thread_local! {
     static TREE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHUNK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ROW_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static HUNK_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -938,6 +941,27 @@ impl LogicalRows {
             }))
     }
 
+    /// Last positive row, in O(log C + 64).
+    pub(super) fn last_positive(&self) -> Option<LogicalRow> {
+        let estimate = self.estimate;
+        if !self.store.root().positive(estimate) {
+            return None;
+        }
+        let mut cursor = 1;
+        while cursor < self.store.capacity {
+            let right = cursor * 2 + 1;
+            cursor = if self.store.node(right).positive(estimate) {
+                right
+            } else {
+                right - 1
+            };
+        }
+        let position = ChunkPosition(cursor - self.store.capacity);
+        Some(LogicalRow(
+            self.rows_before(cursor) + self.edge_positive(position, false),
+        ))
+    }
+
     /// Remembers a measured extent for `row`, rounded to f32 as layout measures. The
     /// first one in a Uniform run densifies the aligned 64-row window around it.
     pub(super) fn set_extent(
@@ -1027,9 +1051,33 @@ impl LogicalRows {
     /// extents are dropped. Every splice is validated against the running count before
     /// anything changes. Returns the new count.
     pub(super) fn splice(&mut self, splices: &[Splice]) -> Result<u32, LogicalRowsError> {
-        let edits = self.validate(splices)?;
+        self.apply(&self.validate(splices)?);
+        Ok(self.count())
+    }
+
+    /// Validates one commit's splices against this index, as [`Self::splice`] does,
+    /// and returns how they renumber its rows, in O(S). The index is unchanged.
+    pub(super) fn splice_map(&self, splices: &[Splice]) -> Result<SpliceMap, LogicalRowsError> {
+        let hunks = self.validate(splices)?;
+        let old_count = self.count();
+        let (removed, inserted) = hunks
+            .iter()
+            .fold((0_u64, 0_u64), |(removed, inserted), hunk| {
+                (
+                    removed + u64::from(hunk.remove),
+                    inserted + u64::from(hunk.insert),
+                )
+            });
+        Ok(SpliceMap {
+            hunks,
+            old_count,
+            new_count: narrow(u64::from(old_count) - removed + inserted),
+        })
+    }
+
+    fn apply(&mut self, edits: &[OldSplice]) {
         if edits.is_empty() {
-            return Ok(self.count());
+            return;
         }
         let old = self.store.take_chunks();
         let mut builder = ChunkBuilder::with_capacity(old.len() + 2 * edits.len() + 1);
@@ -1045,7 +1093,6 @@ impl LogicalRows {
             builder.push(chunk);
         }
         self.store = ChunkStore::new(builder.chunks);
-        Ok(self.count())
     }
 
     /// Maps each splice into old coordinates. A splice's `at` is at least the previous
@@ -1079,6 +1126,7 @@ impl LogicalRows {
             old_cursor = old_at + remove;
             edits.push(OldSplice {
                 old_at: narrow(old_at),
+                new_at: splice.at,
                 remove: splice.remove,
                 insert: splice.insert,
             });
@@ -1155,12 +1203,260 @@ impl LogicalRows {
     }
 }
 
-/// A splice in pre-commit coordinates.
-#[derive(Clone, Copy)]
+/// A validated splice in both coordinates: it removes old rows `[old_at, old_at +
+/// remove)` and inserts new rows `[new_at, new_at + insert)`. A later splice of the
+/// same commit starts at or after both ends, so `new_at` is final.
+#[derive(Clone, Copy, Debug)]
 struct OldSplice {
     old_at: u32,
+    new_at: u32,
     remove: u32,
     insert: u32,
+}
+
+impl OldSplice {
+    fn old_end(self) -> u32 {
+        self.old_at + self.remove
+    }
+
+    fn new_end(self) -> u32 {
+        self.new_at + self.insert
+    }
+
+    /// New row of old `row`, which lies after this splice and before the next one.
+    fn shift(self, row: u32) -> u32 {
+        debug_assert!(row >= self.old_end());
+        row - self.old_end() + self.new_end()
+    }
+
+    /// Old row of new `row`, which lies after this splice and before the next one.
+    fn unshift(self, row: u32) -> u32 {
+        debug_assert!(row >= self.new_end());
+        row - self.new_end() + self.old_end()
+    }
+}
+
+/// Where a row of the index before a commit ended up after the commit's splices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mapped {
+    /// The row survived as this row of the new index.
+    Kept(LogicalRow),
+    /// A splice removed the row; a move arrives as a removal plus an insertion, so a
+    /// moved row is removed too. The nearest surviving rows after and before it, if
+    /// any; inserted rows never count.
+    Removed {
+        /// First surviving row after the removed one.
+        next: Option<Survivor>,
+        /// Last surviving row before the removed one.
+        previous: Option<Survivor>,
+    },
+}
+
+/// A row that survived a commit's splices, in both coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Survivor {
+    /// The row before the splices.
+    pub(super) old: LogicalRow,
+    /// The same row after them.
+    pub(super) new: LogicalRow,
+}
+
+/// Where a row of the index after a commit came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// It survived from this row of the old index.
+    Survived(LogicalRow),
+    /// A splice inserted it. The rows just outside that splice's inserted range, in
+    /// new coordinates, if they exist; another splice may have inserted them too.
+    Inserted {
+        /// Row just before the inserted range.
+        previous: Option<LogicalRow>,
+        /// Row just after the inserted range.
+        next: Option<LogicalRow>,
+    },
+}
+
+/// How one commit's validated splices renumber rows, from
+/// [`LogicalRows::splice_map`]. Every query is O(S) for S splices at most, and none
+/// depends on the row count.
+#[derive(Clone, Debug)]
+pub(super) struct SpliceMap {
+    /// Ascending, disjoint in both coordinates.
+    hunks: Vec<OldSplice>,
+    old_count: u32,
+    new_count: u32,
+}
+
+impl SpliceMap {
+    /// Rows before the splices.
+    pub(super) fn old_count(&self) -> u32 {
+        self.old_count
+    }
+
+    /// Rows after the splices.
+    pub(super) fn new_count(&self) -> u32 {
+        self.new_count
+    }
+
+    // Callers pass indices below the hunk count: partition points they bounds-check
+    // first, or a neighbour of one.
+    #[allow(clippy::indexing_slicing)]
+    fn hunk(&self, index: usize) -> OldSplice {
+        debug_assert!(index < self.hunks.len());
+        #[cfg(test)]
+        count(&HUNK_PROBES, 1);
+        self.hunks[index]
+    }
+
+    /// Hunks wholly before old `row`: an insertion at `row` comes before it. O(log S).
+    fn hunks_before_old(&self, row: u32) -> usize {
+        self.hunks.partition_point(|hunk| {
+            #[cfg(test)]
+            count(&HUNK_PROBES, 1);
+            hunk.old_end() <= row
+        })
+    }
+
+    /// Hunks whose inserted rows all lie before new `row`. O(log S).
+    fn hunks_before_new(&self, row: u32) -> usize {
+        self.hunks.partition_point(|hunk| {
+            #[cfg(test)]
+            count(&HUNK_PROBES, 1);
+            hunk.new_end() <= row
+        })
+    }
+
+    /// New row of old `row`, given the hunks wholly before it, which leave it in
+    /// the gap after the last of them.
+    fn shifted(&self, row: u32, before: usize) -> u32 {
+        match before.checked_sub(1) {
+            None => row,
+            Some(last) => self.hunk(last).shift(row),
+        }
+    }
+
+    /// Where old `row`, below the old count, ended up. O(log S) for a kept row; a
+    /// removed one also walks the run of touching splices around it, O(S) at most.
+    pub(super) fn map_row(&self, row: LogicalRow) -> Mapped {
+        debug_assert!(row.0 < self.old_count);
+        let before = self.hunks_before_old(row.0);
+        if before >= self.hunks.len() || self.hunk(before).old_at > row.0 {
+            return Mapped::Kept(LogicalRow(self.shifted(row.0, before)));
+        }
+        Mapped::Removed {
+            next: self.next_survivor(before),
+            previous: self.previous_survivor(before),
+        }
+    }
+
+    /// First surviving old row after the removal of hunk `removing`. Each hunk is
+    /// visited at most once.
+    fn next_survivor(&self, removing: usize) -> Option<Survivor> {
+        let mut candidate = self.hunk(removing).old_end();
+        // Hunks `next..` may still remove or follow the candidate.
+        let mut next = removing + 1;
+        while candidate < self.old_count {
+            if next >= self.hunks.len() {
+                break;
+            }
+            let hunk = self.hunk(next);
+            if hunk.old_end() <= candidate {
+                // An insertion at the candidate comes before it and shifts it.
+                next += 1;
+            } else if hunk.old_at <= candidate {
+                candidate = hunk.old_end();
+                next += 1;
+            } else {
+                break;
+            }
+        }
+        (candidate < self.old_count).then(|| Survivor {
+            old: LogicalRow(candidate),
+            new: LogicalRow(self.shifted(candidate, next)),
+        })
+    }
+
+    /// Last surviving old row before the removal of hunk `removing`. Each hunk is
+    /// visited at most once.
+    fn previous_survivor(&self, removing: usize) -> Option<Survivor> {
+        let mut candidate = self.hunk(removing).old_at.checked_sub(1)?;
+        // Hunks `..earlier` may still remove or precede the candidate.
+        let mut earlier = removing;
+        while let Some(last) = earlier.checked_sub(1) {
+            let hunk = self.hunk(last);
+            if hunk.old_at > candidate {
+                // An insertion right after the candidate comes after it.
+                earlier = last;
+            } else if hunk.old_end() > candidate {
+                candidate = hunk.old_at.checked_sub(1)?;
+                earlier = last;
+            } else {
+                break;
+            }
+        }
+        Some(Survivor {
+            old: LogicalRow(candidate),
+            new: LogicalRow(self.shifted(candidate, earlier)),
+        })
+    }
+
+    /// Where new `row`, below the new count, came from. O(log S).
+    pub(super) fn origin(&self, row: LogicalRow) -> Origin {
+        debug_assert!(row.0 < self.new_count);
+        let before = self.hunks_before_new(row.0);
+        if before < self.hunks.len() {
+            let hunk = self.hunk(before);
+            if hunk.new_at <= row.0 {
+                return Origin::Inserted {
+                    previous: hunk.new_at.checked_sub(1).map(LogicalRow),
+                    next: (hunk.new_end() < self.new_count).then_some(LogicalRow(hunk.new_end())),
+                };
+            }
+        }
+        Origin::Survived(LogicalRow(match before.checked_sub(1) {
+            None => row.0,
+            Some(last) => self.hunk(last).unshift(row.0),
+        }))
+    }
+}
+
+// Rows passed in are held by the index by the trait's contract: anchors are captured
+// from this index, and splice maps carry them into the new one.
+impl ListRows for LogicalRows {
+    type Key = LogicalRow;
+
+    fn seek(&self, offset: f64, gap: f64, padding_start: f64) -> Option<LogicalRow> {
+        Self::seek(self, offset, gap, padding_start)
+    }
+
+    fn last_positive(&self) -> Option<LogicalRow> {
+        Self::last_positive(self)
+    }
+
+    fn start(&self, key: LogicalRow, gap: f64, padding_start: f64) -> f64 {
+        Self::start(self, key, gap, padding_start)
+            .unwrap_or_else(|_| unreachable!("callers query rows the index holds"))
+    }
+
+    fn end(&self, key: LogicalRow, gap: f64, padding_start: f64) -> f64 {
+        Self::end(self, key, gap, padding_start)
+            .unwrap_or_else(|_| unreachable!("callers query rows the index holds"))
+    }
+
+    fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
+        Self::total(self, gap, padding_start, padding_end)
+    }
+
+    fn row_info(&self, key: LogicalRow) -> Option<(bool, f64)> {
+        Self::row_info(self, key)
+            .ok()
+            .map(|info| (info.visible, info.extent))
+    }
+
+    fn positive_neighbor(&self, key: LogicalRow, after: bool) -> Option<LogicalRow> {
+        Self::positive_neighbor(self, key, after)
+            .unwrap_or_else(|_| unreachable!("callers query rows the index holds"))
+    }
 }
 
 /// Rows between the run `[start, end)` and `viewport`; zero when it holds it.

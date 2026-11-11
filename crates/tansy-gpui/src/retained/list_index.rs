@@ -831,6 +831,83 @@ impl RowIndex {
     }
 }
 
+/// The row geometry that keyed anchoring reads, shared by the index of mounted rows
+/// ([`RowIndex`], keyed by `NodeId`) and the index of logical rows of a windowed list
+/// (`LogicalRows`, keyed by `LogicalRow`). Both follow one set of rules: every
+/// visible row is followed by one gap, hidden rows take neither space nor gap, starts
+/// and ends are uncapped, and only `total` caps at `MAX_MAGNITUDE`. Callers are
+/// generic over it, so each index gets its own monomorphized code and no dynamic
+/// dispatch.
+pub(super) trait ListRows {
+    /// What names one row of this index.
+    type Key: Copy + PartialEq + std::fmt::Debug;
+
+    /// First positive row whose end is strictly after `offset`, or None after all
+    /// rows. An offset in a gap or on zero rows selects the following positive row.
+    fn seek(&self, offset: f64, gap: f64, padding_start: f64) -> Option<Self::Key>;
+
+    /// Last positive visible row.
+    fn last_positive(&self) -> Option<Self::Key>;
+
+    /// Uncapped logical start of `key`, which the index must hold.
+    fn start(&self, key: Self::Key, gap: f64, padding_start: f64) -> f64;
+
+    /// Uncapped logical end of `key`, which the index must hold; a hidden row ends
+    /// where it starts.
+    fn end(&self, key: Self::Key, gap: f64, padding_start: f64) -> f64;
+
+    /// Content length with padding, capped at `MAX_MAGNITUDE`.
+    fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64;
+
+    /// Visibility and retained extent of `key`, or None when the index does not hold
+    /// it. A hidden row keeps the extent it takes when shown again.
+    fn row_info(&self, key: Self::Key) -> Option<(bool, f64)>;
+
+    /// Nearest positive row strictly after (or before) `key`, which the index must
+    /// hold.
+    fn positive_neighbor(&self, key: Self::Key, after: bool) -> Option<Self::Key>;
+}
+
+// Forwards to the inherent methods, which keep their v17 names for direct callers.
+impl ListRows for RowIndex {
+    type Key = NodeId;
+
+    #[inline]
+    fn seek(&self, offset: f64, gap: f64, padding_start: f64) -> Option<NodeId> {
+        Self::seek(self, offset, gap, padding_start)
+    }
+
+    #[inline]
+    fn last_positive(&self) -> Option<NodeId> {
+        Self::last_positive(self)
+    }
+
+    #[inline]
+    fn start(&self, key: NodeId, gap: f64, padding_start: f64) -> f64 {
+        Self::start(self, key, gap, padding_start)
+    }
+
+    #[inline]
+    fn end(&self, key: NodeId, gap: f64, padding_start: f64) -> f64 {
+        Self::end(self, key, gap, padding_start)
+    }
+
+    #[inline]
+    fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
+        Self::total(self, gap, padding_start, padding_end)
+    }
+
+    #[inline]
+    fn row_info(&self, key: NodeId) -> Option<(bool, f64)> {
+        Self::row_info(self, key)
+    }
+
+    #[inline]
+    fn positive_neighbor(&self, key: NodeId, after: bool) -> Option<NodeId> {
+        Self::positive_neighbor(self, key, after)
+    }
+}
+
 fn count_points(count: usize) -> f64 {
     f64::from(u32::try_from(count).unwrap_or_else(|_| unreachable!("core row budget fits u32")))
 }
