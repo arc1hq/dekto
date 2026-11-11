@@ -3,7 +3,7 @@ use tansy_core::{
     Acknowledgement, Align, Batch, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
     Justify, Kind, Length, ListAxis, ListConfig, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES,
     NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Props, PropsPatch,
-    Scroll, Style, TextAlign, ValueError,
+    Scroll, Style, TextAlign, TextInputPatch, ValueError,
 };
 
 #[derive(Debug)]
@@ -131,6 +131,14 @@ pub(crate) struct Keys {
     child: Persistent<Atom<'static>>,
     before: Persistent<Atom<'static>>,
     view: Persistent<Atom<'static>>,
+    text_input: Persistent<Atom<'static>>,
+    default_value: Persistent<Atom<'static>>,
+    placeholder: Persistent<Atom<'static>>,
+    editable: Persistent<Atom<'static>>,
+    max_length_utf16: Persistent<Atom<'static>>,
+    value: Persistent<Atom<'static>>,
+    change_text: Persistent<Atom<'static>>,
+    submit: Persistent<Atom<'static>>,
     raw: Persistent<Atom<'static>>,
     style: Persistent<Atom<'static>>,
     focus_style: Persistent<Atom<'static>>,
@@ -197,6 +205,17 @@ impl Keys {
             child: Persistent::save(ctx, Atom::from_str(ctx.clone(), "child")?),
             before: Persistent::save(ctx, Atom::from_str(ctx.clone(), "before")?),
             view: Persistent::save(ctx, Atom::from_str(ctx.clone(), "view")?),
+            text_input: Persistent::save(ctx, Atom::from_str(ctx.clone(), "text_input")?),
+            default_value: Persistent::save(ctx, Atom::from_str(ctx.clone(), "default_value")?),
+            placeholder: Persistent::save(ctx, Atom::from_str(ctx.clone(), "placeholder")?),
+            editable: Persistent::save(ctx, Atom::from_str(ctx.clone(), "editable")?),
+            max_length_utf16: Persistent::save(
+                ctx,
+                Atom::from_str(ctx.clone(), "max_length_utf16")?,
+            ),
+            value: Persistent::save(ctx, Atom::from_str(ctx.clone(), "value")?),
+            change_text: Persistent::save(ctx, Atom::from_str(ctx.clone(), "change_text")?),
+            submit: Persistent::save(ctx, Atom::from_str(ctx.clone(), "submit")?),
             raw: Persistent::save(ctx, Atom::from_str(ctx.clone(), "raw")?),
             style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "style")?),
             focus_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "focus_style")?),
@@ -520,8 +539,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
     }
     fn kind(&mut self, value: Value<'_>) -> Result<Kind, DecodeError> {
-        let (object, present) =
-            self.scan(value, &[&self.keys.view, &self.keys.text, &self.keys.raw])?;
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.view,
+                &self.keys.text,
+                &self.keys.raw,
+                &self.keys.text_input,
+            ],
+        )?;
         match present {
             1 => Ok(Kind::View(
                 self.props(
@@ -537,6 +563,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("text")?,
             )),
+            8 => self
+                .input(
+                    self.get(&object, &self.keys.text_input)
+                        .field("text_input")?,
+                )
+                .map(|input| Kind::TextInput(Box::new(input)))
+                .field("text_input"),
             4 => Ok(Kind::Raw(
                 self.raw(self.get(&object, &self.keys.raw).field("raw")?)
                     .field("raw")?,
@@ -574,16 +607,29 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             Scrollable::No => &text_keys,
         };
         let (object, present) = self.scan(value, allowed)?;
-        let mut result = Props::default();
+        self.common_props(&object, present, scrollable, false)
+    }
+
+    fn common_props(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+        scrollable: Scrollable,
+        focusable: bool,
+    ) -> Result<Props, DecodeError> {
+        let mut result = Props {
+            focusable,
+            ..Props::default()
+        };
         if present & (1 << 0) != 0 {
             result.style = self
-                .style(self.get(&object, &self.keys.style).field("style")?)
+                .style(self.get(object, &self.keys.style).field("style")?)
                 .field("style")?;
         }
         if present & (1 << 1) != 0 {
             result.hover_style = self
                 .overlay(
-                    self.get(&object, &self.keys.hover_style)
+                    self.get(object, &self.keys.hover_style)
                         .field("hover_style")?,
                 )
                 .field("hover_style")?;
@@ -591,40 +637,115 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 2) != 0 {
             result.pressed_style = self
                 .overlay(
-                    self.get(&object, &self.keys.pressed_style)
+                    self.get(object, &self.keys.pressed_style)
                         .field("pressed_style")?,
                 )
                 .field("pressed_style")?;
         }
         if present & (1 << 3) != 0 {
             result.press =
-                boolean(self.get(&object, &self.keys.press).field("press")?).field("press")?;
+                boolean(self.get(object, &self.keys.press).field("press")?).field("press")?;
         }
         if present & (1 << 4) != 0 {
             result.hidden =
-                boolean(self.get(&object, &self.keys.hidden).field("hidden")?).field("hidden")?;
+                boolean(self.get(object, &self.keys.hidden).field("hidden")?).field("hidden")?;
         }
-        if present & (1 << 7) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 7) != 0 {
             result.scroll =
-                scroll(self.get(&object, &self.keys.scroll).field("scroll")?).field("scroll")?;
+                scroll(self.get(object, &self.keys.scroll).field("scroll")?).field("scroll")?;
         }
         if present & (1 << 5) != 0 {
             result.focus_style = self
                 .overlay(
-                    self.get(&object, &self.keys.focus_style)
+                    self.get(object, &self.keys.focus_style)
                         .field("focus_style")?,
                 )
                 .field("focus_style")?;
         }
         if present & (1 << 6) != 0 {
-            result.focusable = boolean(self.get(&object, &self.keys.focusable).field("focusable")?)
+            result.focusable = boolean(self.get(object, &self.keys.focusable).field("focusable")?)
                 .field("focusable")?;
         }
-        if present & (1 << 8) != 0 {
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 8) != 0 {
             result.list = Some(
-                self.list(self.get(&object, &self.keys.list).field("list")?)
+                self.list(self.get(object, &self.keys.list).field("list")?)
                     .field("list")?,
             );
+        }
+        Ok(result)
+    }
+    fn input(&mut self, value: Value<'_>) -> Result<tansy_core::TextInputProps, DecodeError> {
+        let input_keys = [
+            &self.keys.style,
+            &self.keys.hover_style,
+            &self.keys.pressed_style,
+            &self.keys.press,
+            &self.keys.hidden,
+            &self.keys.focus_style,
+            &self.keys.focusable,
+            &self.keys.default_value,
+            &self.keys.placeholder,
+            &self.keys.editable,
+            &self.keys.max_length_utf16,
+            &self.keys.value,
+            &self.keys.change_text,
+            &self.keys.submit,
+        ];
+        let (object, present) = self.scan(value, &input_keys)?;
+        let props = self.common_props(&object, present, Scrollable::No, true)?;
+        let mut result = tansy_core::TextInputProps {
+            props,
+            ..tansy_core::TextInputProps::default()
+        };
+        if present & (1 << 7) != 0 {
+            result.default_value = self
+                .raw(
+                    self.get(&object, &self.keys.default_value)
+                        .field("default_value")?,
+                )
+                .field("default_value")?;
+        }
+        if present & (1 << 8) != 0 {
+            result.placeholder = self
+                .raw(
+                    self.get(&object, &self.keys.placeholder)
+                        .field("placeholder")?,
+                )
+                .field("placeholder")?;
+        }
+        if present & (1 << 9) != 0 {
+            result.editable = boolean(self.get(&object, &self.keys.editable).field("editable")?)
+                .field("editable")?;
+        }
+        if present & (1 << 10) != 0 {
+            result.max_length_utf16 = Some(
+                usize::try_from(
+                    integer(
+                        self.get(&object, &self.keys.max_length_utf16)
+                            .field("max_length_utf16")?,
+                    )
+                    .field("max_length_utf16")?,
+                )
+                .map_err(|_| fail(Reason::Integer))
+                .field("max_length_utf16")?,
+            );
+        }
+        if present & (1 << 11) != 0 {
+            result.value = Some(
+                self.raw(self.get(&object, &self.keys.value).field("value")?)
+                    .field("value")?,
+            );
+        }
+        if present & (1 << 12) != 0 {
+            result.change_text = boolean(
+                self.get(&object, &self.keys.change_text)
+                    .field("change_text")?,
+            )
+            .field("change_text")?;
+        }
+        if present & (1 << 13) != 0 {
+            result.submit =
+                boolean(self.get(&object, &self.keys.submit).field("submit")?).field("submit")?;
         }
         Ok(result)
     }
@@ -697,6 +818,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.focusable,
                 &self.keys.scroll,
                 &self.keys.list,
+                &self.keys.default_value,
+                &self.keys.placeholder,
+                &self.keys.editable,
+                &self.keys.max_length_utf16,
+                &self.keys.value,
+                &self.keys.change_text,
+                &self.keys.submit,
             ],
         )?;
         let mut result = PropsPatch::default();
@@ -775,7 +903,84 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 )
                 .field("focusable")?;
         }
+        result.input = self.input_patch(&object, present)?;
         Ok(result)
+    }
+    /// Decodes the flat input-only fields of a props patch into the boxed group, or
+    /// `None` when none of them changes anything. Allocates only when one is present.
+    fn input_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+    ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
+        // Bits 9 to 15 are the input keys in the scan list of `props_patch`.
+        const INPUT_KEYS: u32 = 0x7f << 9;
+        if present & INPUT_KEYS == 0 {
+            return Ok(None);
+        }
+        let mut result = TextInputPatch::default();
+        if present & (1 << 9) != 0 {
+            result.default_value = self
+                .patch(
+                    self.get(object, &self.keys.default_value)
+                        .field("default_value")?,
+                    Decoder::raw,
+                )
+                .field("default_value")?;
+        }
+        if present & (1 << 10) != 0 {
+            result.placeholder = self
+                .patch(
+                    self.get(object, &self.keys.placeholder)
+                        .field("placeholder")?,
+                    Decoder::raw,
+                )
+                .field("placeholder")?;
+        }
+        if present & (1 << 11) != 0 {
+            result.editable = self
+                .patch(
+                    self.get(object, &self.keys.editable).field("editable")?,
+                    |_, value| boolean(value),
+                )
+                .field("editable")?;
+        }
+        if present & (1 << 12) != 0 {
+            result.max_length_utf16 = self
+                .patch(
+                    self.get(object, &self.keys.max_length_utf16)
+                        .field("max_length_utf16")?,
+                    |_, value| usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer)),
+                )
+                .field("max_length_utf16")?;
+        }
+        if present & (1 << 13) != 0 {
+            result.value = self
+                .patch(
+                    self.get(object, &self.keys.value).field("value")?,
+                    Decoder::raw,
+                )
+                .field("value")?;
+        }
+        if present & (1 << 14) != 0 {
+            result.change_text = self
+                .patch(
+                    self.get(object, &self.keys.change_text)
+                        .field("change_text")?,
+                    |_, value| boolean(value),
+                )
+                .field("change_text")?;
+        }
+        if present & (1 << 15) != 0 {
+            result.submit = self
+                .patch(
+                    self.get(object, &self.keys.submit).field("submit")?,
+                    |_, value| boolean(value),
+                )
+                .field("submit")?;
+        }
+        // Explicit "keep" fields mean no change; normalise as the serde wire does.
+        Ok((!result.is_keep()).then(|| Box::new(result)))
     }
     fn length(&self, value: Value<'_>) -> Result<Length, DecodeError> {
         if value.is_string() {

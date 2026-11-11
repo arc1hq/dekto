@@ -24,6 +24,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
     object.set(
         "kind",
         match &event.kind {
+            EventKind::Submit => "submit",
             EventKind::Press => "press",
             EventKind::Focus => "focus",
             EventKind::Blur => "blur",
@@ -112,6 +113,14 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::Missing { id } => {
             object.set("id", id.get())?;
             "missing"
+        }
+        Reason::InputMode { id } => {
+            object.set("id", id.get())?;
+            "input_mode"
+        }
+        Reason::InputText { id } => {
+            object.set("id", id.get())?;
+            "input_text"
         }
         Reason::Kind { id } => {
             object.set("id", id.get())?;

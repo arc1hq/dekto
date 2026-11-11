@@ -1,6 +1,7 @@
 use super::*;
 use tansy_core::{
     Color, Cursor, Kind, NodeId, Op, Overflow, Overlay, Patch, Props, PropsPatch, Scroll, Style,
+    TextInputPatch,
 };
 
 #[test]
@@ -20,7 +21,7 @@ fn fixtures_agree_with_core_serde() -> TestResult {
                     continue;
                 };
                 let outputs = evaluate(&format!(
-                    "__tansy.acknowledge({{version:9}}); try {{ __tansy.commit({batch}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+                    "__tansy.acknowledge({{version:10}}); try {{ __tansy.commit({batch}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
                 ))?;
                 if step.get("decode_error").is_some() {
                     assert!(
@@ -51,38 +52,38 @@ fn fixtures_agree_with_core_serde() -> TestResult {
 fn hostile_decode_and_reentrancy() -> TestResult {
     for (expression, path) in [
         (
-            "{version:9,ops:[{op:'text',id:1,text:undefined}]}",
+            "{version:10,ops:[{op:'text',id:1,text:undefined}]}",
             "ops[0].text",
         ),
-        ("{version:9,ops:[{op:'destroy',id:1.5}]}", "ops[0].id"),
+        ("{version:10,ops:[{op:'destroy',id:1.5}]}", "ops[0].id"),
         (
-            "{version:9,ops:[{op:'destroy',id:9007199254740992}]}",
+            "{version:10,ops:[{op:'destroy',id:9007199254740992}]}",
             "ops[0].id",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{gap:null}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{gap:null}}}}]}",
             "ops[0].kind.view.style.gap",
         ),
         (
-            "{version:9,ops:new Proxy([], {get(t,k){if(k==='length')return 100001;return t[k]}})}",
+            "{version:10,ops:new Proxy([], {get(t,k){if(k==='length')return 100001;return t[k]}})}",
             "ops",
         ),
         (
-            "{version:9,ops:[{op:'text',id:1,text:'x'.repeat(1048577)}]}",
+            "{version:10,ops:[{op:'text',id:1,text:'x'.repeat(1048577)}]}",
             "ops[0].text",
         ),
         (
-            "{version:9,ops:[{get op(){throw Error('getter')},id:1}]}",
+            "{version:10,ops:[{get op(){throw Error('getter')},id:1}]}",
             "ops[0]",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}}); try {{__tansy.commit({expression})}} catch(e) {{console.log(e instanceof TypeError, e.message)}}"
+            "__tansy.acknowledge({{version:10}}); try {{__tansy.commit({expression})}} catch(e) {{console.log(e instanceof TypeError, e.message)}}"
         ))?;
         assert!(outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("true ") && text.contains(path))), "{expression}: {outputs:?}");
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:9}); __tansy.commit({version:9,get ops(){try{__tansy.commit({version:9,ops:[]})}catch(e){console.log('reentrant')}return []}});",
+        "__tansy.acknowledge({version:10}); __tansy.commit({version:10,get ops(){try{__tansy.commit({version:10,ops:[]})}catch(e){console.log('reentrant')}return []}});",
     )?;
     assert!(
         outputs
@@ -103,24 +104,24 @@ fn hostile_decode_and_reentrancy() -> TestResult {
 fn exact_style_paths_and_batch_text_budget() -> TestResult {
     for (expression, path) in [
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{gap:-1}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{gap:-1}}}}]}",
             "ops[0].kind.view.style.gap",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{width:{points:-1}}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{width:{points:-1}}}}}]}",
             "ops[0].kind.view.style.width",
         ),
         (
-            "{version:9,ops:Array.from({length:17},(_,id)=>({op:'text',id,text:'x'.repeat(1048576)}))}",
+            "{version:10,ops:Array.from({length:17},(_,id)=>({op:'text',id,text:'x'.repeat(1048576)}))}",
             "ops[16].text",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{color:[0,0,0,256]}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{color:[0,0,0,256]}}}}]}",
             "ops[0].kind.view.style.color",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -136,28 +137,28 @@ fn exact_style_paths_and_batch_text_budget() -> TestResult {
 fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{text:{scroll:'none'}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{text:{scroll:'none'}}}]}",
             "ops[0].kind.text.scroll: unknown field",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{scroll:'diagonal'}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{scroll:'diagonal'}}}]}",
             "ops[0].kind.view.scroll: unknown variant",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{scroll:null}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{scroll:null}}}]}",
             "ops[0].kind.view.scroll: expected string",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{scroll:{set:'up'}}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{scroll:{set:'up'}}}]}",
             "ops[0].props.scroll.set: unknown variant",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{overflow:'scroll'}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{overflow:'scroll'}}}}]}",
             "ops[0].kind.view.style.overflow: unknown variant",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -167,10 +168,10 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
         );
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:9});__tansy.commit({version:9,ops:[{op:'create',id:65536,kind:{view:{scroll:'both',style:{overflow:'hidden'}}}},{op:'patch',id:65536,props:{scroll:'reset'}}]})",
+        "__tansy.acknowledge({version:10});__tansy.commit({version:10,ops:[{op:'create',id:65536,kind:{view:{scroll:'both',style:{overflow:'hidden'}}}},{op:'patch',id:65536,props:{scroll:'reset'}}]})",
     )?;
     let expected = Batch {
-        version: 9,
+        version: 10,
         ops: vec![
             Op::Create {
                 id: NodeId::new(65_536)?,
@@ -205,36 +206,36 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
 fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{hover_style:null}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{hover_style:null}}}]}",
             "ops[0].kind.view.hover_style: expected object",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
             "ops[0].kind.text.pressed_style: expected object",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{text:{hover_style:{cursor:null}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{text:{hover_style:{cursor:null}}}}]}",
             "ops[0].kind.text.hover_style.cursor: expected string",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
             "ops[0].kind.view.style.cursor: unknown variant",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{hover_style:{set:{shadow:1}}}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{hover_style:{set:{shadow:1}}}}]}",
             "ops[0].props.hover_style.set.shadow: unknown field",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
             "ops[0].props.pressed_style: unknown variant",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
             "ops[0].props.pressed_style.set.color[3]: expected nonnegative safe integer",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -245,10 +246,10 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
     }
     // Valid overlays decode on View and Text, and an empty one decodes as none.
     let outputs = evaluate(
-        "__tansy.acknowledge({version:9});__tansy.commit({version:9,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},hover_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{hover_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
+        "__tansy.acknowledge({version:10});__tansy.commit({version:10,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},hover_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{hover_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
     )?;
     let expected = Batch {
-        version: 9,
+        version: 10,
         ops: vec![
             Op::Create {
                 id: NodeId::new(65_536)?,
@@ -328,11 +329,11 @@ fn startup_fixture_and_invalid_configuration() -> TestResult {
 #[test]
 fn hidden_and_symbol_keys_are_rejected() -> TestResult {
     for value in [
-        "Object.defineProperty({version:9,ops:[]},'hidden',{value:1})",
-        "Object.assign({version:9,ops:[]},{[Symbol('extra')]:1})",
+        "Object.defineProperty({version:10,ops:[]},'hidden',{value:1})",
+        "Object.assign({version:10,ops:[]},{[Symbol('extra')]:1})",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}});try{{__tansy.commit({value})}}catch(e){{console.log(e instanceof TypeError)}}"
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({value})}}catch(e){{console.log(e instanceof TypeError)}}"
         ))?;
         assert_eq!(console_text(&outputs), ["true"]);
     }
@@ -342,7 +343,7 @@ fn hidden_and_symbol_keys_are_rejected() -> TestResult {
 #[test]
 fn acknowledgement_getters_cannot_acknowledge_twice() -> TestResult {
     let outputs = evaluate(
-        "__tansy.acknowledge({get version(){try{__tansy.acknowledge({version:9})}catch(e){console.log('nested')}try{__tansy.commit({version:9,ops:[]})}catch(e){console.log('not running')}return 9}})",
+        "__tansy.acknowledge({get version(){try{__tansy.acknowledge({version:10})}catch(e){console.log('nested')}try{__tansy.commit({version:10,ops:[]})}catch(e){console.log('not running')}return 10}})",
     )?;
     assert_eq!(console_text(&outputs), ["nested", "not running"]);
     assert_eq!(
@@ -358,7 +359,7 @@ fn acknowledgement_getters_cannot_acknowledge_twice() -> TestResult {
 #[test]
 fn lone_surrogates_are_rejected_in_batches_and_replaced_in_console() -> TestResult {
     let outputs = evaluate(
-        "console.log('\\ud800');__tansy.acknowledge({version:9});try{__tansy.commit({version:9,ops:[{op:'text',id:1,text:'\\ud800'}]})}catch(e){console.log(e instanceof TypeError)}",
+        "console.log('\\ud800');__tansy.acknowledge({version:10});try{__tansy.commit({version:10,ops:[{op:'text',id:1,text:'\\ud800'}]})}catch(e){console.log(e instanceof TypeError)}",
     )?;
     assert_eq!(console_text(&outputs), ["\u{fffd}", "true"]);
     Ok(())
@@ -367,7 +368,7 @@ fn lone_surrogates_are_rejected_in_batches_and_replaced_in_console() -> TestResu
 #[test]
 fn magnitude_error_reports_path_value_and_bound() -> TestResult {
     let outputs = evaluate(
-        "__tansy.acknowledge({version:9});try{__tansy.commit({version:9,ops:[{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}]})}catch(error){console.log(error.message)}",
+        "__tansy.acknowledge({version:10});try{__tansy.commit({version:10,ops:[{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}]})}catch(error){console.log(error.message)}",
     )?;
     assert!(
         console_text(&outputs)
@@ -383,36 +384,36 @@ fn magnitude_error_reports_path_value_and_bound() -> TestResult {
 fn focus_overlay_decode_errors_name_their_path() -> TestResult {
     for (expression, message) in [
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{focus_style:null}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{focus_style:null}}}]}",
             "ops[0].kind.view.focus_style: expected object",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{text:{pressed_style:[]}}}]}",
             "ops[0].kind.text.pressed_style: expected object",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{text:{focus_style:{cursor:null}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{text:{focus_style:{cursor:null}}}}]}",
             "ops[0].kind.text.focus_style.cursor: expected string",
         ),
         (
-            "{version:9,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
+            "{version:10,ops:[{op:'create',id:65536,kind:{view:{style:{cursor:'hand'}}}}]}",
             "ops[0].kind.view.style.cursor: unknown variant",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{focus_style:{set:{shadow:1}}}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{focus_style:{set:{shadow:1}}}}]}",
             "ops[0].props.focus_style.set.shadow: unknown field",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
             "ops[0].props.pressed_style: unknown variant",
         ),
         (
-            "{version:9,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
+            "{version:10,ops:[{op:'patch',id:65536,props:{pressed_style:{set:{color:[0,0,0,256]}}}}]}",
             "ops[0].props.pressed_style.set.color[3]: expected nonnegative safe integer",
         ),
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
         ))?;
         assert!(
             outputs
@@ -423,10 +424,10 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
     }
     // Valid overlays decode on View and Text, and an empty one decodes as none.
     let outputs = evaluate(
-        "__tansy.acknowledge({version:9});__tansy.commit({version:9,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},focus_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{focus_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
+        "__tansy.acknowledge({version:10});__tansy.commit({version:10,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},focus_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{focus_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
     )?;
     let expected = Batch {
-        version: 9,
+        version: 10,
         ops: vec![
             Op::Create {
                 id: NodeId::new(65_536)?,
@@ -467,17 +468,17 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
 #[test]
 fn focusable_live_decode_and_patch_are_exact() -> TestResult {
     for expression in [
-        "{version:9,ops:[{op:'create',id:65536,kind:{view:{focusable:null}}}]}",
-        "{version:9,ops:[{op:'create',id:65536,kind:{text:{focusable:1}}}]}",
-        "{version:9,ops:[{op:'patch',id:65536,props:{focusable:{set:'true'}}}]}",
+        "{version:10,ops:[{op:'create',id:65536,kind:{view:{focusable:null}}}]}",
+        "{version:10,ops:[{op:'create',id:65536,kind:{text:{focusable:1}}}]}",
+        "{version:10,ops:[{op:'patch',id:65536,props:{focusable:{set:'true'}}}]}",
     ] {
         let outputs = evaluate(&format!(
-            "__tansy.acknowledge({{version:9}});try{{__tansy.commit({expression})}}catch(error){{console.log(error.message)}}"
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({expression})}}catch(error){{console.log(error.message)}}"
         ))?;
         assert!(outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text.contains("focusable") && text.contains("expected boolean"))));
     }
     let outputs = evaluate(
-        "__tansy.acknowledge({version:9});__tansy.commit({version:9,ops:[{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}]})",
+        "__tansy.acknowledge({version:10});__tansy.commit({version:10,ops:[{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}]})",
     )?;
     assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Create {kind: Kind::View(props), ..}) if props.focusable) && matches!(batch.ops.get(1),Some(Op::Patch {props,..}) if props.focusable == Patch::Reset && props.focus_style == Patch::Keep))));
     Ok(())
@@ -494,7 +495,7 @@ fn live_list_measurements_reject_nonfinite_and_boundaries() -> TestResult {
                 format!("{{axis:'vertical',item_extent:40,overscan:{value}}}")
             };
             let outputs = evaluate(&format!(
-                "__tansy.acknowledge({{version:9}});try{{__tansy.commit({{version:9,ops:[{{op:'create',id:65536,kind:{{view:{{list:{list}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+                "__tansy.acknowledge({{version:10}});try{{__tansy.commit({{version:10,ops:[{{op:'create',id:65536,kind:{{view:{{list:{list}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
             ))?;
             assert_eq!(
                 outputs
@@ -510,5 +511,152 @@ fn live_list_measurements_reject_nonfinite_and_boundaries() -> TestResult {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn input_wire_rejects_hostile_fields_before_core_application() -> TestResult {
+    for (props, field) in [
+        ("{default_value:'\\ud800'}", "default_value"),
+        ("{placeholder:'\\udfff'}", "placeholder"),
+        ("{editable:null}", "editable"),
+        ("{max_length_utf16:1.5}", "max_length_utf16"),
+        ("{change_text:1}", "change_text"),
+        ("{submit:undefined}", "submit"),
+        ("{scroll:'none'}", "scroll"),
+        ("{multiline:true}", "multiline"),
+        ("{secure:true}", "secure"),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:10}});try{{__tansy.commit({{version:10,ops:[{{op:'create',id:65536,kind:{{text_input:{props}}}}}]}})}}catch(error){{console.log(error.message)}}"
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_)))
+        );
+        assert!(
+            outputs.iter().any(
+                |output| matches!(output, Output::Console { text, .. } if text.contains(field))
+            ),
+            "{outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn input_wire_and_core_reject_controlled_mode_atomically() -> TestResult {
+    for expression in [
+        "{op:'create',id:65536,kind:{text_input:{value:'controlled'}}}",
+        "{op:'patch',id:65536,props:{value:'reset'}}",
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:10}});__tansy.commit({{version:10,ops:[{expression}]}})"
+        ))?;
+        let mut tree = tansy_core::Tree::new();
+        if expression.contains("patch") {
+            tree.apply(Batch {
+                version: 10,
+                ops: vec![Op::Create {
+                    id: NodeId::new(65536)?,
+                    kind: Kind::TextInput(Box::default()),
+                }],
+            })?;
+        }
+        let before = tree.clone();
+        let decoded = outputs
+            .into_iter()
+            .find_map(|output| match output {
+                Output::Batch(batch) => Some(batch),
+                _ => None,
+            })
+            .ok_or("input batch missing")?;
+        assert!(matches!(
+            tree.apply(decoded),
+            Err(tansy_core::ApplyError::Op {
+                reason: tansy_core::Reason::InputMode { .. },
+                ..
+            })
+        ));
+        assert_eq!(tree, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn submit_encodes_without_payload() -> TestResult {
+    let runtime = rquickjs::Runtime::new()?;
+    let context = rquickjs::Context::full(&runtime)?;
+    context.with(|ctx| -> TestResult {
+        let event = Event {
+            node: NodeId::new(65536)?,
+            kind: tansy_core::EventKind::Submit,
+        };
+        ctx.globals().set("encoded", encode::event(&ctx, &event)?)?;
+        let json: String = ctx.eval("JSON.stringify(encoded)")?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json)?,
+            serde_json::json!({"node":65536,"kind":"submit","priority":"discrete"})
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn input_error_encoders_match_core_wire_shape() -> TestResult {
+    let runtime = rquickjs::Runtime::new()?;
+    let context = rquickjs::Context::full(&runtime)?;
+    context.with(|ctx| -> TestResult {
+        for reason in [
+            tansy_core::Reason::InputMode {
+                id: NodeId::new(65536)?,
+            },
+            tansy_core::Reason::InputText {
+                id: NodeId::new(65536)?,
+            },
+        ] {
+            let error = tansy_core::ApplyError::Op { op: 1, reason };
+            ctx.globals().set("encoded", encode::apply(&ctx, &error)?)?;
+            let json: String = ctx.eval("JSON.stringify(encoded)")?;
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json)?,
+                serde_json::to_value(&error)?
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn live_patch_decoder_boxes_input_fields_only_when_one_changes() -> TestResult {
+    let decode = |props: &str| -> Result<PropsPatch, Box<dyn std::error::Error>> {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:10}});__tansy.commit({{version:10,ops:[{{op:'patch',id:65536,props:{props}}}]}})"
+        ))?;
+        outputs
+            .into_iter()
+            .find_map(|output| match output {
+                Output::Batch(batch) => batch.ops.into_iter().next(),
+                _ => None,
+            })
+            .and_then(|op| match op {
+                Op::Patch { props, .. } => Some(props),
+                _ => None,
+            })
+            .ok_or_else(|| "no patch decoded".into())
+    };
+    assert_eq!(decode("{style:'reset',focusable:{set:true}}")?.input, None);
+    assert_eq!(decode("{default_value:'keep',submit:'keep'}")?.input, None);
+    let patch = decode("{placeholder:{set:'hint'},change_text:'reset',hidden:'reset'}")?;
+    assert_eq!(
+        patch.input.as_deref(),
+        Some(&TextInputPatch {
+            placeholder: Patch::Set("hint".into()),
+            change_text: Patch::Reset,
+            ..TextInputPatch::default()
+        })
+    );
+    assert_eq!(patch.hidden, Patch::Reset);
     Ok(())
 }

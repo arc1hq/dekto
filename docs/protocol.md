@@ -1,4 +1,4 @@
-# Tansy protocol version 9
+# Tansy protocol version 10
 
 ## Ownership and transport
 
@@ -27,10 +27,10 @@
 
 ## Startup
 
-| Message                                | Required fields           | Example                     |
-| -------------------------------------- | ------------------------- | --------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":9,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":9}`             |
+| Message                                | Required fields           | Example                      |
+| -------------------------------------- | ------------------------- | ---------------------------- |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":10,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":10}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -49,24 +49,26 @@
 - Every attached node occurs once in its parent's ordered list and has the matching parent link.
 - Cycles, sharing and dangling references are forbidden.
 
-| Parent | View | Text | Raw | Root |
-| ------ | ---- | ---- | --- | ---- |
-| Root   | yes  | yes  | no  | no   |
-| View   | yes  | yes  | no  | no   |
-| Text   | no   | yes  | yes | no   |
-| Raw    | no   | no   | no  | no   |
+| Parent    | View | Text | TextInput | Raw | Root |
+| --------- | ---- | ---- | --------- | --- | ---- |
+| Root      | yes  | yes  | yes       | no  | no   |
+| View      | yes  | yes  | yes       | no  | no   |
+| Text      | no   | yes  | no        | yes | no   |
+| TextInput | no   | no   | no        | no  | no   |
+| Raw       | no   | no   | no        | no  | no   |
 
 | Content    | Shape/example                                                                                                                                                                    | Meaning                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                      |
 | Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span       |
+| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Uncontrolled single-line leaf with core-owned live edit state  |
 | Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                  |
 | View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown                            |
 | Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll` or `list`; either key fails decode |
 | PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value              |
 | Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                             |
 
-- `hidden` defaults to false on View and Text. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
+- `hidden` defaults to false on View, Text and TextInput. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
 - Setting style replaces the whole object. JS merges declarative style fields before sending it.
 - `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
@@ -204,7 +206,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":9,"ops":[]}`. Both fields are required.
+A Batch is `{"version":10,"ops":[]}`. Both fields are required.
 
 | Op      | Exact example                                              | Semantics                                    |
 | ------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -224,7 +226,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 9,
+  "version": 10,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -283,11 +285,26 @@ Initial mount example:
 - GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes and basis, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
 
+### TextInput (uncontrolled, v10)
+
+`{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. This stage lays out and focuses a styled leaf box; native editing, text painting and event production arrive in the surface bridge stage.
+
+- `default_value`: string, default empty. Initializes the core node's owned `editing::EditState` once, with a caret at EOF and edit revision zero. Later patches are validated but ignored, including reset. The prop is never the live buffer. Remount to reinitialize.
+- `placeholder`: string, default empty; patchable. Both initial text and placeholder reject CR, LF, U+2028 and U+2029, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
+- `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable.
+- `max_length_utf16`: optional integer in 0..=1,048,576. Bounds the live text in UTF-16 code units, including surrogate pairs as two. A smaller patch is rejected if live text exceeds it; reset removes the limit. Oversized limits or text exceeding the configured limit return `input_text`.
+- `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. JS dispatch wiring comes in D6.
+- Controlled `value` is reserved: create with value or any non-keep value patch returns typed `input_mode`, atomically. Controlled mode, expected revisions, set_input_state and acknowledgment/resync are coming in stage 4. No mode transition is supported on a mounted input.
+- Input props use the normal keep/reset/set patch format. Input-only fields on other kinds return `kind`. Unknown multiline/secure fields are decode failures. A malformed later op restores input props, edit constraints, byte accounting and all earlier mutations.
+- `Tree::edit_state(id)` borrows the live native buffer for an input or returns None for other/missing nodes, including after destruction. No public mutation API is added in this stage.
+- `NodeChange::input` flags changes to the input declaration independently of common style/focus invalidations.
+
 ## Events
 
 | Message     | Exact example                                                                                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Event       | `{"node":65536,"kind":"press","priority":"discrete"}`                                                                                                                           |
+| Submit      | `{"node":65536,"kind":"submit","priority":"discrete"}`                                                                                                                          |
 | Focus       | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
@@ -296,7 +313,7 @@ Initial mount example:
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press, focus, blur, key and change_text events use discrete only.
+- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit and change_text events use discrete only.
 - Future event variants own their payload data; press has no payload field.
 - `change_text` is a full snapshot of a native editable field after a text, selection or composition change. All four payload fields are required:
   - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
@@ -316,10 +333,10 @@ Initial mount example:
 
 `EventKind::delivery()` in `tansy-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
 
-| Kind                                 | Delivery        | Priority |
-| ------------------------------------ | --------------- | -------- |
-| press, focus, blur, key_down, key_up | ordered         | discrete |
-| change_text                          | latest (`text`) | discrete |
+| Kind                                         | Delivery        | Priority |
+| -------------------------------------------- | --------------- | -------- |
+| press, focus, blur, key_down, key_up, submit | ordered         | discrete |
+| change_text                                  | latest (`text`) | discrete |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
 - **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.
@@ -336,6 +353,8 @@ Rule 2 makes text typed before a later ordered event (blur, press, or a later su
 
 Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Latest values are never refused for that capacity; their budgets and refusal reasons are in `docs/host.md`.
 
+Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter will emit it in the surface bridge stage. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
+
 ## Atomicity and limits
 
 - `Tree::apply(Batch)` takes ownership and records inverse mutations in a journal.
@@ -347,14 +366,14 @@ Ordered events are bounded by the runtime's queue capacity (1,024 by default); a
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name      | Limit    | Includes                                               |
-| ---------------- | -------- | ------------------------------------------------------ |
-| depth            | 256      | Ancestors between a reachable node and its window root |
-| nodes            | 100000   | Roots, attached and detached nodes                     |
-| ops              | 100000   | All operations in one batch                            |
-| text_bytes       | 1048576  | UTF-8 bytes in one raw string                          |
-| total_text_bytes | 16777216 | All retained raw strings                               |
-| batch_text_bytes | 16777216 | Each create/raw or text-op string, counted once per op |
+| Budget name      | Limit    | Includes                                                                                                         |
+| ---------------- | -------- | ---------------------------------------------------------------------------------------------------------------- |
+| depth            | 256      | Ancestors between a reachable node and its window root                                                           |
+| nodes            | 100000   | Roots, attached and detached nodes                                                                               |
+| ops              | 100000   | All operations in one batch                                                                                      |
+| text_bytes       | 1048576  | UTF-8 bytes in one raw string, input initial text or placeholder                                                 |
+| total_text_bytes | 16777216 | All retained raw strings, live input text and placeholders                                                       |
+| batch_text_bytes | 16777216 | Each raw create/text string and input default_value, placeholder or value string in creates/patches, once per op |
 
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
 - Append/insert checks the whole attached subtree when its target parent is rooted. A violation rejects that op with `{"code":"limit","resource":"depth","limit":256,"value":DEEPEST_ATTEMPTED_DEPTH}` and rolls back the batch.
@@ -364,7 +383,7 @@ Ordered events are bounded by the runtime's queue capacity (1,024 by default); a
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":9}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":10}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -376,6 +395,8 @@ Native root registration returns a Reason directly.
 | id         | op/native       | id:ID, high_water?:ID                                                                           | Create reserved/not increasing; root registration non-root/duplicate               |
 | missing    | op              | id:ID                                                                                           | Reference absent, including retired ID                                             |
 | kind       | op              | id:ID                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child |
+| input_mode | op              | id:ID                                                                                           | Controlled value or mounted mode change is unsupported                             |
+| input_text | op              | id:ID                                                                                           | Input violates single-line or UTF-16 length constraints                            |
 | conflict   | op              | id:ID                                                                                           | View has both list and non-none scroll after a create or patch                     |
 | attached   | op              | id:ID, parent:ID                                                                                | Attach/destroy requires detached target                                            |
 | child_kind | op              | parent:ID, child:ID                                                                             | Matrix violation                                                                   |
@@ -383,12 +404,16 @@ Native root registration returns a Reason directly.
 | not_child  | op              | parent:ID, child:ID                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)            |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
+`input_mode` (op, id) rejects controlled input or a value-mode patch; `input_text` (op, id) rejects single-line or UTF-16 length constraints. Per-string/aggregate byte excesses retain the standard `limit` code.
+
 Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 ### Check order
 
 - Batch: version → op count → aggregate text bytes → revision → ordered ops.
 - Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap.
+- TextInput create: ID → node cap → controlled `value` (`input_mode`) → scroll/list (`kind`) → default_value then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
+- TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
 - Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`).
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix → cycle → insertion anchor → depth.
@@ -422,3 +447,5 @@ Version 7 changes add focusable and focus_style props and change-set flags, boun
 Version 8 changes add the View-only `list` declaration and change-set flag, the `conflict` apply error, and the fixed-extent row/window contract.
 
 Version 9 changes add the discrete `change_text` event with its full-snapshot payload and the Event delivery contract (ordered and latest-value classes).
+
+Version 10 adds uncontrolled leaf TextInput, core-owned EditState and text accounting, typed input_mode/input_text errors, input declaration invalidations and ordered discrete submit events.

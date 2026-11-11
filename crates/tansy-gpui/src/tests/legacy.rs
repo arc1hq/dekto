@@ -213,6 +213,10 @@ fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
                             continue;
                         }
                     }
+                    NodeKind::Element(Kind::TextInput(input)) => {
+                        *view.style() =
+                            layout(&style::bounded_percentages(&input.props.style, growth).0);
+                    }
                     NodeKind::Element(Kind::Raw(_)) => {
                         unreachable!("raw nodes belong to paragraphs")
                     }

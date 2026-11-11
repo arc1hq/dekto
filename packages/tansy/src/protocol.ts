@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 9 as const;
+export const PROTOCOL_VERSION = 10 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -77,8 +77,25 @@ export interface Props {
 }
 /** Text props: the View shape without `scroll`. */
 export type TextNodeProps = Omit<Props, "scroll" | "list">;
+/** Uncontrolled single-line leaf declaration; controlled value is reserved. */
+export interface TextInputNodeProps extends TextNodeProps {
+  default_value?: string;
+  placeholder?: string;
+  editable?: boolean;
+  max_length_utf16?: number;
+  value?: string;
+  change_text?: boolean;
+  submit?: boolean;
+}
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
+  default_value?: Patch<string>;
+  placeholder?: Patch<string>;
+  editable?: Patch<boolean>;
+  max_length_utf16?: Patch<number>;
+  value?: Patch<string>;
+  change_text?: Patch<boolean>;
+  submit?: Patch<boolean>;
   style?: Patch<Style>;
   hover_style?: Patch<Style>;
   focus_style?: Patch<Style>;
@@ -91,6 +108,7 @@ export interface PropsPatch {
   list?: Patch<ListConfig>;
 }
 export type Kind =
+  | { text_input: TextInputNodeProps; view?: never; text?: never; raw?: never }
   | { view: Props; text?: never; raw?: never }
   | { text: TextNodeProps; view?: never; raw?: never }
   | { raw: string; view?: never; text?: never };
@@ -149,7 +167,7 @@ export interface ChangeTextEvent {
   composing: TextRange | null;
 }
 export type Event = { node: NodeId; priority: "discrete" } & (
-  | { kind: "press" | "focus" | "blur" }
+  | { kind: "press" | "focus" | "blur" | "submit" }
   | ({ kind: "key_down" } & KeyEvent)
   | ({ kind: "key_up" } & KeyUpEvent)
   | ({ kind: "change_text" } & ChangeTextEvent)
@@ -170,7 +188,10 @@ export type Reason =
     }
   | { code: "revision" }
   | { code: "id"; id: NodeId; high_water?: NodeId }
-  | { code: "missing" | "kind" | "conflict"; id: NodeId }
+  | {
+      code: "missing" | "kind" | "conflict" | "input_mode" | "input_text";
+      id: NodeId;
+    }
   | { code: "attached"; id: NodeId; parent: NodeId }
   | {
       code: "child_kind" | "cycle" | "not_child";

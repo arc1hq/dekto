@@ -38,6 +38,9 @@ pub(super) fn invariants(tree: &Tree) {
         .nodes()
         .map(|node| match node.kind() {
             NodeKind::Element(Kind::Raw(value)) => value.len(),
+            NodeKind::Element(Kind::TextInput(input)) => {
+                tree.edit_state(node.id()).unwrap().text().len() + input.placeholder.len()
+            }
             _ => 0,
         })
         .sum();

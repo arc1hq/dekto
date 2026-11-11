@@ -6,6 +6,7 @@ export type {
   PressableProps,
   ScrollViewProps,
   TextProps,
+  TextInputProps,
   ViewProps,
 } from "./renderer.js";
 export {
@@ -14,6 +15,7 @@ export {
   render,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from "./renderer.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";

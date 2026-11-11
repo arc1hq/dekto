@@ -107,8 +107,44 @@ const patch = <T extends z.ZodType>(value: T) =>
     z.literal("reset"),
     z.strictObject({ set: value }),
   ]);
+export const textInputProps = textProps
+  .safeExtend({
+    default_value: z
+      .string()
+      .refine((value) => wellFormed(value))
+      .optional(),
+    placeholder: z
+      .string()
+      .refine((value) => wellFormed(value))
+      .optional(),
+    editable: z.boolean().optional(),
+    max_length_utf16: z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
+    value: z
+      .string()
+      .refine((value) => wellFormed(value))
+      .optional(),
+    change_text: z.boolean().optional(),
+    submit: z.boolean().optional(),
+  })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const propsPatch = z
   .strictObject({
+    default_value: patch(z.string().refine((value) => wellFormed(value))),
+    placeholder: patch(z.string().refine((value) => wellFormed(value))),
+    editable: patch(z.boolean()),
+    max_length_utf16: patch(
+      z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    ),
+    value: patch(z.string().refine((value) => wellFormed(value))),
+    change_text: patch(z.boolean()),
+    submit: patch(z.boolean()),
     style: patch(styleSchema),
     hover_style: patch(styleSchema),
     focus_style: patch(styleSchema),
@@ -122,6 +158,7 @@ export const propsPatch = z
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const kind = z.union([
+  z.strictObject({ text_input: textInputProps }),
   z.strictObject({ view: props }),
   z.strictObject({ text: textProps }),
   z.strictObject({ raw: z.string() }),
@@ -196,7 +233,10 @@ const scalarBoundary = (text: string, offset: number) =>
 const utf16Offset = z.number().int().min(0);
 const eventBase = { node: id, priority: z.literal("discrete") };
 export const eventSchema = z.union([
-  z.strictObject({ ...eventBase, kind: z.enum(["press", "focus", "blur"]) }),
+  z.strictObject({
+    ...eventBase,
+    kind: z.enum(["press", "focus", "blur", "submit"]),
+  }),
   z.strictObject({
     ...eventBase,
     kind: z.literal("key_down"),
@@ -255,6 +295,8 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("missing"), id }),
   z.strictObject({ code: z.literal("kind"), id }),
   z.strictObject({ code: z.literal("conflict"), id }),
+  z.strictObject({ code: z.literal("input_mode"), id }),
+  z.strictObject({ code: z.literal("input_text"), id }),
   z.strictObject({ code: z.literal("attached"), id, parent: id }),
   z.strictObject({ code: z.literal("child_kind"), parent: id, child: id }),
   z.strictObject({ code: z.literal("cycle"), parent: id, child: id }),

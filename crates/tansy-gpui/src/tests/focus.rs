@@ -730,3 +730,34 @@ fn focus_host_refocuses_on_click_and_keeps_focus_across_activation() -> TestResu
     assert!(events.borrow().is_empty());
     Ok(())
 }
+
+#[test]
+fn text_input_is_a_styled_leaf_and_takes_tab_focus() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut input = tansy_core::TextInputProps::default();
+    input.props.style = sized(180.0, 32.0);
+    input.default_value = "not painted yet".into();
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            Op::Create {
+                id: id(65536),
+                kind: Kind::TextInput(Box::new(input)),
+            },
+            append(0, 65536),
+        ],
+    )?;
+    let bounds = native
+        .painted_bounds(id(65536))
+        .ok_or("input bounds missing")?;
+    assert!((bounds.width - 180.0).abs() < f32::EPSILON);
+    assert!((bounds.height - 32.0).abs() < f32::EPSILON);
+    key(&mut native, "tab", false);
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| event.node == id(65536) && event.kind == EventKind::Focus)
+    );
+    Ok(())
+}

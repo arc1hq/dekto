@@ -40,6 +40,18 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Controlled input mode is reserved for a later protocol stage.
+    #[error("controlled input is unsupported at {id:?}")]
+    InputMode {
+        /// Input identity whose mode was rejected.
+        id: NodeId,
+    },
+    /// Single-line input declaration violates text or UTF-16 constraints.
+    #[error("invalid input declaration at {id:?}")]
+    InputText {
+        /// Input identity whose declaration was rejected.
+        id: NodeId,
+    },
     /// Unsupported contract version.
     #[error("version {actual}, expected {expected}")]
     Version {

@@ -125,7 +125,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 9,
+          version: 10,
           ops: [
             {
               op: "create",

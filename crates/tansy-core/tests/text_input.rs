@@ -1,0 +1,492 @@
+//! Uncontrolled input state, budgeting and transaction guarantees.
+use tansy_core::*;
+
+fn input(id: NodeId, text: &str, placeholder: &str) -> Op {
+    Op::Create {
+        id,
+        kind: Kind::TextInput(Box::new(TextInputProps {
+            default_value: text.into(),
+            placeholder: placeholder.into(),
+            ..TextInputProps::default()
+        })),
+    }
+}
+
+fn batch(ops: Vec<Op>) -> Batch {
+    Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    }
+}
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn initialization_updates_and_destruction_preserve_live_state_and_budget() -> TestResult {
+    let mut tree = Tree::new();
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    tree.apply(batch(vec![input(id, "a😀", "hint")]))?;
+    let state = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!(state.text(), "a😀");
+    assert_eq!(state.revision(), 0);
+    assert_eq!(tree.text_bytes(), 9);
+    let state = state.clone();
+    let changes = tree.apply(batch(vec![Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                default_value: Patch::Set("ignored".into()),
+                placeholder: Patch::Set("next hint".into()),
+                editable: Patch::Set(false),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    assert_eq!(tree.edit_state(id), Some(&state));
+    assert!(changes.live.iter().any(|change| change.input));
+    assert_eq!(tree.text_bytes(), 14);
+    let before = tree.clone();
+    assert!(
+        tree.apply(batch(vec![
+            Op::Patch {
+                id,
+                props: PropsPatch {
+                    input: Some(Box::new(TextInputPatch {
+                        placeholder: Patch::Set("rollback".into()),
+                        max_length_utf16: Patch::Set(8),
+                        ..TextInputPatch::default()
+                    })),
+                    ..PropsPatch::default()
+                }
+            },
+            Op::Append {
+                parent: id,
+                child: id
+            }
+        ]))
+        .is_err()
+    );
+    assert_eq!(tree, before);
+    tree.apply(batch(vec![Op::Destroy { id }]))?;
+    assert!(tree.edit_state(id).is_none());
+    assert_eq!(tree.text_bytes(), 0);
+    Ok(())
+}
+
+#[test]
+fn per_string_aggregate_and_batch_budgets_include_inputs() -> TestResult {
+    let mut tree = Tree::new();
+    let first = NodeId::new(FIRST_NODE_ID)?;
+    let oversized = "x".repeat(MAX_TEXT_BYTES + 1);
+    assert!(matches!(
+        tree.apply(batch(vec![input(first, &oversized, "")])),
+        Err(ApplyError::Op {
+            reason: Reason::Limit {
+                resource: Resource::TextBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(matches!(
+        tree.apply(batch(vec![input(first, "", &oversized)])),
+        Err(ApplyError::Op {
+            reason: Reason::Limit {
+                resource: Resource::TextBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    let full = "x".repeat(MAX_TEXT_BYTES);
+    let ops = (0..8)
+        .map(|offset| Ok(input(NodeId::new(FIRST_NODE_ID + offset)?, &full, &full)))
+        .collect::<Result<Vec<_>, ValueError>>()?;
+    tree.apply(batch(ops))?;
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES);
+    let before = tree.clone();
+    assert!(matches!(
+        tree.apply(batch(vec![input(NodeId::new(FIRST_NODE_ID + 8)?, "", "x")])),
+        Err(ApplyError::Op {
+            reason: Reason::Limit {
+                resource: Resource::TotalTextBytes,
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(tree, before);
+    let patches = (0..17)
+        .map(|_| Op::Patch {
+            id: first,
+            props: PropsPatch {
+                input: Some(Box::new(TextInputPatch {
+                    placeholder: Patch::Set(full.clone()),
+                    ..TextInputPatch::default()
+                })),
+                ..PropsPatch::default()
+            },
+        })
+        .collect();
+    assert!(matches!(
+        tree.apply(batch(patches)),
+        Err(ApplyError::Batch {
+            reason: Reason::Limit {
+                resource: Resource::BatchTextBytes,
+                ..
+            }
+        })
+    ));
+    assert_eq!(tree, before);
+    Ok(())
+}
+
+#[test]
+fn wire_rejects_unpaired_surrogates_without_mutation() {
+    for text in [r"\ud800", r"\udfff"] {
+        let source = format!(
+            r#"{{"version":10,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
+        );
+        assert!(serde_json::from_str::<Batch>(&source).is_err());
+    }
+}
+
+#[test]
+fn input_defaults_and_reset_keep_focus_and_constraints_consistent() -> TestResult {
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![input(id, "😀", "hint")]))?;
+    tree.apply(batch(vec![Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                max_length_utf16: Patch::Set(2),
+                editable: Patch::Set(false),
+                change_text: Patch::Set(true),
+                submit: Patch::Set(true),
+                ..TextInputPatch::default()
+            })),
+            focusable: Patch::Set(false),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    let before = tree.clone();
+    assert!(
+        tree.apply(batch(vec![Op::Patch {
+            id,
+            props: PropsPatch {
+                input: Some(Box::new(TextInputPatch {
+                    max_length_utf16: Patch::Set(1),
+                    ..TextInputPatch::default()
+                })),
+                ..PropsPatch::default()
+            }
+        }]))
+        .is_err()
+    );
+    assert_eq!(tree, before);
+    tree.apply(batch(vec![Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                max_length_utf16: Patch::Reset,
+                default_value: Patch::Reset,
+                placeholder: Patch::Reset,
+                editable: Patch::Reset,
+                change_text: Patch::Reset,
+                submit: Patch::Reset,
+                ..TextInputPatch::default()
+            })),
+            focusable: Patch::Reset,
+            ..PropsPatch::default()
+        },
+    }]))?;
+    let NodeKind::Element(Kind::TextInput(input)) = tree.get(id).ok_or("missing input")?.kind()
+    else {
+        return Err("wrong kind".into());
+    };
+    assert!(input.props.focusable);
+    assert!(input.editable);
+    assert!(!input.change_text && !input.submit);
+    assert!(input.max_length_utf16.is_none());
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "😀");
+    assert_eq!(tree.text_bytes(), 4);
+    Ok(())
+}
+
+fn input_field_patches() -> Vec<(&'static str, TextInputPatch)> {
+    let keep = TextInputPatch::default;
+    vec![
+        (
+            "default_value",
+            TextInputPatch {
+                default_value: Patch::Set("x".into()),
+                ..keep()
+            },
+        ),
+        (
+            "placeholder",
+            TextInputPatch {
+                placeholder: Patch::Reset,
+                ..keep()
+            },
+        ),
+        (
+            "editable",
+            TextInputPatch {
+                editable: Patch::Set(false),
+                ..keep()
+            },
+        ),
+        (
+            "max_length_utf16",
+            TextInputPatch {
+                max_length_utf16: Patch::Set(4),
+                ..keep()
+            },
+        ),
+        (
+            "value",
+            TextInputPatch {
+                value: Patch::Reset,
+                ..keep()
+            },
+        ),
+        (
+            "change_text",
+            TextInputPatch {
+                change_text: Patch::Set(true),
+                ..keep()
+            },
+        ),
+        (
+            "submit",
+            TextInputPatch {
+                submit: Patch::Reset,
+                ..keep()
+            },
+        ),
+    ]
+}
+
+fn patch_op(id: NodeId, props: PropsPatch) -> Op {
+    Op::Patch { id, props }
+}
+
+#[test]
+fn op_stays_compact_because_input_patch_fields_are_boxed() {
+    // Inline input fields made every op 568 bytes; the boxed group costs one pointer.
+    assert_eq!(size_of::<Option<Box<TextInputPatch>>>(), size_of::<usize>());
+    assert!(size_of::<PropsPatch>() <= 424);
+    assert!(size_of::<Op>() <= 432);
+}
+
+#[test]
+fn every_input_field_is_rejected_on_view_and_text_patches() -> TestResult {
+    let view = NodeId::new(FIRST_NODE_ID)?;
+    let text = NodeId::new(FIRST_NODE_ID + 1)?;
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![
+        Op::Create {
+            id: view,
+            kind: Kind::View(Props::default()),
+        },
+        Op::Create {
+            id: text,
+            kind: Kind::Text(Props::default()),
+        },
+    ]))?;
+    let before = tree.clone();
+    for (field, input) in input_field_patches() {
+        for id in [view, text] {
+            let result = tree.apply(batch(vec![patch_op(
+                id,
+                PropsPatch {
+                    input: Some(Box::new(input.clone())),
+                    ..PropsPatch::default()
+                },
+            )]));
+            assert!(
+                matches!(
+                    result,
+                    Err(ApplyError::Op {
+                        op: 0,
+                        reason: Reason::Kind { id: rejected },
+                    }) if rejected == id
+                ),
+                "{field} on {id:?}: {result:?}"
+            );
+            assert_eq!(tree, before, "{field}");
+        }
+    }
+    // An input field next to a Text-invalid scroll is still the same kind error.
+    let result = tree.apply(batch(vec![patch_op(
+        text,
+        PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                value: Patch::Reset,
+                ..TextInputPatch::default()
+            })),
+            scroll: Patch::Set(Scroll::Vertical),
+            ..PropsPatch::default()
+        },
+    )]));
+    assert!(matches!(
+        result,
+        Err(ApplyError::Op {
+            reason: Reason::Kind { .. },
+            ..
+        })
+    ));
+    // A present group whose fields are all Keep is the same as no group at all.
+    tree.apply(batch(vec![patch_op(
+        view,
+        PropsPatch {
+            input: Some(Box::default()),
+            ..PropsPatch::default()
+        },
+    )]))?;
+    assert_eq!(
+        tree.get(view).ok_or("missing view")?.kind(),
+        before.get(view).ok_or("missing view")?.kind()
+    );
+    Ok(())
+}
+
+#[test]
+fn controlled_value_takes_precedence_over_scroll_on_inputs() -> TestResult {
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![input(id, "", "")]))?;
+    let before = tree.clone();
+    let result = tree.apply(batch(vec![patch_op(
+        id,
+        PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                value: Patch::Set("controlled".into()),
+                ..TextInputPatch::default()
+            })),
+            scroll: Patch::Set(Scroll::Vertical),
+            ..PropsPatch::default()
+        },
+    )]));
+    assert!(matches!(
+        result,
+        Err(ApplyError::Op {
+            reason: Reason::InputMode { .. },
+            ..
+        })
+    ));
+    for props in [
+        PropsPatch {
+            scroll: Patch::Set(Scroll::Vertical),
+            ..PropsPatch::default()
+        },
+        PropsPatch {
+            list: Patch::Reset,
+            ..PropsPatch::default()
+        },
+    ] {
+        let result = tree.apply(batch(vec![patch_op(id, props)]));
+        assert!(
+            matches!(
+                result,
+                Err(ApplyError::Op {
+                    reason: Reason::Kind { .. },
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+    }
+    assert_eq!(tree, before);
+    Ok(())
+}
+
+#[test]
+fn serde_wire_keeps_input_fields_flat_and_allocates_only_when_one_changes() -> TestResult {
+    let decode = |props: &str| -> Result<PropsPatch, Box<dyn std::error::Error>> {
+        let op: Op =
+            serde_json::from_str(&format!(r#"{{"op":"patch","id":65536,"props":{props}}}"#))?;
+        match op {
+            Op::Patch { props, .. } => Ok(props),
+            _ => Err("not a patch".into()),
+        }
+    };
+    assert_eq!(decode(r#"{"style":"reset"}"#)?.input, None);
+    assert_eq!(
+        decode(r#"{"default_value":"keep","submit":"keep"}"#)?.input,
+        None
+    );
+    let patch = decode(r#"{"submit":{"set":true},"hidden":"reset"}"#)?;
+    assert_eq!(
+        patch.input.as_deref(),
+        Some(&TextInputPatch {
+            submit: Patch::Set(true),
+            ..TextInputPatch::default()
+        })
+    );
+    assert_eq!(patch.hidden, Patch::Reset);
+    assert!(decode(r#"{"input":{}}"#).is_err());
+    let encoded = serde_json::to_value(&patch)?;
+    let object = encoded.as_object().ok_or("patch is not an object")?;
+    assert!(!object.contains_key("input"));
+    assert_eq!(
+        object.get("submit"),
+        Some(&serde_json::json!({"set": true}))
+    );
+    assert_eq!(object.get("placeholder"), Some(&serde_json::json!("keep")));
+    assert_eq!(serde_json::from_value::<PropsPatch>(encoded)?, patch);
+    Ok(())
+}
+
+#[test]
+fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let list = ListConfig {
+        axis: ListAxis::Vertical,
+        item_extent: ItemExtent::new(40.0)?,
+        overscan: None,
+    };
+    let mut tree = Tree::new();
+    for props in [
+        Props {
+            scroll: Scroll::Vertical,
+            ..Props::default()
+        },
+        Props {
+            list: Some(Box::new(list)),
+            ..Props::default()
+        },
+    ] {
+        let result = tree.apply(batch(vec![Op::Create {
+            id,
+            kind: Kind::TextInput(Box::new(TextInputProps {
+                props,
+                ..TextInputProps::default()
+            })),
+        }]));
+        assert!(
+            matches!(
+                result,
+                Err(ApplyError::Op {
+                    reason: Reason::Kind { .. },
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        assert_eq!(tree, Tree::new());
+    }
+    for field in [
+        r#""scroll":"vertical""#,
+        r#""list":{"axis":"vertical","item_extent":40}"#,
+    ] {
+        let source = format!(
+            r#"{{"version":10,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
+        );
+        assert!(serde_json::from_str::<Batch>(&source).is_err(), "{field}");
+    }
+    Ok(())
+}

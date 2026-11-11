@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION,
   type Props,
   type PropsPatch,
+  type TextInputNodeProps,
 } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
@@ -65,7 +66,7 @@ export function createEmitter(
         throw new Error("Tansy identity space exhausted; restart runtime");
       current.id = nextId++;
       live.set(nativeId(current), current);
-      const props: Props = {};
+      const props: TextInputNodeProps & Props = {};
       if (current.type !== "Raw") {
         if (Object.keys(current.style).length) props.style = current.style;
         if (Object.keys(current.hoverStyle).length)
@@ -75,6 +76,19 @@ export function createEmitter(
         if (Object.keys(current.pressedStyle).length)
           props.pressed_style = current.pressedStyle;
         if (current.props.focusable) props.focusable = true;
+        if (current.type === "TextInput") {
+          props.focusable = current.props.focusable ?? true;
+          if (current.props.defaultValue !== undefined)
+            props.default_value = current.props.defaultValue;
+          if (current.props.placeholder !== undefined)
+            props.placeholder = current.props.placeholder;
+          if (current.props.editable !== undefined)
+            props.editable = current.props.editable;
+          if (current.props.maxLength !== undefined)
+            props.max_length_utf16 = current.props.maxLength;
+          if (current.props.onChangeText) props.change_text = true;
+          if (current.props.onSubmit) props.submit = true;
+        }
         if (current.props.onPress) props.press = true;
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
@@ -88,9 +102,11 @@ export function createEmitter(
         kind:
           current.type === "Raw"
             ? { raw: current.hidden ? "" : current.text }
-            : current.type === "Text"
-              ? { text: props }
-              : { view: props },
+            : current.type === "TextInput"
+              ? { text_input: props }
+              : current.type === "Text"
+                ? { text: props }
+                : { view: props },
       });
       // An explicit stack keeps deep declarative trees off the interpreter stack.
       if (current.type === "Raw") continue;
@@ -227,6 +243,24 @@ export function createEmitter(
       list?.item_extent !== previousList?.item_extent ||
       list?.overscan !== previousList?.overscan;
     const scrollChanged = scroll !== (instance.props.scroll ?? "none");
+    const inputPatch: PropsPatch = {};
+    if (instance.type === "TextInput") {
+      if (props.placeholder !== instance.props.placeholder)
+        inputPatch.placeholder =
+          props.placeholder === undefined
+            ? "reset"
+            : { set: props.placeholder };
+      if (props.editable !== instance.props.editable)
+        inputPatch.editable =
+          props.editable === undefined ? "reset" : { set: props.editable };
+      if (props.maxLength !== instance.props.maxLength)
+        inputPatch.max_length_utf16 =
+          props.maxLength === undefined ? "reset" : { set: props.maxLength };
+      if (Boolean(props.onChangeText) !== Boolean(instance.props.onChangeText))
+        inputPatch.change_text = { set: Boolean(props.onChangeText) };
+      if (Boolean(props.onSubmit) !== Boolean(instance.props.onSubmit))
+        inputPatch.submit = { set: Boolean(props.onSubmit) };
+    }
     instance.props = props;
     instance.style = style;
     instance.hoverStyle = hoverStyle;
@@ -242,9 +276,10 @@ export function createEmitter(
         pressChanged ||
         hiddenChanged ||
         scrollChanged ||
-        listChanged)
+        listChanged ||
+        Object.keys(inputPatch).length > 0)
     ) {
-      const patch: PropsPatch = {};
+      const patch: PropsPatch = { ...inputPatch };
       if (styleChanged)
         patch.style = Object.keys(style).length ? { set: style } : "reset";
       if (hoverChanged)

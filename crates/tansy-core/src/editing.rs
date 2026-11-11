@@ -130,6 +130,12 @@ pub struct EditState {
 }
 
 impl EditState {
+    // Tree validation checks the current buffer before changing this constraint.
+    pub(crate) fn set_max_length(&mut self, limit: Option<usize>) {
+        debug_assert!(limit.is_none_or(|maximum| self.text.encode_utf16().count() <= maximum));
+        self.max_length_utf16 = limit;
+    }
+
     /// Initializes normalized text with a caret at EOF, no mark and revision zero.
     /// CRLF becomes one space; CR, LF, U+2028 and U+2029 each become one space.
     /// Returns an error if normalized text exceeds either inclusive length limit.

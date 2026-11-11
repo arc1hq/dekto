@@ -322,8 +322,8 @@ fn fatal_overtakes_pending_text_and_later_posts_are_stopped() -> TestResult {
     let (resume, held) = mpsc::channel::<()>();
     let held = Mutex::new(held);
     let source = format!(
-        "{};__tansy.listen({{event(e){{console.log(e.kind === 'change_text' ? `${{e.node}}:${{e.text}}@${{e.revision}}` : `${{e.kind}}:${{e.node}}`)}},fatal(f){{console.log(`fatal:${{f.kind}}`)}}}})",
-        "__tansy.acknowledge({version:9})"
+        "__tansy.acknowledge({{version:{}}});__tansy.listen({{event(e){{console.log(e.kind === 'change_text' ? `${{e.node}}:${{e.text}}@${{e.revision}}` : `${{e.kind}}:${{e.node}}`)}},fatal(f){{console.log(`fatal:${{f.kind}}`)}}}})",
+        tansy_core::PROTOCOL_VERSION
     );
     let handle = spawn(options(&source), move |output| {
         let stalled = matches!(&output, Output::Console { text, .. } if text == "press:1");

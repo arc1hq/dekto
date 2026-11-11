@@ -1,6 +1,6 @@
 import type { FocusProps } from "./focus-props.js";
 import type { ReactNode } from "react";
-import type { ListConfig, Scroll, Style } from "./protocol.js";
+import type { ChangeTextEvent, ListConfig, Scroll, Style } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
@@ -15,6 +15,15 @@ export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
   /** Set by ScrollView on its viewport View; a Text with it is rejected. */
   scroll?: Scroll;
   list?: ListConfig;
+  defaultValue?: string;
+  placeholder?: string;
+  editable?: boolean;
+  maxLength?: number;
+  onChangeText?: (
+    text: string,
+    metadata: Omit<ChangeTextEvent, "text">,
+  ) => void;
+  onSubmit?: () => void;
 }
 
 import { normalizeOverlay, normalizeStyle } from "./style.js";
@@ -54,12 +63,16 @@ export interface RawNode extends ChildLinks {
   type: "Raw";
   text: string;
 }
-export type ElementNode = ViewNode | TextNode;
+export interface TextInputNode extends ChildLinks, Children, Styles {
+  type: "TextInput";
+  props: HostProps;
+}
+export type ElementNode = ViewNode | TextNode | TextInputNode;
 export type ChildNode = ElementNode | RawNode;
 export type ParentNode = RootNode | ElementNode;
 export type Node = RootNode | ChildNode;
 export function makeElement(
-  type: "View" | "Text",
+  type: "View" | "Text" | "TextInput",
   props: HostProps,
 ): ElementNode {
   const fields = {
@@ -92,9 +105,7 @@ export function makeElement(
     attached: false,
     hidden: false,
   };
-  return type === "View"
-    ? { ...fields, type: "View" }
-    : { ...fields, type: "Text" };
+  return { ...fields, type };
 }
 export function makeRaw(text: string): RawNode {
   return {

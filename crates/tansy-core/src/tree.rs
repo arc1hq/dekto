@@ -37,6 +37,7 @@ pub enum NodeKind {
 struct Node {
     id: NodeId,
     kind: NodeKind,
+    edit_state: Option<Box<crate::editing::EditState>>,
     parent: Option<Slot>,
     first_child: Option<Slot>,
     last_child: Option<Slot>,
@@ -45,7 +46,7 @@ struct Node {
 }
 
 // Arena nodes are inline; growing each record penalizes mounts even without lists.
-const _: () = assert!(size_of::<Node>() <= 480);
+const _: () = assert!(size_of::<Node>() <= 488);
 
 /// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
 #[derive(Clone, Copy)]
@@ -247,6 +248,10 @@ enum Undo {
         slot: Slot,
         text: String,
     },
+    Input {
+        slot: Slot,
+        props: Box<crate::TextInputProps>,
+    },
     Props {
         slot: Slot,
         props: Box<Props>,
@@ -314,6 +319,8 @@ pub struct NodeChange {
     pub scroll: bool,
     /// List configuration changed.
     pub list: bool,
+    /// Input declaration changed; the live edit buffer is preserved.
+    pub input: bool,
     /// Raw text content changed.
     pub text: bool,
     /// Parent identity changed, including attachment and detachment.
@@ -336,6 +343,7 @@ impl NodeChange {
             hidden: false,
             scroll: false,
             list: false,
+            input: false,
             text: false,
             parent: false,
             children: false,
@@ -433,6 +441,7 @@ impl Tree {
         let (slot, _) = self.allocate(Node {
             id,
             kind: NodeKind::Root,
+            edit_state: None,
             parent: None,
             first_child: None,
             last_child: None,
@@ -457,7 +466,13 @@ impl Tree {
         Some(self.handle(*self.ids.get(&id)?))
     }
 
-    /// Native window roots in registration order; detached subtrees are excluded.
+    /// Returns the live native edit buffer for an input, including detached inputs.
+    #[must_use]
+    pub fn edit_state(&self, id: NodeId) -> Option<&crate::editing::EditState> {
+        self.get(id)?.node.edit_state.as_deref()
+    }
+
+    /// Returns borrowed native roots in registration order.
     pub fn roots(&self) -> impl Iterator<Item = NodeRef<'_>> {
         self.roots.iter().map(|&slot| self.handle(slot))
     }
@@ -508,6 +523,23 @@ impl Tree {
                     ..
                 }
                 | Op::Text { text, .. } => text.len(),
+                Op::Create {
+                    kind: Kind::TextInput(input),
+                    ..
+                } => {
+                    input.default_value.len()
+                        + input.placeholder.len()
+                        + input.value.as_ref().map_or(0, String::len)
+                }
+                Op::Patch { props, .. } => props.input.as_deref().map_or(0, |input| {
+                    [&input.default_value, &input.placeholder, &input.value]
+                        .iter()
+                        .map(|update| match update {
+                            Patch::Set(text) => text.len(),
+                            _ => 0,
+                        })
+                        .sum()
+                }),
                 _ => 0,
             };
             bytes = bytes.checked_add(op_bytes).ok_or_else(|| {
@@ -599,22 +631,19 @@ impl Tree {
                     }
                     mark.retired = None;
                 }
+                Undo::Input { slot, props } => {
+                    self.update_change(*slot, &mut changes, is_created, |change, node| {
+                        let NodeKind::Element(Kind::TextInput(current)) = &node.kind else {
+                            unreachable!("input journal changed kind")
+                        };
+                        change.input = props.as_ref() != current.as_ref();
+                    });
+                }
                 Undo::Props { slot, props } => {
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
-                        let NodeKind::Element(Kind::View(current) | Kind::Text(current)) =
-                            &node.kind
-                        else {
-                            unreachable!("props journal identity changed kind");
-                        };
-                        change.style = props.style != current.style;
-                        change.hover_style = props.hover_style != current.hover_style;
-                        change.focus_style = props.focus_style != current.focus_style;
-                        change.pressed_style = props.pressed_style != current.pressed_style;
-                        change.press = props.press != current.press;
-                        change.focusable = props.focusable != current.focusable;
-                        change.hidden = props.hidden != current.hidden;
-                        change.scroll = props.scroll != current.scroll;
-                        change.list = props.list != current.list;
+                        let current = common_props(&node.kind)
+                            .unwrap_or_else(|| unreachable!("props journal identity changed kind"));
+                        common_changes(change, props, current);
                     });
                 }
                 Undo::Text { slot, text } => {
@@ -654,6 +683,7 @@ impl Tree {
                 || change.hidden
                 || change.scroll
                 || change.list
+                || change.input
                 || change.text
                 || change.parent
                 || change.children
@@ -717,7 +747,7 @@ impl Tree {
 
     fn text_total(&self, old: usize, new: usize) -> Result<usize, Reason> {
         limit(Resource::TextBytes, new, MAX_TEXT_BYTES)?;
-        // old is a live raw string included in text_bytes; subtraction cannot underflow.
+        // old is live raw/input text or a placeholder included in text_bytes.
         let remaining = self.text_bytes - old;
         let total = remaining.checked_add(new).ok_or(Reason::Limit {
             resource: Resource::TotalTextBytes,
@@ -731,19 +761,31 @@ impl Tree {
     fn apply_props(
         &mut self,
         id: NodeId,
-        props: crate::PropsPatch,
+        mut props: crate::PropsPatch,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
         let slot = self.slot(id)?;
+        self.apply_input_props(id, slot, &props, journal)?;
+        if matches!(self.node(slot).kind, NodeKind::Element(Kind::TextInput(_)))
+            && props.focusable == Patch::Reset
+        {
+            props.focusable = Patch::Set(true);
+        }
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
             NodeKind::Element(Kind::View(current)) => current,
+            NodeKind::Element(Kind::TextInput(input))
+                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+            {
+                &mut input.props
+            }
             NodeKind::Element(Kind::Text(current))
                 if props.scroll == Patch::Keep && props.list == Patch::Keep =>
             {
                 current
             }
-            NodeKind::Root | NodeKind::Element(Kind::Text(_) | Kind::Raw(_)) => {
+            NodeKind::Root
+            | NodeKind::Element(Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_)) => {
                 return Err(Reason::Kind { id });
             }
         };
@@ -769,6 +811,75 @@ impl Tree {
         if conflict {
             return Err(Reason::Conflict { id });
         }
+        Ok(())
+    }
+
+    fn apply_input_props(
+        &mut self,
+        id: NodeId,
+        slot: Slot,
+        props: &crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let patch = props.input.as_deref().filter(|input| !input.is_keep());
+        let NodeKind::Element(Kind::TextInput(input)) = &self.node(slot).kind else {
+            return match patch {
+                Some(_) => Err(Reason::Kind { id }),
+                None => Ok(()),
+            };
+        };
+        let Some(patch) = patch else {
+            return Ok(());
+        };
+        if patch.value != Patch::Keep {
+            return Err(Reason::InputMode { id });
+        }
+        let mut next = input.clone();
+        match &patch.default_value {
+            Patch::Set(text) => {
+                let mut validation = next.clone();
+                validation.default_value.clone_from(text);
+                validate_input(id, &validation)?;
+            }
+            Patch::Keep | Patch::Reset => {}
+        }
+        patch_field(&mut next.placeholder, &patch.placeholder);
+        match patch.editable {
+            Patch::Keep => {}
+            Patch::Reset => next.editable = true,
+            Patch::Set(value) => next.editable = value,
+        }
+        match patch.max_length_utf16 {
+            Patch::Keep => {}
+            Patch::Reset => next.max_length_utf16 = None,
+            Patch::Set(value) => next.max_length_utf16 = Some(value),
+        }
+        patch_field(&mut next.change_text, &patch.change_text);
+        patch_field(&mut next.submit, &patch.submit);
+        // default_value is historical; a new limit constrains the live buffer instead.
+        validate_input_text(id, &next.placeholder)?;
+        let state = self
+            .node(slot)
+            .edit_state
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("input owns state"));
+        if next.max_length_utf16.is_some_and(|limit| {
+            limit > MAX_TEXT_BYTES || state.text().encode_utf16().count() > limit
+        }) {
+            return Err(Reason::InputText { id });
+        }
+        let text_bytes = self.text_total(input.placeholder.len(), next.placeholder.len())?;
+        journal.push(Undo::Input {
+            slot,
+            props: input.clone(),
+        });
+        self.text_bytes = text_bytes;
+        let node = self.node_mut(slot);
+        node.edit_state
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("input owns state"))
+            .set_max_length(next.max_length_utf16);
+        node.kind = NodeKind::Element(Kind::TextInput(next));
         Ok(())
     }
 
@@ -798,7 +909,21 @@ impl Tree {
                 if let Kind::Raw(text) = &kind {
                     self.text_bytes = self.text_total(0, text.len())?;
                 }
+                let edit_state = if let Kind::TextInput(input) = &kind {
+                    validate_input(id, input)?;
+                    let state = crate::editing::EditState::new(
+                        &input.default_value,
+                        input.max_length_utf16,
+                    )
+                    .map_err(|_| Reason::InputText { id })?;
+                    self.text_bytes = self.text_total(0, state.text().len())?;
+                    self.text_bytes = self.text_total(0, input.placeholder.len())?;
+                    Some(Box::new(state))
+                } else {
+                    None
+                };
                 let (slot, reused) = self.allocate(Node {
+                    edit_state,
                     id,
                     kind: NodeKind::Element(kind),
                     parent: None,
@@ -875,9 +1000,7 @@ impl Tree {
                 child = self.node(slot).next;
             }
             let node = self.slots.take(slot);
-            if let NodeKind::Element(Kind::Raw(text)) = &node.kind {
-                self.text_bytes -= text.len();
-            }
+            self.text_bytes -= owned_text_bytes(&node);
             self.ids.remove(&node.id);
             self.free.push(slot);
             journal.push(Undo::Destroyed {
@@ -912,7 +1035,7 @@ impl Tree {
             (&parent_node.kind, &child_node.kind),
             (
                 NodeKind::Root | NodeKind::Element(Kind::View(_)),
-                NodeKind::Element(Kind::View(_) | Kind::Text(_))
+                NodeKind::Element(Kind::View(_) | Kind::Text(_) | Kind::TextInput(_))
             ) | (
                 NodeKind::Element(Kind::Text(_)),
                 NodeKind::Element(Kind::Text(_) | Kind::Raw(_))
@@ -1041,12 +1164,20 @@ impl Tree {
                     };
                     *current = text;
                 }
+                Undo::Input { slot, props } => {
+                    let node = self.node_mut(slot);
+                    node.edit_state
+                        .as_mut()
+                        .unwrap_or_else(|| unreachable!("input journal owns state"))
+                        .set_max_length(props.max_length_utf16);
+                    node.kind = NodeKind::Element(Kind::TextInput(props));
+                }
                 Undo::Props { slot, props } => {
                     // A props journal entry always belongs to a view or text node.
-                    let NodeKind::Element(Kind::View(target) | Kind::Text(target)) =
-                        &mut self.node_mut(slot).kind
-                    else {
-                        unreachable!("props journal target changed kind")
+                    let target = match &mut self.node_mut(slot).kind {
+                        NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
+                        NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
+                        _ => unreachable!("props journal target changed kind"),
                     };
                     *target = *props;
                 }
@@ -1080,6 +1211,70 @@ fn patch<T: Default>(target: &mut T, update: Patch<T>) {
         Patch::Reset => *target = T::default(),
         Patch::Set(value) => *target = value,
     }
+}
+
+fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
+    change.style = props.style != current.style;
+    change.hover_style = props.hover_style != current.hover_style;
+    change.focus_style = props.focus_style != current.focus_style;
+    change.pressed_style = props.pressed_style != current.pressed_style;
+    change.press = props.press != current.press;
+    change.focusable = props.focusable != current.focusable;
+    change.hidden = props.hidden != current.hidden;
+    change.scroll = props.scroll != current.scroll;
+    change.list = props.list != current.list;
+}
+
+fn common_props(kind: &NodeKind) -> Option<&Props> {
+    match kind {
+        NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
+        NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
+        _ => None,
+    }
+}
+
+fn owned_text_bytes(node: &Node) -> usize {
+    match &node.kind {
+        NodeKind::Element(Kind::Raw(text)) => text.len(),
+        NodeKind::Element(Kind::TextInput(input)) => {
+            node.edit_state
+                .as_ref()
+                .unwrap_or_else(|| unreachable!("input owns state"))
+                .text()
+                .len()
+                + input.placeholder.len()
+        }
+        _ => 0,
+    }
+}
+
+fn validate_input_text(id: NodeId, text: &str) -> Result<(), Reason> {
+    limit(Resource::TextBytes, text.len(), MAX_TEXT_BYTES)?;
+    if text.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+        return Err(Reason::InputText { id });
+    }
+    Ok(())
+}
+
+fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Result<(), Reason> {
+    if input.value.is_some() {
+        return Err(Reason::InputMode { id });
+    }
+    if input.props.scroll != Scroll::None || input.props.list.is_some() {
+        return Err(Reason::Kind { id });
+    }
+    validate_input_text(id, &input.default_value)?;
+    validate_input_text(id, &input.placeholder)?;
+    if input.max_length_utf16.is_some_and(|limit| {
+        limit > MAX_TEXT_BYTES || input.default_value.encode_utf16().count() > limit
+    }) {
+        return Err(Reason::InputText { id });
+    }
+    Ok(())
+}
+
+fn patch_field<T: Default + Clone>(target: &mut T, update: &Patch<T>) {
+    patch(target, update.clone());
 }
 
 #[cfg(test)]

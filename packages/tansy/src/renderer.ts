@@ -7,7 +7,7 @@ import { fatalMessage } from "./fatal.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
-import { PROTOCOL_VERSION } from "./protocol.js";
+import { type ChangeTextEvent, PROTOCOL_VERSION } from "./protocol.js";
 import type { Node, RootNode } from "./shadow-tree.js";
 import {
   StyleSheet,
@@ -34,6 +34,31 @@ export interface ViewProps extends FocusProps<ViewStyle> {
   pressedStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
   onPress?: () => void;
+}
+/** Uncontrolled single-line native input; later defaultValue changes are ignored. */
+export interface TextInputProps extends FocusProps<TextStyle> {
+  /** Initial text, never the live edit buffer. */
+  defaultValue?: string;
+  placeholder?: string;
+  editable?: boolean;
+  /** Inclusive UTF-16 length limit, at most MAX_TEXT_BYTES. */
+  maxLength?: number;
+  style?: StyleInput<TextStyle>;
+  hoverStyle?: StyleInput<TextStyle>;
+  pressedStyle?: StyleInput<TextStyle>;
+  hidden?: boolean;
+  onChangeText?: (
+    text: string,
+    metadata: Omit<ChangeTextEvent, "text">,
+  ) => void;
+  onSubmit?: () => void;
+}
+/** Declares a focusable leaf; native editing and painting arrive in the bridge stage. */
+export function TextInput(props: TextInputProps): ReactNode {
+  return createElement("TextInput", {
+    ...props,
+    focusable: props.focusable ?? true,
+  });
 }
 export interface TextProps extends FocusProps<TextStyle> {
   children?: ReactNode;

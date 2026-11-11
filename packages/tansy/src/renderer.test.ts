@@ -9,7 +9,7 @@ import type { Batch } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
-import {createRoot, View, Text, ScrollView, Pressable, List} from './src/index.ts';
+import {createRoot, View, Text, ScrollView, Pressable, List, TextInput} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 class Boundary extends React.Component { state = {failed:false}; static getDerivedStateFromError(){return {failed:true}} render(){return this.state.failed ? h(Text,null,'error') : this.props.children} }
@@ -18,6 +18,7 @@ let ready = false; const pending = new Promise(()=>{});
 function Suspend(){if(!ready) throw pending; return h(Text,null,'ready')}
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ input(props){root.render(h(TextInput,props))},
  virtualList(values,extent=40){root.render(h(List,{data:values,itemExtent:extent,keyExtractor:item=>item,renderItem:({item})=>h(Text,null,item)}))},
  show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
  text(value){root.render(h(Text,null,value))},
@@ -57,6 +58,7 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  input(props: Record<string, unknown>): void;
   virtualList(values: string[], extent?: number): void;
   rawActivity(mode: string, value: string): void;
   hiddenProp(hidden: boolean): void;
@@ -92,9 +94,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 9, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 10, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(9);
+      expect(ack.version).toBe(10);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -192,6 +194,47 @@ function scenario(
     expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
   });
 }
+scenario("text-input", (runtime) => {
+  runtime.api.input({
+    defaultValue: "hello😀",
+    placeholder: "Type here",
+    maxLength: 30,
+    onChangeText: () => {},
+    onSubmit: () => {},
+  });
+  runtime.drain();
+  expect(runtime.batches[0]?.ops[0]).toEqual({
+    op: "create",
+    id: 65536,
+    kind: {
+      text_input: {
+        default_value: "hello😀",
+        placeholder: "Type here",
+        max_length_utf16: 30,
+        focusable: true,
+        change_text: true,
+        submit: true,
+      },
+    },
+  });
+  runtime.api.input({
+    defaultValue: "ignored",
+    placeholder: "New hint",
+    maxLength: 30,
+    onChangeText: () => {},
+    onSubmit: () => {},
+  });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { placeholder: { set: "New hint" } } },
+  ]);
+  runtime.api.unmount();
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "remove", parent: 0, child: 65536 },
+    { op: "destroy", id: 65536 },
+  ]);
+});
 scenario("text-lifecycle", (runtime) => {
   runtime.api.text("0");
   runtime.drain();
@@ -652,7 +695,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(17);
+  ).toHaveLength(18);
 });
 
 test("dependency probe folding preserves application globals", async () => {

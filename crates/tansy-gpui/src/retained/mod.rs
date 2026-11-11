@@ -135,10 +135,12 @@ enum Derivation {
 fn role(node: NodeRef<'_>) -> Option<Role> {
     match node.kind() {
         NodeKind::Root => Some(Role::Root),
-        NodeKind::Element(Kind::View(_)) => Some(Role::View),
+        NodeKind::Element(Kind::View(_) | Kind::TextInput(_)) => Some(Role::View),
         NodeKind::Element(Kind::Text(_)) => match node.parent().map(NodeRef::kind) {
             Some(NodeKind::Root | NodeKind::Element(Kind::View(_))) => Some(Role::Paragraph),
-            Some(NodeKind::Element(Kind::Text(_) | Kind::Raw(_))) | None => None,
+            Some(NodeKind::Element(Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_))) | None => {
+                None
+            }
         },
         NodeKind::Element(Kind::Raw(_)) => None,
     }
@@ -147,6 +149,7 @@ fn role(node: NodeRef<'_>) -> Option<Role> {
 fn props(node: NodeRef<'_>) -> Option<&Props> {
     match node.kind() {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
+        NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
         NodeKind::Root | NodeKind::Element(Kind::Raw(_)) => None,
     }
 }
@@ -161,7 +164,9 @@ fn owning_paragraph(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
             NodeKind::Root | NodeKind::Element(Kind::View(_)) => {
                 return matches!(cursor.kind(), NodeKind::Element(Kind::Text(_))).then_some(cursor);
             }
-            NodeKind::Element(Kind::Raw(_)) => unreachable!("raw text has no children"),
+            NodeKind::Element(Kind::Raw(_) | Kind::TextInput(_)) => {
+                unreachable!("leaf has no children")
+            }
         }
     }
 }

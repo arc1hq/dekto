@@ -111,42 +111,120 @@ pub struct Props {
 // These records travel through every mount, including non-list trees. Keep cold list
 // data out of line: larger inline records measurably regress first-mount throughput.
 const _: () = assert!(size_of::<Props>() <= 384);
-const _: () = assert!(size_of::<Op>() <= 424);
+// Every op of every mount has this size, so Patch keeps input-only fields out of line.
+// `Op::Patch` is the largest variant: an 8-byte id plus `PropsPatch`. Before inputs,
+// `PropsPatch` held 413 bytes padded to 416; the one-pointer input group makes it 421,
+// padded to 424, so the guard moved from 424 to 432 (8 bytes, not the 144 that inline
+// input fields cost).
+const _: () = assert!(size_of::<Op>() <= 432);
+
+/// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
+/// line so that the much more common ops of other kinds stay compact.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextInputPatch {
+    /// Initial text; later patches are validated but ignored.
+    pub default_value: Patch<String>,
+    /// Placeholder charged to the retained text budget.
+    pub placeholder: Patch<String>,
+    /// Whether native edits are allowed; defaults to true.
+    pub editable: Patch<bool>,
+    /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`.
+    pub max_length_utf16: Patch<usize>,
+    /// Reserved controlled value; application rejects anything but `Keep`.
+    pub value: Patch<String>,
+    /// Whether JS subscribes to text snapshots.
+    pub change_text: Patch<bool>,
+    /// Whether JS subscribes to submit events.
+    pub submit: Patch<bool>,
+}
+
+impl TextInputPatch {
+    /// Whether every field is `Keep`, so applying it changes nothing.
+    #[must_use]
+    pub fn is_keep(&self) -> bool {
+        *self == Self::default()
+    }
+}
 
 /// Patch style as a whole; callers merge individual style fields in JS.
+///
+/// On the wire the input-only fields sit flat beside the common ones; only the Rust
+/// representation groups them.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "props_patch::Wire", into = "props_patch::Wire")
+)]
 pub struct PropsPatch {
+    /// Input-only changes. `None` and a patch whose fields are all `Keep` both mean
+    /// that no input field changes. Any other value on a node that is not a
+    /// `TextInput` is rejected by `Tree::apply` with a `kind` error.
+    pub input: Option<Box<TextInputPatch>>,
     /// Keep, reset or replace the complete style.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub style: Patch<Style>,
     /// Keep, reset or replace the complete hover overlay.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub hover_style: Patch<Overlay>,
     /// Keep, reset or replace the complete focus overlay.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub focus_style: Patch<Overlay>,
     /// Keep, reset or replace the complete pressed overlay.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub pressed_style: Patch<Overlay>,
     /// Keep, reset or replace press interest.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub press: Patch<bool>,
     /// Keep, reset or replace focus eligibility.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub focusable: Patch<bool>,
     /// Hide this node and its subtree from layout, paint and input.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub hidden: Patch<bool>,
     /// Keep, reset or replace scroll axes. Anything but `Keep` on a `Text` target is
     /// rejected by `Tree::apply` with a `kind` error.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub scroll: Patch<Scroll>,
     /// Keep, reset or replace the View-only list configuration.
     /// Replacement data is stored out of line to keep non-list operations compact.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub list: Patch<Box<ListConfig>>,
+}
+
+/// Uncontrolled leaf input declaration. Live text belongs to the node's `EditState`.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "input_props::Wire", into = "input_props::Wire")
+)]
+pub struct TextInputProps {
+    /// Common style, visibility and focus properties; scroll and list are invalid.
+    pub props: Props,
+    /// Initial text; later patches are validated but ignored.
+    pub default_value: String,
+    /// Placeholder charged to the retained text budget.
+    pub placeholder: String,
+    /// Whether native edits are allowed; defaults to true.
+    pub editable: bool,
+    /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`.
+    pub max_length_utf16: Option<usize>,
+    /// Reserved controlled value; application always rejects it.
+    pub value: Option<String>,
+    /// Whether JS subscribes to text snapshots.
+    pub change_text: bool,
+    /// Whether JS subscribes to submit events.
+    pub submit: bool,
+}
+
+impl Default for TextInputProps {
+    fn default() -> Self {
+        Self {
+            props: Props {
+                focusable: true,
+                ..Props::default()
+            },
+            default_value: String::new(),
+            placeholder: String::new(),
+            editable: true,
+            max_length_utf16: None,
+            value: None,
+            change_text: false,
+            submit: false,
+        }
+    }
 }
 
 /// A created node'value content; roots can only be registered by native code.
@@ -156,6 +234,8 @@ pub struct PropsPatch {
 pub enum Kind {
     /// Container of views and paragraphs.
     View(Props),
+    /// Focusable single-line input with no children.
+    TextInput(Box<TextInputProps>),
     /// Paragraph containing raw text and nested paragraphs/spans. Its wire shape has no
     /// `scroll` field, so decoding one is an unknown-field error.
     #[cfg_attr(
@@ -418,6 +498,8 @@ pub enum EventKind {
     /// Full snapshot of an editable field after a native text, selection or
     /// composition change. Delivery may skip intermediate snapshots of one node.
     ChangeText(TextChange),
+    /// Single-line submission; ordered and payload-free.
+    Submit,
 }
 
 impl EventKind {
@@ -428,7 +510,8 @@ impl EventKind {
     #[must_use]
     pub const fn priority(&self) -> Priority {
         match self {
-            Self::Press
+            Self::Submit
+            | Self::Press
             | Self::Focus
             | Self::Blur
             | Self::KeyDown { .. }
@@ -442,9 +525,12 @@ impl EventKind {
     #[must_use]
     pub const fn delivery(&self) -> Delivery {
         match self {
-            Self::Press | Self::Focus | Self::Blur | Self::KeyDown { .. } | Self::KeyUp { .. } => {
-                Delivery::Ordered
-            }
+            Self::Submit
+            | Self::Press
+            | Self::Focus
+            | Self::Blur
+            | Self::KeyDown { .. }
+            | Self::KeyUp { .. } => Delivery::Ordered,
             Self::ChangeText(_) => Delivery::Latest(Channel::Text),
         }
     }
@@ -456,7 +542,7 @@ impl EventKind {
     #[must_use]
     pub fn payload_bytes(&self) -> usize {
         match self {
-            Self::Press | Self::Focus | Self::Blur => 0,
+            Self::Submit | Self::Press | Self::Focus | Self::Blur => 0,
             Self::KeyDown { key, .. } | Self::KeyUp { key, .. } => key.as_str().len(),
             Self::ChangeText(change) => change.text().len(),
         }
@@ -771,6 +857,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         #[derive(serde::Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Input {
+            Submit {},
             Press {},
             Focus {},
             Blur {},
@@ -786,6 +873,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             ChangeText(TextChange),
         }
         Ok(match Input::deserialize(deserializer)? {
+            Input::Submit {} => Self::Submit,
             Input::Press {} => Self::Press,
             Input::Focus {} => Self::Focus,
             Input::Blur {} => Self::Blur,
@@ -848,4 +936,204 @@ fn decode_overscan<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<crate::Overscan>, D::Error> {
     serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+#[cfg(feature = "serde")]
+mod props_patch {
+    use super::{ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
+    use crate::{Overlay, Style};
+
+    /// The flat wire record. Field order matches the order before the input fields
+    /// moved out of line, so serialized patches are unchanged.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub(super) struct Wire {
+        #[serde(default)]
+        default_value: Patch<String>,
+        #[serde(default)]
+        placeholder: Patch<String>,
+        #[serde(default)]
+        editable: Patch<bool>,
+        #[serde(default)]
+        max_length_utf16: Patch<usize>,
+        #[serde(default)]
+        value: Patch<String>,
+        #[serde(default)]
+        change_text: Patch<bool>,
+        #[serde(default)]
+        submit: Patch<bool>,
+        #[serde(default)]
+        style: Patch<Style>,
+        #[serde(default)]
+        hover_style: Patch<Overlay>,
+        #[serde(default)]
+        focus_style: Patch<Overlay>,
+        #[serde(default)]
+        pressed_style: Patch<Overlay>,
+        #[serde(default)]
+        press: Patch<bool>,
+        #[serde(default)]
+        focusable: Patch<bool>,
+        #[serde(default)]
+        hidden: Patch<bool>,
+        #[serde(default)]
+        scroll: Patch<Scroll>,
+        #[serde(default)]
+        list: Patch<Box<ListConfig>>,
+    }
+
+    impl From<Wire> for PropsPatch {
+        fn from(wire: Wire) -> Self {
+            let input = TextInputPatch {
+                default_value: wire.default_value,
+                placeholder: wire.placeholder,
+                editable: wire.editable,
+                max_length_utf16: wire.max_length_utf16,
+                value: wire.value,
+                change_text: wire.change_text,
+                submit: wire.submit,
+            };
+            Self {
+                // Patches without input fields, nearly all of them, allocate nothing.
+                input: (!input.is_keep()).then(|| Box::new(input)),
+                style: wire.style,
+                hover_style: wire.hover_style,
+                focus_style: wire.focus_style,
+                pressed_style: wire.pressed_style,
+                press: wire.press,
+                focusable: wire.focusable,
+                hidden: wire.hidden,
+                scroll: wire.scroll,
+                list: wire.list,
+            }
+        }
+    }
+
+    impl From<PropsPatch> for Wire {
+        fn from(patch: PropsPatch) -> Self {
+            let input = patch.input.map(|input| *input).unwrap_or_default();
+            Self {
+                default_value: input.default_value,
+                placeholder: input.placeholder,
+                editable: input.editable,
+                max_length_utf16: input.max_length_utf16,
+                value: input.value,
+                change_text: input.change_text,
+                submit: input.submit,
+                style: patch.style,
+                hover_style: patch.hover_style,
+                focus_style: patch.focus_style,
+                pressed_style: patch.pressed_style,
+                press: patch.press,
+                focusable: patch.focusable,
+                hidden: patch.hidden,
+                scroll: patch.scroll,
+                list: patch.list,
+            }
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+mod input_props {
+    use super::{Props, TextInputProps};
+    use crate::{Overlay, Style};
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    // Subscription, visibility and editability flags are independent wire fields.
+    #[allow(clippy::struct_excessive_bools)]
+    pub(super) struct Wire {
+        #[serde(default)]
+        style: Style,
+        #[serde(default)]
+        hover_style: Overlay,
+        #[serde(default)]
+        focus_style: Overlay,
+        #[serde(default)]
+        pressed_style: Overlay,
+        #[serde(default)]
+        press: bool,
+        #[serde(default = "enabled")]
+        focusable: bool,
+        #[serde(default)]
+        hidden: bool,
+        #[serde(default)]
+        default_value: String,
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default = "enabled")]
+        editable: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        max_length_utf16: Option<usize>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        value: Option<String>,
+        #[serde(default)]
+        change_text: bool,
+        #[serde(default)]
+        submit: bool,
+    }
+
+    fn enabled() -> bool {
+        true
+    }
+
+    fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Option<T>, D::Error> {
+        T::deserialize(deserializer).map(Some)
+    }
+
+    impl From<Wire> for TextInputProps {
+        fn from(wire: Wire) -> Self {
+            Self {
+                props: Props {
+                    style: wire.style,
+                    hover_style: wire.hover_style,
+                    focus_style: wire.focus_style,
+                    pressed_style: wire.pressed_style,
+                    press: wire.press,
+                    focusable: wire.focusable,
+                    hidden: wire.hidden,
+                    ..Props::default()
+                },
+                default_value: wire.default_value,
+                placeholder: wire.placeholder,
+                editable: wire.editable,
+                max_length_utf16: wire.max_length_utf16,
+                value: wire.value,
+                change_text: wire.change_text,
+                submit: wire.submit,
+            }
+        }
+    }
+
+    impl From<TextInputProps> for Wire {
+        fn from(input: TextInputProps) -> Self {
+            Self {
+                style: input.props.style,
+                hover_style: input.props.hover_style,
+                focus_style: input.props.focus_style,
+                pressed_style: input.props.pressed_style,
+                press: input.props.press,
+                focusable: input.props.focusable,
+                hidden: input.props.hidden,
+                default_value: input.default_value,
+                placeholder: input.placeholder,
+                editable: input.editable,
+                max_length_utf16: input.max_length_utf16,
+                value: input.value,
+                change_text: input.change_text,
+                submit: input.submit,
+            }
+        }
+    }
 }

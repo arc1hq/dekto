@@ -41,9 +41,11 @@ export function createHostConfig(
       _root: RootNode,
       context: string,
     ) => {
-      if (type !== "View" && type !== "Text")
+      if (type !== "View" && type !== "Text" && type !== "TextInput")
         throw new TypeError(`Unknown Tansy host component ${type}`);
-      if (context === "Text" && type === "View")
+      if (context === "TextInput")
+        throw new TypeError("TextInput cannot contain children");
+      if (context === "Text" && type !== "Text")
         throw new TypeError(
           "Text cannot contain View; use nested Text for spans",
         );
