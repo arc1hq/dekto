@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 11 as const;
+export const PROTOCOL_VERSION = 12 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -17,6 +17,47 @@ export type Overflow = "visible" | "hidden";
 export type Cursor = "default" | "pointer" | "text";
 /** Scroll axes of a View; the offset is native state, never a prop. */
 export type Scroll = "none" | "vertical" | "horizontal" | "both";
+/** Closed accessibility role catalogue; `none` hides an implicit role. */
+export type AccessibilityRole =
+  | "none"
+  | "button"
+  | "link"
+  | "text"
+  | "header"
+  | "image"
+  | "checkbox"
+  | "switch"
+  | "radio"
+  | "radiogroup"
+  | "tab"
+  | "tablist"
+  | "list"
+  | "menu"
+  | "menuitem"
+  | "toolbar"
+  | "alert"
+  | "textbox";
+/** Declared widget state; `false` disabled/busy equal absence. */
+export interface AccessibilityState {
+  disabled?: boolean;
+  selected?: boolean;
+  checked?: boolean | "mixed";
+  expanded?: boolean;
+  busy?: boolean;
+}
+/** Maximum UTF-8 bytes of an accessibility label or hint. */
+export const MAX_ACCESSIBILITY_TEXT_BYTES = 4096;
+/**
+ * Whole-object accessibility declaration. Every field is optional; an empty label or
+ * hint, and an empty object, equal absence. No layout or paint effect.
+ */
+export interface Accessibility {
+  role?: AccessibilityRole;
+  label?: string;
+  hint?: string;
+  hidden?: boolean;
+  state?: AccessibilityState;
+}
 /** Fixed-extent native list declaration. */
 export interface ListConfig {
   axis: "vertical" | "horizontal";
@@ -74,6 +115,7 @@ export interface Props {
   hidden?: boolean;
   scroll?: Scroll;
   list?: ListConfig;
+  accessibility?: Accessibility;
 }
 /** Text props: the View shape without `scroll`. */
 export type TextNodeProps = Omit<Props, "scroll" | "list">;
@@ -111,6 +153,7 @@ export interface PropsPatch {
   /** Anything but "keep" on a Text target is an apply `kind` error. */
   scroll?: Patch<Scroll>;
   list?: Patch<ListConfig>;
+  accessibility?: Patch<Accessibility>;
 }
 export type ImageSource =
   | { bundle: string; file?: never; data?: never }

@@ -1,9 +1,11 @@
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
-    Acknowledgement, Align, Batch, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
-    Justify, Kind, Length, ListAxis, ListConfig, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES,
-    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Props, PropsPatch,
-    Scroll, Style, TextAlign, TextInputPatch, ValueError,
+    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Acknowledgement,
+    Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
+    Justify, Kind, Length, ListAxis, ListConfig, MAX_ACCESSIBILITY_TEXT_BYTES,
+    MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId, NonNegative, Op, Opacity, Overflow,
+    Overlay, Overscan, Patch, Props, PropsPatch, Scroll, Style, TextAlign, TextInputPatch,
+    ValueError,
 };
 
 #[derive(Debug)]
@@ -116,6 +118,17 @@ fn engine(error: rquickjs::Error) -> DecodeError {
 }
 
 pub(crate) struct Keys {
+    accessibility: Persistent<Atom<'static>>,
+    role: Persistent<Atom<'static>>,
+    label: Persistent<Atom<'static>>,
+    hint: Persistent<Atom<'static>>,
+    state: Persistent<Atom<'static>>,
+    disabled: Persistent<Atom<'static>>,
+    selected: Persistent<Atom<'static>>,
+    checked: Persistent<Atom<'static>>,
+    expanded: Persistent<Atom<'static>>,
+    busy: Persistent<Atom<'static>>,
+
     image: Persistent<Atom<'static>>,
     source: Persistent<Atom<'static>>,
     request: Persistent<Atom<'static>>,
@@ -201,6 +214,17 @@ pub(crate) struct Keys {
 impl Keys {
     pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
         Ok(Self {
+            accessibility: Persistent::save(ctx, Atom::from_str(ctx.clone(), "accessibility")?),
+            role: Persistent::save(ctx, Atom::from_str(ctx.clone(), "role")?),
+            label: Persistent::save(ctx, Atom::from_str(ctx.clone(), "label")?),
+            hint: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hint")?),
+            state: Persistent::save(ctx, Atom::from_str(ctx.clone(), "state")?),
+            disabled: Persistent::save(ctx, Atom::from_str(ctx.clone(), "disabled")?),
+            selected: Persistent::save(ctx, Atom::from_str(ctx.clone(), "selected")?),
+            checked: Persistent::save(ctx, Atom::from_str(ctx.clone(), "checked")?),
+            expanded: Persistent::save(ctx, Atom::from_str(ctx.clone(), "expanded")?),
+            busy: Persistent::save(ctx, Atom::from_str(ctx.clone(), "busy")?),
+
             image: Persistent::save(ctx, Atom::from_str(ctx.clone(), "image")?),
             source: Persistent::save(ctx, Atom::from_str(ctx.clone(), "source")?),
             request: Persistent::save(ctx, Atom::from_str(ctx.clone(), "request")?),
@@ -624,6 +648,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.focusable,
             &self.keys.scroll,
             &self.keys.list,
+            &self.keys.accessibility,
         ];
         let text_keys = [
             &self.keys.style,
@@ -633,13 +658,136 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.hidden,
             &self.keys.focus_style,
             &self.keys.focusable,
+            &self.keys.accessibility,
         ];
-        let allowed: &[&Persistent<Atom<'static>>] = match scrollable {
-            Scrollable::Yes => &view_keys,
-            Scrollable::No => &text_keys,
+        let (allowed, accessibility): (&[&Persistent<Atom<'static>>], u32) = match scrollable {
+            Scrollable::Yes => (&view_keys, 9),
+            Scrollable::No => (&text_keys, 7),
         };
         let (object, present) = self.scan(value, allowed)?;
-        self.common_props(&object, present, scrollable, false)
+        let mut props = self.common_props(&object, present, scrollable, false)?;
+        props.accessibility = self.declaration(&object, present, accessibility)?;
+        Ok(props)
+    }
+
+    /// Decodes the `accessibility` field at presence bit `bit` of a props shape into
+    /// its canonical form: an empty declaration is `None`.
+    fn declaration(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+        bit: u32,
+    ) -> Result<Option<Box<Accessibility>>, DecodeError> {
+        if present & (1 << bit) == 0 {
+            return Ok(None);
+        }
+        let declaration = self
+            .accessibility(
+                self.get(object, &self.keys.accessibility)
+                    .field("accessibility")?,
+            )
+            .field("accessibility")?;
+        Ok((!declaration.is_empty()).then(|| Box::new(declaration)))
+    }
+
+    fn accessibility(&mut self, value: Value<'_>) -> Result<Accessibility, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.role,
+                &self.keys.label,
+                &self.keys.hint,
+                &self.keys.hidden,
+                &self.keys.state,
+            ],
+        )?;
+        let mut result = Accessibility::default();
+        if present & (1 << 0) != 0 {
+            result.role =
+                Some(role(self.get(&object, &self.keys.role).field("role")?).field("role")?);
+        }
+        if present & (1 << 1) != 0 {
+            result.label = self
+                .accessibility_text(self.get(&object, &self.keys.label).field("label")?)
+                .field("label")?;
+        }
+        if present & (1 << 2) != 0 {
+            result.hint = self
+                .accessibility_text(self.get(&object, &self.keys.hint).field("hint")?)
+                .field("hint")?;
+        }
+        if present & (1 << 3) != 0 {
+            result.hidden =
+                boolean(self.get(&object, &self.keys.hidden).field("hidden")?).field("hidden")?;
+        }
+        if present & (1 << 4) != 0 {
+            result.state = self
+                .accessibility_state(self.get(&object, &self.keys.state).field("state")?)
+                .field("state")?;
+        }
+        Ok(result)
+    }
+
+    fn accessibility_state(&self, value: Value<'_>) -> Result<AccessibilityState, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.disabled,
+                &self.keys.selected,
+                &self.keys.checked,
+                &self.keys.expanded,
+                &self.keys.busy,
+            ],
+        )?;
+        let mut result = AccessibilityState::default();
+        if present & (1 << 0) != 0 {
+            result.disabled = boolean(self.get(&object, &self.keys.disabled).field("disabled")?)
+                .field("disabled")?;
+        }
+        if present & (1 << 1) != 0 {
+            result.selected = Some(
+                boolean(self.get(&object, &self.keys.selected).field("selected")?)
+                    .field("selected")?,
+            );
+        }
+        if present & (1 << 2) != 0 {
+            result.checked = Some(
+                checked(self.get(&object, &self.keys.checked).field("checked")?)
+                    .field("checked")?,
+            );
+        }
+        if present & (1 << 3) != 0 {
+            result.expanded = Some(
+                boolean(self.get(&object, &self.keys.expanded).field("expanded")?)
+                    .field("expanded")?,
+            );
+        }
+        if present & (1 << 4) != 0 {
+            result.busy =
+                boolean(self.get(&object, &self.keys.busy).field("busy")?).field("busy")?;
+        }
+        Ok(result)
+    }
+
+    /// A label or hint: the length is checked against the per-string cap and the
+    /// remaining batch text budget before the string is copied out of the engine.
+    fn accessibility_text(
+        &mut self,
+        value: Value<'_>,
+    ) -> Result<Option<AccessibilityText>, DecodeError> {
+        let limit = MAX_ACCESSIBILITY_TEXT_BYTES.min(self.text_left);
+        let string = text(value, limit).map_err(|mut error| {
+            if matches!(error.reason, Reason::Budget(_)) {
+                error.reason = Reason::Budget(if self.text_left < MAX_ACCESSIBILITY_TEXT_BYTES {
+                    Budget::BatchTextBytes
+                } else {
+                    Budget::StringBytes
+                });
+            }
+            error
+        })?;
+        self.text_left -= string.len();
+        AccessibilityText::new(string).map_err(|error| fail(error.into()))
     }
 
     fn common_props(
@@ -767,13 +915,16 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.load_start,
                 &self.keys.load,
                 &self.keys.error,
+                &self.keys.accessibility,
             ],
         )?;
         if present & (1 << 7) == 0 {
             return Err(fail(Reason::MissingField)).field("source");
         }
+        let mut props = self.common_props(&object, present, Scrollable::No, false)?;
+        props.accessibility = self.declaration(&object, present, 12)?;
         Ok(tansy_core::ImageProps {
-            props: self.common_props(&object, present, Scrollable::No, false)?,
+            props,
             source: std::sync::Arc::new(
                 self.image_source(self.get(&object, &self.keys.source)?)
                     .field("source")?,
@@ -806,9 +957,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.value,
             &self.keys.change_text,
             &self.keys.submit,
+            &self.keys.accessibility,
         ];
         let (object, present) = self.scan(value, &input_keys)?;
-        let props = self.common_props(&object, present, Scrollable::No, true)?;
+        let mut props = self.common_props(&object, present, Scrollable::No, true)?;
+        props.accessibility = self.declaration(&object, present, 14)?;
         let mut result = tansy_core::TextInputProps {
             props,
             ..tansy_core::TextInputProps::default()
@@ -946,6 +1099,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.load_start,
                 &self.keys.load,
                 &self.keys.error,
+                &self.keys.accessibility,
             ],
         )
     }
@@ -1027,6 +1181,17 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |_, value| boolean(value),
                 )
                 .field("focusable")?;
+        }
+        if present & (1 << 21) != 0 {
+            let update = self
+                .patch(
+                    self.get(&object, &self.keys.accessibility)
+                        .field("accessibility")?,
+                    Decoder::accessibility,
+                )
+                .field("accessibility")?;
+            // Explicit "keep" means no change; normalise as the serde wire does.
+            result.accessibility = (update != Patch::Keep).then(|| Box::new(update));
         }
         result.input = self.input_patch(&object, present)?;
         result.image = self.image_patch(&object, present)?;
@@ -1467,6 +1632,41 @@ fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
         "vertical" => Ok(Scroll::Vertical),
         "horizontal" => Ok(Scroll::Horizontal),
         "both" => Ok(Scroll::Both),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "none" => Ok(AccessibilityRole::None),
+        "button" => Ok(AccessibilityRole::Button),
+        "link" => Ok(AccessibilityRole::Link),
+        "text" => Ok(AccessibilityRole::Text),
+        "header" => Ok(AccessibilityRole::Header),
+        "image" => Ok(AccessibilityRole::Image),
+        "checkbox" => Ok(AccessibilityRole::CheckBox),
+        "switch" => Ok(AccessibilityRole::Switch),
+        "radio" => Ok(AccessibilityRole::Radio),
+        "radiogroup" => Ok(AccessibilityRole::RadioGroup),
+        "tab" => Ok(AccessibilityRole::Tab),
+        "tablist" => Ok(AccessibilityRole::TabList),
+        "list" => Ok(AccessibilityRole::List),
+        "menu" => Ok(AccessibilityRole::Menu),
+        "menuitem" => Ok(AccessibilityRole::MenuItem),
+        "toolbar" => Ok(AccessibilityRole::Toolbar),
+        "alert" => Ok(AccessibilityRole::Alert),
+        "textbox" => Ok(AccessibilityRole::TextBox),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
+    if let Some(value) = value.as_bool() {
+        return Ok(if value { Checked::True } else { Checked::False });
+    }
+    if !value.is_string() {
+        return Err(fail(Reason::Type("boolean or \"mixed\"")));
+    }
+    match text(value, 32)?.as_str() {
+        "mixed" => Ok(Checked::Mixed),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

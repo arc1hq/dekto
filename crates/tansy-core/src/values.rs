@@ -68,6 +68,15 @@ pub enum ValueError {
         /// Rejected byte length.
         bytes: usize,
     },
+    /// An accessibility label or hint exceeds `MAX_ACCESSIBILITY_TEXT_BYTES`.
+    #[error(
+        "accessibility text length {bytes} exceeds {} UTF-8 bytes",
+        crate::MAX_ACCESSIBILITY_TEXT_BYTES
+    )]
+    AccessibilityTextLength {
+        /// Rejected byte length.
+        bytes: usize,
+    },
     /// Event text exceeds `MAX_TEXT_BYTES`.
     #[error("text length {bytes} exceeds {} UTF-8 bytes", crate::MAX_TEXT_BYTES)]
     TextLength {

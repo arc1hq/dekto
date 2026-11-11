@@ -1,0 +1,213 @@
+{
+  "scenario": "accessibility",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 12,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "toolbar",
+                "label": "Tools"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "accessibility": {
+                "role": "header",
+                "label": "Heading"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "title"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "span"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "raw": "go"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65541
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "accessibility": {
+                "label": "Name",
+                "state": {
+                  "disabled": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "image": {
+              "accessibility": {
+                "label": "Logo",
+                "hint": "Company logo",
+                "state": {
+                  "selected": false,
+                  "checked": "mixed"
+                }
+              },
+              "source": {
+                "request": 1,
+                "value": {
+                  "bundle": "logo.png"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 12,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "toolbar",
+                "label": "Actions"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 12,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65541,
+          "props": {
+            "accessibility": {
+              "set": {
+                "role": "link"
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65545,
+          "props": {
+            "accessibility": "reset"
+          }
+        }
+      ]
+    }
+  ]
+}

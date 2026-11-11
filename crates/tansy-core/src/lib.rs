@@ -1,4 +1,6 @@
 //! Owned engine-independent protocol, validated values and transactional retained tree.
+mod accessibility;
+
 pub mod editing;
 
 mod error;
@@ -11,6 +13,8 @@ mod tree;
 
 mod values;
 
+pub use accessibility::*;
+
 pub use error::*;
 
 pub use protocol::*;
@@ -22,7 +26,7 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;

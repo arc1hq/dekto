@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 11,
+      "version": 12,
       "ops": [
         {
           "op": "create",
@@ -22,6 +22,9 @@
                 "padding": [8, 4, 4, 4]
               },
               "focusable": true,
+              "accessibility": {
+                "role": "button"
+              },
               "press": true
             }
           }
@@ -65,7 +68,7 @@
       ]
     },
     {
-      "version": 11,
+      "version": 12,
       "ops": [
         {
           "op": "patch",
@@ -81,7 +84,7 @@
       ]
     },
     {
-      "version": 11,
+      "version": 12,
       "ops": [
         {
           "op": "patch",
@@ -111,7 +114,7 @@
       ]
     },
     {
-      "version": 11,
+      "version": 12,
       "ops": [
         {
           "op": "patch",
@@ -133,7 +136,7 @@
       ]
     },
     {
-      "version": 11,
+      "version": 12,
       "ops": [
         {
           "op": "patch",
@@ -147,7 +150,7 @@
       ]
     },
     {
-      "version": 11,
+      "version": 12,
       "ops": [
         {
           "op": "remove",

@@ -1,4 +1,4 @@
-# Tansy protocol version 11
+# Tansy protocol version 12
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":11,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":11}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":12,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":12}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -64,7 +64,7 @@
 | Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span       |
 | TextInput  | `{"text_input":{}}`                                                                                                                                                              | Uncontrolled single-line leaf with core-owned live edit state  |
 | Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                  |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown                            |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`      |
 | Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll` or `list`; either key fails decode |
 | PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value              |
 | Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                             |
@@ -76,6 +76,58 @@
 - A View with a scroll axis is a scroll container: it clips like `overflow: "hidden"` and lays out as a CSS scroll container, Taffy `Overflow::Scroll` on each scroll axis (with no scrollbar gutter) and `Overflow::Hidden` on the other. As in CSS, its automatic minimum size is zero and its children are still flex items of its padding box: a child with nonzero `shrink` shrinks along the main axis to fit. JS `ScrollView` therefore wraps its children in a content View with `shrink: 0`, as React Native does, and lays it along the scroll axis (column for vertical, row for horizontal).
 - The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. This version has no `onScroll` event and no `scrollTo`; both are later stages.
 - No handler IDs or functions cross the wire; press is native event interest.
+
+### Accessibility (v12)
+
+```json
+"accessibility": {
+  "role": "button",
+  "label": "Save",
+  "hint": "Saves the document",
+  "hidden": false,
+  "state": { "disabled": false, "selected": false, "checked": "mixed",
+             "expanded": true, "busy": false }
+}
+```
+
+- One optional, retained prop on View, Text, TextInput and Image (all common props
+  shapes). Raw has no props. Inline Text spans store it without effect, as they do
+  `focusable`.
+- Exact object: every field optional; unknown keys, `null`, wrong types and arrays fail
+  decode. `state` is an exact object of optional booleans, except `checked`, which is
+  `true`, `false` or `"mixed"`.
+- `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
+  `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
+  `toolbar`, `alert`, `textbox`. Unknown values (including other casings) fail decode.
+  `none` is not the same as absent: it makes a node that would get an implicit role
+  transparent. `textbox` names an editable text field; a TextInput publishes that
+  role natively without declaring it.
+- `label` and `hint` are UTF-8 strings of at most 4096 bytes each
+  (`MAX_ACCESSIBILITY_TEXT_BYTES`). Live decoding checks the length against that cap and
+  the remaining batch text budget before copying.
+- Canonical form: an empty `label` or `hint`, `hidden`, `disabled` or `busy` set to
+  false, an empty `state` and an empty object all equal absence, and `Tree::apply`
+  stores an empty declaration as none. `selected`, `checked` and `expanded` are
+  tri-state: absent means not applicable, which differs from `false`. Snapshots and
+  serde output omit absent fields.
+- Patch the whole object with `"keep"`, `"reset"` or `{"set":DECLARATION}`. Setting an
+  empty declaration equals reset. Patching it on Raw or a root is a `kind` error, like
+  any patch of those.
+- Labels and hints count toward `total_text_bytes` while retained and toward
+  `batch_text_bytes` for every declaration in a create or Set patch, even an unchanged
+  one. Destroy releases them. A failed batch restores the old declaration and both
+  budgets.
+- A real retained change sets `NodeChange::accessibility`. It invalidates neither
+  layout nor paint: the GPUI renderer does no derived-state work for an
+  accessibility-only change (not even the paragraph re-read other inline-span changes
+  cause). This stage only stores the declaration; mapping roles, labels, hints and
+  state into the AccessKit snapshot is the next stage.
+- JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
+  TextInput and Image: `accessibilityRole`, `accessibilityLabel` or `aria-label`,
+  `accessibilityHint`, `accessibilityState`, `accessibilityElementsHidden` or
+  `aria-hidden`. Where both members of an alias pair are set, the ARIA name wins; an
+  `undefined` member does not count. `Pressable` defaults `accessibilityRole` to
+  `"button"`. The emitter sends the canonical declaration, so equal props emit no patch.
 
 ### Hover, pressed and cursor
 
@@ -209,7 +261,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":11,"ops":[]}`. Both fields are required.
+A Batch is `{"version":12,"ops":[]}`. Both fields are required.
 
 | Op      | Exact example                                              | Semantics                                    |
 | ------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -229,7 +281,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 11,
+  "version": 12,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -470,17 +522,17 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name       | Limit                     | Includes                                                                                                         |
-| ----------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| depth             | 256                       | Ancestors between a reachable node and its window root                                                           |
-| nodes             | 100000                    | Roots, attached and detached nodes                                                                               |
-| ops               | 100000                    | All operations in one batch                                                                                      |
-| text_bytes        | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                 |
-| total_text_bytes  | 16777216                  | All retained raw strings, live input text and placeholders                                                       |
-| image_bytes       | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                 |
-| batch_image_bytes | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                       |
-| total_image_bytes | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                         |
-| batch_text_bytes  | 16777216                  | Each raw create/text string and input default_value, placeholder or value string in creates/patches, once per op |
+| Budget name       | Limit                     | Includes                                                                                                                                        |
+| ----------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| depth             | 256                       | Ancestors between a reachable node and its window root                                                                                          |
+| nodes             | 100000                    | Roots, attached and detached nodes                                                                                                              |
+| ops               | 100000                    | All operations in one batch                                                                                                                     |
+| text_bytes        | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                |
+| total_text_bytes  | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels and hints                                                      |
+| image_bytes       | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                |
+| batch_image_bytes | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                      |
+| total_image_bytes | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                        |
+| batch_text_bytes  | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, and accessibility label and hint in creates/patches, once per op |
 
 - Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
@@ -491,7 +543,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":11}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":12}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -521,10 +573,10 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 ### Check order
 
 - Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops.
-- Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap.
+- Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → controlled `value` (`input_mode`) → scroll/list (`kind`) → default_value then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
-- Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`).
+- Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix → cycle → insertion anchor → depth.
 - Remove: child existence → child's parent matches supplied parent.
@@ -561,3 +613,5 @@ Version 9 changes add the discrete `change_text` event with its full-snapshot pa
 Version 10 adds uncontrolled leaf TextInput, core-owned EditState and text accounting, typed input_mode/input_text errors, input declaration invalidations and ordered discrete submit events.
 
 Version 11 adds the Image leaf, dedicated source budgets, atomic source/request patches, image declaration invalidations and reserved ordered/default-priority image lifecycle events. Pixel loading and event production are later stages.
+
+Version 12 adds the retained, patchable `accessibility` declaration on View, Text, TextInput and Image, with a closed role catalogue, 4096-byte labels and hints charged to the text budgets, and the `accessibility` change-set flag. Native assistive-technology mapping is a later stage.

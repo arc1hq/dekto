@@ -4,7 +4,7 @@ Each JSON file is an independent runtime session:
 `{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
 Register roots in order, then process steps in order on the same Tree.
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
-An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 11 stable codes);
+An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 12 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
 
 Snapshots include every retained node in ascending ID order, including detached
@@ -34,3 +34,12 @@ Startup and Acknowledgement messages. Native state semantics are tested in Rust,
 live-engine tests expand them to limit and limit+1 strings, avoiding checked-in
 eleven-megabyte data strings. Image transaction and batch/retained budget edges
 are covered by `crates/tansy-core/tests/image.rs`.
+
+`accessibility.json` covers the v12 `accessibility` prop on View, Text, inline spans,
+TextInput and Image: every role and state field, canonical storage (empty strings,
+false flags and empty objects equal absence), whole-object keep/reset/set patches,
+the 4096-byte label and hint bounds at exactly the limit and one byte over (ASCII,
+two-, three- and four-byte characters), `kind` errors with rollback of an earlier
+accepted op, and decode errors for unknown or miscased roles, `null`, arrays, extra
+keys and wrong `checked` values. Budget accounting and rollback edges are covered by
+`crates/tansy-core/tests/accessibility.rs`.

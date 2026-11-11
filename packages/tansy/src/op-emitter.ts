@@ -1,3 +1,7 @@
+import {
+  accessibilityDeclaration,
+  accessibilityEqual,
+} from "./accessibility.js";
 import type { Host } from "./host.js";
 import {
   type Kind,
@@ -78,6 +82,7 @@ export function createEmitter(
         if (Object.keys(current.pressedStyle).length)
           props.pressed_style = current.pressedStyle;
         if (current.props.focusable) props.focusable = true;
+        if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
           props.focusable = current.props.focusable ?? true;
           if (current.props.defaultValue !== undefined)
@@ -259,6 +264,11 @@ export function createEmitter(
       list?.item_extent !== previousList?.item_extent ||
       list?.overscan !== previousList?.overscan;
     const scrollChanged = scroll !== (instance.props.scroll ?? "none");
+    const accessibility = accessibilityDeclaration(props);
+    const accessibilityChanged = !accessibilityEqual(
+      accessibility,
+      instance.accessibility,
+    );
     const inputPatch: PropsPatch = {};
     if (instance.type === "TextInput") {
       if (props.placeholder !== instance.props.placeholder)
@@ -314,6 +324,7 @@ export function createEmitter(
     instance.hoverStyle = hoverStyle;
     instance.focusStyle = focusStyle;
     instance.pressedStyle = pressedStyle;
+    instance.accessibility = accessibility;
     if (
       instance.id !== null &&
       (styleChanged ||
@@ -325,6 +336,7 @@ export function createEmitter(
         hiddenChanged ||
         scrollChanged ||
         listChanged ||
+        accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
     ) {
       const patch: PropsPatch = { ...inputPatch };
@@ -349,6 +361,8 @@ export function createEmitter(
       if (listChanged) patch.list = list ? { set: list } : "reset";
       if (scrollChanged)
         patch.scroll = scroll === "none" ? "reset" : { set: scroll };
+      if (accessibilityChanged)
+        patch.accessibility = accessibility ? { set: accessibility } : "reset";
       ops.push({ op: "patch", id: nativeId(instance), props: patch });
     }
   }

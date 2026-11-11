@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
+import type { AccessibilityProps } from "./accessibility.js";
 import { dispatchAtPriority } from "./events.js";
 import { fatalMessage } from "./fatal.js";
 import type { FocusProps } from "./focus-props.js";
@@ -16,7 +17,7 @@ import {
   type ViewStyle,
 } from "./style.js";
 
-export interface ViewProps extends FocusProps<ViewStyle> {
+export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
   children?: ReactNode;
   style?: StyleInput<ViewStyle>;
   /**
@@ -36,7 +37,7 @@ export interface ViewProps extends FocusProps<ViewStyle> {
   onPress?: () => void;
 }
 /** Uncontrolled single-line native input; later defaultValue changes are ignored. */
-export interface ImageProps extends FocusProps<ViewStyle> {
+export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
   source: import("./protocol.js").ImageSource;
   resizeMode?: import("./protocol.js").ResizeMode;
   style?: StyleInput<ViewStyle>;
@@ -52,7 +53,9 @@ export interface ImageProps extends FocusProps<ViewStyle> {
 export function Image(props: ImageProps): ReactNode {
   return createElement("Image", props);
 }
-export interface TextInputProps extends FocusProps<TextStyle> {
+export interface TextInputProps
+  extends FocusProps<TextStyle>,
+    AccessibilityProps {
   /** Initial text, never the live edit buffer. */
   defaultValue?: string;
   placeholder?: string;
@@ -76,7 +79,7 @@ export function TextInput(props: TextInputProps): ReactNode {
     focusable: props.focusable ?? true,
   });
 }
-export interface TextProps extends FocusProps<TextStyle> {
+export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
   children?: ReactNode;
   style?: StyleInput<TextStyle>;
   /** As `ViewProps.hoverStyle`; on a nested Text it applies to that span only. */
@@ -92,7 +95,9 @@ export interface TextProps extends FocusProps<TextStyle> {
  * `{ pressed }`: that form needs a JS render per state change, and these states are
  * evaluated natively so they stay live while JS is busy.
  */
-export interface PressableProps extends FocusProps<ViewStyle> {
+export interface PressableProps
+  extends FocusProps<ViewStyle>,
+    AccessibilityProps {
   children?: ReactNode;
   onPress?: () => void;
   style?: StyleInput<ViewStyle>;
@@ -152,11 +157,12 @@ export function ScrollView(props: ScrollViewProps): ReactNode {
 export function Text(props: TextProps): ReactNode {
   return createElement("Text", props);
 }
-/** A View that presses; see `PressableProps`. */
+/** A View that presses; see `PressableProps`. Its role defaults to `"button"`. */
 export function Pressable(props: PressableProps): ReactNode {
   return createElement("View", {
     ...props,
     focusable: props.focusable ?? true,
+    accessibilityRole: props.accessibilityRole ?? "button",
   });
 }
 /** Per-runtime state is instantiated lazily so importing the package needs no host. */

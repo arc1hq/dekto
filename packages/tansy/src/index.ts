@@ -1,5 +1,6 @@
 /// <reference path="./reconciler.d.ts" />
 
+export type { AccessibilityProps } from "./accessibility.js";
 export type { Fatal, Host } from "./host.js";
 export { List, type ListProps } from "./list.js";
 export * from "./protocol.js";

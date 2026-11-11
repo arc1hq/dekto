@@ -55,6 +55,49 @@ use tansy_core::{
 };
 use text::{ParagraphState, Rebuild};
 
+/// Whether a commit changed nothing about a node but its accessibility declaration.
+/// The declaration affects neither layout nor paint, and the accessibility snapshot is
+/// rebuilt from the tree on every frame while an adapter is active, so such a change
+/// needs no derived-state work, not even the paragraph re-read an inline span's
+/// changes otherwise cause.
+fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
+    let tansy_core::NodeChange {
+        id: _,
+        accessibility,
+        created,
+        style,
+        hover_style,
+        focus_style,
+        pressed_style,
+        press,
+        focusable,
+        hidden,
+        scroll,
+        list,
+        input,
+        image,
+        text,
+        parent,
+        children,
+    } = *change;
+    accessibility
+        && !(created
+            || style
+            || hover_style
+            || focus_style
+            || pressed_style
+            || press
+            || focusable
+            || hidden
+            || scroll
+            || list
+            || input
+            || image
+            || text
+            || parent
+            || children)
+}
+
 /// Deterministic work counters, the evidence for incrementality tests and benchmarks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counters {
@@ -315,7 +358,7 @@ impl Renderer {
         for &(change, node) in &live_changes {
             // Fresh paragraphs read the final core subtree in `finish`; existing
             // parents' child changes cover newly created inline content too.
-            if change.created {
+            if change.created || accessibility_only(change) {
                 continue;
             }
             let owned = self.nodes.slot(change.id).filter(|&slot| {

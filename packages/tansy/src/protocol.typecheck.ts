@@ -36,6 +36,15 @@ export type ContractTypeChecks = [
     { pressed_style: { cursor: "grab" } } extends TextNodeProps ? true : false
   >,
   Reject<{ hover_style: { set: null } } extends PropsPatch ? true : false>,
+  Reject<{ accessibility: null } extends Props ? true : false>,
+  Reject<{ accessibility: { role: "slider" } } extends Props ? true : false>,
+  Reject<
+    { accessibility: { state: { checked: "true" } } } extends TextNodeProps
+      ? true
+      : false
+  >,
+  Reject<{ accessibility: { label: 1 } } extends Props ? true : false>,
+  Reject<{ accessibility: { set: null } } extends PropsPatch ? true : false>,
 ];
 
 import type { z } from "zod";
@@ -138,6 +147,30 @@ export type SchemaAgreement = [
   >,
   Assert<
     [Exact<z.infer<typeof Schema.styleSchema>>] extends [Wire.Style]
+      ? true
+      : false
+  >,
+  Assert<
+    [Wire.Accessibility] extends [Exact<z.infer<typeof Schema.accessibility>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.accessibility>>] extends [Wire.Accessibility]
+      ? true
+      : false
+  >,
+  Assert<
+    [Wire.AccessibilityRole] extends [
+      Exact<z.infer<typeof Schema.accessibilityRole>>,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.accessibilityRole>>] extends [
+      Wire.AccessibilityRole,
+    ]
       ? true
       : false
   >,

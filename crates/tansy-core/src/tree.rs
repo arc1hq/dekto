@@ -46,7 +46,8 @@ struct Node {
 }
 
 // Arena nodes are inline; growing each record penalizes mounts even without lists.
-const _: () = assert!(size_of::<Node>() <= 488);
+// The out-of-line accessibility declaration in `Props` took this from 488 to 496.
+const _: () = assert!(size_of::<Node>() <= 496);
 
 /// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
 #[derive(Clone, Copy)]
@@ -330,6 +331,8 @@ pub struct NodeChange {
     pub input: bool,
     /// Image source, geometry or lifecycle interests changed.
     pub image: bool,
+    /// The accessibility declaration changed. It affects neither layout nor paint.
+    pub accessibility: bool,
     /// Raw text content changed.
     pub text: bool,
     /// Parent identity changed, including attachment and detachment.
@@ -354,6 +357,7 @@ impl NodeChange {
             list: false,
             input: false,
             image: false,
+            accessibility: false,
             text: false,
             parent: false,
             children: false,
@@ -624,7 +628,7 @@ impl Tree {
                         .sum()
                 }),
                 _ => 0,
-            };
+            } + batch_accessibility_bytes(op);
             bytes = bytes.checked_add(op_bytes).ok_or_else(|| {
                 fail(Reason::Limit {
                     resource: Resource::BatchTextBytes,
@@ -772,6 +776,7 @@ impl Tree {
                 || change.list
                 || change.input
                 || change.image
+                || change.accessibility
                 || change.text
                 || change.parent
                 || change.children
@@ -933,7 +938,18 @@ impl Tree {
             Patch::Reset => current.list = None,
             Patch::Set(value) => current.list = Some(value),
         }
+        match props.accessibility.map(|accessibility| *accessibility) {
+            None | Some(Patch::Keep) => {}
+            Some(Patch::Reset) => current.accessibility = None,
+            Some(Patch::Set(value)) => {
+                current.accessibility = crate::accessibility::canonical(Some(Box::new(value)));
+            }
+        }
         let conflict = current.list.is_some() && current.scroll != Scroll::None;
+        let declared = (
+            crate::accessibility::declaration_bytes(old.accessibility.as_deref()),
+            crate::accessibility::declaration_bytes(current.accessibility.as_deref()),
+        );
         journal.push(Undo::Props {
             slot,
             props: Box::new(old),
@@ -941,6 +957,8 @@ impl Tree {
         if conflict {
             return Err(Reason::Conflict { id });
         }
+        // The journal entry above restores the old declaration if this fails.
+        self.text_bytes = self.text_total(declared.0, declared.1)?;
         if let NodeKind::Element(Kind::Image(image)) = &self.node(slot).kind {
             validate_image(id, image)?;
         }
@@ -1067,9 +1085,20 @@ impl Tree {
         Ok(())
     }
 
+    /// Stores a created node's declaration in canonical form and charges its label and
+    /// hint to the retained text budget.
+    fn charge_declaration(&mut self, kind: &mut Kind) -> Result<(), Reason> {
+        if let Some(props) = kind_props_mut(kind) {
+            props.accessibility = crate::accessibility::canonical(props.accessibility.take());
+            let declared = crate::accessibility::declaration_bytes(props.accessibility.as_deref());
+            self.text_bytes = self.text_total(0, declared)?;
+        }
+        Ok(())
+    }
+
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
-            Op::Create { id, kind } => {
+            Op::Create { id, mut kind } => {
                 if id.get() < FIRST_NODE_ID
                     || self.high_water.is_some_and(|high_water| id <= high_water)
                 {
@@ -1108,6 +1137,7 @@ impl Tree {
                 } else {
                     None
                 };
+                self.charge_declaration(&mut kind)?;
                 let (slot, reused) = self.allocate(Node {
                     edit_state,
                     id,
@@ -1418,28 +1448,66 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.hidden = props.hidden != current.hidden;
     change.scroll = props.scroll != current.scroll;
     change.list = props.list != current.list;
+    // Both sides are canonical, so an empty declaration never differs from none.
+    change.accessibility = props.accessibility != current.accessibility;
 }
 
 fn common_props(kind: &NodeKind) -> Option<&Props> {
     match kind {
-        NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
-        NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
-        NodeKind::Element(Kind::Image(image)) => Some(&image.props),
-        _ => None,
+        NodeKind::Element(kind) => kind_props(kind),
+        NodeKind::Root => None,
     }
 }
 
 fn owned_text_bytes(node: &Node) -> usize {
-    match &node.kind {
-        NodeKind::Element(Kind::Raw(text)) => text.len(),
-        NodeKind::Element(Kind::TextInput(input)) => {
-            node.edit_state
-                .as_ref()
-                .unwrap_or_else(|| unreachable!("input owns state"))
-                .text()
-                .len()
-                + input.placeholder.len()
+    let declared = crate::accessibility::declaration_bytes(
+        common_props(&node.kind).and_then(|props| props.accessibility.as_deref()),
+    );
+    declared
+        + match &node.kind {
+            NodeKind::Element(Kind::Raw(text)) => text.len(),
+            NodeKind::Element(Kind::TextInput(input)) => {
+                node.edit_state
+                    .as_ref()
+                    .unwrap_or_else(|| unreachable!("input owns state"))
+                    .text()
+                    .len()
+                    + input.placeholder.len()
+            }
+            _ => 0,
         }
+}
+
+/// Common props of every kind that has them; Raw has none.
+fn kind_props(kind: &Kind) -> Option<&Props> {
+    match kind {
+        Kind::View(props) | Kind::Text(props) => Some(props),
+        Kind::TextInput(input) => Some(&input.props),
+        Kind::Image(image) => Some(&image.props),
+        Kind::Raw(_) => None,
+    }
+}
+
+fn kind_props_mut(kind: &mut Kind) -> Option<&mut Props> {
+    match kind {
+        Kind::View(props) | Kind::Text(props) => Some(props),
+        Kind::TextInput(input) => Some(&mut input.props),
+        Kind::Image(image) => Some(&mut image.props),
+        Kind::Raw(_) => None,
+    }
+}
+
+/// Label and hint bytes an op carries, charged to the batch text budget: every
+/// declaration in a create and every replacement in a patch, even an unchanged one.
+fn batch_accessibility_bytes(op: &Op) -> usize {
+    match op {
+        Op::Create { kind, .. } => crate::accessibility::declaration_bytes(
+            kind_props(kind).and_then(|props| props.accessibility.as_deref()),
+        ),
+        Op::Patch { props, .. } => match props.accessibility.as_deref() {
+            Some(Patch::Set(declaration)) => declaration.text_bytes(),
+            Some(Patch::Keep | Patch::Reset) | None => 0,
+        },
         _ => 0,
     }
 }

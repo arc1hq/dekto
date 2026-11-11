@@ -125,7 +125,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 11,
+          version: 12,
           ops: [
             {
               op: "create",
@@ -244,7 +244,7 @@ test("shared Image source byte boundaries", () => {
   for (const { variant, limit } of fixture.source_boundaries) {
     for (const excess of [0, 1]) {
       const batch = {
-        version: 11,
+        version: 12,
         ops: [
           {
             op: "create",

@@ -1,9 +1,21 @@
 import type { ReactNode } from "react";
+import {
+  type AccessibilityProps,
+  accessibilityDeclaration,
+} from "./accessibility.js";
 import type { FocusProps } from "./focus-props.js";
-import type { ChangeTextEvent, ListConfig, Scroll, Style } from "./protocol.js";
+import type {
+  Accessibility,
+  ChangeTextEvent,
+  ListConfig,
+  Scroll,
+  Style,
+} from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 /** Host props share a wire-compatible style input; component validation enforces kind. */
-export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
+export interface HostProps
+  extends FocusProps<ViewStyle | TextStyle>,
+    AccessibilityProps {
   source?: import("./protocol.js").ImageSource;
   resizeMode?: import("./protocol.js").ResizeMode;
   onLoadStart?: () => void;
@@ -57,11 +69,15 @@ interface Styles {
   focusStyle: Style;
   pressedStyle: Style;
 }
-export interface ViewNode extends ChildLinks, Children, Styles {
+/** Canonical wire accessibility declaration, kept to diff against the next props. */
+interface Semantics {
+  accessibility: Accessibility | undefined;
+}
+export interface ViewNode extends ChildLinks, Children, Styles, Semantics {
   type: "View";
   props: HostProps;
 }
-export interface TextNode extends ChildLinks, Children, Styles {
+export interface TextNode extends ChildLinks, Children, Styles, Semantics {
   type: "Text";
   props: HostProps;
 }
@@ -69,11 +85,11 @@ export interface RawNode extends ChildLinks {
   type: "Raw";
   text: string;
 }
-export interface TextInputNode extends ChildLinks, Children, Styles {
+export interface TextInputNode extends ChildLinks, Children, Styles, Semantics {
   type: "TextInput";
   props: HostProps;
 }
-export interface ImageNode extends ChildLinks, Children, Styles {
+export interface ImageNode extends ChildLinks, Children, Styles, Semantics {
   type: "Image";
   props: HostProps;
   request: number;
@@ -108,6 +124,7 @@ export function makeElement(
       type,
       "pressedStyle",
     ),
+    accessibility: accessibilityDeclaration(props),
     id: null,
     parent: null,
     previous: null,

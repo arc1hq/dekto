@@ -1,6 +1,7 @@
 import { z } from "zod";
 /** Every wire change requires a matching native version. */
 import {
+  MAX_ACCESSIBILITY_TEXT_BYTES,
   MAX_IMAGE_DATA_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
@@ -43,6 +44,54 @@ export const list = z
   })
   .refine((value) => !("overscan" in value) || value.overscan !== undefined);
 export const cursor = z.enum(["default", "pointer", "text"]);
+export const accessibilityRole = z.enum([
+  "none",
+  "button",
+  "link",
+  "text",
+  "header",
+  "image",
+  "checkbox",
+  "switch",
+  "radio",
+  "radiogroup",
+  "tab",
+  "tablist",
+  "list",
+  "menu",
+  "menuitem",
+  "toolbar",
+  "alert",
+  "textbox",
+]);
+const accessibilityText = z
+  .string()
+  .refine(
+    (value) =>
+      value.length <= MAX_ACCESSIBILITY_TEXT_BYTES &&
+      wellFormed(value) &&
+      new TextEncoder().encode(value).length <= MAX_ACCESSIBILITY_TEXT_BYTES,
+  );
+export const accessibilityState = z
+  .strictObject({
+    disabled: z.boolean(),
+    selected: z.boolean(),
+    checked: z.union([z.boolean(), z.literal("mixed")]),
+    expanded: z.boolean(),
+    busy: z.boolean(),
+  })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
+export const accessibility = z
+  .strictObject({
+    role: accessibilityRole,
+    label: accessibilityText,
+    hint: accessibilityText,
+    hidden: z.boolean(),
+    state: accessibilityState,
+  })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const length = z.union([
   z.literal("auto"),
   z.strictObject({ points: nonnegative }),
@@ -91,6 +140,7 @@ export const props = z
     hidden: z.boolean(),
     scroll,
     list,
+    accessibility,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -104,6 +154,7 @@ export const textProps = z
     press: z.boolean(),
     focusable: z.boolean(),
     hidden: z.boolean(),
+    accessibility,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -192,6 +243,7 @@ export const propsPatch = z
     hidden: patch(z.boolean()),
     scroll: patch(scroll),
     list: patch(list),
+    accessibility: patch(accessibility),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));

@@ -33,15 +33,27 @@ pub(super) fn snapshot(tree: &Tree) -> Value {
     )
 }
 
+/// Label and hint bytes a node's accessibility declaration retains.
+fn declared(props: &Props) -> usize {
+    props
+        .accessibility
+        .as_deref()
+        .map_or(0, Accessibility::text_bytes)
+}
+
 pub(super) fn invariants(tree: &Tree) {
     let bytes: usize = tree
         .nodes()
         .map(|node| match node.kind() {
             NodeKind::Element(Kind::Raw(value)) => value.len(),
             NodeKind::Element(Kind::TextInput(input)) => {
-                tree.edit_state(node.id()).unwrap().text().len() + input.placeholder.len()
+                tree.edit_state(node.id()).unwrap().text().len()
+                    + input.placeholder.len()
+                    + declared(&input.props)
             }
-            _ => 0,
+            NodeKind::Element(Kind::View(props) | Kind::Text(props)) => declared(props),
+            NodeKind::Element(Kind::Image(image)) => declared(&image.props),
+            NodeKind::Root => 0,
         })
         .sum();
     assert_eq!(bytes, tree.text_bytes());

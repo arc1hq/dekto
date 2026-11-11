@@ -106,16 +106,31 @@ pub struct Props {
         )
     )]
     pub list: Option<Box<ListConfig>>,
+    /// Declared accessibility semantics on every kind with props; no layout or paint
+    /// effect. Stored out of line, and `None` is the canonical form of an empty
+    /// declaration. Inline Text spans store it without effect.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::accessibility::decode_declaration"
+        )
+    )]
+    pub accessibility: Option<Box<crate::Accessibility>>,
 }
 
 // These records travel through every mount, including non-list trees. Keep cold list
 // data out of line: larger inline records measurably regress first-mount throughput.
-const _: () = assert!(size_of::<Props>() <= 384);
+// Props was exactly 384 bytes before accessibility; its one out-of-line pointer adds 8.
+const _: () = assert!(size_of::<Props>() <= 392);
 // Every op of every mount has this size, so Patch keeps input-only fields out of line.
 // `Op::Patch` is the largest variant: an 8-byte id plus `PropsPatch`. Before inputs,
 // `PropsPatch` held 413 bytes padded to 416; the one-pointer input group makes it 421,
-// padded to 424. Image adds a second pointer, taking Op from 432 to 440 bytes.
-const _: () = assert!(size_of::<Op>() <= 440);
+// padded to 424. Image adds a second pointer, taking Op from 432 to 440 bytes. The
+// out-of-line accessibility patch adds a third, taking it to 448 (`Patch<Box<_>>` inline
+// would cost 16, because `Box` has a single niche and `Patch` needs two).
+const _: () = assert!(size_of::<Op>() <= 448);
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
@@ -182,6 +197,10 @@ pub struct PropsPatch {
     /// Keep, reset or replace the View-only list configuration.
     /// Replacement data is stored out of line to keep non-list operations compact.
     pub list: Patch<Box<ListConfig>>,
+    /// Keep, reset or replace the whole accessibility declaration on any kind with
+    /// props, stored out of line. `None` and `Some(Patch::Keep)` both keep it; setting
+    /// an empty declaration equals resetting it.
+    pub accessibility: Option<Box<Patch<crate::Accessibility>>>,
 }
 
 /// Uncontrolled leaf input declaration. Live text belongs to the node's `EditState`.
@@ -347,6 +366,8 @@ mod text_props {
         focusable: bool,
         #[serde(default)]
         hidden: bool,
+        #[serde(default, deserialize_with = "crate::accessibility::decode_declaration")]
+        accessibility: Option<Box<crate::Accessibility>>,
     }
 
     #[derive(serde::Serialize)]
@@ -361,12 +382,20 @@ mod text_props {
         press: bool,
         focusable: bool,
         hidden: bool,
+        #[serde(skip_serializing_if = "undeclared")]
+        accessibility: &'a Option<Box<crate::Accessibility>>,
     }
 
     // serde passes a reference to the borrowed field.
     #[allow(clippy::trivially_copy_pass_by_ref)]
     fn empty(overlay: &&Overlay) -> bool {
         overlay.is_empty()
+    }
+
+    // serde passes a reference to the borrowed field.
+    #[allow(clippy::trivially_copy_pass_by_ref, clippy::ref_option)]
+    fn undeclared(declaration: &&Option<Box<crate::Accessibility>>) -> bool {
+        declaration.is_none()
     }
 
     pub(super) fn serialize<S: serde::Serializer>(
@@ -385,6 +414,7 @@ mod text_props {
                 press: props.press,
                 focusable: props.focusable,
                 hidden: props.hidden,
+                accessibility: &props.accessibility,
             },
             serializer,
         )
@@ -401,6 +431,7 @@ mod text_props {
             press,
             focusable,
             hidden,
+            accessibility,
         } = serde::Deserialize::deserialize(deserializer)?;
         Ok(Props {
             style,
@@ -412,6 +443,7 @@ mod text_props {
             hidden,
             scroll: Scroll::None,
             list: None,
+            accessibility,
         })
     }
 }
@@ -731,7 +763,7 @@ fn is_scalar_boundary(text: &str, offset: Utf16Offset) -> bool {
 /// Decodes `T` only from a map. Derived struct decoding also accepts a sequence, which
 /// the TypeScript schema rejects; both decoders must give the same outcome.
 #[cfg(feature = "serde")]
-struct MapOnly<T>(T);
+pub(crate) struct MapOnly<T>(pub(crate) T);
 
 #[cfg(feature = "serde")]
 impl<T: serde::Serialize> serde::Serialize for MapOnly<T> {
@@ -1061,6 +1093,8 @@ mod props_patch {
         scroll: Patch<Scroll>,
         #[serde(default)]
         list: Patch<Box<ListConfig>>,
+        #[serde(default)]
+        accessibility: Patch<crate::Accessibility>,
     }
 
     impl From<Wire> for PropsPatch {
@@ -1094,6 +1128,8 @@ mod props_patch {
                 hidden: wire.hidden,
                 scroll: wire.scroll,
                 list: wire.list,
+                accessibility: (wire.accessibility != Patch::Keep)
+                    .then(|| Box::new(wire.accessibility)),
             }
         }
     }
@@ -1124,6 +1160,10 @@ mod props_patch {
                 hidden: patch.hidden,
                 scroll: patch.scroll,
                 list: patch.list,
+                accessibility: patch
+                    .accessibility
+                    .map(|accessibility| *accessibility)
+                    .unwrap_or_default(),
             }
         }
     }
@@ -1175,6 +1215,12 @@ mod input_props {
         change_text: bool,
         #[serde(default)]
         submit: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::accessibility::decode_declaration"
+        )]
+        accessibility: Option<Box<crate::Accessibility>>,
     }
 
     fn enabled() -> bool {
@@ -1198,6 +1244,7 @@ mod input_props {
                     press: wire.press,
                     focusable: wire.focusable,
                     hidden: wire.hidden,
+                    accessibility: wire.accessibility,
                     ..Props::default()
                 },
                 default_value: wire.default_value,
@@ -1228,6 +1275,7 @@ mod input_props {
                 value: input.value,
                 change_text: input.change_text,
                 submit: input.submit,
+                accessibility: input.props.accessibility,
             }
         }
     }
@@ -1385,6 +1433,12 @@ mod image_props {
         focusable: bool,
         #[serde(default)]
         hidden: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::accessibility::decode_declaration"
+        )]
+        accessibility: Option<Box<crate::Accessibility>>,
     }
 
     impl From<Wire> for ImageProps {
@@ -1403,6 +1457,7 @@ mod image_props {
                     press: wire.press,
                     focusable: wire.focusable,
                     hidden: wire.hidden,
+                    accessibility: wire.accessibility,
                     ..Props::default()
                 },
             }
@@ -1424,6 +1479,7 @@ mod image_props {
                 press: image.props.press,
                 focusable: image.props.focusable,
                 hidden: image.props.hidden,
+                accessibility: image.props.accessibility,
             }
         }
     }

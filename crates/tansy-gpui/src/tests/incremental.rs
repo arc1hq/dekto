@@ -146,6 +146,94 @@ fn frame_without_changes_only_paints() -> TestResult {
 }
 
 #[::core::prelude::v1::test]
+fn accessibility_only_patches_skip_layout_text_and_paint_invalidation() -> TestResult {
+    use tansy_core::{
+        Accessibility, AccessibilityRole, AccessibilityText, ImageProps, ImageRequest,
+        ImageRequestId, ImageSource, Patch, PropsPatch, ResizeMode,
+    };
+    let paragraph = id(1_000_000);
+    let span = id(1_000_001);
+    let input = id(1_000_003);
+    let image = id(1_000_004);
+    for shape in SHAPES {
+        let mut tree = mounted(shape)?;
+        tree.work(vec![
+            Op::Create {
+                id: paragraph,
+                kind: Kind::Text(Props::default()),
+            },
+            Op::Create {
+                id: span,
+                kind: Kind::Text(Props::default()),
+            },
+            Op::Create {
+                id: id(1_000_002),
+                kind: Kind::Raw("span".into()),
+            },
+            Op::Create {
+                id: input,
+                kind: Kind::TextInput(Box::default()),
+            },
+            Op::Create {
+                id: image,
+                kind: Kind::Image(Box::new(ImageProps {
+                    props: Props::default(),
+                    source: ImageRequest {
+                        request: ImageRequestId::new(1)?,
+                        value: ImageSource::Bundle("a.png".into()),
+                    }
+                    .into(),
+                    resize_mode: ResizeMode::Contain,
+                    load_start: false,
+                    load: false,
+                    error: false,
+                })),
+            },
+            Op::Append {
+                parent: span,
+                child: id(1_000_002),
+            },
+            Op::Append {
+                parent: paragraph,
+                child: span,
+            },
+            Op::Append {
+                parent: id(0),
+                child: paragraph,
+            },
+            Op::Append {
+                parent: id(0),
+                child: input,
+            },
+            Op::Append {
+                parent: id(0),
+                child: image,
+            },
+        ])?;
+        // A frame without changes is the floor: one paint walk over visible nodes.
+        let idle = tree.refresh();
+        for node in [tree.mounted.tile, paragraph, span, input, image] {
+            let declaration = Accessibility {
+                role: Some(AccessibilityRole::Button),
+                label: AccessibilityText::new(format!("node {}", node.get()))?,
+                ..Accessibility::default()
+            };
+            for update in [Patch::Set(declaration), Patch::Reset] {
+                let work = tree.work(vec![Op::Patch {
+                    id: node,
+                    props: PropsPatch {
+                        accessibility: Some(Box::new(update)),
+                        ..PropsPatch::default()
+                    },
+                }])?;
+                assert_eq!(work, idle, "{} {node:?}", shape.name());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
 fn structural_edits_reread_only_the_changed_child_list() -> TestResult {
     let mut tree = mounted(Shape::Reflow)?;
     let rows = tree.cx.update(|_, cx| {

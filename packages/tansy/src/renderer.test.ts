@@ -49,7 +49,8 @@ globalThis.api={
  hostScroll(scroll){root.render(h('View',{scroll},h(Text,null,'content')))},
  textScroll(){root.render(h(Boundary,null,h('Text',{scroll:'vertical'},'bad')))},
  pressable(props){root.render(h(Pressable,props,h(Text,{style:{cursor:'pointer'},hoverStyle:props.link},'label')))},
- badOverlay(){root.render(h(Boundary,null,h(View,{hoverStyle:{gap:-1}})))}
+ badOverlay(){root.render(h(Boundary,null,h(View,{hoverStyle:{gap:-1}})))},
+ accessible(p){root.render(h(View,p.view,h(Text,p.text,'title',h(Text,p.span,'span')),h(Pressable,p.pressable,h(Text,null,'go')),h(TextInput,p.input),h(Image,{source:{bundle:'logo.png'},...p.image})))}
 };`;
 const compiled = await build({
   stdin: {
@@ -100,6 +101,7 @@ type API = {
   textScroll(): void;
   pressable(props: Record<string, unknown>): void;
   badOverlay(): void;
+  accessible(props: Record<string, Record<string, unknown>>): void;
 };
 function realm(
   code: string,
@@ -112,9 +114,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 11, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 12, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(11);
+      expect(ack.version).toBe(12);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -727,6 +729,88 @@ scenario("scroll-view", (runtime) => {
   runtime.api.unmount();
   runtime.drain();
 });
+scenario("accessibility", (runtime) => {
+  const props = () => ({
+    view: { accessibilityRole: "toolbar", accessibilityLabel: "Tools" },
+    // The ARIA alias wins over the React Native name.
+    text: {
+      accessibilityRole: "header",
+      "aria-label": "Heading",
+      accessibilityLabel: "ignored",
+    },
+    span: { "aria-hidden": true, accessibilityElementsHidden: false },
+    pressable: {},
+    input: {
+      accessibilityLabel: "Name",
+      accessibilityHint: "",
+      accessibilityState: { disabled: true, busy: false },
+    },
+    image: {
+      accessibilityLabel: "Logo",
+      accessibilityHint: "Company logo",
+      accessibilityState: { selected: false, checked: "mixed" },
+    },
+  });
+  runtime.api.accessible(props());
+  runtime.drain();
+  const created = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && !("raw" in op.kind)
+      ? [Object.values(op.kind)[0]?.accessibility]
+      : [],
+  );
+  expect(created).toEqual([
+    { role: "toolbar", label: "Tools" },
+    { role: "header", label: "Heading" },
+    { hidden: true },
+    // Pressable defaults its role; its label Text declares nothing.
+    { role: "button" },
+    undefined,
+    { label: "Name", state: { disabled: true } },
+    {
+      label: "Logo",
+      hint: "Company logo",
+      state: { selected: false, checked: "mixed" },
+    },
+  ]);
+  // Fresh but equal props send nothing.
+  runtime.api.accessible(props());
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  // One changed label is one patch of the whole declaration.
+  runtime.api.accessible({
+    ...props(),
+    view: { accessibilityRole: "toolbar", accessibilityLabel: "Actions" },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        accessibility: { set: { role: "toolbar", label: "Actions" } },
+      },
+    },
+  ]);
+  // Clearing every prop resets; an explicit role overrides Pressable's default; an
+  // empty label and false flags equal absence.
+  runtime.api.accessible({
+    ...props(),
+    view: { accessibilityRole: "toolbar", accessibilityLabel: "Actions" },
+    pressable: { accessibilityRole: "link" },
+    image: { accessibilityLabel: "", accessibilityState: { busy: false } },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65541,
+      props: { accessibility: { set: { role: "link" } } },
+    },
+    { op: "patch", id: 65545, props: { accessibility: "reset" } },
+  ]);
+});
 scenario("hover-press", (runtime) => {
   const style = { padding: 4, backgroundColor: "#ffffff" };
   const onPress = () => {};
@@ -754,6 +838,7 @@ scenario("hover-press", (runtime) => {
             padding: [8, 4, 4, 4],
           },
           press: true,
+          accessibility: { role: "button" },
         },
       },
     },
@@ -980,7 +1065,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(19);
+  ).toHaveLength(20);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -1027,6 +1112,7 @@ scenario("focus-keyboard", (runtime) => {
         style: { padding: [4, 4, 4, 4] },
         focus_style: { padding: [8, 4, 4, 4] },
         focusable: true,
+        accessibility: { role: "button" },
       },
     },
   });
