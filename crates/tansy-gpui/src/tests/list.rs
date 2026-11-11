@@ -5736,3 +5736,380 @@ fn lb14t_wheel_on_unrelated_scroll_view_cancels_pending_list_reveal() -> TestRes
     assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
     Ok(())
 }
+
+fn windowed_rows_op(
+    count: u32,
+    revision: u64,
+    runs: &[(u32, u32)],
+    edits: &[(u32, u32, u32)],
+) -> Result<Op, Box<dyn Error>> {
+    Ok(Op::ListRows(Box::new(tansy_core::ListRowsRequest::new(
+        id(LIST),
+        revision,
+        count,
+        runs.iter()
+            .map(|&(start, count)| tansy_core::ListRun { start, count })
+            .collect(),
+        edits
+            .iter()
+            .map(|&(at, remove, insert)| tansy_core::ListSplice { at, remove, insert })
+            .collect(),
+    )?)))
+}
+
+fn windowed_fixture(count: u32, runs: &[(u32, u32)]) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mounted = runs.iter().map(|&(_, count)| u64::from(count)).sum();
+    let mut ops = rows(mounted, ListAxis::Vertical, Some(0.0))?;
+    if let Some(Op::Create {
+        kind: Kind::View(props),
+        ..
+    }) = ops.first_mut()
+    {
+        if let Some(list) = props.list.as_mut() {
+            list.windowed = true;
+            list.extent = tansy_core::ListExtent::Fixed(ItemExtent::new(10.0)?);
+        }
+        props.press = true;
+    }
+    ops.push(windowed_rows_op(count, 1, runs, &[(0, 0, count)])?);
+    Ok(ops)
+}
+
+#[::core::prelude::v1::test]
+fn windowed_million_rows_place_runs_and_leave_placeholders_inert() -> TestResult {
+    for runs in [
+        vec![(500_000, 50)],
+        vec![(500_000, 2), (500_005, 3)],
+        vec![(500_000, 2), (500_002, 3)],
+    ] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        commit(cx, &entity, windowed_fixture(1_000_000, &runs)?)?;
+        assert!(painted(cx, &entity, id(FIRST)).is_none());
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.derived_nodes()),
+            2
+        );
+        crate::retained::Renderer::take_windowed_span_work();
+        let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters().child_reads);
+        wheel(cx, 5_000_000.0, false);
+        assert!(crate::retained::Renderer::take_windowed_span_work() <= 22);
+        assert!(
+            cx.update(|_, cx| entity.read(cx).renderer.measurement_counters().child_reads) - before
+                <= 10
+        );
+        assert_eq!(
+            painted(cx, &entity, id(FIRST))
+                .ok_or("middle run missing")?
+                .top(),
+            px(0.0)
+        );
+        let next_run_slot = u64::from(runs.first().ok_or("run missing")?.1);
+        if let Some(&(start, _)) = runs.get(1) {
+            assert_eq!(
+                painted(cx, &entity, id(FIRST + next_run_slot))
+                    .ok_or("second run missing")?
+                    .top(),
+                px(f32::from(u16::try_from(start - 500_000)?) * 10.0)
+            );
+        }
+        wheel(cx, -1_000.0, false);
+        assert!(painted(cx, &entity, id(FIRST)).is_none());
+        assert_eq!(
+            cx.update(|_, cx| entity
+                .read(cx)
+                .renderer
+                .hit_regions_at(point(px(50.0), px(50.0)))),
+            vec![id(LIST)]
+        );
+        wheel(cx, 20_000_000.0, false);
+        assert_eq!(list_offset(cx, &entity).y, px(9_999_900.0));
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_splices_anchor_and_rebind_the_same_mounted_nodes() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(1_000, &[(100, 50)])?)?;
+    wheel(cx, 1_025.0, false);
+    let before = painted(cx, &entity, id(FIRST + 3)).ok_or("anchor row missing")?;
+    commit(
+        cx,
+        &entity,
+        vec![windowed_rows_op(1_010, 2, &[(110, 50)], &[(0, 0, 10)])?],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(1_125.0));
+    assert_eq!(painted(cx, &entity, id(FIRST + 3)), Some(before));
+    commit(
+        cx,
+        &entity,
+        vec![windowed_rows_op(1_005, 3, &[(105, 50)], &[(0, 5, 0)])?],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(1_075.0));
+    assert_eq!(painted(cx, &entity, id(FIRST + 3)), Some(before));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_hidden_rows_uncollapse_when_the_binding_unmounts_them() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(100, &[(0, 10)])?)?;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST + 2),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 3))
+            .ok_or("visible row missing")?
+            .top(),
+        px(20.0)
+    );
+    // Rebind the same core children away from the collapsed logical row.
+    commit(
+        cx,
+        &entity,
+        vec![windowed_rows_op(100, 1, &[(10, 10)], &[])?],
+    )?;
+    wheel(cx, 10_000.0, false);
+    assert_eq!(list_offset(cx, &entity).y, px(890.0));
+    // The hidden child now collapses row 12; unmount all children to recover it too.
+    let mut ops = vec![windowed_rows_op(100, 1, &[], &[])?];
+    for slot in 0..10 {
+        ops.push(Op::Remove {
+            parent: id(LIST),
+            child: id(FIRST + slot),
+        });
+        ops.push(Op::Destroy {
+            id: id(FIRST + slot),
+        });
+    }
+    commit(cx, &entity, ops)?;
+    wheel(cx, 10_000.0, false);
+    assert_eq!(list_offset(cx, &entity).y, px(900.0));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_toggle_and_extent_mode_changes_reset_offset() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(1_000, &[(0, 50)])?)?;
+    wheel(cx, 200.0, false);
+    let mut ordinary = config(ListAxis::Vertical, 10.0, Some(0.0))?;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Some(Box::new(Patch::Set(*ordinary.clone()))),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(0.0));
+    wheel(cx, 100.0, false);
+    ordinary.windowed = true;
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Patch {
+                id: id(LIST),
+                props: PropsPatch {
+                    list: Some(Box::new(Patch::Set(*ordinary.clone()))),
+                    ..Default::default()
+                },
+            },
+            windowed_rows_op(1_000, 1, &[(0, 50)], &[(0, 0, 1_000)])?,
+        ],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(0.0));
+    wheel(cx, 100.0, false);
+    ordinary.extent =
+        tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(10.0)?);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Some(Box::new(Patch::Set(*ordinary.clone()))),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(0.0));
+    wheel(cx, 10_000.0, false);
+    // C7 has not landed: estimated windowed lists still have only 50 mounted rows.
+    assert!(list_offset(cx, &entity).y <= px(400.0));
+    ordinary.extent = tansy_core::ListExtent::Fixed(ItemExtent::new(10.0)?);
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Some(Box::new(Patch::Set(*ordinary))),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(0.0));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_focus_reveals_mounted_rows_at_their_logical_position() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(1_000_000, &[(500_000, 50)])?)?;
+    assert_eq!(tab(cx, &entity), vec![id(FIRST)]);
+    assert_eq!(list_offset(cx, &entity).y, px(4_999_910.0));
+    assert_eq!(
+        painted(cx, &entity, id(FIRST))
+            .ok_or("focused row missing")?
+            .top(),
+        px(90.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_multiple_commits_before_layout_restore_each_splice() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(1_000, &[(100, 50)])?)?;
+    wheel(cx, 1_025.0, false);
+    let first = batch(vec![windowed_rows_op(
+        1_010,
+        2,
+        &[(110, 50)],
+        &[(0, 0, 10)],
+    )?]);
+    let second = batch(vec![windowed_rows_op(
+        1_005,
+        3,
+        &[(105, 50)],
+        &[(0, 5, 0)],
+    )?]);
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.apply(first, cx)?;
+            surface.apply(second, cx)
+        })
+    })?;
+    assert_eq!(list_offset(cx, &entity).y, px(1_075.0));
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 3))
+            .ok_or("anchor row missing")?
+            .top(),
+        px(5.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_hidden_row_above_viewport_keeps_visible_content_still() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(1_000, &[(90, 50)])?)?;
+    wheel(cx, 1_025.0, false);
+    let before = painted(cx, &entity, id(FIRST + 13)).ok_or("anchor row missing")?;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(FIRST),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(1_015.0));
+    assert_eq!(painted(cx, &entity, id(FIRST + 13)), Some(before));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_fixed_extent_edits_preserve_the_logical_anchor() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, windowed_fixture(1_000, &[(100, 50)])?)?;
+    wheel(cx, 1_025.0, false);
+    let mut list = *config(ListAxis::Vertical, 20.0, Some(0.0))?;
+    list.windowed = true;
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Some(Box::new(Patch::Set(list))),
+                ..Default::default()
+            },
+        }],
+    )?;
+    assert_eq!(list_offset(cx, &entity).y, px(2_045.0));
+    assert_eq!(
+        painted(cx, &entity, id(FIRST + 3))
+            .ok_or("resized row missing")?
+            .top(),
+        px(15.0)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn windowed_estimated_lists_match_the_ordinary_mounted_path() -> TestResult {
+    let mut outcomes = Vec::new();
+    for windowed in [false, true] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(50, ListAxis::Vertical, Some(0.0))?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+            {
+                if *node == id(LIST) {
+                    let list = props.list.as_mut().ok_or("list config missing")?;
+                    list.windowed = windowed;
+                    list.extent = tansy_core::ListExtent::Estimated(
+                        tansy_core::EstimatedItemExtent::new(20.0)?,
+                    );
+                } else {
+                    props.style.height = Some(points(15.0));
+                }
+            }
+        }
+        if windowed {
+            ops.push(windowed_rows_op(
+                1_000_000,
+                1,
+                &[(500_000, 50)],
+                &[(0, 0, 1_000_000)],
+            )?);
+        }
+        commit(cx, &entity, ops)?;
+        wheel(cx, 300.0, false);
+        let bounds: Vec<_> = (0..50)
+            .map(|row| painted(cx, &entity, id(FIRST + row)))
+            .collect();
+        outcomes.push((list_offset(cx, &entity), bounds));
+    }
+    assert_eq!(outcomes.first(), outcomes.get(1));
+    Ok(())
+}

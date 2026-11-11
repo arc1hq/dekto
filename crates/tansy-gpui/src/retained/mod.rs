@@ -29,16 +29,8 @@ mod interaction;
 mod layout;
 mod list;
 mod list_anchor;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "windowed rendering integrates it in LC-5b")
-)]
 mod list_binding;
 mod list_index;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "windowed rendering integrates it in LC-5b")
-)]
 mod list_logical;
 mod nodes;
 mod paint;
@@ -325,6 +317,10 @@ pub(crate) struct Renderer {
     /// Row order and visibility of each list in `lists` whose index has been built,
     /// kept current for every commit, whether or not the list is in a window.
     list_indices: HashMap<NodeId, list::RowIndex>,
+    /// Logical geometry and mounted binding for fixed windowed lists only.
+    windowed_lists: HashMap<NodeId, list::Windowed>,
+    /// Declared mode, including estimated lists awaiting C7.
+    windowed_configs: HashSet<NodeId>,
     /// Main-axis geometry each list was last laid out with: what the user sees, and
     /// so what the next commit that changes the list's rows or geometry anchors to.
     list_presented: HashMap<NodeId, list::Presented>,
@@ -381,6 +377,8 @@ impl Renderer {
             animation: animation::Animations::default(),
             scrollers: HashSet::new(),
             lists: HashSet::new(),
+            windowed_lists: HashMap::new(),
+            windowed_configs: HashSet::new(),
             list_indices: HashMap::new(),
             list_presented: HashMap::new(),
             list_restores: HashMap::new(),

@@ -1217,3 +1217,52 @@ fn last_positive_skips_trailing_zero_and_collapsed_rows() -> Result<(), LogicalR
     assert_eq!(zeros.last_positive(), Some(row(17)));
     Ok(())
 }
+
+#[test]
+fn bulk_collapse_matches_single_edits_and_rejects_invalid_edits_atomically()
+-> Result<(), LogicalRowsError> {
+    let mut rows = LogicalRows::new(1_000, 10.0)?;
+    rows.set_extent(LogicalRow(20), 30.0)?;
+    let mut reference = rows.clone();
+    let edits: Vec<_> = (0..1_000)
+        .step_by(3)
+        .map(|row| (LogicalRow(row), true))
+        .collect();
+    rows.set_collapsed_many(edits.clone())?;
+    for (row, collapsed) in edits {
+        reference.set_collapsed(row, collapsed)?;
+    }
+    for row in 0..1_000 {
+        assert_eq!(
+            rows.row_info(LogicalRow(row))?,
+            reference.row_info(LogicalRow(row))?
+        );
+        assert_eq!(
+            rows.start(LogicalRow(row), 2.0, 4.0)?,
+            reference.start(LogicalRow(row), 2.0, 4.0)?
+        );
+    }
+    for edits in [
+        vec![(LogicalRow(3), false), (LogicalRow(3), true)],
+        vec![(LogicalRow(3), false), (LogicalRow(2), true)],
+        vec![(LogicalRow(3), false), (LogicalRow(1_000), true)],
+    ] {
+        assert!(rows.set_collapsed_many(edits).is_err());
+        assert!(!rows.row_info(LogicalRow(3))?.visible);
+    }
+    rows.set_collapsed_many((0..1_000).map(|row| (LogicalRow(row), false)))?;
+    assert_eq!(rows.visible_count(), 1_000);
+    assert_eq!(rows.row_info(LogicalRow(20))?.extent, 30.0);
+    Ok(())
+}
+
+#[test]
+fn bulk_collapse_of_a_large_reservoir_has_linear_chunk_work() -> Result<(), LogicalRowsError> {
+    let mut rows = LogicalRows::new(1_000_000, 10.0)?;
+    let before = counter(&CHUNK_STEPS);
+    rows.set_collapsed_many((0..100_000).map(|row| (LogicalRow(row * 2), true)))?;
+    assert_eq!(rows.visible_count(), 900_000);
+    assert!(rows.store.chunks.capacity() <= rows.store.chunks.len() * 2);
+    assert!(counter(&CHUNK_STEPS) - before < 1_000_000);
+    Ok(())
+}

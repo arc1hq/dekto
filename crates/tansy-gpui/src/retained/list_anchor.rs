@@ -262,10 +262,6 @@ impl Position<LogicalRow> {
     /// to the nearest positive surviving row after it, else before it, and keeps that
     /// row's old screen position; inserted rows are never fallbacks. A list that was
     /// at its start stays there, so rows inserted at the top become visible.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "windowed commits restore through it in LC-5b")
-    )]
     pub(super) fn restore_spliced(
         self,
         old: &LogicalRows,

@@ -14,6 +14,10 @@ use super::list_index::ListRows;
 pub(super) const MAX_LOGICAL_ROWS: u32 = 1 << 24;
 
 /// Remembered-extent budget of one list; see [`LogicalRows::enforce_cap`].
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+)]
 pub(super) const LIST_REMEMBERED_BYTES: usize = 4 << 20;
 
 /// Rows per Dense chunk. A first measurement in a Uniform run densifies the aligned
@@ -65,6 +69,9 @@ pub(super) enum LogicalRowsError {
         /// The rejected value.
         extent: f64,
     },
+    /// Collapse edits must name distinct rows in ascending order.
+    #[error("collapse edits are not strictly ascending")]
+    CollapseNotAscending,
     /// A splice that neither removes nor inserts.
     #[error("splice {splice} neither removes nor inserts rows")]
     EmptySplice {
@@ -269,6 +276,10 @@ impl DenseRows {
         self.summary.unknown == self.summary.rows
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     fn pinned(&self) -> bool {
         self.summary.visible != self.summary.rows
     }
@@ -390,6 +401,10 @@ impl Chunk {
 
     /// Whether eviction may forget this chunk: Dense with no collapsed row, since a
     /// collapsed row is state of a mounted row rather than a remembered extent.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     fn evictable(&self) -> bool {
         matches!(self, Self::Dense(rows) if !rows.pinned())
     }
@@ -487,6 +502,10 @@ struct ChunkStore {
     chunks: Vec<Chunk>,
     nodes: Vec<Summary>,
     capacity: usize,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     remembered_bytes: usize,
 }
 
@@ -610,6 +629,10 @@ impl LogicalRows {
     }
 
     /// Extent of every row with no remembered measurement.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     pub(super) fn estimate(&self) -> f64 {
         self.estimate
     }
@@ -622,6 +645,10 @@ impl LogicalRows {
 
     /// Bytes held for remembered extents and collapsed rows, as charged against
     /// [`LIST_REMEMBERED_BYTES`] and, later, a surface-wide budget.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     pub(super) fn remembered_bytes(&self) -> usize {
         self.store.remembered_bytes
     }
@@ -721,6 +748,10 @@ impl LogicalRows {
     }
 
     /// The row with `rank` visible rows before it, or None at or past the visible count.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C11 consumes logical rank selection")
+    )]
     pub(super) fn select(&self, rank: u32) -> Option<LogicalRow> {
         if rank >= self.visible_count() {
             return None;
@@ -1002,6 +1033,10 @@ impl LogicalRows {
 
     /// Remembers a measured extent for `row`, rounded to f32 as layout measures. The
     /// first one in a Uniform run densifies the aligned 64-row window around it.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     pub(super) fn set_extent(
         &mut self,
         row: LogicalRow,
@@ -1031,6 +1066,72 @@ impl LogicalRows {
             |state| RowState::with(state.measured(), collapsed),
             remembered,
         );
+        Ok(())
+    }
+
+    /// Applies sorted, distinct collapse edits atomically in O(C + 64M) chunk
+    /// work, avoiding one whole-index rebuild per newly collapsed row. Queries to
+    /// discard unchanged edits cost O(M log C); empty edits keep storage untouched.
+    pub(super) fn set_collapsed_many(
+        &mut self,
+        edits: impl IntoIterator<Item = (LogicalRow, bool)>,
+    ) -> Result<(), LogicalRowsError> {
+        let mut previous = None;
+        let mut changed = Vec::new();
+        for (row, collapsed) in edits {
+            self.check_row(row)?;
+            if previous.is_some_and(|previous| previous >= row.0) {
+                return Err(LogicalRowsError::CollapseNotAscending);
+            }
+            previous = Some(row.0);
+            if self.row_info(row)?.visible == collapsed {
+                changed.push((row, collapsed));
+            }
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        if let [(row, collapsed)] = changed.as_slice() {
+            return self.set_collapsed(*row, *collapsed);
+        }
+        let count = self.count();
+        let old = self.store.take_chunks();
+        let mut builder = ChunkBuilder::with_capacity(old.len());
+        let mut source = ChunkSource::new(old);
+        let mut changed = changed.into_iter().peekable();
+        let mut copied = 0;
+        while let Some(&(row, _)) = changed.peek() {
+            let start = row.0 - row.0 % DENSE_ROWS;
+            let end = (start + DENSE_ROWS).min(count);
+            source.take(start - copied, |chunk| builder.push(chunk));
+            let mut extents = Vec::new();
+            let mut states = Vec::new();
+            source.take(end - start, |chunk| {
+                for offset in 0..chunk.rows() {
+                    let (state, extent) = match &chunk {
+                        Chunk::Uniform { .. } => (RowState::Unknown, 0.0),
+                        Chunk::Dense(rows) => rows.row(offset),
+                    };
+                    states.push(state);
+                    extents.push(extent);
+                }
+            });
+            let mut dense = DenseRows::new(extents.into_boxed_slice(), states.into_boxed_slice());
+            while changed.peek().is_some_and(|(row, _)| row.0 < end) {
+                let (row, collapsed) = changed
+                    .next()
+                    .unwrap_or_else(|| unreachable!("peeked collapse edit exists"));
+                let offset = row.0 - start;
+                let (state, extent) = dense.row(offset);
+                dense.set(offset, RowState::with(state.measured(), collapsed), extent);
+            }
+            builder.push(Chunk::Dense(dense));
+            copied = end;
+        }
+        for chunk in source.rest() {
+            builder.push(chunk);
+        }
+        self.store = ChunkStore::new(builder.chunks);
         Ok(())
     }
 
@@ -1179,6 +1280,10 @@ impl LogicalRows {
     /// bytes are at most `cap`; their rows take the estimate again. Chunks holding a
     /// collapsed row are kept, since that is state of a mounted row. Returns the bytes
     /// freed. O(C): farthest chunks are always at one of the two ends of what remains.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+    )]
     pub(super) fn enforce_cap(&mut self, viewport: LogicalRow, cap: usize) -> usize {
         let before = self.remembered_bytes();
         if before <= cap {
@@ -1503,6 +1608,10 @@ impl ListRows for LogicalRows {
 }
 
 /// Rows between the run `[start, end)` and `viewport`; zero when it holds it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+)]
 fn distance(start: u32, end: u32, viewport: u32) -> u32 {
     if viewport < start {
         start - viewport
@@ -1523,6 +1632,10 @@ fn valid_extent(extent: f64) -> Result<f64, LogicalRowsError> {
 
 // Validated to [0, 2^24] first; layout measures in f32, so rounding loses nothing it had.
 #[allow(clippy::cast_possible_truncation)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "C7 consumes remembered measurements and eviction")
+)]
 fn to_f32(extent: f64) -> f32 {
     extent as f32
 }
