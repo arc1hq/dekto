@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactNode, useReducer } from "react";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
 import type { AccessibilityProps } from "./accessibility.js";
@@ -7,7 +7,7 @@ import { fatalMessage } from "./fatal.js";
 import type { FocusProps } from "./focus-props.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
-import { createEmitter } from "./op-emitter.js";
+import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import { type ChangeTextEvent, PROTOCOL_VERSION } from "./protocol.js";
 import type { Node, RootNode } from "./shadow-tree.js";
 import {
@@ -56,8 +56,16 @@ export function Image(props: ImageProps): ReactNode {
 export interface TextInputProps
   extends FocusProps<TextStyle>,
     AccessibilityProps {
-  /** Initial text, never the live edit buffer. */
+  /** Initial text of an uncontrolled input, never the live edit buffer. */
   defaultValue?: string;
+  /**
+   * Makes the input controlled: native editing still echoes every keystroke at once,
+   * and after each commit and each native change the field is brought back to `value`
+   * whenever they differ and no composition is in progress. To accept typing, update
+   * `value` from `onChangeText`. Whether `value` is present is fixed on mount; switch
+   * between controlled and uncontrolled by remounting (a new `key`).
+   */
+  value?: string;
   placeholder?: string;
   editable?: boolean;
   /** Inclusive UTF-16 length limit, at most MAX_TEXT_BYTES. */
@@ -72,11 +80,17 @@ export interface TextInputProps
   ) => void;
   onSubmit?: () => void;
 }
-/** Declares a focusable leaf; native editing and painting arrive in the bridge stage. */
+/** A fresh state object, so every dispatch re-renders. */
+const renew = (_: object) => ({});
+/** A focusable single-line leaf edited natively; see `TextInputProps.value`. */
 export function TextInput(props: TextInputProps): ReactNode {
+  // Lets a native snapshot start a commit for this input alone, so a controlled
+  // value is reasserted even when the application's state did not change.
+  const [, reconcileInput] = useReducer(renew, {});
   return createElement("TextInput", {
     ...props,
     focusable: props.focusable ?? true,
+    reconcileInput,
   });
 }
 export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
@@ -228,14 +242,30 @@ function session(host: Host) {
           handler = props.onPress;
           break;
         case "change_text": {
-          const callback = props.onChangeText;
-          if (instance.type === "TextInput" && callback)
-            handler = () =>
-              callback(event.text, {
+          if (instance.type !== "TextInput") break;
+          instance.native = {
+            text: event.text,
+            revision: event.revision,
+            composing: event.composing !== null,
+          };
+          // A sync snapshot only answers a request; it is never a user edit.
+          const callback = event.sync ? undefined : props.onChangeText;
+          const reconcile = owesInputRequest(instance)
+            ? props.reconcileInput
+            : undefined;
+          if (!callback && !reconcile) break;
+          handler = () => {
+            try {
+              callback?.(event.text, {
                 revision: event.revision,
                 selection: event.selection,
                 composing: event.composing,
               });
+            } finally {
+              // Joins the handler's own updates: one commit, one batch.
+              reconcile?.();
+            }
+          };
           break;
         }
         case "submit":

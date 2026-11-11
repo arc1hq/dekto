@@ -33,6 +33,13 @@ export interface HostProps
   scroll?: Scroll;
   list?: ListConfig;
   defaultValue?: string;
+  /** Controlled text; its presence on mount fixes the input's mode. */
+  value?: string;
+  /**
+   * Set by the `TextInput` component: re-renders it, so a commit runs for the input
+   * even when no application state changed and can carry its `set_input_state`.
+   */
+  reconcileInput?: () => void;
   placeholder?: string;
   editable?: boolean;
   maxLength?: number;
@@ -85,9 +92,25 @@ export interface RawNode extends ChildLinks {
   type: "Raw";
   text: string;
 }
+/** The latest native edit state a snapshot reported for an input. */
+export interface NativeInput {
+  text: string;
+  revision: number;
+  composing: boolean;
+}
 export interface TextInputNode extends ChildLinks, Children, Styles, Semantics {
   type: "TextInput";
   props: HostProps;
+  /** Created with `value`; fixed for the node's lifetime. */
+  controlled: boolean;
+  /** Native text and revision as JS last observed them, never predicted. */
+  native: NativeInput;
+  /**
+   * The revision of the last `set_input_state` sent, or null. Every request that
+   * changes state is answered by a snapshot with a later revision, so no second
+   * request is sent against the same revision while the first is in flight.
+   */
+  requested: number | null;
 }
 export interface ImageNode extends ChildLinks, Children, Styles, Semantics {
   type: "Image";
@@ -138,6 +161,14 @@ export function makeElement(
     const source = validateImageProps(props, fields);
     return { ...fields, type, request: 1, source };
   }
+  if (type === "TextInput")
+    return {
+      ...fields,
+      type,
+      controlled: props.value !== undefined,
+      native: { text: props.value ?? "", revision: 0, composing: false },
+      requested: null,
+    };
   return { ...fields, type };
 }
 export function makeRaw(text: string): RawNode {

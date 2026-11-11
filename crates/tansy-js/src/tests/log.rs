@@ -228,6 +228,92 @@ fn latest_posts_for_one_key_coalesce_in_place() -> TestResult {
     Ok(())
 }
 
+fn synced(event: Event, sync: bool) -> Event {
+    match event.kind {
+        EventKind::ChangeText(change) => Event {
+            node: event.node,
+            kind: EventKind::ChangeText(change.with_sync(sync)),
+        },
+        kind => Event {
+            node: event.node,
+            kind,
+        },
+    }
+}
+
+fn is_sync(event: &Event) -> Option<bool> {
+    match &event.kind {
+        EventKind::ChangeText(change) => Some(change.sync()),
+        _ => None,
+    }
+}
+
+/// A user edit then a resync of the same revision, both undelivered: JS must still see
+/// an edit (`sync: false`), or the user's `onChangeText` for it would be lost.
+#[test]
+fn a_resync_replacing_an_undelivered_edit_stays_an_edit() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(synced(text(1, 2, "ab")?, false))?;
+    let displaced = log.post(synced(text(1, 2, "ab")?, true))?;
+    assert_eq!(displaced.as_ref().and_then(is_sync), Some(false));
+    log.audit()?;
+    let popped = drain(&mut log)?;
+    assert_eq!(popped, [synced(text(1, 2, "ab")?, false)]);
+    Ok(())
+}
+
+/// An acknowledgement then a user edit: the edit's payload and `sync: false` survive.
+#[test]
+fn a_user_edit_replacing_an_undelivered_ack_stays_an_edit() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(synced(text(1, 3, "A")?, true))?;
+    log.post(synced(text(1, 4, "Ab")?, false))?;
+    assert_eq!(drain(&mut log)?, [synced(text(1, 4, "Ab")?, false)]);
+    // Two replies in a row stay a reply, with the newer payload.
+    log.post(synced(text(1, 5, "x")?, true))?;
+    log.post(synced(text(1, 6, "y")?, true))?;
+    assert_eq!(drain(&mut log)?, [synced(text(1, 6, "y")?, true)]);
+    Ok(())
+}
+
+/// The in-place replacement follows `TextChange::coalesce` for every pair of flags, and
+/// a sealed value is delivered on its own, never merged across an ordered event.
+#[test]
+fn replacement_applies_text_change_coalesce() -> TestResult {
+    for older in [false, true] {
+        for newer in [false, true] {
+            let mut log = EventLog::new(8);
+            let first = synced(text(1, 1, "a")?, older);
+            let second = synced(text(1, 2, "ab")?, newer);
+            log.post(first.clone())?;
+            log.post(second.clone())?;
+            let (EventKind::ChangeText(first), EventKind::ChangeText(second)) =
+                (first.kind, second.kind)
+            else {
+                unreachable!("both are text snapshots");
+            };
+            let expected = Event {
+                node: NodeId::new(1)?,
+                kind: EventKind::ChangeText(first.coalesce(second)),
+            };
+            assert_eq!(drain(&mut log)?, [expected], "older {older}, newer {newer}");
+        }
+    }
+    let mut log = EventLog::new(8);
+    log.post(synced(text(1, 1, "a")?, false))?;
+    log.post(press(1)?)?;
+    log.post(synced(text(1, 2, "a")?, true))?;
+    assert_eq!(
+        drain(&mut log)?,
+        [
+            synced(text(1, 1, "a")?, false),
+            press(1)?,
+            synced(text(1, 2, "a")?, true)
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn an_ordered_post_seals_values_before_it() -> TestResult {
     let mut log = EventLog::new(8);

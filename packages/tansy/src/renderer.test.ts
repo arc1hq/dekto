@@ -22,12 +22,21 @@ function Editor({submitted}){
  queueEditorText=setText;
  return h(View,null,h(TextInput,{onChangeText:setText,onSubmit:()=>submitted(text)}),h(Text,null,text));
 }
+let setParentValue;
+function Controlled({policy,initial,extra,record}){
+ const [value,setValue]=useState(initial);
+ setParentValue=setValue;
+ const onChangeText=policy==='none'?undefined:(text,metadata)=>{record(text,metadata.revision); if(policy==='accept') setValue(text); else if(policy==='upper') setValue(text.toUpperCase());};
+ return h(View,null,h(TextInput,{value,onChangeText,...extra}),h(Text,null,'='+value));
+}
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
  image(props){root.render(h(Image,props))},
  input(props){root.render(h(TextInput,props))},
  inputTree(props,hidden=false,mode='visible'){root.render(h(View,{hidden},h(Activity,{mode},h(TextInput,props))))},
  editor(submitted){root.render(h(Editor,{submitted}))},
+ controlled(policy,initial,extra={},record=()=>{}){root.render(h(Controlled,{policy,initial,extra,record}))},
+ setParentValue(value){setParentValue(value)},
  queueEditorText(text){queueEditorText(text)},
  virtualList(values,extent=40){root.render(h(List,{data:values,itemExtent:extent,keyExtractor:item=>item,renderItem:({item})=>h(Text,null,item)}))},
  show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
@@ -77,6 +86,13 @@ type API = {
     mode?: string,
   ): void;
   editor(submitted: (text: string) => void): void;
+  controlled(
+    policy: "accept" | "reject" | "upper" | "none",
+    initial: string,
+    extra?: Record<string, unknown>,
+    record?: (text: string, revision: number) => void,
+  ): void;
+  setParentValue(value: string): void;
   queueEditorText(text: string): void;
   virtualList(values: string[], extent?: number): void;
   rawActivity(mode: string, value: string): void;
@@ -109,6 +125,7 @@ function realm(
 ) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
@@ -144,7 +161,9 @@ function realm(
     console: {
       log() {},
       info() {},
-      warn() {},
+      warn(...args: unknown[]) {
+        warnings.push(args);
+      },
       debug() {},
       error(...args: unknown[]) {
         errors.push(args);
@@ -184,6 +203,7 @@ function realm(
     api,
     batches,
     errors,
+    warnings,
     missing,
     drain,
     event(event: Parameters<Parameters<Host["listen"]>[0]["event"]>[0]) {
@@ -1116,7 +1136,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(20);
+  ).toHaveLength(21);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -1268,4 +1288,264 @@ scenario("list-extent", (runtime) => {
       props: { list: { set: { axis: "vertical", item_extent: 50 } } },
     },
   ]);
+});
+
+// Controlled TextInput. `Controlled` renders View(65536) > [TextInput(65537),
+// Text(65538) > Raw(65539) showing "=" and the parent's value].
+const CONTROLLED = 65537;
+function controlledSnapshot(
+  runtime: ReturnType<typeof realm>,
+  text: string,
+  revision: number,
+  sync: boolean,
+  composing: { start: number; end: number } | null = null,
+) {
+  runtime.event({
+    node: CONTROLLED,
+    kind: "change_text",
+    priority: "discrete",
+    text,
+    revision,
+    selection: { anchor: text.length, head: text.length },
+    composing,
+    sync,
+  });
+}
+function request(expected: number, text: string) {
+  return {
+    op: "set_input_state",
+    id: CONTROLLED,
+    expected_revision: expected,
+    text,
+  };
+}
+/** The batches committed since `start`, as op lists. */
+function since(runtime: ReturnType<typeof realm>, start: number) {
+  return runtime.batches.slice(start).map((batch) => batch.ops);
+}
+
+// Every batch here is also applied by the Rust golden runner to a tree that sees no
+// native typing, so only acknowledged revisions appear; typing races are tested below.
+scenario("text-input-controlled", (runtime) => {
+  const changes: unknown[] = [];
+  const record = (text: string, revision: number) =>
+    changes.push([text, revision]);
+  runtime.api.controlled("accept", "hey", { defaultValue: "ignored" }, record);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.batches[0]?.ops[1]).toEqual({
+    op: "create",
+    id: CONTROLLED,
+    kind: {
+      text_input: { focusable: true, value: "hey", change_text: true },
+    },
+  });
+  expect(runtime.warnings).toHaveLength(1);
+  runtime.api.setParentValue("hello");
+  runtime.drain();
+  expect(since(runtime, 1)).toEqual([
+    [request(0, "hello"), { op: "text", id: 65539, text: "=hello" }],
+  ]);
+  // The acknowledgement updates bookkeeping only: no handler, no request, no batch.
+  controlledSnapshot(runtime, "hello", 1, true);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  // A value equal to the native text, and an unchanged re-render, send nothing.
+  runtime.api.controlled("accept", "hey", {}, record);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  // Lowering the limit: the request goes first, while the old limit still holds.
+  runtime.api.controlled("accept", "hey", { maxLength: 2 }, record);
+  runtime.api.setParentValue("ok");
+  runtime.drain();
+  expect(since(runtime, 2)).toEqual([
+    [
+      request(1, "ok"),
+      { op: "patch", id: CONTROLLED, props: { max_length_utf16: { set: 2 } } },
+      { op: "text", id: 65539, text: "=ok" },
+    ],
+  ]);
+  controlledSnapshot(runtime, "ok", 2, true);
+  // Raising it: the patch goes first, so the longer value fits.
+  runtime.api.controlled("accept", "hey", { maxLength: 10 }, record);
+  runtime.api.setParentValue("longer");
+  runtime.drain();
+  expect(since(runtime, 3)).toEqual([
+    [
+      { op: "patch", id: CONTROLLED, props: { max_length_utf16: { set: 10 } } },
+      request(2, "longer"),
+      { op: "text", id: 65539, text: "=longer" },
+    ],
+  ]);
+  controlledSnapshot(runtime, "longer", 3, true);
+  runtime.api.unmount();
+  runtime.drain();
+  expect(changes).toEqual([]);
+  expect(runtime.errors).toEqual([]);
+});
+
+function mountControlled(
+  policy: "accept" | "reject" | "upper" | "none",
+  initial = "",
+) {
+  const runtime = realm(script);
+  const changes: [string, number][] = [];
+  runtime.api.controlled(policy, initial, {}, (text, revision) =>
+    changes.push([text, revision]),
+  );
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  return { runtime, changes };
+}
+
+test("a controlled input whose parent accepts each keystroke sends no requests", () => {
+  const { runtime, changes } = mountControlled("accept");
+  controlledSnapshot(runtime, "a", 1, false);
+  controlledSnapshot(runtime, "ab", 2, false);
+  // Delivery commits synchronously; the only ops mirror the value in the Text.
+  expect(since(runtime, 1)).toEqual([
+    [{ op: "text", id: 65539, text: "=a" }],
+    [{ op: "text", id: 65539, text: "=ab" }],
+  ]);
+  expect(changes).toEqual([
+    ["a", 1],
+    ["ab", 2],
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test.each(["reject", "none"] as const)(
+  "a controlled input whose parent ignores typing (%s) reasserts its value against the latest revision",
+  (policy) => {
+    const { runtime, changes } = mountControlled(policy, "keep");
+    controlledSnapshot(runtime, "keepx", 1, false);
+    expect(since(runtime, 1)).toEqual([[request(1, "keep")]]);
+    // Native typed again before the request applied; that edit reaches JS first.
+    controlledSnapshot(runtime, "keepxy", 2, false);
+    expect(since(runtime, 2)).toEqual([[request(2, "keep")]]);
+    // The stale request's resync names a revision already requested against.
+    controlledSnapshot(runtime, "keepxy", 2, true);
+    // The acknowledgement matches the value: the loop ends.
+    controlledSnapshot(runtime, "keep", 3, true);
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(3);
+    expect(changes).toEqual(
+      policy === "reject"
+        ? [
+            ["keepx", 1],
+            ["keepxy", 2],
+          ]
+        : [],
+    );
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test("a parent that transforms the text gets one request per edit and no feedback", () => {
+  const { runtime, changes } = mountControlled("upper");
+  controlledSnapshot(runtime, "a", 1, false);
+  // One commit carries the mirrored Text and the request: one batch.
+  expect(since(runtime, 1)).toEqual([
+    [request(1, "A"), { op: "text", id: 65539, text: "=A" }],
+  ]);
+  for (let delivery = 0; delivery < 3; delivery++)
+    controlledSnapshot(runtime, "A", 2, true);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  controlledSnapshot(runtime, "Ab", 3, false);
+  expect(since(runtime, 2)).toEqual([
+    [request(3, "AB"), { op: "text", id: 65539, text: "=AB" }],
+  ]);
+  expect(changes).toEqual([
+    ["a", 1],
+    ["Ab", 3],
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a resync of an unseen revision reasserts once without calling onChangeText", () => {
+  const { runtime, changes } = mountControlled("reject");
+  controlledSnapshot(runtime, "a", 1, false);
+  expect(since(runtime, 1)).toEqual([[request(1, "")]]);
+  // Request 1 was stale; the resync carries revision 2, which JS had not seen.
+  controlledSnapshot(runtime, "ab", 2, true);
+  expect(since(runtime, 2)).toEqual([[request(2, "")]]);
+  expect(changes).toEqual([["a", 1]]);
+  // A re-render with unchanged props while that request is in flight sends nothing.
+  runtime.api.controlled("reject", "", {}, () => {});
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("composition defers a controlled request until the composition ends", () => {
+  const { runtime, changes } = mountControlled("reject");
+  controlledSnapshot(runtime, "に", 1, false, { start: 0, end: 1 });
+  controlledSnapshot(runtime, "にほ", 2, true, { start: 0, end: 2 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  controlledSnapshot(runtime, "日本", 3, false);
+  expect(since(runtime, 1)).toEqual([[request(3, "")]]);
+  expect(changes).toEqual([
+    ["に", 1],
+    ["日本", 3],
+  ]);
+});
+
+test("a handler error still reasserts the controlled value", () => {
+  const runtime = realm(script);
+  runtime.api.controlled("none", "v", {
+    onChangeText: () => {
+      throw Error("change failed");
+    },
+  });
+  runtime.drain();
+  controlledSnapshot(runtime, "vx", 1, false);
+  expect(since(runtime, 1)).toEqual([[request(1, "v")]]);
+  expect(runtime.errors).toHaveLength(1);
+});
+
+test("unmounting a controlled input drops its later snapshots", () => {
+  const { runtime, changes } = mountControlled("reject", "v");
+  runtime.api.unmount();
+  runtime.drain();
+  const batches = runtime.batches.length;
+  controlledSnapshot(runtime, "vx", 1, false);
+  controlledSnapshot(runtime, "vx", 1, true);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(batches);
+  expect(changes).toEqual([]);
+});
+
+test("switching a mounted TextInput between value and defaultValue warns and patches nothing", () => {
+  const { runtime } = mountControlled("reject", "v");
+  runtime.api.controlled("reject", "v", {
+    value: undefined,
+    defaultValue: "d",
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.warnings).toHaveLength(1);
+  // Without a value there is nothing to reassert.
+  controlledSnapshot(runtime, "vx", 1, false);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  // An uncontrolled input never sends requests, even when given a value later.
+  const uncontrolled = realm(script);
+  uncontrolled.api.input({ defaultValue: "d" });
+  uncontrolled.drain();
+  uncontrolled.api.input({ defaultValue: "d", value: "forced" });
+  uncontrolled.drain();
+  uncontrolled.event({
+    node: 65536,
+    kind: "change_text",
+    priority: "discrete",
+    text: "dx",
+    revision: 1,
+    selection: { anchor: 2, head: 2 },
+    composing: null,
+    sync: false,
+  });
+  expect(uncontrolled.batches).toHaveLength(1);
+  expect(uncontrolled.warnings).toHaveLength(1);
 });

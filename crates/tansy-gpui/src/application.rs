@@ -274,6 +274,9 @@ impl Surface {
                         }
                     }
                     self.clear_evicted_images(cx);
+                    // Replies describe the state this batch left, so they precede the
+                    // focus events the renderer derives from it below.
+                    self.renderer.post_input_replies(&self.tree, &changes);
                     self.renderer.apply(&self.tree, &changes);
                     self.image_events(events, cx);
                     for job in jobs {

@@ -9,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   type Props,
   type PropsPatch,
+  type SetInputStateOp,
   type TextInputNodeProps,
 } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
@@ -19,12 +20,45 @@ import {
   nativeId,
   type ParentNode,
   type RawNode,
+  type TextInputNode,
   unlink,
   validateImageProps,
 } from "./shadow-tree.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
 
+/**
+ * Whether a controlled input owes a `set_input_state`: its committed `value` differs
+ * from the native text JS last observed, no composition is in progress (native would
+ * defer the request and resync), and no request against that revision is in flight.
+ */
+export function owesInputRequest(instance: TextInputNode): boolean {
+  const value = instance.props.value;
+  return (
+    instance.controlled &&
+    value !== undefined &&
+    value !== instance.native.text &&
+    !instance.native.composing &&
+    instance.requested !== instance.native.revision
+  );
+}
+/** The request an input owes, against the observed revision, never a predicted one. */
+function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
+  const value = instance.props.value;
+  if (
+    instance.id === null ||
+    value === undefined ||
+    !owesInputRequest(instance)
+  )
+    return undefined;
+  instance.requested = instance.native.revision;
+  return {
+    op: "set_input_state",
+    id: nativeId(instance),
+    expected_revision: instance.native.revision,
+    text: value,
+  };
+}
 export function createEmitter(
   host: Host,
   fatal: (error: unknown) => void,
@@ -85,7 +119,19 @@ export function createEmitter(
         if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
           props.focusable = current.props.focusable ?? true;
-          if (current.props.defaultValue !== undefined)
+          if (current.controlled) {
+            // Mode is fixed by the props the instance was created with.
+            const value = current.props.value ?? current.native.text;
+            props.value = value;
+            current.native = { text: value, revision: 0, composing: false };
+            if (
+              process.env.NODE_ENV !== "production" &&
+              current.props.defaultValue !== undefined
+            )
+              console.warn(
+                "TextInput: defaultValue is ignored when value is set",
+              );
+          } else if (current.props.defaultValue !== undefined)
             props.default_value = current.props.defaultValue;
           if (current.props.placeholder !== undefined)
             props.placeholder = current.props.placeholder;
@@ -270,7 +316,21 @@ export function createEmitter(
       instance.accessibility,
     );
     const inputPatch: PropsPatch = {};
+    // A request is checked against the limit in force when it applies, so it goes
+    // before a patch that lowers the limit and after one that raises or removes it.
+    let requestFirst = false;
     if (instance.type === "TextInput") {
+      if (
+        process.env.NODE_ENV !== "production" &&
+        (props.value !== undefined) !== instance.controlled
+      )
+        console.warn(
+          "TextInput: switching between value and defaultValue needs a remount (change its key)",
+        );
+      requestFirst =
+        props.maxLength !== undefined &&
+        (instance.props.maxLength === undefined ||
+          props.maxLength < instance.props.maxLength);
       if (props.placeholder !== instance.props.placeholder)
         inputPatch.placeholder =
           props.placeholder === undefined
@@ -320,6 +380,9 @@ export function createEmitter(
         inputPatch.error = { set: Boolean(props.onError) };
     }
     instance.props = props;
+    const request =
+      instance.type === "TextInput" ? inputRequest(instance) : undefined;
+    if (request && requestFirst) ops.push(request);
     instance.style = style;
     instance.hoverStyle = hoverStyle;
     instance.focusStyle = focusStyle;
@@ -365,6 +428,7 @@ export function createEmitter(
         patch.accessibility = accessibility ? { set: accessibility } : "reset";
       ops.push({ op: "patch", id: nativeId(instance), props: patch });
     }
+    if (request && !requestFirst) ops.push(request);
   }
   function flush(): void {
     const batch = ops;

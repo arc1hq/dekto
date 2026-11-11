@@ -1,0 +1,143 @@
+{
+  "scenario": "text-input-controlled",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 13,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "value": "hey",
+              "change_text": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "raw": "=hey"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 13,
+      "ops": [
+        {
+          "op": "set_input_state",
+          "id": 65537,
+          "expected_revision": 0,
+          "text": "hello"
+        },
+        {
+          "op": "text",
+          "id": 65539,
+          "text": "=hello"
+        }
+      ]
+    },
+    {
+      "version": 13,
+      "ops": [
+        {
+          "op": "set_input_state",
+          "id": 65537,
+          "expected_revision": 1,
+          "text": "ok"
+        },
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "max_length_utf16": {
+              "set": 2
+            }
+          }
+        },
+        {
+          "op": "text",
+          "id": 65539,
+          "text": "=ok"
+        }
+      ]
+    },
+    {
+      "version": 13,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "max_length_utf16": {
+              "set": 10
+            }
+          }
+        },
+        {
+          "op": "set_input_state",
+          "id": 65537,
+          "expected_revision": 2,
+          "text": "longer"
+        },
+        {
+          "op": "text",
+          "id": 65539,
+          "text": "=longer"
+        }
+      ]
+    },
+    {
+      "version": 13,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

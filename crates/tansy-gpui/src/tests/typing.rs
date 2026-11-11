@@ -6,28 +6,28 @@ use gpui::{EntityInputHandler, VisualTestContext};
 use tansy_core::editing::{ByteOffset, grapheme_range};
 use tansy_core::{Patch, PropsPatch, TextInputPatch, TextInputProps, TextRange, TextSelection};
 
-const INPUT: u64 = 65_536;
+pub(super) const INPUT: u64 = 65_536;
 const OTHER: u64 = 65_537;
 
-type Events = Rc<RefCell<Vec<Event>>>;
+pub(super) type Events = Rc<RefCell<Vec<Event>>>;
 
 /// Text, byte selection (anchor, head), byte mark (start, end) and edit revision.
-type State = (String, (usize, usize), Option<(usize, usize)>, u64);
+pub(super) type State = (String, (usize, usize), Option<(usize, usize)>, u64);
 
 /// A range with `start > end`: no platform sends one, but the handler must survive it.
 fn reversed(start: usize, end: usize) -> std::ops::Range<usize> {
     std::ops::Range { start, end }
 }
 
-struct Field {
-    entity: gpui::Entity<Surface>,
-    cx: VisualTestContext,
-    events: Events,
+pub(super) struct Field {
+    pub(super) entity: gpui::Entity<Surface>,
+    pub(super) cx: VisualTestContext,
+    pub(super) events: Events,
 }
 
 /// A focused 200×30 input holding `text`, followed by a focusable view; `configure`
 /// adjusts the input's props. Focus comes from Tab, and the events so far are cleared.
-fn field(
+pub(super) fn field(
     app: &mut TestAppContext,
     text: &str,
     configure: impl FnOnce(&mut TextInputProps),
@@ -77,23 +77,23 @@ fn field(
 }
 
 impl Field {
-    fn keys(&mut self, keys: &str) {
+    pub(super) fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
     }
 
     /// Types through GPUI's keystroke path: key dispatch first, then the registered
     /// platform input handler, as the platform does for unconsumed printable keys.
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         self.cx.simulate_input(text);
     }
 
-    fn redraw(&mut self) {
+    pub(super) fn redraw(&mut self) {
         self.cx.update(|window, _| window.refresh());
         self.cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     /// The focused input, if the focus target is one.
-    fn focused(&mut self) -> Option<NodeId> {
+    pub(super) fn focused(&mut self) -> Option<NodeId> {
         let entity = self.entity.clone();
         self.cx.update(|_, cx| {
             let surface = entity.read(cx);
@@ -102,7 +102,7 @@ impl Field {
     }
 
     /// Calls the surface's platform text handler as the platform would.
-    fn handler<R>(
+    pub(super) fn handler<R>(
         &mut self,
         call: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,
     ) -> R {
@@ -111,7 +111,7 @@ impl Field {
             .update(|window, cx| entity.update(cx, |surface, cx| call(surface, window, cx)))
     }
 
-    fn state(&mut self) -> State {
+    pub(super) fn state(&mut self) -> State {
         let entity = self.entity.clone();
         self.cx.update(|_, cx| {
             let edit = entity
@@ -139,11 +139,11 @@ impl Field {
         })
     }
 
-    fn text(&mut self) -> String {
+    pub(super) fn text(&mut self) -> String {
         self.state().0
     }
 
-    fn take_events(&mut self) -> Vec<Event> {
+    pub(super) fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut *self.events.borrow_mut())
     }
 
@@ -195,7 +195,7 @@ fn snap(text: &str, revision: u64, selection: (usize, usize)) -> Snapshot {
 }
 
 /// Short labels in event order, for asserting how kinds interleave.
-fn labels(events: &[Event]) -> Vec<String> {
+pub(super) fn labels(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .map(|event| match &event.kind {

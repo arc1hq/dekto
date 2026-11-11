@@ -710,8 +710,10 @@ impl Renderer {
         state.index_for_point(tree.edit_state(id)?, self.frame, point)
     }
 
-    /// Queues a `change_text` snapshot of input `id` when it subscribes. Call after
-    /// any change of its text, selection or mark; the event joins the same queue as
+    /// Queues a `change_text` snapshot of input `id` when it subscribes or is
+    /// controlled: a controlled input's JS wrapper needs every revision to compute its
+    /// `set_input_state` requests, with or without a user handler. Call after any
+    /// native change of its text, selection or mark; the event joins the same queue as
     /// focus and key events, so post order is preserved.
     pub(crate) fn post_text_change(&mut self, tree: &Tree, id: NodeId) {
         let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
@@ -719,15 +721,32 @@ impl Renderer {
         else {
             unreachable!("snapshots are posted only after an edit of a live input");
         };
-        if !input.change_text {
-            return;
+        if input.change_text || input.value.is_some() {
+            self.post_snapshot(tree, id, false);
         }
+    }
+
+    /// Queues one `sync: true` snapshot for each `set_input_state` reply (an
+    /// acknowledgement or a resync) of commit `changes`, whether or not the input
+    /// subscribes: the wrapper that sent the request waits for it. Call once per
+    /// accepted batch, before anything else posts for it.
+    pub(crate) fn post_input_replies(&mut self, tree: &Tree, changes: &tansy_core::ChangeSet) {
+        for change in changes
+            .live
+            .iter()
+            .filter(|change| change.input_reply.is_some())
+        {
+            self.post_snapshot(tree, change.id, true);
+        }
+    }
+
+    fn post_snapshot(&mut self, tree: &Tree, id: NodeId, sync: bool) {
         let Some(edit) = tree.edit_state(id) else {
-            unreachable!("a TextInput owns edit state");
+            unreachable!("snapshots are posted only for a live TextInput, which owns edit state");
         };
         self.focus.post(Event {
             node: id,
-            kind: EventKind::ChangeText(snapshot(edit)),
+            kind: EventKind::ChangeText(snapshot(edit).with_sync(sync)),
         });
     }
 

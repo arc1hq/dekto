@@ -120,6 +120,8 @@ mod input;
 
 mod typing;
 
+mod controlled;
+
 mod composition;
 
 mod images;

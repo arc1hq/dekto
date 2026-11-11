@@ -9,7 +9,8 @@
 //!   newest admitted ordered entry. A latest post whose key's newest entry lies after the
 //!   seal line replaces that value in place; otherwise it appends. So every ordered entry
 //!   pops after the value each key had when it was posted, and between two ordered entries
-//!   each key holds at most one entry.
+//!   each key holds at most one entry. A replaced `change_text` keeps `sync` only if both
+//!   values had it, so a reply never hides a native edit.
 //!
 //! Latest entries after the seal line form the *tail*; those before it are *sealed*. Sealed
 //! bytes are capped by refusing the ordered post that would seal past the budget, so state
@@ -18,7 +19,7 @@
 
 use crate::{Error, QueueFullReason, StateResource};
 use std::collections::{HashMap, VecDeque};
-use tansy_core::{Channel, Delivery, Event, MAX_NODES, MAX_TOTAL_TEXT_BYTES, NodeId};
+use tansy_core::{Channel, Delivery, Event, EventKind, MAX_NODES, MAX_TOTAL_TEXT_BYTES, NodeId};
 
 /// Bytes charged per latest entry on top of its payload, covering the entry, its slot and
 /// the fixed-size event fields. Measured at about 130 bytes per entry on a 64-bit target
@@ -318,6 +319,7 @@ impl EventLog {
                 });
             }
             held.charge = charge;
+            let event = coalesced(&held.event.kind, event);
             let displaced = std::mem::replace(&mut held.event, event);
             self.tail_bytes = tail_bytes;
             return Ok(Some(displaced));
@@ -565,6 +567,25 @@ impl EventLog {
             }
         }
     }
+}
+
+/// The value a latest post stores when it replaces the undelivered `older` value of the
+/// same key: `newer`, except that a `change_text` survivor is a sync reply only if both
+/// were (the rule of [`TextChange::coalesce`](tansy_core::TextChange::coalesce)), so a
+/// reply never hides a native edit. It reads `older` by reference instead of calling
+/// `coalesce`, which consumes the older snapshot and would free its text under the log
+/// lock; the caller frees it after releasing the lock. The test
+/// `replacement_applies_text_change_coalesce` ties the two together.
+fn coalesced(older: &EventKind, newer: Event) -> Event {
+    let Event { node, kind } = newer;
+    let kind = match (older, kind) {
+        (EventKind::ChangeText(older), EventKind::ChangeText(next)) => {
+            let sync = older.sync() && next.sync();
+            EventKind::ChangeText(next.with_sync(sync))
+        }
+        (_, kind) => kind,
+    };
+    Event { node, kind }
 }
 
 /// Stored log counters.
