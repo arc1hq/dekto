@@ -148,9 +148,11 @@ function realm(
     },
     commit(batch) {
       expect(acknowledged).toBe(true);
-      batchSchema.parse(batch);
+      // Parsing clones the typed host batch; JSON round-tripping would copy it again.
+      // Zod widens optional fields to include undefined, unlike the host's Batch type.
+      const snapshot = batchSchema.parse(batch) as Batch;
       if (options.failCommit) throw new Error("decode failure");
-      batches.push(JSON.parse(JSON.stringify(batch)));
+      batches.push(snapshot);
     },
     listen(handlers) {
       receivers = handlers;
