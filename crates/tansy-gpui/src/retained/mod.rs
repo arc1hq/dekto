@@ -57,7 +57,7 @@ use text::{ParagraphState, Rebuild};
 
 /// Whether a commit changed nothing about a node but its accessibility declaration.
 /// The declaration affects neither layout nor paint, and the accessibility snapshot is
-/// rebuilt from the tree on every frame while an adapter is active, so such a change
+/// invalidated by the commit while an adapter is active, so such a change
 /// needs no derived-state work, not even the paragraph re-read an inline span's
 /// changes otherwise cause.
 fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
@@ -268,6 +268,8 @@ struct Pending {
 }
 
 pub(crate) struct Renderer {
+    a11y_cache: a11y::Cache,
+    a11y_dirty: bool,
     nodes: Nodes,
     layout: LayoutTree,
     root: Slot,
@@ -325,6 +327,8 @@ impl Renderer {
         let mut nodes = Nodes::default();
         let root_slot = nodes.insert(NodeState::new(root, Content::Root, node));
         let mut renderer = Self {
+            a11y_cache: a11y::Cache::default(),
+            a11y_dirty: true,
             nodes,
             layout,
             root: root_slot,
@@ -368,6 +372,7 @@ impl Renderer {
 
     /// Brings derived state in step with one successful commit of `tree`.
     pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
         for id in &changes.destroyed {
             self.ready_images.remove(id);
         }
@@ -742,6 +747,7 @@ impl Renderer {
     }
 
     fn queue_restyle(&mut self, slot: Slot) {
+        self.a11y_dirty = true;
         let state = self.nodes.get_mut(slot);
         if !state.marks.style {
             state.marks.style = true;
@@ -885,6 +891,7 @@ impl Renderer {
 
     /// Re-reads one paragraph; returns whether its measured size may have changed.
     fn rebuild_paragraph(&mut self, tree: &Tree, slot: Slot) -> bool {
+        self.a11y_dirty = true;
         let Self {
             nodes,
             layout,
@@ -923,6 +930,8 @@ impl Renderer {
         if self.scale.map(f32::to_bits) != Some(scale.to_bits()) {
             self.rescale(scale);
         }
+        self.a11y_dirty |=
+            self.layout.dirty(self.nodes.get(self.root).layout) || self.focus.reveal.is_some();
         self.convert_styles(tree, scale);
         let root = self.nodes.get(self.root).layout;
         let Self {
@@ -1054,6 +1063,7 @@ impl Renderer {
             };
             moved |= state.consume(&mut remaining);
         }
+        self.a11y_dirty |= moved;
         moved
     }
 

@@ -260,10 +260,17 @@ fn accessibility_memory() -> TestResult {
                 ))?,
             }
             let sample = harness.publish(true);
-            assert_eq!(sample.builds, 1);
+            assert_eq!(sample.builds, usize::from(frame != 0));
+            assert_eq!(
+                sample.node_clones,
+                if frame % 3 == 0 { sample.nodes } else { 0 }
+            );
             assert!(sample.nodes > 0);
             assert!(sample.listeners >= sample.nodes);
-            assert_eq!(harness.retained_entries(), 2 * sample.nodes);
+            assert_eq!(
+                harness.retained_entries(),
+                if frame % 3 == 0 { 3 } else { 2 } * sample.nodes
+            );
             if name == "list" {
                 assert!(
                     sample.nodes < 100,
@@ -281,8 +288,10 @@ fn accessibility_memory() -> TestResult {
             live_bytes() - baseline,
             harness.retained_entries()
         );
+        // The last frame changed, so production has no reusable snapshot to retain.
+        let cached_nodes = 0;
         harness.publish(false);
-        assert_eq!(harness.retained_entries(), 0);
+        assert_eq!(harness.retained_entries(), cached_nodes);
     }
     Ok(())
 }

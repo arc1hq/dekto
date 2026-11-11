@@ -25,8 +25,42 @@ pub(crate) struct SharedSnapshot(Rc<RefCell<Shared>>);
 
 #[derive(Default)]
 struct Shared {
-    snapshot: Option<Snapshot>,
+    snapshot: Option<FrameSnapshot>,
     targets: Vec<actions::Target>,
+}
+
+/// Renderer-owned because the host handoff is recreated on every render. Dirty
+/// signals cover commits, wheel offsets and overlays; the key covers existing
+/// geometry generations, focus and native edits without walking the node tree.
+#[derive(Default)]
+pub(super) struct Cache {
+    key: Option<Key>,
+    snapshot: Option<Rc<Snapshot>>,
+}
+
+/// Changed frames own their nodes so publication can move them into GPUI. Only
+/// quiet frames share the renderer's reusable snapshot.
+enum FrameSnapshot {
+    Fresh(Snapshot),
+    Cached(Rc<Snapshot>),
+}
+
+impl FrameSnapshot {
+    fn publish(self, map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+        match self {
+            Self::Fresh(snapshot) => snapshot.publish(map),
+            Self::Cached(snapshot) => snapshot.publish_cached(map),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    layout: u64,
+    bounds: Bounds<Pixels>,
+    scale: u32,
+    focus: Option<NodeId>,
+    edit: Option<u64>,
 }
 
 impl SharedSnapshot {
@@ -37,9 +71,39 @@ impl SharedSnapshot {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) {
-        renderer.counters.a11y_builds += 1;
+        let key = Key {
+            layout: renderer.layout.generation(),
+            bounds,
+            scale: scale.to_bits(),
+            focus: renderer.focus.target,
+            edit: renderer.focus.target.and_then(|id| {
+                tree.edit_state(id)
+                    .map(tansy_core::editing::EditState::revision)
+            }),
+        };
+        let changed = renderer.a11y_dirty || renderer.a11y_cache.key != Some(key);
+        let snapshot = if changed {
+            // Continuous scrolling/typing must pay only build + move, as before
+            // caching. Discard stale data rather than cloning fresh nodes to keep it.
+            renderer.a11y_cache.snapshot = None;
+            renderer.counters.a11y_builds += 1;
+            let snapshot = Snapshot::build(tree, renderer, bounds, scale);
+            renderer.a11y_cache.key = Some(key);
+            renderer.a11y_dirty = false;
+            FrameSnapshot::Fresh(snapshot)
+        } else {
+            let snapshot = if let Some(snapshot) = &renderer.a11y_cache.snapshot {
+                Rc::clone(snapshot)
+            } else {
+                renderer.counters.a11y_builds += 1;
+                let snapshot = Rc::new(Snapshot::build(tree, renderer, bounds, scale));
+                renderer.a11y_cache.snapshot = Some(Rc::clone(&snapshot));
+                snapshot
+            };
+            FrameSnapshot::Cached(snapshot)
+        };
         let mut shared = self.0.borrow_mut();
-        shared.snapshot = Some(Snapshot::build(tree, renderer, bounds, scale));
+        shared.snapshot = Some(snapshot);
         // A frame whose host never emits must not register the previous frame's nodes.
         shared.targets.clear();
     }
@@ -323,7 +387,10 @@ impl Snapshot {
         }
     }
 
-    fn publish(self, mut map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+    fn publication(
+        &self,
+        mut map: impl FnMut(NodeId) -> accesskit::NodeId,
+    ) -> (Publication, Vec<accesskit::NodeId>) {
         debug_assert_eq!(
             self.roots.len()
                 + self
@@ -338,7 +405,7 @@ impl Snapshot {
         // The index space is created exclusively by append, in lockstep with ids.
         #[allow(clippy::indexing_slicing)]
         let resolve = |index: Index| ids[index.0];
-        let roots = self.roots.into_iter().map(resolve).collect();
+        let roots = self.roots.iter().copied().map(resolve).collect();
         let focus = self.focus.map(resolve);
         let targets = self
             .entries
@@ -350,7 +417,25 @@ impl Snapshot {
                 actions: entry.actions,
             })
             .collect();
-        let nodes = self
+        (
+            Publication {
+                nodes: Vec::new(),
+                roots,
+                focus,
+                targets,
+                #[cfg(any(test, feature = "test-support"))]
+                node_clones: 0,
+            },
+            ids,
+        )
+    }
+
+    fn publish(self, map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+        let (mut publication, ids) = self.publication(map);
+        // append creates both index spaces in lockstep; no external indices enter.
+        #[allow(clippy::indexing_slicing)]
+        let resolve = |index: Index| ids[index.0];
+        publication.nodes = self
             .entries
             .into_iter()
             .zip(&ids)
@@ -361,12 +446,36 @@ impl Snapshot {
                 (id, entry.node)
             })
             .collect();
-        Publication {
-            nodes,
-            roots,
-            focus,
-            targets,
-        }
+        publication
+    }
+
+    fn publish_cached(&self, map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+        let (mut publication, ids) = self.publication(map);
+        // append creates both index spaces in lockstep; no external indices enter.
+        #[allow(clippy::indexing_slicing)]
+        let resolve = |index: Index| ids[index.0];
+        publication.nodes = self
+            .entries
+            .iter()
+            .zip(&ids)
+            .map(|(entry, &id)| {
+                #[cfg(any(test, feature = "test-support"))]
+                {
+                    publication.node_clones += 1;
+                }
+                let mut node = entry.node.clone();
+                node.set_children(
+                    entry
+                        .children
+                        .iter()
+                        .copied()
+                        .map(resolve)
+                        .collect::<Vec<_>>(),
+                );
+                (id, node)
+            })
+            .collect();
+        publication
     }
 }
 
@@ -556,6 +665,8 @@ fn physical_bounds(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
 }
 
 struct Publication {
+    #[cfg(any(test, feature = "test-support"))]
+    node_clones: usize,
     nodes: Vec<(accesskit::NodeId, Node)>,
     roots: Vec<accesskit::NodeId>,
     focus: Option<accesskit::NodeId>,
@@ -1344,6 +1455,8 @@ pub mod measurement {
         pub listeners: usize,
         /// Snapshot builds; exactly zero when inactive.
         pub builds: usize,
+        /// AccessKit node clones performed by publication; zero on changed frames.
+        pub node_clones: usize,
     }
 
     /// Owns a production surface and a one-frame publication sink. Available only
@@ -1432,9 +1545,11 @@ pub mod measurement {
                 self.targets.clear();
                 return Sample::default();
             }
+            let mut builds = 0;
             let start = Instant::now();
             self.context.update(|window, cx| {
                 self.view.update(cx, |surface, _| {
+                    let before = surface.renderer.counters.a11y_builds;
                     self.shared.build(
                         &surface.tree,
                         &mut surface.renderer,
@@ -1444,6 +1559,7 @@ pub mod measurement {
                         ),
                         window.scale_factor(),
                     );
+                    builds = usize::from(surface.renderer.counters.a11y_builds != before);
                 });
             });
             let build = start.elapsed();
@@ -1472,13 +1588,15 @@ pub mod measurement {
                 .iter()
                 .map(|target| target.listeners().count())
                 .sum();
+            let node_clones = publication.node_clones;
             self.publication = Some(publication);
             Sample {
                 build,
                 emit: start.elapsed(),
                 nodes,
                 listeners,
-                builds: 1,
+                builds,
+                node_clones,
             }
         }
 
@@ -1488,15 +1606,355 @@ pub mod measurement {
         #[must_use]
         pub fn retained_entries(&self) -> usize {
             let shared = self.shared.0.borrow();
-            shared
-                .snapshot
-                .as_ref()
-                .map_or(0, |snapshot| snapshot.entries.len())
+            let cached = self.context.read(|cx| {
+                self.view
+                    .read(cx)
+                    .renderer
+                    .a11y_cache
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.entries.len())
+            });
+            cached
                 + shared.targets.len()
                 + self.targets.len()
                 + self.publication.as_ref().map_or(0, |publication| {
                     publication.nodes.len() + publication.targets.len()
                 })
+        }
+    }
+
+    #[cfg(test)]
+    mod cache_tests {
+        use super::*;
+        use crate::retained::a11y::{
+            Snapshot,
+            tests::{create, id},
+        };
+        use tansy_core::{
+            Batch, Kind, Length, NonNegative, Op, Overflow, PROTOCOL_VERSION, Props, Style,
+        };
+
+        type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+        fn batch(ops: Vec<Op>) -> Batch {
+            Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            }
+        }
+
+        fn check(harness: &mut Harness, builds: usize) {
+            assert_eq!(harness.publish(true).builds, builds);
+            let fresh = harness.context.read(|cx| {
+                let surface = harness.view.read(cx);
+                let key = surface
+                    .renderer
+                    .a11y_cache
+                    .key
+                    .unwrap_or_else(|| unreachable!("published cache key"));
+                Snapshot::build(
+                    &surface.tree,
+                    &surface.renderer,
+                    key.bounds,
+                    f32::from_bits(key.scale),
+                )
+            });
+            let fresh = fresh.publish(platform_id);
+            let actual = harness
+                .publication
+                .as_ref()
+                .unwrap_or_else(|| unreachable!("published frame"));
+            assert_eq!(actual.nodes, fresh.nodes);
+            assert_eq!(actual.roots, fresh.roots);
+            assert_eq!(actual.focus, fresh.focus);
+            let mut root = Node::new(Role::Window);
+            actual.attach(&mut root);
+            let mut nodes = actual.nodes.clone();
+            nodes.push((accesskit::NodeId(0), root));
+            let _consumer = accesskit_consumer::Tree::new(
+                accesskit::TreeUpdate {
+                    nodes,
+                    tree: Some(accesskit::Tree::new(accesskit::NodeId(0))),
+                    tree_id: accesskit::TreeId::ROOT,
+                    focus: actual.focus.unwrap_or(accesskit::NodeId(0)),
+                },
+                true,
+            );
+        }
+
+        fn platform_id(id: NodeId) -> accesskit::NodeId {
+            let mut hasher = std::hash::DefaultHasher::default();
+            1_u64.hash(&mut hasher);
+            id.get().hash(&mut hasher);
+            accesskit::NodeId(hasher.finish())
+        }
+
+        fn native_fixture() -> Result<Batch, Box<dyn std::error::Error>> {
+            let input = id(65_537);
+            let overlay = id(65_536);
+            let image = id(65_538);
+            let mut ops = create(
+                overlay.get(),
+                Kind::View(Props {
+                    press: true,
+                    focusable: true,
+                    pressed_style: Style {
+                        width: Some(Length::Points(NonNegative::new(120.0)?)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    focus_style: Style {
+                        height: Some(Length::Points(NonNegative::new(120.0)?)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    style: Style {
+                        width: Some(Length::Points(NonNegative::new(100.0)?)),
+                        height: Some(Length::Points(NonNegative::new(100.0)?)),
+                        ..Style::default()
+                    },
+                    hover_style: Style {
+                        overflow: Some(Overflow::Hidden),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                }),
+                0,
+            );
+            ops.extend(create(input.get(), Kind::TextInput(Box::default()), 0));
+            ops.extend(create(
+                image.get(),
+                Kind::Image(Box::new(tansy_core::ImageProps {
+                    props: Props {
+                        accessibility: Some(Box::new(tansy_core::Accessibility {
+                            label: tansy_core::AccessibilityText::new("picture".into())?,
+                            ..Default::default()
+                        })),
+                        ..Props::default()
+                    },
+                    source: tansy_core::ImageRequest {
+                        request: tansy_core::ImageRequestId::new(1)?,
+                        value: tansy_core::ImageSource::Bundle("a.png".into()),
+                    }
+                    .into(),
+                    resize_mode: tansy_core::ResizeMode::Contain,
+                    load_start: false,
+                    load: false,
+                    error: false,
+                })),
+                0,
+            ));
+            Ok(batch(ops))
+        }
+
+        fn label_patch(value: &str) -> Result<Batch, Box<dyn std::error::Error>> {
+            Ok(batch(vec![Op::Patch {
+                id: id(65_537),
+                props: tansy_core::PropsPatch {
+                    accessibility: Some(Box::new(tansy_core::Patch::Set(
+                        tansy_core::Accessibility {
+                            label: tansy_core::AccessibilityText::new(value.into())?,
+                            ..Default::default()
+                        },
+                    ))),
+                    ..Default::default()
+                },
+            }]))
+        }
+
+        #[test]
+        fn changed_frames_move_nodes_and_only_quiet_frames_create_the_cache() -> TestResult {
+            let mut harness = Harness::new()?;
+            harness.apply(native_fixture()?)?;
+            for value in ["first", "second", "third"] {
+                harness.apply(label_patch(value)?)?;
+                let sample = harness.publish(true);
+                assert_eq!(sample.builds, 1);
+                assert_eq!(sample.node_clones, 0);
+                assert!(sample.nodes > 0);
+                assert!(
+                    harness.context.read(|cx| harness
+                        .view
+                        .read(cx)
+                        .renderer
+                        .a11y_cache
+                        .snapshot
+                        .is_none())
+                );
+            }
+            let quiet = harness.publish(true);
+            assert_eq!(quiet.builds, 1);
+            assert_eq!(quiet.node_clones, quiet.nodes);
+            assert!(
+                harness.context.read(|cx| harness
+                    .view
+                    .read(cx)
+                    .renderer
+                    .a11y_cache
+                    .snapshot
+                    .is_some())
+            );
+            // Recreating the frame handoff must preserve renderer-owned reuse.
+            harness.shared = SharedSnapshot::default();
+            let cached = harness.publish(true);
+            assert_eq!(cached.builds, 0);
+            assert_eq!(cached.node_clones, cached.nodes);
+            check(&mut harness, 0);
+            // A dirty frame must also discard a previously populated cache.
+            harness.apply(label_patch("changed")?)?;
+            let changed = harness.publish(true);
+            assert_eq!(changed.builds, 1);
+            assert_eq!(changed.node_clones, 0);
+            assert!(
+                harness.context.read(|cx| harness
+                    .view
+                    .read(cx)
+                    .renderer
+                    .a11y_cache
+                    .snapshot
+                    .is_none())
+            );
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            Ok(())
+        }
+
+        #[test]
+        fn cache_reuses_across_frame_handoffs_and_invalidates_all_native_inputs() -> TestResult {
+            let mut harness = Harness::new()?;
+            let input = id(65_537);
+            let overlay = id(65_536);
+            let image = id(65_538);
+            harness.apply(native_fixture()?)?;
+            check(&mut harness, 1);
+            harness.apply(batch(vec![Op::Patch {
+                id: input,
+                props: tansy_core::PropsPatch {
+                    accessibility: Some(Box::new(tansy_core::Patch::Set(
+                        tansy_core::Accessibility {
+                            label: tansy_core::AccessibilityText::new("editor".into())?,
+                            ..Default::default()
+                        },
+                    ))),
+                    ..Default::default()
+                },
+            }]))?;
+            check(&mut harness, 1);
+            harness.apply(batch(Vec::new()))?;
+            check(&mut harness, 1);
+            harness.shared = SharedSnapshot::default();
+            harness.redraw();
+            check(&mut harness, 0);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    assert!(
+                        surface.renderer.pointer_moved(
+                            &surface.tree,
+                            gpui::point(gpui::px(10.0), gpui::px(10.0))
+                        )
+                    );
+                });
+            });
+            harness.redraw();
+            check(&mut harness, 1);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    assert!(
+                        surface
+                            .renderer
+                            .press(&surface.tree, gpui::point(gpui::px(10.0), gpui::px(10.0)))
+                    );
+                });
+            });
+            harness.redraw();
+            check(&mut harness, 1);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    surface.renderer.release(
+                        &surface.tree,
+                        gpui::point(gpui::px(10.0), gpui::px(10.0)),
+                        true,
+                    );
+                    surface
+                        .renderer
+                        .change_focus(&surface.tree, Some(overlay), true);
+                });
+            });
+            harness.redraw();
+            check(&mut harness, 1);
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    surface
+                        .renderer
+                        .change_focus(&surface.tree, Some(input), true);
+                });
+            });
+            harness.redraw();
+            check(&mut harness, 1);
+            // Native edits do not advance the committed tree revision or require a
+            // subscriber. The focused edit revision must invalidate independently.
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    surface.tree.edit_input(
+                        input,
+                        tansy_core::editing::EditCommand::Replace {
+                            range: None,
+                            text: "new value",
+                        },
+                    )
+                })
+            })?;
+            harness.redraw();
+            check(&mut harness, 1);
+            check_geometry_inputs(&mut harness, image)
+        }
+
+        fn check_geometry_inputs(harness: &mut Harness, image: NodeId) -> TestResult {
+            harness
+                .context
+                .simulate_resize(gpui::size(gpui::px(700.0), gpui::px(500.0)));
+            harness.redraw();
+            check(harness, 1);
+            harness.context.simulate_scale_factor_change(3.0);
+            harness.redraw();
+            check(harness, 1);
+            let ready = crate::retained::image::ReadyImage::from_bgra(2, 2, vec![255; 16])?;
+            harness.context.update(|_, cx| {
+                harness.view.update(cx, |surface, _| {
+                    assert!(surface.renderer.set_ready_image(image, ready));
+                });
+            });
+            harness.redraw();
+            check(harness, 1);
+            harness.redraw();
+            check(harness, 1);
+            check(harness, 0);
+            Ok(())
+        }
+
+        #[test]
+        fn cache_invalidates_commits_scroll_and_native_list_windows() -> TestResult {
+            for name in ["scroll", "list"] {
+                let mut harness = Harness::new()?;
+                let shape = crate::shapes::accessibility_shape(name)?;
+                for batch in shape.batches {
+                    harness.apply(batch)?;
+                }
+                check(&mut harness, 1);
+                harness.redraw();
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                assert!(harness.scroll(-400.0));
+                check(&mut harness, 1);
+                harness.apply(crate::shapes::relabel(shape.label, "updated"))?;
+                check(&mut harness, 1);
+                harness.redraw();
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+            }
+            Ok(())
         }
     }
 }
