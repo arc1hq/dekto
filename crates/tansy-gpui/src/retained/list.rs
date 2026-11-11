@@ -2665,13 +2665,10 @@ impl Renderer {
     ) -> AccessibleRows {
         let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
         let state = self.nodes.get(slot);
-        let index = self
-            .list_indices
-            .get(&state.id)
-            .unwrap_or_else(|| unreachable!("list index"));
         if let Some(logical) = self.windowed_lists.get(&state.id) {
             let offset = main_axis(self.list_offset(state.id), geometry.axis);
-            return self.accessible_windowed_rows(tree, logical, index, geometry, offset, focused);
+            return self
+                .accessible_windowed_rows(tree, state.id, logical, geometry, offset, focused);
         }
         self.accessible_mounted_rows(tree, slot, focused, geometry)
     }
@@ -2780,66 +2777,150 @@ impl Renderer {
         }
     }
 
-    /// C11 adds logical semantics and busy placeholders. Until then, mounted rows
-    /// keep the existing semantics, using their actual logical boxes for actions.
+    /// Selects logical viewport ranks and their immediate neighbours without walking
+    /// collapsed rows or the mounted reservoir.
     fn accessible_windowed_rows(
         &self,
         tree: &Tree,
+        list: NodeId,
         logical: &Windowed,
-        index: &RowIndex,
         geometry: ListGeometry,
         offset: f64,
         focused: Option<NodeId>,
     ) -> AccessibleRows {
         let scale = self.scale.unwrap_or(1.0);
-        let mut candidates = windowed_desired(
-            logical,
-            ListGeometry {
-                overscan: geometry.stride,
-                ..geometry
-            },
-            offset,
-            scale,
-        );
-        if let Some(id) = focused {
-            let row = *logical
+        let count = logical.rows.visible_count();
+        let span = if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
+            0..0
+        } else {
+            let bounds =
+                logical.point_range(geometry, offset, offset + f64::from(geometry.viewport));
+            let rank_at = |row: u32| {
+                if row == logical.rows.count() {
+                    count
+                } else {
+                    core_invariant(logical.rows.rank(LogicalRow(row)))
+                }
+            };
+            rank_at(bounds.start).saturating_sub(1)
+                ..rank_at(bounds.end).saturating_add(1).min(count)
+        };
+        let mut ranks: Vec<_> = span.collect();
+        if let Some(row) = focused.map(|id| {
+            logical
                 .identities
                 .get(&id)
-                .unwrap_or_else(|| unreachable!("focused direct rows are bound"));
-            let position = row_start(&logical.rows, row, geometry);
-            if position < geometry.length
-                && !candidates.iter().any(|&(candidate, _)| candidate == id)
-            {
-                let rank = index.rank(id);
-                let place =
-                    candidates.partition_point(|&(candidate, _)| index.rank(candidate) < rank);
-                candidates.insert(place, (id, device_position(position, offset, scale)));
+                .unwrap_or_else(|| unreachable!("focused direct rows are bound"))
+        }) {
+            let rank = core_invariant(logical.rows.rank(*row));
+            if let Err(place) = ranks.binary_search(&rank) {
+                ranks.insert(place, rank);
             }
         }
-        let rows = candidates
+        let rows = ranks
             .into_iter()
-            .map(|(id, position)| {
-                let layout = self.nodes.slot(id).map_or_else(
-                    || {
-                        let row_props =
-                            props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
-                        let effective =
-                            super::overlay::effective(row_props, self.activity(id, row_props));
-                        RowGeometry::Estimated(geometry.row_placement(&effective, position, scale))
-                    },
-                    RowGeometry::Realized,
-                );
-                AccessibleRow {
-                    id,
-                    position: index.rank(id) + 1,
-                    layout,
+            .filter_map(|rank| {
+                let row = logical
+                    .rows
+                    .select(rank)
+                    .unwrap_or_else(|| unreachable!("visible ranks select a logical row"));
+                let start = row_start(&logical.rows, row, geometry);
+                if start >= geometry.length {
+                    return None;
                 }
+                let position = device_position(start, offset, scale);
+                let mounted = logical.binding.slot(row).map(|slot| {
+                    logical
+                        .binding
+                        .node(slot)
+                        .unwrap_or_else(|| unreachable!("mounted slots name live nodes"))
+                });
+                let (id, layout) = if let Some(id) = mounted {
+                    let layout = self.nodes.slot(id).map_or_else(
+                        || {
+                            let row_props =
+                                props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
+                            let effective =
+                                super::overlay::effective(row_props, self.activity(id, row_props));
+                            RowGeometry::Estimated(
+                                geometry.row_placement(&effective, position, scale),
+                            )
+                        },
+                        RowGeometry::Realized,
+                    );
+                    (id, layout)
+                } else {
+                    (
+                        list,
+                        RowGeometry::Placeholder {
+                            row,
+                            placement: geometry.row_placement(
+                                &tansy_core::Style::default(),
+                                position,
+                                scale,
+                            ),
+                        },
+                    )
+                };
+                Some(AccessibleRow {
+                    id,
+                    position: rank as usize + 1,
+                    layout,
+                })
             })
             .collect();
         AccessibleRows {
-            visible: index.len(),
+            visible: count as usize,
             rows,
         }
+    }
+
+    /// Reveals a still-unmounted logical row. Delayed requests cannot address a row
+    /// that has since mounted, collapsed, disappeared or become inaccessible.
+    pub(super) fn reveal_placeholder(
+        &mut self,
+        tree: &Tree,
+        list: NodeId,
+        row: LogicalRow,
+    ) -> bool {
+        let Some(slot) = self.nodes.slot(list) else {
+            return false;
+        };
+        let Some(logical) = self.windowed_lists.get(&list) else {
+            return false;
+        };
+        if logical.binding.is_mounted(row)
+            || !logical.rows.row_info(row).is_ok_and(|info| info.visible)
+        {
+            return false;
+        }
+        let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+        let start = row_start(&logical.rows, row, geometry);
+        if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 || start >= geometry.length {
+            return false;
+        }
+        let current = main_axis(self.list_offset(list), geometry.axis);
+        let end = start + row_extent(&logical.rows, row, geometry);
+        let desired = if start < current || end - start > f64::from(geometry.viewport) {
+            start
+        } else if end > current + f64::from(geometry.viewport) {
+            end - f64::from(geometry.viewport)
+        } else {
+            current
+        };
+        let scroll = self
+            .nodes
+            .get_mut(slot)
+            .scroll
+            .as_deref_mut()
+            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let mut delta = along(geometry.axis, current - desired);
+        scroll.consume(&mut delta);
+        // The arithmetic row has no core path; the list supplies the path through
+        // outer scroll ancestors without changing keyboard focus.
+        self.focus.reveal = Some(list);
+        self.a11y_dirty = true;
+        true
     }
 
     /// Lays out `row` at origin zero with the declared extent and list cross size.
@@ -3265,6 +3346,11 @@ pub(super) struct AccessibleRow {
 pub(super) enum RowGeometry {
     /// The row is in the realized window, laid out with its whole subtree.
     Realized(Slot),
+    /// An unmounted logical row, with no core identity or semantic subtree.
+    Placeholder {
+        row: LogicalRow,
+        placement: layout::Placement,
+    },
     /// The row has no layout. Its box comes from index arithmetic, in device pixels
     /// relative to the list's border box, exactly where `layout_list` would place it.
     Estimated(layout::Placement),

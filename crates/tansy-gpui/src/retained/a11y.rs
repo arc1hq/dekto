@@ -50,7 +50,7 @@ enum FrameSnapshot {
 }
 
 impl FrameSnapshot {
-    fn publish(self, map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+    fn publish(self, map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId) -> Publication {
         match self {
             Self::Fresh(snapshot) => snapshot.publish(map),
             Self::Cached(snapshot) => snapshot.publish_cached(map),
@@ -130,7 +130,7 @@ impl SharedSnapshot {
     pub(crate) fn emit(&self, builder: &mut A11ySubtreeBuilder<'_>) {
         let mut shared = self.0.borrow_mut();
         if let Some(snapshot) = shared.snapshot.take() {
-            let mut publication = snapshot.publish(|id| builder.synthetic_node_id(id.get()));
+            let mut publication = snapshot.publish(|id| builder.synthetic_node_id(id));
             for (id, node) in publication.nodes.drain(..) {
                 let pushed = builder.push_child(id, node);
                 debug_assert!(pushed, "synthetic identities are unique within the host");
@@ -209,6 +209,7 @@ enum Work {
     Realized(Realized),
     /// A list row without layout.
     Estimated(lists::EstimatedRow),
+    Placeholder(lists::PlaceholderRow),
 }
 
 /// A node with derived state, queued under its published ancestor.
@@ -227,10 +228,20 @@ struct Realized {
 #[derive(Clone)]
 struct Entry {
     id: NodeId,
+    placeholder: Option<u32>,
     node: Node,
     actions: actions::Actions,
     parent: Option<Index>,
     children: Vec<Index>,
+}
+
+impl Entry {
+    fn target(&self) -> actions::ActionTarget {
+        self.placeholder
+            .map_or(actions::ActionTarget::Node(self.id), |row| {
+                actions::ActionTarget::Placeholder { list: self.id, row }
+            })
+    }
 }
 
 /// Entries can only be appended under an earlier entry (or the host). Each append
@@ -246,7 +257,7 @@ struct Snapshot {
     sliders: Vec<Index>,
     // Debug-only: backs the uniqueness assertion without a per-node insert in release.
     #[cfg(debug_assertions)]
-    identities: HashSet<NodeId>,
+    identities: HashSet<actions::ActionTarget>,
 }
 
 impl Snapshot {
@@ -259,12 +270,13 @@ impl Snapshot {
     ) -> Index {
         #[cfg(debug_assertions)]
         {
-            let fresh = self.identities.insert(id);
+            let fresh = self.identities.insert(actions::ActionTarget::Node(id));
             debug_assert!(fresh, "retained traversal visits each identity once");
         }
         let index = Index(self.entries.len());
         self.entries.push(Entry {
             id,
+            placeholder: None,
             node,
             actions,
             parent,
@@ -332,6 +344,7 @@ impl Snapshot {
                 Work::Realized(node) => {
                     snapshot.realized(tree, renderer, node, &focused_rows, scale, &mut pending);
                 }
+                Work::Placeholder(row) => snapshot.placeholder(row, scale),
                 Work::Estimated(row) => {
                     snapshot.estimated(tree, renderer, row, &focused_rows, scale);
                 }
@@ -478,7 +491,7 @@ impl Snapshot {
 
     fn publication(
         &self,
-        mut map: impl FnMut(NodeId) -> accesskit::NodeId,
+        mut map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId,
     ) -> (Publication, Vec<accesskit::NodeId>) {
         debug_assert_eq!(
             self.roots.len()
@@ -490,7 +503,11 @@ impl Snapshot {
             self.entries.len(),
             "every entry has exactly one incoming edge"
         );
-        let ids: Vec<_> = self.entries.iter().map(|entry| map(entry.id)).collect();
+        let ids: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| map(entry.target()))
+            .collect();
         // The index space is created exclusively by append, in lockstep with ids.
         #[allow(clippy::indexing_slicing)]
         let resolve = |index: Index| ids[index.0];
@@ -502,7 +519,7 @@ impl Snapshot {
             .zip(&ids)
             .map(|(entry, &node)| actions::Target {
                 node,
-                id: entry.id,
+                id: entry.target(),
                 actions: entry.actions,
             })
             .collect();
@@ -519,7 +536,7 @@ impl Snapshot {
         )
     }
 
-    fn publish(self, map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+    fn publish(self, map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId) -> Publication {
         let (mut publication, ids) = self.publication(map);
         // append creates both index spaces in lockstep; no external indices enter.
         #[allow(clippy::indexing_slicing)]
@@ -538,7 +555,10 @@ impl Snapshot {
         publication
     }
 
-    fn publish_cached(&self, map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+    fn publish_cached(
+        &self,
+        map: impl FnMut(actions::ActionTarget) -> accesskit::NodeId,
+    ) -> Publication {
         let (mut publication, ids) = self.publication(map);
         // append creates both index spaces in lockstep; no external indices enter.
         #[allow(clippy::indexing_slicing)]
@@ -853,7 +873,7 @@ impl Publication {
 mod actions;
 mod lists;
 
-pub(crate) use actions::{AccessibilityAction, Target};
+pub(crate) use actions::{AccessibilityAction, ActionTarget, Target};
 
 #[cfg(test)]
 mod tests {
@@ -1750,7 +1770,7 @@ pub mod measurement {
             let mut publication = snapshot.publish(|id| {
                 let mut hasher = std::hash::DefaultHasher::default();
                 1_u64.hash(&mut hasher);
-                id.get().hash(&mut hasher);
+                id.hash(&mut hasher);
                 accesskit::NodeId(hasher.finish())
             });
             let mut host = Node::new(Role::Group);
@@ -1865,10 +1885,10 @@ pub mod measurement {
             );
         }
 
-        fn platform_id(id: NodeId) -> accesskit::NodeId {
+        fn platform_id(id: impl Into<actions::ActionTarget>) -> accesskit::NodeId {
             let mut hasher = std::hash::DefaultHasher::default();
             1_u64.hash(&mut hasher);
-            id.get().hash(&mut hasher);
+            id.into().hash(&mut hasher);
             accesskit::NodeId(hasher.finish())
         }
 

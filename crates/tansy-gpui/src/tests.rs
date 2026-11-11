@@ -140,3 +140,5 @@ mod slider_events;
 mod slider;
 
 mod windowed_hostile;
+
+mod windowed_accessibility;

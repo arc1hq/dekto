@@ -44,6 +44,17 @@ pub(super) fn queue_rows(
     pending: &mut Vec<Work>,
 ) {
     pending.extend(rows.rows.into_iter().rev().map(|row| match row.layout {
+        RowGeometry::Placeholder {
+            row: logical,
+            placement,
+        } => Work::Placeholder(PlaceholderRow {
+            list: row.id,
+            row: logical.0,
+            parent,
+            origin,
+            placement,
+            position: row.position,
+        }),
         RowGeometry::Realized(slot) => Work::Realized(Realized {
             slot,
             parent,
@@ -98,7 +109,53 @@ pub(super) fn focused_row(rows: &[(NodeId, NodeId)], list: NodeId) -> Option<Nod
         .map(|&(_, row)| row)
 }
 
+/// A published placeholder uses the list identity and logical index as its key.
+#[derive(Clone, Copy)]
+pub(super) struct PlaceholderRow {
+    list: NodeId,
+    row: u32,
+    parent: Option<Index>,
+    origin: Origin,
+    placement: Placement,
+    position: usize,
+}
+
 impl Snapshot {
+    /// Publishes only arithmetic geometry and busy semantics for an unmounted row.
+    pub(super) fn placeholder(&mut self, row: PlaceholderRow, scale: f32) {
+        let mut node = gpui::accesskit::Node::new(Role::ListItem);
+        node.set_busy();
+        let (_, bounds) = row.origin.place(row.placement, scale);
+        node.set_bounds(physical_bounds(bounds, scale));
+        node.set_position_in_set(row.position);
+        let actions = Actions::of(false, None, false, true);
+        actions.advertise(&mut node);
+        // Placeholders deliberately bypass append's core-id uniqueness assertion:
+        // their identity is the disjoint (list, logical row) key below.
+        let index = Index(self.entries.len());
+        self.entries.push(super::Entry {
+            id: row.list,
+            placeholder: Some(row.row),
+            node,
+            actions,
+            parent: row.parent,
+            children: Vec::new(),
+        });
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            self.identities
+                .insert(super::actions::ActionTarget::Placeholder {
+                    list: row.list,
+                    row: row.row
+                })
+        );
+        if let Some(parent) = row.parent {
+            self.entry_mut(parent).children.push(index);
+        } else {
+            self.roots.push(index);
+        }
+    }
+
     /// Publishes `row` as a childless node: `ListItem` unless it declares a role, at
     /// its index-arithmetic box. A row declared `none` or accessibility-hidden
     /// publishes nothing. When focus is inside the row, the focus target is published

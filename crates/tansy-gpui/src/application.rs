@@ -699,11 +699,12 @@ impl Render for Surface {
 /// calls into JS synchronously; the event callback only posts to the JS queue.
 pub(crate) fn accessibility_action(
     surface: &WeakEntity<Surface>,
-    node: NodeId,
+    node: impl Into<crate::retained::a11y::ActionTarget>,
     action: crate::retained::a11y::AccessibilityAction,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let node = node.into();
     let delivery = surface.update(cx, |surface, cx| {
         let Surface { tree, renderer, .. } = surface;
         if renderer.accessibility_action(tree, node, action) {

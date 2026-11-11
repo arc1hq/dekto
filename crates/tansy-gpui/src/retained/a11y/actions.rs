@@ -15,6 +15,52 @@ use super::super::{
 use gpui::accesskit::{self, Action, ActionData, Node};
 use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, Tree};
 
+/// A semantic identity and delayed action destination. Placeholder keys have a
+/// separate hash domain from all core ids and retain no per-logical-row storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActionTarget {
+    /// A live core node, revalidated when the request runs.
+    Node(NodeId),
+    /// An arithmetic row with no core node.
+    Placeholder { list: NodeId, row: u32 },
+}
+
+impl std::hash::Hash for ActionTarget {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Node(id) => id.get().hash(state),
+            Self::Placeholder { list, row } => {
+                // Core ids never exceed MAX_ID; this domain cannot be a core key.
+                u64::MAX.hash(state);
+                list.get().hash(state);
+                row.hash(state);
+            }
+        }
+    }
+}
+
+impl From<NodeId> for ActionTarget {
+    fn from(id: NodeId) -> Self {
+        Self::Node(id)
+    }
+}
+
+#[cfg(test)]
+impl ActionTarget {
+    /// Identity mapping used only by headless snapshots without GPUI's namespace.
+    pub(super) fn get(self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        match self {
+            Self::Node(id) => id.get(),
+            Self::Placeholder { .. } => {
+                let mut hasher = std::hash::DefaultHasher::new();
+                self.hash(&mut hasher);
+                hasher.finish()
+            }
+        }
+    }
+}
+
 /// A platform accessibility request Tansy handles natively. `Copy`, so a listener
 /// closure owns its request without allocating.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,7 +173,7 @@ impl Actions {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Target {
     pub(super) node: accesskit::NodeId,
-    pub(super) id: NodeId,
+    pub(super) id: ActionTarget,
     pub(super) actions: Actions,
 }
 
@@ -135,9 +181,18 @@ impl Target {
     /// The platform node, platform action and Tansy node of every listener this
     /// target needs. The listener turns the request's data into an
     /// `AccessibilityAction` with `AccessibilityAction::request`.
-    pub(crate) fn listeners(self) -> impl Iterator<Item = (accesskit::NodeId, Action, NodeId)> {
+    pub(crate) fn listeners(
+        self,
+    ) -> impl Iterator<Item = (accesskit::NodeId, Action, ActionTarget)> {
         self.actions
             .listened()
+            // Consume unsolicited activation/focus requests too: GPUI's unhandled
+            // Click fallback synthesizes pointer input at the placeholder's box.
+            .chain(
+                [Action::Click, Action::Focus]
+                    .into_iter()
+                    .filter(move |_| matches!(self.id, ActionTarget::Placeholder { .. })),
+            )
             .map(move |action| (self.node, action, self.id))
     }
 }
@@ -147,7 +202,7 @@ impl Renderer {
     pub(crate) fn count_a11y_listeners(&mut self, targets: &[Target]) {
         let listeners: usize = targets
             .iter()
-            .map(|target| target.actions.listened().count())
+            .map(|target| target.listeners().count())
             .sum();
         self.counters.a11y_listeners += u64::try_from(listeners).unwrap_or(u64::MAX);
     }
@@ -168,9 +223,22 @@ impl Renderer {
     pub(crate) fn accessibility_action(
         &mut self,
         tree: &mut Tree,
-        target: NodeId,
+        target: impl Into<ActionTarget>,
         action: AccessibilityAction,
     ) -> bool {
+        let target = match target.into() {
+            ActionTarget::Node(target) => target,
+            ActionTarget::Placeholder { list, row } => {
+                return action == AccessibilityAction::ScrollIntoView
+                    && self.revealable(tree, list)
+                    && !accessibility_hidden(tree, list)
+                    && self.reveal_placeholder(
+                        tree,
+                        list,
+                        super::super::list_logical::LogicalRow(row),
+                    );
+            }
+        };
         match action {
             AccessibilityAction::Blur => self.accessibility_blur(tree, target),
             AccessibilityAction::Click => {
@@ -326,6 +394,66 @@ mod tests {
     fn emitted(shared: &SharedSnapshot, tree: &Tree, renderer: &Renderer) {
         let snapshot = Snapshot::build(tree, renderer, Bounds::default(), 1.0);
         shared.0.borrow_mut().targets = snapshot.publish(|id| accesskit::NodeId(id.get())).targets;
+    }
+
+    #[test]
+    fn placeholder_listeners_consume_activation_without_advertising_it() {
+        let actions = Actions::of(false, None, false, true);
+        let mut node = Node::new(accesskit::Role::ListItem);
+        actions.advertise(&mut node);
+        assert!(!node.supports_action(Action::Click));
+        assert!(!node.supports_action(Action::Focus));
+        let target = Target {
+            node: accesskit::NodeId(123),
+            id: ActionTarget::Placeholder {
+                list: fixtures::id(65_536),
+                row: 10,
+            },
+            actions,
+        };
+        let listened: Vec<_> = target.listeners().map(|(_, action, _)| action).collect();
+        assert_eq!(
+            listened,
+            [
+                Action::ScrollIntoView,
+                Action::Blur,
+                Action::Click,
+                Action::Focus
+            ]
+        );
+    }
+
+    #[test]
+    fn placeholder_identity_keys_are_disjoint_and_stable() {
+        use std::hash::{Hash, Hasher};
+        let hashed = |target: ActionTarget| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            target.hash(&mut hasher);
+            hasher.finish()
+        };
+        let key = ActionTarget::Placeholder {
+            list: fixtures::id(65_536),
+            row: 10,
+        };
+        assert_eq!(hashed(key), hashed(key));
+        assert_ne!(
+            hashed(key),
+            hashed(ActionTarget::Node(fixtures::id(65_536)))
+        );
+        assert_ne!(
+            hashed(key),
+            hashed(ActionTarget::Placeholder {
+                list: fixtures::id(65_537),
+                row: 10
+            })
+        );
+        assert_ne!(
+            hashed(key),
+            hashed(ActionTarget::Placeholder {
+                list: fixtures::id(65_536),
+                row: 11
+            })
+        );
     }
 
     #[test]

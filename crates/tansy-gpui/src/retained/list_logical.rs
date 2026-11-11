@@ -748,10 +748,6 @@ impl LogicalRows {
     }
 
     /// The row with `rank` visible rows before it, or None at or past the visible count.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "C11 consumes logical rank selection")
-    )]
     pub(super) fn select(&self, rank: u32) -> Option<LogicalRow> {
         if rank >= self.visible_count() {
             return None;
