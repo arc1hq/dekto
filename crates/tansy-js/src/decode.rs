@@ -652,8 +652,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
     }
-    /// Decodes `set_input_state`: `id` and `expected_revision` are required, `text` and
-    /// `selection` optional but not both absent, and `selection` is an exact object.
+    /// Decodes `list_rows` with required identity, revision, count and mounted runs,
+    /// plus optional splices; rejects unknown fields and unbounded collections.
     fn list_rows(&self, object: Object<'_>) -> Result<Op, DecodeError> {
         let (object, present) = self.scan_object(
             object,

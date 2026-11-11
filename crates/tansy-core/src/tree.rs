@@ -257,6 +257,7 @@ enum Undo {
         id: NodeId,
         slot: Slot,
         previous: Option<crate::ListRowsState>,
+        reset: bool,
         splices: Box<[crate::ListSplice]>,
     },
     Created {
@@ -332,7 +333,7 @@ enum Undo {
 /// Native root registration is separate: initialize roots when registering them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeSet {
-    /// Accepted logical edits in op order, at most one entry per list.
+    /// Accepted logical edits after the last mode reset, in op order, at most one per list.
     pub list_splices: Vec<(NodeId, Box<[crate::ListSplice]>)>,
     /// Final live nodes requiring initialization or refresh, once per identity.
     pub live: Vec<NodeChange>,
@@ -340,7 +341,7 @@ pub struct ChangeSet {
     /// Nodes created and destroyed within this commit are omitted: no consumer state
     /// existed for them. Slot reuse never merges different identities.
     pub destroyed: Vec<NodeId>,
-    /// Destroyed identities that owned latest-value channels before this commit.
+    /// Identities whose latest-value channels were destroyed or left windowed mode.
     /// This subset excludes nodes created and destroyed in the same commit.
     pub retired_channels: Vec<NodeId>,
     /// Controlled sync replies, then native range-patch snapshots in op order.
@@ -383,7 +384,8 @@ pub struct NodeChange {
     pub hidden: bool,
     /// Scroll axes changed.
     pub scroll: bool,
-    /// List configuration changed.
+    /// List configuration changed or windowed mode reset within this batch.
+    /// A surviving windowed list also in `retired_channels` needs a fresh logical index.
     pub list: bool,
     /// Logical row declaration changed.
     pub list_rows: bool,
@@ -494,6 +496,8 @@ pub struct Tree {
     requested: HashSet<NodeId>,
     rows_requested: HashSet<NodeId>,
     rows_touched: HashSet<NodeId>,
+    // Per-batch counts survive mode resets and are maintained even while disabled.
+    rows_children: HashMap<NodeId, usize>,
     rows: HashMap<NodeId, crate::ListRowsState>,
     free: Vec<Slot>,
     roots: Vec<Slot>,
@@ -809,6 +813,7 @@ impl Tree {
             self.abort(journal, saved);
             return Err(fail(Reason::ListRows { id }));
         }
+        self.rows_children.clear();
         self.rows_requested.clear();
         self.rows_touched.clear();
         self.requested.clear();
@@ -823,6 +828,7 @@ impl Tree {
     /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
     /// back and restores the totals saved before its first op.
     fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
+        self.rows_children.clear();
         self.rows_requested.clear();
         self.rows_touched.clear();
         self.requested.clear();
@@ -968,16 +974,49 @@ impl Tree {
                 }
             }
         }
-        for undo in journal {
+        Self::rows_changes(journal, &mut changes, is_created);
+        self.slider_events(journal, &mut changes);
+        changes.live.retain(has_changes);
+        changes
+    }
+
+    fn rows_changes(
+        journal: &[Undo],
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        // Keep only edits belonging to the final incarnation. Recording reset
+        // positions avoids rescanning the journal for each list or splice.
+        let mut last_reset = HashMap::new();
+        let mut retired: HashSet<_> = changes.retired_channels.iter().copied().collect();
+        for (position, undo) in journal.iter().enumerate() {
+            if let Undo::Rows {
+                id,
+                reset: true,
+                previous,
+                ..
+            } = undo
+            {
+                last_reset.insert(*id, position);
+                if previous.is_some() && !is_created(*id) && retired.insert(*id) {
+                    changes.retired_channels.push(*id);
+                }
+            }
+        }
+        for change in &mut changes.live {
+            if last_reset.contains_key(&change.id) {
+                change.list = true;
+                change.list_rows = true;
+            }
+        }
+        for (position, undo) in journal.iter().enumerate() {
             if let Undo::Rows { id, splices, .. } = undo
                 && !splices.is_empty()
+                && last_reset.get(id).is_none_or(|reset| position > *reset)
             {
                 changes.list_splices.push((*id, splices.clone()));
             }
         }
-        self.slider_events(journal, &mut changes);
-        changes.live.retain(has_changes);
-        changes
     }
 
     fn slider_events(&self, journal: &[Undo], changes: &mut ChangeSet) {
@@ -1615,7 +1654,13 @@ impl Tree {
         if windowed != self.rows.contains_key(&id) {
             let previous = self.rows.remove(&id);
             if windowed {
-                let children = self.handle(slot).children().count();
+                let children = if let Some(children) = self.rows_children.get(&id) {
+                    *children
+                } else {
+                    let children = self.handle(slot).children().count();
+                    self.rows_children.insert(id, children);
+                    children
+                };
                 self.rows.insert(
                     id,
                     crate::ListRowsState {
@@ -1629,6 +1674,7 @@ impl Tree {
                 id,
                 slot,
                 previous,
+                reset: true,
                 splices: Box::default(),
             });
         }
@@ -1658,6 +1704,7 @@ impl Tree {
             id,
             slot,
             previous: Some(previous),
+            reset: false,
             splices: request.splices,
         });
         Ok(())
@@ -1955,6 +2002,7 @@ impl Tree {
                     id,
                     slot,
                     previous: Some(previous),
+                    reset: false,
                     splices: Box::default(),
                 });
             }
@@ -2073,6 +2121,12 @@ impl Tree {
     }
 
     fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
+        if !self.rows_children.is_empty() {
+            let id = self.node(parent).id;
+            if let Some(children) = self.rows_children.get_mut(&id) {
+                *children += 1;
+            }
+        }
         // Only windowed lists count children; ordinary trees skip the lookup.
         if !self.rows.is_empty() {
             let id = self.node(parent).id;
@@ -2102,6 +2156,12 @@ impl Tree {
     }
 
     fn detach(&mut self, parent: Slot, child: Slot) {
+        if !self.rows_children.is_empty() {
+            let id = self.node(parent).id;
+            if let Some(children) = self.rows_children.get_mut(&id) {
+                *children -= 1;
+            }
+        }
         // Only windowed lists count children; ordinary trees skip the lookup.
         if !self.rows.is_empty() {
             let id = self.node(parent).id;
@@ -2654,6 +2714,74 @@ mod tests {
         }
         assert_eq!(accesses_by_count.first(), accesses_by_count.last());
         assert!(accesses_by_count.into_iter().all(|accesses| accesses < 20));
+        Ok(())
+    }
+
+    #[test]
+    fn mode_toggle_child_scans_are_bounded_once_per_batch() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let list = NodeId::new(FIRST_NODE_ID)?;
+        for count in [100_u32, 2_000] {
+            let config = crate::ListConfig {
+                windowed: false,
+                axis: crate::ListAxis::Vertical,
+                extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
+                overscan: None,
+            };
+            let mut tree = Tree::new();
+            let mut ops = vec![Op::Create {
+                id: list,
+                kind: Kind::View(Props {
+                    list: Some(Box::new(config)),
+                    ..Props::default()
+                }),
+            }];
+            for offset in 0..count {
+                let child = NodeId::new(FIRST_NODE_ID + 1 + u64::from(offset))?;
+                ops.push(Op::Create {
+                    id: child,
+                    kind: Kind::View(Props::default()),
+                });
+                ops.push(Op::Append {
+                    parent: list,
+                    child,
+                });
+            }
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            })?;
+            let mut work = Vec::new();
+            for toggles in [1_usize, 100] {
+                let mut candidate = tree.clone();
+                let mut ops = Vec::new();
+                for _ in 0..toggles {
+                    for windowed in [true, false] {
+                        ops.push(Op::Patch {
+                            id: list,
+                            props: crate::PropsPatch {
+                                list: Some(Box::new(Patch::Set(crate::ListConfig {
+                                    windowed,
+                                    ..config
+                                }))),
+                                ..Default::default()
+                            },
+                        });
+                    }
+                }
+                STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+                candidate.apply(Batch {
+                    version: PROTOCOL_VERSION,
+                    ops,
+                })?;
+                work.push(STORAGE_ACCESSES.with(std::cell::Cell::get));
+            }
+            let extra_toggles = work.get(1).ok_or("missing repeated work")?
+                - work.first().ok_or("missing baseline work")?;
+            // Repeated toggles may visit the list and its journal, never its children.
+            assert!(extra_toggles < 100 * 100);
+            assert_eq!(size_of::<Node>(), 160);
+        }
         Ok(())
     }
 

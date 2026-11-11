@@ -1000,6 +1000,7 @@ impl Renderer {
             .filter_map(|(_, node)| node.parent().map(NodeRef::id))
             .filter(|id| self.windowed_lists.contains_key(id))
             .collect();
+        let retired: HashSet<_> = changes.retired_channels.iter().copied().collect();
         let mut updated = HashSet::new();
         for &(change, node) in live_changes {
             if !self.lists.contains(&change.id) {
@@ -1012,6 +1013,9 @@ impl Renderer {
                 || hidden_parents.contains(&change.id)
             {
                 let splices = splice_sets.get(&change.id).map_or(&[][..], Vec::as_slice);
+                if change.list && retired.contains(&change.id) {
+                    self.windowed_lists.remove(&change.id);
+                }
                 self.update_windowed(tree, node, splices);
                 updated.insert(change.id);
             }

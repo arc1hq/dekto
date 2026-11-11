@@ -432,3 +432,129 @@ fn windowed_views_own_only_one_latest_channel_even_after_multiple_mode_patches()
         .unwrap();
     assert!(changes.retired_channels.is_empty());
 }
+
+fn mode_patch(windowed: bool) -> Value {
+    let mut config = json!({"axis":"vertical","item_extent":40});
+    if windowed {
+        config["windowed"] = json!(true);
+    }
+    json!({"op":"patch","id":65536,"props":{"list":{"set":config}}})
+}
+
+#[test]
+fn in_batch_resets_invalidate_equal_props_and_discard_only_earlier_splices() {
+    for declaration_before_reset in [false, true] {
+        let mut tree = initial();
+        tree.apply(batch(json!([rows(
+            65536,
+            1,
+            1000,
+            json!([]),
+            json!([{"at":0,"remove":0,"insert":1000}])
+        )])))
+        .unwrap();
+        let declaration = if declaration_before_reset {
+            rows(
+                65536,
+                2,
+                1005,
+                json!([]),
+                json!([{"at":0,"remove":0,"insert":5}]),
+            )
+        } else {
+            rows(
+                65536,
+                1,
+                7,
+                json!([]),
+                json!([{"at":0,"remove":0,"insert":7}]),
+            )
+        };
+        let ops = if declaration_before_reset {
+            json!([declaration, mode_patch(false), mode_patch(true)])
+        } else {
+            json!([mode_patch(false), mode_patch(true), declaration])
+        };
+        let changes = tree.apply(batch(ops)).unwrap();
+        let change = changes
+            .live
+            .iter()
+            .find(|change| change.id == id(65536))
+            .unwrap();
+        assert!(change.list);
+        assert!(change.list_rows);
+        assert_eq!(changes.retired_channels, [id(65536)]);
+        if declaration_before_reset {
+            assert!(changes.list_splices.is_empty());
+            assert_eq!(tree.list_rows(id(65536)).unwrap().count(), 0);
+        } else {
+            assert_eq!(changes.list_splices.len(), 1);
+            assert_eq!(changes.list_splices[0].1[0].insert, 7);
+            assert_eq!(tree.list_rows(id(65536)).unwrap().count(), 7);
+        }
+    }
+}
+
+#[test]
+fn leaving_windowed_mode_retires_the_surviving_identity_once() {
+    let mut tree = initial();
+    let before = tree.clone();
+    assert!(
+        tree.apply(batch(
+            json!([mode_patch(false), {"op":"destroy","id":65537}])
+        ))
+        .is_err()
+    );
+    assert_eq!(tree, before);
+    let changes = tree.apply(batch(json!([mode_patch(false)]))).unwrap();
+    assert_eq!(changes.retired_channels, [id(65536)]);
+    assert!(tree.get(id(65536)).is_some());
+    assert!(tree.list_rows(id(65536)).is_none());
+}
+
+#[test]
+fn multiple_binding_mismatches_report_the_smallest_identity() {
+    for parents in [[65536, 65537], [65537, 65536]] {
+        let mut tree = Tree::new();
+        tree.apply(batch(json!([create(65536, true), create(65537, true)])))
+            .unwrap();
+        let before = tree.clone();
+        let mut ops = Vec::new();
+        for (offset, parent) in parents.into_iter().enumerate() {
+            let child = 65538 + offset;
+            ops.push(json!({"op":"create","id":child,"kind":{"view":{}}}));
+            ops.push(json!({"op":"append","parent":parent,"child":child}));
+        }
+        assert_eq!(
+            tree.apply(batch(json!(ops))),
+            Err(ApplyError::Batch {
+                reason: Reason::ListRows { id: id(65536) }
+            })
+        );
+        assert_eq!(tree, before);
+    }
+}
+
+#[test]
+fn cached_counts_track_children_edited_while_mode_is_disabled_and_rollback() {
+    let mut tree = initial();
+    let ops = json!([
+        mode_patch(false), mode_patch(true), mode_patch(false),
+        {"op":"create","id":65537,"kind":{"view":{}}},
+        {"op":"append","parent":65536,"child":65537},
+        mode_patch(true),
+        rows(65536,1,1,json!([{"start":0,"count":1}]),json!([{"at":0,"remove":0,"insert":1}]))
+    ]);
+    let before = tree.clone();
+    let mut rejected = ops.as_array().unwrap().clone();
+    rejected.push(json!({"op":"destroy","id":65538}));
+    assert!(tree.apply(batch(json!(rejected))).is_err());
+    assert_eq!(tree, before);
+    tree.apply(batch(ops)).unwrap();
+    tree.apply(batch(json!([
+        mode_patch(false), mode_patch(true), mode_patch(false),
+        {"op":"remove","parent":65536,"child":65537}, mode_patch(true)
+    ])))
+    .unwrap();
+    assert_eq!(tree.get(id(65536)).unwrap().children().count(), 0);
+}

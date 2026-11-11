@@ -405,8 +405,12 @@ is reported. All failures restore logical declarations, revisions and child coun
 It counts as one op and carries no text bytes.
 
 `NodeChange.list_rows` marks changed logical declarations. `ChangeSet.list_splices`
-owns nonempty accepted splice arrays in op order, at most one per list per batch.
-Mode resets also invalidate the declaration through `list` and `list_rows`.
+owns nonempty accepted splice arrays in op order, at most one per list per batch;
+a mode reset discards that list's earlier splice arrays in the batch.
+Mode resets also invalidate the declaration through `list` and `list_rows`, even
+when final props are unchanged. A surviving windowed list marked by both `list` and
+`retired_channels` has reset: consumers discard the old logical index and reset the
+offset before reading the final declaration.
 
 Native requests rows through the exact event
 `{"node":65536,"kind":"list_range","revision":3,"start":120,"end":372,"focus":null,"priority":"continuous"}`.
@@ -418,8 +422,8 @@ bounds the range and pin by its current logical count. JS ignores requests whose
 revision differs from its committed rows revision. Delivery is latest on `range`:
 a newer pending request replaces the older one in place, while a later ordered
 event seals the preceding request. The fixed-size payload costs zero variable bytes.
-A windowed list View owns only this latest channel. Destruction includes it in
-`ChangeSet::retired_channels`; `Handle::retire` drops its pending requests.
+A windowed list View owns only this latest channel. Destruction or leaving windowed
+mode includes it in `ChangeSet::retired_channels`; `Handle::retire` drops its pending requests.
 JS dispatches a request to the windowed List at continuous priority, also while the
 list or an ancestor is hidden (including a hidden React Activity), so a request posted
 just before hiding remains usable. An identical or stale request produces no batch, so

@@ -9,7 +9,8 @@ pub const MAX_LIST_RUNS: usize = 16;
 /// Maximum logical edits per declaration.
 pub const MAX_LIST_SPLICES: usize = 256;
 
-/// A nonempty half-open logical range bound to consecutive core children.
+/// A half-open logical range bound to consecutive core children.
+/// Nonempty within a validated request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -136,6 +137,7 @@ impl ListRowsState {
         &self.mounted
     }
 
+    /// Updates the declaration atomically, changing nothing on failure.
     pub(crate) fn update(&mut self, request: &ListRowsRequest) -> Result<(), Reason> {
         let fail = || Reason::ListRows { id: request.id };
         let revision = if request.splices.is_empty() {
