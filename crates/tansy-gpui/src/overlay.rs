@@ -58,7 +58,7 @@ pub(crate) fn effective(props: &Props, activity: Activity) -> Cow<'_, Style> {
     if focus.is_none() && hover.is_none() && pressed.is_none() {
         return Cow::Borrowed(&props.style);
     }
-    let mut style = props.style.clone();
+    let mut style = (*props.style).clone();
     for overlay in [focus, hover, pressed].into_iter().flatten() {
         style.overlay(overlay);
     }

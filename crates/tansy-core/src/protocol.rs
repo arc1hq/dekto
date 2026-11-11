@@ -1,5 +1,5 @@
 use crate::editing::{MAX_EDIT_REVISION, Utf16Offset};
-use crate::{MAX_TEXT_BYTES, NodeId, Overlay, Style, ValueError};
+use crate::{MAX_TEXT_BYTES, NodeId, Overlay, ValueError};
 
 /// Three-way property update; absence defaults to Keep.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -59,9 +59,9 @@ impl Scroll {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Props {
-    /// Declarative style overrides.
+    /// Declarative style overrides; the default shares one immutable allocation.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub style: Style,
+    pub style: crate::StyleStorage,
     /// Fields applied over `style` while the pointer is over this node or a descendant.
     /// Omitted from serialized output when empty.
     #[cfg_attr(
@@ -120,20 +120,13 @@ pub struct Props {
     pub accessibility: Option<Box<crate::Accessibility>>,
 }
 
-// These records travel through every mount, including non-list trees. Keep cold list
-// data out of line: larger inline records measurably regress first-mount throughput.
-// Accessibility added 8 bytes to 384; transition declarations add 8 aligned bytes.
-const _: () = assert!(size_of::<Props>() <= 400);
-// Every op of every mount has this size, so Patch keeps input-only fields out of line.
-// `Op::Patch` is the largest variant: an 8-byte id plus `PropsPatch`. Before inputs,
-// `PropsPatch` held 413 bytes padded to 416; the one-pointer input group makes it 421,
-// padded to 424. Image adds a second pointer, taking Op from 432 to 440 bytes. The
-// out-of-line accessibility patch adds a third, taking it to 448 (`Patch<Box<_>>` inline
-// would cost 16, because `Box` has a single niche and `Patch` needs two).
-// Inline transition declarations add another 8 aligned bytes, taking Op to 456.
-// Slider adds one cold pointer; boxing the whole list patch (instead of its Set
-// payload) saves the same eight bytes, preserving Op at 456 with one box per group.
-const _: () = assert!(size_of::<Op>() <= 456);
+// Every mount moves these records by value. Style lives behind one pointer so
+// common ops and arena nodes stay compact; hot style reads need only a dereference.
+const _: () = assert!(size_of::<Props>() <= 56);
+const _: () = assert!(size_of::<PropsPatch>() <= 112);
+// Style storage shares defaults and clones; mutation preserves owned value semantics.
+// Patch remains the largest op, including its id and enum discriminant.
+const _: () = assert!(size_of::<Op>() <= 120);
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
@@ -186,8 +179,8 @@ pub struct PropsPatch {
     /// that no input field changes. Any other value on a node that is not a
     /// `TextInput` is rejected by `Tree::apply` with a `kind` error.
     pub input: Option<Box<TextInputPatch>>,
-    /// Keep, reset or replace the complete style.
-    pub style: Patch<Style>,
+    /// Keep, reset or replace the complete style, stored out of line.
+    pub style: Patch<crate::StyleStorage>,
     /// Keep, reset or replace the complete hover overlay.
     pub hover_style: Patch<Overlay>,
     /// Keep, reset or replace the complete focus overlay.
@@ -205,7 +198,6 @@ pub struct PropsPatch {
     pub scroll: Patch<Scroll>,
     /// Keep, reset or replace the View-only list configuration.
     /// The complete patch is boxed so absence and explicit keep allocate nothing.
-    /// This saves eight bytes for the boxed slider group, keeping Op at 456 bytes.
     pub list: Option<Box<Patch<ListConfig>>>,
     /// Keep, reset or replace the whole accessibility declaration on any kind with
     /// props, stored out of line. `None` and `Some(Patch::Keep)` both keep it; setting
@@ -519,13 +511,13 @@ pub struct Batch {
 #[cfg(feature = "serde")]
 mod text_props {
     use super::{Props, Scroll};
-    use crate::{Overlay, Style};
+    use crate::Overlay;
 
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct TextProps {
         #[serde(default)]
-        style: Style,
+        style: crate::StyleStorage,
         #[serde(default)]
         hover_style: Overlay,
         #[serde(default)]
@@ -544,7 +536,7 @@ mod text_props {
 
     #[derive(serde::Serialize)]
     struct TextPropsRef<'a> {
-        style: &'a Style,
+        style: &'a crate::Style,
         #[serde(skip_serializing_if = "empty")]
         hover_style: &'a Overlay,
         #[serde(skip_serializing_if = "empty")]
@@ -1384,7 +1376,7 @@ fn decode_overscan<'de, D: serde::Deserializer<'de>>(
 #[cfg(feature = "serde")]
 mod props_patch {
     use super::{ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
-    use crate::{Overlay, Style};
+    use crate::Overlay;
 
     /// The flat wire record. Field order matches the order before the input fields
     /// moved out of line, so serialized patches are unchanged.
@@ -1438,7 +1430,7 @@ mod props_patch {
         #[serde(default)]
         submit: Patch<bool>,
         #[serde(default)]
-        style: Patch<Style>,
+        style: Patch<crate::StyleStorage>,
         #[serde(default)]
         hover_style: Patch<Overlay>,
         #[serde(default)]
@@ -1605,7 +1597,7 @@ mod props_patch {
 #[cfg(feature = "serde")]
 mod input_props {
     use super::{Props, TextInputProps};
-    use crate::{Overlay, Style};
+    use crate::Overlay;
 
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1613,7 +1605,7 @@ mod input_props {
     #[allow(clippy::struct_excessive_bools)]
     pub(super) struct Wire {
         #[serde(default)]
-        style: Style,
+        style: crate::StyleStorage,
         #[serde(default)]
         hover_style: Overlay,
         #[serde(default)]
@@ -1836,7 +1828,7 @@ impl ImagePatch {
 mod image_props {
     use super::{ImageProps, ImageRequest, Props, ResizeMode};
 
-    use crate::{Overlay, Style};
+    use crate::Overlay;
 
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1853,7 +1845,7 @@ mod image_props {
         #[serde(default)]
         error: bool,
         #[serde(default)]
-        style: Style,
+        style: crate::StyleStorage,
         #[serde(default)]
         hover_style: Overlay,
         #[serde(default)]
@@ -2079,7 +2071,7 @@ impl Default for ActivityIndicatorProps {
 mod indicator_props {
     use super::{ActivityIndicatorProps, Props};
 
-    use crate::{Overlay, Style};
+    use crate::Overlay;
 
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -2089,7 +2081,7 @@ mod indicator_props {
         #[serde(default = "super::indicator_default_true")]
         animating: bool,
         #[serde(default)]
-        style: Style,
+        style: crate::StyleStorage,
         #[serde(default)]
         hover_style: Overlay,
         #[serde(default)]

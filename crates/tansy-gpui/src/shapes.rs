@@ -233,7 +233,7 @@ fn reflow(ids: Ids, count: usize, root: NodeId, labels: Labels) -> Result<Mounte
                 id: view,
                 kind: Kind::View(Props {
                     press: row % 5 == 0,
-                    style: row_style(shade),
+                    style: (row_style(shade)).into(),
                     ..Default::default()
                 }),
             },
@@ -291,10 +291,13 @@ pub fn recolour(mounted: &Mounted, shade: u8) -> Batch {
         ops: vec![Op::Patch {
             id: mounted.tile,
             props: PropsPatch {
-                style: Patch::Set(Style {
-                    background: Some(Color::from([shade, 64, 128, 255])),
-                    ..mounted.tile_style.clone()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        background: Some(Color::from([shade, 64, 128, 255])),
+                        ..mounted.tile_style.clone()
+                    })
+                    .into(),
+                ),
                 ..Default::default()
             },
         }],
@@ -403,7 +406,8 @@ pub fn hover_list(
                 style: Style {
                     grow: Some(NonNegative::new(1.0)?),
                     ..Style::default()
-                },
+                }
+                .into(),
                 scroll: Scroll::Vertical,
                 ..Props::default()
             }),
@@ -414,7 +418,8 @@ pub fn hover_list(
                 style: Style {
                     shrink: Some(NonNegative::new(0.0)?),
                     ..Style::default()
-                },
+                }
+                .into(),
                 ..Props::default()
             }),
         },
@@ -437,7 +442,8 @@ pub fn hover_list(
                         padding: Some(Edges::from([four; 4])),
                         background: Some(Color::from([240 - shade, 242, 246, 255])),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     hover_style: Overlay::new(overlays.hover.clone()),
                     pressed_style: Overlay::new(overlays.pressed.clone()),
                     ..Props::default()
@@ -598,7 +604,8 @@ pub fn lean_list(
                     .map(|width| NonNegative::new(width).map(tansy_core::Length::Points))
                     .transpose()?,
                 ..Style::default()
-            },
+            }
+            .into(),
             list: Some(Box::new(tansy_core::ListConfig {
                 windowed: false,
                 axis: tansy_core::ListAxis::Vertical,
@@ -625,7 +632,8 @@ pub fn lean_list(
                         height: Some(tansy_core::Length::Points(height)),
                         background: Some(Color::from([240 - shade, 242, 246, 255])),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 }),
             },
@@ -730,7 +738,8 @@ pub fn accessibility_shape(name: &str) -> Result<AccessibilityShape, ValueError>
                     style: Style {
                         grow: Some(NonNegative::new(1.0)?),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 }),
             },

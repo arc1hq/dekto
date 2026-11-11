@@ -62,7 +62,7 @@ fn declaration(style: Style, value: f64) -> SliderProps {
         thumb_color: Some(THUMB),
         ..SliderProps::default()
     };
-    props.props.style = style;
+    *props.props.style = style;
     props
 }
 
@@ -387,7 +387,8 @@ fn part_colours_carry_the_accumulated_opacity() -> TestResult {
                     style: Style {
                         opacity: Some(tansy_core::Opacity::new(0.5)?),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 },
             ),
@@ -860,7 +861,7 @@ fn shortcuts_disabled_and_unsubscribed_sliders_and_other_targets_post_no_value()
                 OTHER,
                 Props {
                     focusable: true,
-                    style: sized(10.0, 10.0),
+                    style: (sized(10.0, 10.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -963,7 +964,7 @@ fn slider_then_view(props: SliderProps) -> Vec<Op> {
             OTHER,
             Props {
                 focusable: true,
-                style: sized(10.0, 10.0),
+                style: (sized(10.0, 10.0)).into(),
                 ..Props::default()
             },
         ),

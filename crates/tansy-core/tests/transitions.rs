@@ -60,9 +60,9 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     assert_eq!(size_of::<Option<TransitionDuration>>(), 2);
     assert_eq!(size_of::<Option<TransitionEasing>>(), 1);
     assert_eq!(size_of::<Style>(), 352);
-    assert_eq!(size_of::<Props>(), 400);
-    assert_eq!(size_of::<PropsPatch>(), 448);
-    assert_eq!(size_of::<Op>(), 456);
+    assert_eq!(size_of::<Props>(), 56);
+    assert_eq!(size_of::<PropsPatch>(), 112);
+    assert_eq!(size_of::<Op>(), 120);
     assert_eq!(size_of::<NodeChange>(), 32);
     println!(
         "Style={} Props={} Op={} NodeChange={}",

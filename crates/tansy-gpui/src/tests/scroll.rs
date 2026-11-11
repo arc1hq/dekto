@@ -12,7 +12,7 @@ const FIRST_ROW: u64 = 65538;
 fn scroller(scroll: Scroll, style: Style) -> Props {
     Props {
         scroll,
-        style,
+        style: style.into(),
         ..Props::default()
     }
 }
@@ -203,7 +203,7 @@ fn commits_below_the_viewport_do_not_move_visible_content() -> TestResult {
         patch(
             FIRST_ROW,
             PropsPatch {
-                style: Patch::Set(sized_height(40.0)),
+                style: Patch::Set((sized_height(40.0)).into()),
                 ..PropsPatch::default()
             },
         ),

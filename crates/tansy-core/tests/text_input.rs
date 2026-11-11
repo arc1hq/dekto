@@ -281,8 +281,8 @@ fn op_stays_compact_because_input_patch_fields_are_boxed() {
         size_of::<Option<Box<Patch<Accessibility>>>>(),
         size_of::<usize>()
     );
-    assert!(size_of::<PropsPatch>() <= 448);
-    assert!(size_of::<Op>() <= 456);
+    assert!(size_of::<PropsPatch>() <= 112);
+    assert!(size_of::<Op>() <= 120);
 }
 
 #[test]

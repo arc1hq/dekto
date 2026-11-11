@@ -206,7 +206,7 @@ fn reports_final_fields_and_omits_reverted_and_equal_content() {
             Op::Patch {
                 id: view,
                 props: PropsPatch {
-                    style: Patch::Set(style),
+                    style: Patch::Set(style.into()),
                     press: Patch::Set(true),
                     hidden: Patch::Set(true),
                     ..PropsPatch::default()
@@ -434,7 +434,7 @@ fn prop_flags_are_independent() {
         ),
         (
             PropsPatch {
-                style: Patch::Set(style.clone()),
+                style: Patch::Set(style.clone().into()),
                 ..PropsPatch::default()
             },
             [true, false, false, false],
@@ -893,7 +893,7 @@ fn layout_style_separates_paint_only_from_layout_style_changes() {
         for style in styles {
             for props in [
                 PropsPatch {
-                    style: Patch::Set(style.clone()),
+                    style: Patch::Set(style.clone().into()),
                     ..PropsPatch::default()
                 },
                 PropsPatch {
@@ -973,7 +973,7 @@ fn layout_style_is_net_over_the_batch() {
         ..Style::default()
     };
     let patch = |props: PropsPatch| Op::Patch { id: target, props };
-    let style = |style: Patch<Style>| {
+    let style = |style: Patch<crate::StyleStorage>| {
         patch(PropsPatch {
             style,
             ..PropsPatch::default()
@@ -990,7 +990,7 @@ fn layout_style_is_net_over_the_batch() {
         &mut tree,
         &mut mirror,
         vec![
-            style(Patch::Set(wide.clone())),
+            style(Patch::Set(wide.clone().into())),
             hover(Patch::Set(Overlay::new(wide.clone()))),
             style(Patch::Reset),
             hover(Patch::Reset),
@@ -1001,7 +1001,10 @@ fn layout_style_is_net_over_the_batch() {
     let report = apply(
         &mut tree,
         &mut mirror,
-        vec![style(Patch::Set(wide.clone())), style(Patch::Set(painted))],
+        vec![
+            style(Patch::Set(wide.clone().into())),
+            style(Patch::Set(painted.into())),
+        ],
     );
     assert_eq!(
         style_flags(report.live.first().unwrap()),
@@ -1011,7 +1014,7 @@ fn layout_style_is_net_over_the_batch() {
     let report = apply(
         &mut tree,
         &mut mirror,
-        vec![style(Patch::Reset), style(Patch::Set(wide))],
+        vec![style(Patch::Reset), style(Patch::Set(wide.into()))],
     );
     assert_eq!(
         style_flags(report.live.first().unwrap()),
@@ -1033,7 +1036,7 @@ fn a_rolled_back_layout_style_edit_reports_nothing_later() {
             Op::Patch {
                 id: target,
                 props: PropsPatch {
-                    style: Patch::Set(wide.clone()),
+                    style: Patch::Set(wide.clone().into()),
                     focus_style: Patch::Set(Overlay::new(wide)),
                     ..PropsPatch::default()
                 },
@@ -1049,10 +1052,13 @@ fn a_rolled_back_layout_style_edit_reports_nothing_later() {
             &mut tree,
             &mut mirror,
             PropsPatch {
-                style: Patch::Set(Style {
-                    color: Some(Color::from([255, 0, 0, 255])),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        color: Some(Color::from([255, 0, 0, 255])),
+                        ..Style::default()
+                    })
+                    .into()
+                ),
                 ..PropsPatch::default()
             },
         ),

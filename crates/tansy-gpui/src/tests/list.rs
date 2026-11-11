@@ -28,7 +28,8 @@ fn rows(count: u64, axis: ListAxis, overscan: Option<f64>) -> Result<Vec<Op>, Bo
                     width: Some(points(200.0)),
                     height: Some(points(100.0)),
                     ..Style::default()
-                },
+                }
+                .into(),
                 ..Props::default()
             },
         ),
@@ -106,10 +107,13 @@ fn only_the_window_has_derived_state_and_scrolling_realizes_rows() -> TestResult
             vec![Op::Patch {
                 id: id(LIST),
                 props: PropsPatch {
-                    style: Patch::Set(sized(
-                        if horizontal { 400.0 } else { 200.0 },
-                        if horizontal { 100.0 } else { 200.0 },
-                    )),
+                    style: Patch::Set(
+                        (sized(
+                            if horizontal { 400.0 } else { 200.0 },
+                            if horizontal { 100.0 } else { 200.0 },
+                        ))
+                        .into(),
+                    ),
                     ..PropsPatch::default()
                 },
             }],
@@ -607,7 +611,7 @@ fn nested_lists_and_scroll_views_chain_wheels_and_release_nested_state() -> Test
                     } else {
                         Scroll::Vertical
                     },
-                    style: sized(200.0, 100.0),
+                    style: (sized(200.0, 100.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -797,7 +801,8 @@ fn nested_indices_are_maintained_off_window_and_survive_eviction() -> TestResult
                         width: Some(Length::Percent(NonNegative::new(200.0)?)),
                         height: Some(points(100.0)),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 },
             ),
@@ -1162,12 +1167,12 @@ fn a_list_never_sizes_to_its_rows() -> TestResult {
         } = op
         {
             if *node == id(LIST) {
-                props.style = Style {
+                *props.style = Style {
                     padding: Some(tansy_core::Edges::from([NonNegative::new(5.0)?; 4])),
                     ..Style::default()
                 };
             } else {
-                props.style = sized(50.0, 20.0);
+                *props.style = sized(50.0, 20.0);
             }
         }
     }
@@ -1356,7 +1361,7 @@ fn focus_survives_a_commit_while_the_focused_row_is_off_window() -> TestResult {
             Op::Patch {
                 id: id(FIRST),
                 props: PropsPatch {
-                    style: Patch::Set(sized(10.0, 10.0)),
+                    style: Patch::Set((sized(10.0, 10.0)).into()),
                     ..PropsPatch::default()
                 },
             },
@@ -1475,7 +1480,7 @@ fn ordinary_move_keeps_shaped_paragraphs_when_a_list_exists() -> TestResult {
         view(
             700_000,
             Props {
-                style: sized(200.0, 50.0),
+                style: (sized(200.0, 50.0)).into(),
                 ..Props::default()
             },
         ),
@@ -1483,7 +1488,7 @@ fn ordinary_move_keeps_shaped_paragraphs_when_a_list_exists() -> TestResult {
         view(
             700_001,
             Props {
-                style: sized(200.0, 50.0),
+                style: (sized(200.0, 50.0)).into(),
                 ..Props::default()
             },
         ),
@@ -1526,7 +1531,7 @@ fn moving_a_row_between_lists_in_one_commit_realizes_its_subtree() -> TestResult
             700_000,
             Props {
                 list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -1642,7 +1647,8 @@ fn percentage_growth_after_list_switches_matches_fresh_mounts() -> TestResult {
                                 )?)),
                                 height: Some(points(1.0)),
                                 ..Style::default()
-                            },
+                            }
+                            .into(),
                             ..Props::default()
                         },
                     ),
@@ -1820,7 +1826,8 @@ fn dormant_nested_list_preserves_precise_offset_when_hidden_and_shown() -> TestR
                     width: Some(points(200.0)),
                     height: Some(points(20.0)),
                     ..Style::default()
-                },
+                }
+                .into(),
                 ..Props::default()
             },
         ),
@@ -2056,7 +2063,8 @@ fn nested_scrollers_at_large_prefixes_subtract_each_offset_once() -> TestResult 
                             None
                         },
                         ..sized(200.0, 100.0)
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 },
             ),
@@ -2148,7 +2156,8 @@ fn placement_map_reads_only_list_row_roots() -> TestResult {
                     height: Some(points(100.0)),
                     overflow: Some(tansy_core::Overflow::Hidden),
                     ..Style::default()
-                },
+                }
+                .into(),
                 ..Props::default()
             },
         ),
@@ -2208,7 +2217,7 @@ fn anchored_list(
         ..
     }) = ops.first_mut()
     {
-        props.style = style;
+        *props.style = style;
     }
     commit(cx, &entity, ops)?;
     wheel(cx, 1_010.0, false);
@@ -2375,10 +2384,13 @@ fn a_mixed_batch_restores_once_against_its_final_geometry() -> TestResult {
         Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                style: Patch::Set(Style {
-                    gap: Some(NonNegative::new(5.0)?),
-                    ..list_style()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        gap: Some(NonNegative::new(5.0)?),
+                        ..list_style()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         },
@@ -2529,7 +2541,7 @@ fn the_anchor_survives_commits_while_the_viewport_is_zero() -> TestResult {
     let resize = |height| Op::Patch {
         id: id(LIST),
         props: PropsPatch {
-            style: Patch::Set(sized(200.0, height)),
+            style: Patch::Set((sized(200.0, height)).into()),
             ..PropsPatch::default()
         },
     };
@@ -2773,27 +2785,28 @@ fn measured_main_sizes_min_max_zero_and_horizontal_axes() -> TestResult {
                 kind: Kind::View(props),
             } = op
             {
+                let style = &mut *props.style;
                 let dimension = if axis == ListAxis::Horizontal {
-                    &mut props.style.width
+                    &mut style.width
                 } else {
-                    &mut props.style.height
+                    &mut style.height
                 };
                 if *node == id(FIRST) {
                     *dimension = Some(points(35.0));
                 }
                 if *node == id(FIRST + 1) {
                     if axis == ListAxis::Horizontal {
-                        props.style.min_width = Some(points(42.0));
+                        style.min_width = Some(points(42.0));
                     } else {
-                        props.style.min_height = Some(points(42.0));
+                        style.min_height = Some(points(42.0));
                     }
                 }
                 if *node == id(FIRST + 2) {
                     *dimension = Some(points(90.0));
                     if axis == ListAxis::Horizontal {
-                        props.style.max_width = Some(points(51.0));
+                        style.max_width = Some(points(51.0));
                     } else {
-                        props.style.max_height = Some(points(51.0));
+                        style.max_height = Some(points(51.0));
                     }
                 }
             }
@@ -3031,11 +3044,14 @@ fn measured_paint_changes_and_compatible_moves_do_not_remeasure() -> TestResult 
         vec![Op::Patch {
             id: id(FIRST),
             props: PropsPatch {
-                style: Patch::Set(Style {
-                    min_height: Some(points(40.0)),
-                    background: Some(Color::from([255, 0, 0, 255])),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        min_height: Some(points(40.0)),
+                        background: Some(Color::from([255, 0, 0, 255])),
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         }],
@@ -3125,10 +3141,13 @@ fn measured_width_scale_and_inherited_font_changes_only_measure_the_window() -> 
             vec![Op::Patch {
                 id: id(LIST),
                 props: PropsPatch {
-                    style: Patch::Set(Style {
-                        font_size,
-                        ..sized(100.0, 100.0)
-                    }),
+                    style: Patch::Set(
+                        (Style {
+                            font_size,
+                            ..sized(100.0, 100.0)
+                        })
+                        .into(),
+                    ),
                     ..PropsPatch::default()
                 },
             }],
@@ -3241,14 +3260,17 @@ fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
         edit(
             OFF_WINDOW_ROW,
             PropsPatch {
-                style: Patch::Set(Style {
-                    min_height: Some(points(40.0)),
-                    background: red,
-                    border_color: red,
-                    border_radius: Some(NonNegative::new(4.0)?),
-                    opacity: half,
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        min_height: Some(points(40.0)),
+                        background: red,
+                        border_color: red,
+                        border_radius: Some(NonNegative::new(4.0)?),
+                        opacity: half,
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
             false,
@@ -3267,10 +3289,13 @@ fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
         edit(
             OFF_WINDOW_LABEL,
             PropsPatch {
-                style: Patch::Set(Style {
-                    color: red,
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        color: red,
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 pressed_style: overlay(Style {
                     opacity: half,
                     ..Style::default()
@@ -3287,10 +3312,13 @@ fn off_window_layout_edits() -> Result<[StyleEdit; 4], Box<dyn Error>> {
         edit(
             OFF_WINDOW_ROW,
             PropsPatch {
-                style: Patch::Set(Style {
-                    min_height: Some(points(60.0)),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        min_height: Some(points(60.0)),
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
             true,
@@ -3298,10 +3326,13 @@ fn off_window_layout_edits() -> Result<[StyleEdit; 4], Box<dyn Error>> {
         edit(
             OFF_WINDOW_LABEL,
             PropsPatch {
-                style: Patch::Set(Style {
-                    font_size: Some(NonNegative::new(30.0)?),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        font_size: Some(NonNegative::new(30.0)?),
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
             true,
@@ -3393,7 +3424,7 @@ fn measured_nested_lists_own_independent_invalidations() -> TestResult {
             91_000,
             Props {
                 list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
-                style: sized(150.0, 40.0),
+                style: (sized(150.0, 40.0)).into(),
                 ..Props::default()
             },
         ),
@@ -3444,10 +3475,13 @@ fn measured_nested_lists_own_independent_invalidations() -> TestResult {
         vec![Op::Patch {
             id: id(FIRST),
             props: PropsPatch {
-                style: Patch::Set(Style {
-                    min_height: Some(points(150.0)),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        min_height: Some(points(150.0)),
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         }],
@@ -3666,7 +3700,8 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
                     style: Style {
                         shrink: Some(NonNegative::new(0.0)?),
                         ..sized(100.0, 100.0)
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 },
             ),
@@ -3678,7 +3713,7 @@ fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult 
                 view(
                     row_id,
                     Props {
-                        style: sized(100.0, 1.0),
+                        style: (sized(100.0, 1.0)).into(),
                         ..Props::default()
                     },
                 ),
@@ -3805,7 +3840,7 @@ fn hidden_and_zero_cross_viewports_stop_measurement_continuations() -> TestResul
                     }
                 } else {
                     PropsPatch {
-                        style: Patch::Set(sized(0.0, 100.0)),
+                        style: Patch::Set((sized(0.0, 100.0)).into()),
                         ..PropsPatch::default()
                     }
                 },
@@ -3836,7 +3871,7 @@ fn stale_children_become_placeholders_until_the_new_signature_is_ready() -> Test
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                style: Patch::Set(sized(150.0, 100.0)),
+                style: Patch::Set((sized(150.0, 100.0)).into()),
                 ..PropsPatch::default()
             },
         }],
@@ -4145,7 +4180,7 @@ fn a_focused_row_that_turns_stale_draws_no_ring_until_it_is_ready_again() -> Tes
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                style: Patch::Set(sized(150.0, 100.0)),
+                style: Patch::Set((sized(150.0, 100.0)).into()),
                 ..PropsPatch::default()
             },
         }],
@@ -4371,7 +4406,7 @@ fn a_pending_reveal_without_a_cross_extent_stops_requesting_frames() -> TestResu
                     INNER,
                     Props {
                         list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
-                        style: sized(0.0, 30.0),
+                        style: (sized(0.0, 30.0)).into(),
                         ..Props::default()
                     },
                 ),
@@ -4380,7 +4415,7 @@ fn a_pending_reveal_without_a_cross_extent_stops_requesting_frames() -> TestResu
                     INNER_ROW,
                     Props {
                         focusable: true,
-                        style: sized(10.0, 5.0),
+                        style: (sized(10.0, 5.0)).into(),
                         ..Props::default()
                     },
                 ),
@@ -4398,7 +4433,7 @@ fn a_pending_reveal_without_a_cross_extent_stops_requesting_frames() -> TestResu
                         batch(vec![Op::Patch {
                             id: id(LIST),
                             props: PropsPatch {
-                                style: Patch::Set(sized(0.0, 100.0)),
+                                style: Patch::Set((sized(0.0, 100.0)).into()),
                                 ..PropsPatch::default()
                             },
                         }]),
@@ -4539,7 +4574,7 @@ fn nested_lists(depth: u64) -> Result<NestedLists, Box<dyn Error>> {
                 list,
                 Props {
                     list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
-                    style: sized(200.0, 100.0),
+                    style: (sized(200.0, 100.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -4555,7 +4590,7 @@ fn nested_lists(depth: u64) -> Result<NestedLists, Box<dyn Error>> {
                         LEAVES + leaf,
                         Props {
                             focusable: true,
-                            style: sized(10.0, 1.0),
+                            style: (sized(10.0, 1.0)).into(),
                             ..Props::default()
                         },
                     ),
@@ -4628,7 +4663,7 @@ fn pending_reveal_with_second_list(
             SECOND,
             Props {
                 list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
-                style: list_style(),
+                style: (list_style()).into(),
                 ..Props::default()
             },
         ),
@@ -4985,7 +5020,7 @@ fn image_readiness_in_a_fixed_list_nested_in_an_estimated_row_stays_inside_it() 
             INNER,
             Props {
                 list: Some(config(ListAxis::Vertical, 20.0, Some(0.0))?),
-                style: sized(100.0, 30.0),
+                style: (sized(100.0, 30.0)).into(),
                 ..Props::default()
             },
         ),
@@ -5095,13 +5130,16 @@ fn horizontal_start_aligned_reveals_include_gap_and_padding() -> TestResult {
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                style: Patch::Set(Style {
-                    width: Some(points(200.0)),
-                    height: Some(points(90.0)),
-                    padding: Some([NonNegative::new(PADDING)?; 4].into()),
-                    gap: Some(NonNegative::new(GAP)?),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        width: Some(points(200.0)),
+                        height: Some(points(90.0)),
+                        padding: Some([NonNegative::new(PADDING)?; 4].into()),
+                        gap: Some(NonNegative::new(GAP)?),
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         }],
@@ -5389,10 +5427,13 @@ fn quiet_estimated_frames_reuse_the_window_and_still_see_every_change() -> TestR
         vec![Op::Patch {
             id: id(FIRST),
             props: PropsPatch {
-                style: Patch::Set(Style {
-                    height: Some(points(60.0)),
-                    ..Style::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        height: Some(points(60.0)),
+                        ..Style::default()
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         }],
@@ -5571,7 +5612,8 @@ fn a_fixed_list_realizes_its_whole_window_while_the_measured_budget_is_spent() -
                 style: Style {
                     shrink: Some(NonNegative::new(0.0)?),
                     ..sized(100.0, 100.0)
-                },
+                }
+                .into(),
                 ..Props::default()
             },
         ),
@@ -5703,7 +5745,7 @@ fn lb14t_wheel_on_unrelated_scroll_view_cancels_pending_list_reveal() -> TestRes
             SCROLLER,
             Props {
                 scroll: tansy_core::Scroll::Vertical,
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),

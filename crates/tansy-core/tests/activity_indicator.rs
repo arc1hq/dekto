@@ -119,7 +119,7 @@ fn rust_declarations_reject_container_props() {
 
 #[test]
 fn protocol_record_sizes_stay_compact() {
-    assert_eq!(size_of::<Op>(), 456);
-    assert_eq!(size_of::<Props>(), 400);
+    assert_eq!(size_of::<Op>(), 120);
+    assert_eq!(size_of::<Props>(), 56);
     println!("Op={} Props={}", size_of::<Op>(), size_of::<Props>());
 }

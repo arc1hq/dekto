@@ -31,7 +31,7 @@ struct Pair {
 
 fn input(configure: impl FnOnce(&mut TextInputProps)) -> Kind {
     let mut props = TextInputProps::default();
-    props.props.style = sized(200.0, 30.0);
+    *props.props.style = sized(200.0, 30.0);
     props.change_text = true;
     props.submit = true;
     configure(&mut props);
@@ -87,7 +87,7 @@ fn pair_with(
                 OTHER,
                 Props {
                     focusable: true,
-                    style: sized(100.0, 40.0),
+                    style: (sized(100.0, 40.0)).into(),
                     ..Props::default()
                 },
             ),

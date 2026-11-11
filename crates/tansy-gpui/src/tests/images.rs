@@ -579,10 +579,13 @@ fn activity_indicator_retains_its_styled_leaf_box() -> TestResult {
             id: id(65537),
             props: PropsPatch {
                 hidden: Patch::Reset,
-                style: Patch::Set(Style {
-                    background: Some(Color::from([255, 0, 0, 255])),
-                    ..Default::default()
-                }),
+                style: Patch::Set(
+                    (Style {
+                        background: Some(Color::from([255, 0, 0, 255])),
+                        ..Default::default()
+                    })
+                    .into(),
+                ),
                 ..Default::default()
             },
         }],

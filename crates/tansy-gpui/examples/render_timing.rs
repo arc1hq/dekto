@@ -251,7 +251,8 @@ fn measure_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
                         )?)),
                         shrink: Some(tansy_core::NonNegative::new(0.0)?),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     focus_style: Overlay::new(Style {
                         background: Some(tansy_core::Color::from([255, 0, 0, 255])),
                         ..Style::default()
@@ -1085,7 +1086,7 @@ fn anchor_ops(
                         Op::Create {
                             id,
                             kind: Kind::View(Props {
-                                style: sized(40.0)?,
+                                style: (sized(40.0)?).into(),
                                 ..Props::default()
                             }),
                         },
@@ -1106,7 +1107,7 @@ fn anchor_ops(
                 ops.push(Op::Patch {
                     id,
                     props: PropsPatch {
-                        style: Patch::Set(style),
+                        style: Patch::Set(style.into()),
                         ..PropsPatch::default()
                     },
                 });

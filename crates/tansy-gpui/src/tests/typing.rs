@@ -35,7 +35,7 @@ pub(super) fn field(
     let events: Events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let mut props = TextInputProps::default();
-    props.props.style = sized(200.0, 30.0);
+    *props.props.style = sized(200.0, 30.0);
     props.default_value = text.into();
     props.change_text = true;
     props.submit = true;
@@ -61,7 +61,7 @@ pub(super) fn field(
                 OTHER,
                 Props {
                     focusable: true,
-                    style: sized(100.0, 40.0),
+                    style: (sized(100.0, 40.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -808,7 +808,7 @@ fn ime_geometry_survives_edits_and_refreshes_only_after_changed_focused_paints()
         vec![Op::Patch {
             id: id(INPUT),
             props: PropsPatch {
-                style: Patch::Set(sized(80.0, 40.0)),
+                style: Patch::Set((sized(80.0, 40.0)).into()),
                 ..PropsPatch::default()
             },
         }],

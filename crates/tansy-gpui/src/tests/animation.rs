@@ -579,7 +579,7 @@ fn restyle(node: u64, style: Style) -> Op {
     Op::Patch {
         id: id(node),
         props: PropsPatch {
-            style: Patch::Set(style),
+            style: Patch::Set(style.into()),
             ..Default::default()
         },
     }
@@ -927,7 +927,7 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
             id: id(65537),
             props: PropsPatch {
                 hidden: Patch::Reset,
-                style: Patch::Set(fading(BLUE, 150.0, TransitionEasing::Linear)),
+                style: Patch::Set((fading(BLUE, 150.0, TransitionEasing::Linear)).into()),
                 ..Default::default()
             },
         }],

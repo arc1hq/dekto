@@ -1038,6 +1038,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 0) != 0 {
             result.style = self
                 .style(self.get(object, &self.keys.style).field("style")?)
+                .map(Into::into)
                 .field("style")?;
         }
         if present & (1 << 1) != 0 {
@@ -1504,7 +1505,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.style = self
                 .patch(
                     self.get(object, &self.keys.style).field("style")?,
-                    |decoder, value| decoder.style(value),
+                    |decoder, value| decoder.style(value).map(Into::into),
                 )
                 .field("style")?;
         }

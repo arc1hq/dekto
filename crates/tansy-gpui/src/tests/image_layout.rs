@@ -514,7 +514,7 @@ fn list_row_island_relayouts_on_readiness_and_keeps_its_extent() -> TestResult {
                         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: None,
                     })),
-                    style: sized(200.0, 100.0),
+                    style: (sized(200.0, 100.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -559,7 +559,8 @@ fn scroll_view_content_grows_on_readiness() -> TestResult {
                     style: Style {
                         align: Some(Align::Start),
                         ..sized(200.0, 100.0)
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 },
             ),

@@ -18,7 +18,7 @@ fn slider(node: u64, subscribed: bool) -> Op {
         value_change: subscribed,
         ..SliderProps::default()
     };
-    props.props.style = sized(100.0, 20.0);
+    *props.props.style = sized(100.0, 20.0);
     Op::Create {
         id: id(node),
         kind: Kind::Slider(Box::new(props)),
@@ -82,7 +82,7 @@ fn range_re_snaps_post_one_native_value_change_per_commit_before_focus_events() 
                 FOCUSED,
                 Props {
                     focusable: true,
-                    style: sized(100.0, 40.0),
+                    style: (sized(100.0, 40.0)).into(),
                     ..Props::default()
                 },
             ),

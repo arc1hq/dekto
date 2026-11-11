@@ -173,7 +173,7 @@ fn opacity_patches_reuse_shapes_and_preserve_span_colours() -> TestResult {
         commit(
             cx,
             &entity,
-            vec![patch(65536, parent_style(f64::from(alpha))?)],
+            vec![patch(65536, (parent_style(f64::from(alpha))?).into())],
         )?;
         let underlines = cx.update(|window, _| window.painted_underlines());
         let colors: Vec<_> = underlines.iter().map(|underline| underline.color).collect();
@@ -196,7 +196,7 @@ fn opacity_patches_reuse_shapes_and_preserve_span_colours() -> TestResult {
     commit(
         cx,
         &entity,
-        vec![patch(65539, span_style([0, 0, 255, 128])?)],
+        vec![patch(65539, (span_style([0, 0, 255, 128])?).into())],
     )?;
     let work = cx.update(|_, cx| entity.read(cx).renderer.counters()) - before;
     assert_eq!(work.shapes, 1);
@@ -242,7 +242,7 @@ fn opaque_paragraphs_bypass_adapter_including_after_a_fade() -> TestResult {
             vec![Op::Patch {
                 id: id(65536),
                 props: PropsPatch {
-                    style: Patch::Set(style),
+                    style: Patch::Set(style.into()),
                     ..PropsPatch::default()
                 },
             }],

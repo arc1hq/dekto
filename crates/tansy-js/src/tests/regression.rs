@@ -356,3 +356,33 @@ fn shared_event_payload_validation_precedes_live_encoding() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn default_style_round_trips_through_live_decode_and_serde() -> TestResult {
+    let runtime = rquickjs::Runtime::new()?;
+    let context = rquickjs::Context::full(&runtime)?;
+    context.with(|ctx| -> TestResult {
+        let keys = crate::decode::Keys::new(&ctx)?;
+        let wire = serde_json::json!({
+            "version": tansy_core::PROTOCOL_VERSION,
+            "ops": [{"op": "create", "id": 65536, "kind": {"view": {}}}]
+        });
+        let serde_batch: tansy_core::Batch = serde_json::from_value(wire.clone())?;
+        let value: Value = ctx.eval(format!("({wire})"))?;
+        let live_batch = crate::decode::batch(value, &keys)?;
+        assert_eq!(live_batch, serde_batch);
+        let canonical = serde_json::json!({
+            "version": tansy_core::PROTOCOL_VERSION,
+            "ops": [{"op": "create", "id": 65536, "kind": {"view": {
+                "style": {}, "press": false, "focusable": false,
+                "hidden": false, "scroll": "none"
+            }}}]
+        });
+        assert_eq!(serde_json::to_value(&live_batch)?, canonical);
+        assert_eq!(
+            serde_json::from_value::<tansy_core::Batch>(canonical)?,
+            live_batch
+        );
+        Ok(())
+    })
+}

@@ -36,7 +36,7 @@ fn background(value: Color) -> Style {
 /// Props with `style`, the two overlays and press interest.
 fn interactive(style: Style, hover: Style, pressed: Style, press: bool) -> Props {
     Props {
-        style,
+        style: style.into(),
         hover_style: Overlay::new(hover),
         pressed_style: Overlay::new(pressed),
         press,
@@ -385,10 +385,13 @@ fn commits_keep_unrelated_hover_and_resolve_content_moved_under_the_pointer() ->
         patch(
             ROW + 4,
             PropsPatch {
-                style: Patch::Set(Style {
-                    height: Some(points(20.0)),
-                    ..background(colour(1, 2, 3))
-                }),
+                style: Patch::Set(
+                    (Style {
+                        height: Some(points(20.0)),
+                        ..background(colour(1, 2, 3))
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         ),
@@ -799,10 +802,13 @@ fn layout_overlays_relayout_like_a_style_update_and_revert() -> TestResult {
         patch(
             hovered_row,
             PropsPatch {
-                style: Patch::Set(Style {
-                    padding: Some(Edges::from([number(8.0); 4])),
-                    ..background(EVEN_ROW)
-                }),
+                style: Patch::Set(
+                    (Style {
+                        padding: Some(Edges::from([number(8.0); 4])),
+                        ..background(EVEN_ROW)
+                    })
+                    .into(),
+                ),
                 ..PropsPatch::default()
             },
         ),
@@ -840,7 +846,8 @@ fn linked_paragraph() -> Vec<Op> {
                 style: Style {
                     cursor: Some(Cursor::Pointer),
                     ..Style::default()
-                },
+                }
+                .into(),
                 hover_style: Overlay::new(Style {
                     color: Some(LINK_HOVER),
                     ..Style::default()
@@ -982,7 +989,7 @@ fn the_cursor_is_the_innermost_declared_along_the_hover_chain() -> TestResult {
         patch(
             PRESS,
             PropsPatch {
-                style: Patch::Set(with_cursor(Cursor::Text, sized(100.0, 20.0))),
+                style: Patch::Set((with_cursor(Cursor::Text, sized(100.0, 20.0))).into()),
                 ..PropsPatch::default()
             },
         ),

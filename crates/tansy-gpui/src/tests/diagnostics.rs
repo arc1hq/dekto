@@ -34,7 +34,7 @@ fn over_cap_rows() -> Result<Vec<Op>, Box<dyn Error>> {
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
                 })),
-                style: list_style(200.0),
+                style: (list_style(200.0)).into(),
                 ..Props::default()
             },
         ),
@@ -150,10 +150,13 @@ fn a_realized_row_that_grows_past_the_cap_leaves_the_window_safely() -> TestResu
             .contains(&id(GOOD))
     );
     // Auto height over two cap-height children: twice the cap.
-    let mut ops = vec![resize(Style {
-        width: Some(points(10.0)),
-        ..Style::default()
-    })];
+    let mut ops = vec![resize(
+        (Style {
+            width: Some(points(10.0)),
+            ..Style::default()
+        })
+        .into(),
+    )];
     for child in [TALL + 2, TALL + 3] {
         ops.extend([
             view(child, styled(sized(10.0, MAX_MAGNITUDE))),
@@ -172,7 +175,7 @@ fn a_realized_row_that_grows_past_the_cap_leaves_the_window_safely() -> TestResu
         !cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST)))
             .contains(&id(GOOD))
     );
-    commit(&mut cx, &entity, vec![resize(sized(10.0, 40.0))])?;
+    commit(&mut cx, &entity, vec![resize((sized(10.0, 40.0)).into())])?;
     assert_extent(&mut cx, &entity, GOOD, 40.0);
     assert_eq!(log.borrow().len(), 2);
     Ok(())
@@ -191,7 +194,7 @@ fn a_remeasure_under_the_same_signature_stays_silent() -> TestResult {
         vec![Op::Patch {
             id: id(TALL),
             props: PropsPatch {
-                style: Patch::Set(sized(20.0, MAX_MAGNITUDE)),
+                style: Patch::Set((sized(20.0, MAX_MAGNITUDE)).into()),
                 ..PropsPatch::default()
             },
         }],
@@ -214,7 +217,7 @@ fn a_signature_change_reports_again() -> TestResult {
             vec![Op::Patch {
                 id: id(LIST),
                 props: PropsPatch {
-                    style: Patch::Set(list_style(width)),
+                    style: Patch::Set((list_style(width)).into()),
                     ..PropsPatch::default()
                 },
             }],
@@ -248,7 +251,7 @@ fn a_reentrant_callback_submits_through_the_handle() -> TestResult {
         let reply = batch(vec![Op::Patch {
             id: id(GOOD),
             props: PropsPatch {
-                style: Patch::Set(sized(10.0, 45.0)),
+                style: Patch::Set((sized(10.0, 45.0)).into()),
                 ..PropsPatch::default()
             },
         }]);
@@ -343,7 +346,7 @@ fn deduplication_survives_index_rebuilds_and_a_returning_row_reports_again() -> 
             Op::Patch {
                 id: id(TALL),
                 props: PropsPatch {
-                    style: Patch::Set(sized(20.0, MAX_MAGNITUDE)),
+                    style: Patch::Set((sized(20.0, MAX_MAGNITUDE)).into()),
                     ..PropsPatch::default()
                 },
             },

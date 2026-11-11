@@ -341,14 +341,14 @@ impl From<ValueChange> for ChangeWire {
 #[cfg(feature = "serde")]
 mod wire {
     use super::SliderProps;
-    use crate::{Overlay, Props, Style};
+    use crate::{Overlay, Props};
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     // Common and slider flags can vary independently.
     #[allow(clippy::struct_excessive_bools)]
     pub(super) struct Wire {
         #[serde(default)]
-        style: Style,
+        style: crate::StyleStorage,
         #[serde(default)]
         hover_style: Overlay,
         #[serde(default)]

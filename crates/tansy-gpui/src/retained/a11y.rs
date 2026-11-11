@@ -1212,7 +1212,8 @@ mod frame_tests {
                         width: Some(Length::Points(NonNegative::new(200.0)?)),
                         height: Some(Length::Points(NonNegative::new(100.0)?)),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 }),
             },
@@ -1334,7 +1335,8 @@ mod frame_tests {
                     height: Some(points(height)?),
                     shrink: Some(NonNegative::new(0.0)?),
                     ..Style::default()
-                },
+                }
+                .into(),
                 ..Props::default()
             }))
         };
@@ -1893,7 +1895,8 @@ pub mod measurement {
                         width: Some(Length::Points(NonNegative::new(100.0)?)),
                         height: Some(Length::Points(NonNegative::new(100.0)?)),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     hover_style: Style {
                         overflow: Some(Overflow::Hidden),
                         ..Style::default()
@@ -2145,7 +2148,7 @@ pub mod measurement {
                 step: 10.0,
                 ..tansy_core::SliderProps::default()
             };
-            props.props.style = Style {
+            *props.props.style = Style {
                 width: Some(Length::Points(NonNegative::new(200.0)?)),
                 height: Some(Length::Points(NonNegative::new(20.0)?)),
                 ..Style::default()
@@ -2233,7 +2236,8 @@ pub mod measurement {
                         width: Some(Length::Points(NonNegative::new(200.0)?)),
                         height: Some(Length::Points(NonNegative::new(100.0)?)),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 }),
                 0,

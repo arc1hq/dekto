@@ -79,7 +79,7 @@ enum Action {
     },
     Patch {
         node: usize,
-        style: Option<Style>,
+        style: Option<tansy_core::StyleStorage>,
         press: Option<bool>,
         hidden: Option<bool>,
     },
@@ -242,7 +242,7 @@ fn props() -> impl Strategy<Value = Props> {
         prop::bool::weighted(0.15),
     )
         .prop_map(|(style, press, hidden)| Props {
-            style,
+            style: style.into(),
             press,
             hidden,
             ..Props::default()
@@ -260,7 +260,7 @@ fn action() -> impl Strategy<Value = Action> {
         2 => (pick(), pick()).prop_map(|(node, parent)| Action::Move { node, parent }),
         1 => pick().prop_map(|node| Action::Destroy { node }),
         3 => (pick(), maybe(style()), maybe(any::<bool>()), maybe(any::<bool>()))
-            .prop_map(|(node, style, press, hidden)| Action::Patch { node, style, press, hidden }),
+            .prop_map(|(node, style, press, hidden)| Action::Patch { node, style: style.map(Into::into), press, hidden }),
         2 => (pick(), prop::sample::select(&TEXTS[..]))
             .prop_map(|(node, text)| Action::Text { node, text }),
         2 => pick().prop_map(|node| Action::Toggle { node }),

@@ -80,7 +80,7 @@ fn focusable_pressable() -> Props {
     Props {
         press: true,
         focusable: true,
-        style: sized(100.0, 40.0),
+        style: (sized(100.0, 40.0)).into(),
         ..Props::default()
     }
 }
@@ -89,7 +89,7 @@ fn input_node(node: u64, press: bool, focusable: bool) -> Op {
     let mut props = TextInputProps::default();
     props.props.press = press;
     props.props.focusable = focusable;
-    props.props.style = sized(100.0, 30.0);
+    *props.props.style = sized(100.0, 30.0);
     Op::Create {
         id: id(node),
         kind: Kind::TextInput(Box::new(props)),
@@ -118,7 +118,7 @@ fn scroller() -> Result<Vec<Op>, Box<dyn Error>> {
             SCROLLER,
             Props {
                 scroll: Scroll::Vertical,
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -153,7 +153,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
                     overscan: Some(Overscan::new(0.0)?),
                 })),
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -567,7 +567,7 @@ fn a_reveal_whose_target_a_commit_retires_before_layout_is_dropped() -> TestResu
             SCROLLER,
             Props {
                 scroll: Scroll::Vertical,
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -650,7 +650,8 @@ fn advertising() -> Result<Vec<Op>, Box<dyn Error>> {
                 style: Style {
                     overflow: Some(tansy_core::Overflow::Hidden),
                     ..sized(50.0, 50.0)
-                },
+                }
+                .into(),
                 ..Props::default()
             },
         ),
@@ -800,7 +801,7 @@ fn text_list(
             TEXT_LIST,
             Props {
                 list: Some(Box::new(list_config(20.0, overscan)?)),
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -1043,7 +1044,8 @@ fn twin_lists() -> Result<Vec<Op>, Box<dyn Error>> {
                 left: tansy_core::Finite::new(5.0).unwrap_or_else(|_| unreachable!("finite")),
             }),
             ..Style::default()
-        },
+        }
+        .into(),
         ..Props::default()
     };
     let mut ops = text_list(100, Some(0.0), margined)?;
@@ -1052,7 +1054,7 @@ fn twin_lists() -> Result<Vec<Op>, Box<dyn Error>> {
             600_000,
             Props {
                 list: Some(Box::new(list_config(20.0, Some(40.0))?)),
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -1318,7 +1320,7 @@ fn nested_lists_keep_independent_positions_and_set_sizes() -> TestResult {
             OUTER,
             Props {
                 list: Some(Box::new(list_config(50.0, Some(0.0))?)),
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),
@@ -1338,7 +1340,7 @@ fn nested_lists_keep_independent_positions_and_set_sizes() -> TestResult {
                 INNER + row,
                 Props {
                     list: Some(Box::new(config)),
-                    style: sized(200.0, 50.0),
+                    style: (sized(200.0, 50.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -1564,7 +1566,7 @@ fn slider(node: u64, min: f64, max: f64, step: f64, value: f64) -> Op {
         slide: true,
         ..tansy_core::SliderProps::default()
     };
-    props.props.style = sized(200.0, 20.0);
+    *props.props.style = sized(200.0, 20.0);
     // Space and Enter never press a slider, so neither does Click.
     props.props.press = true;
     Op::Create {

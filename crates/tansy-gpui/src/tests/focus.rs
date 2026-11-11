@@ -7,7 +7,7 @@ fn focusable() -> Props {
     Props {
         focusable: true,
         press: true,
-        style: sized(100.0, 40.0),
+        style: (sized(100.0, 40.0)).into(),
         ..Props::default()
     }
 }
@@ -653,7 +653,8 @@ fn focus_host_preserves_window_filling_geometry_without_key_layout() -> TestResu
                         width: Some(Length::Percent(NonNegative::new(100.0)?)),
                         height: Some(Length::Percent(NonNegative::new(100.0)?)),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 },
             ),
@@ -735,7 +736,7 @@ fn focus_host_refocuses_on_click_and_keeps_focus_across_activation() -> TestResu
 fn text_input_is_a_styled_leaf_and_takes_tab_focus() -> TestResult {
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut input = tansy_core::TextInputProps::default();
-    input.props.style = sized(180.0, 32.0);
+    *input.props.style = sized(180.0, 32.0);
     input.default_value = "not painted yet".into();
     let mut native = mounted(
         events.clone(),
@@ -771,7 +772,7 @@ fn image_lays_out_and_paints_its_styled_box() -> TestResult {
     style.border_radius = Some(tansy_core::NonNegative::new(6.0)?);
     let image = tansy_core::ImageProps {
         props: Props {
-            style,
+            style: style.into(),
             ..Props::default()
         },
         source: tansy_core::ImageRequest {

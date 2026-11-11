@@ -183,7 +183,8 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
                     style: Style {
                         overflow: Some(Overflow::Hidden),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..Props::default()
                 }),
             },
@@ -260,7 +261,8 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
                     style: Style {
                         cursor: Some(Cursor::Text),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     hover_style: Overlay::new(Style {
                         color: Some(Color::from([1, 2, 3, 255])),
                         ..Style::default()
@@ -438,7 +440,8 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
                     style: Style {
                         cursor: Some(Cursor::Text),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     focus_style: Overlay::new(Style {
                         color: Some(Color::from([1, 2, 3, 255])),
                         ..Style::default()

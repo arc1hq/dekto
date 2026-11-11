@@ -467,3 +467,67 @@ impl<Error: std::fmt::Display> std::fmt::Display for FieldDiagnostic<Error> {
         write!(formatter, "{}: {}", self.field, self.source)
     }
 }
+
+/// Out-of-line style with shared defaults and copy-on-write mutation.
+/// Cloning preserves value semantics: later writes cannot change another owner.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "Style", into = "Style"))]
+pub struct StyleStorage(std::sync::Arc<Style>);
+
+impl Default for StyleStorage {
+    fn default() -> Self {
+        static DEFAULT: std::sync::LazyLock<std::sync::Arc<Style>> =
+            std::sync::LazyLock::new(|| std::sync::Arc::new(Style::default()));
+        Self(std::sync::Arc::clone(&DEFAULT))
+    }
+}
+
+impl From<Style> for StyleStorage {
+    fn from(style: Style) -> Self {
+        if style == Style::default() {
+            Self::default()
+        } else {
+            Self(std::sync::Arc::new(style))
+        }
+    }
+}
+
+impl From<StyleStorage> for Style {
+    fn from(style: StyleStorage) -> Self {
+        std::sync::Arc::unwrap_or_clone(style.0)
+    }
+}
+
+impl std::ops::Deref for StyleStorage {
+    type Target = Style;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for StyleStorage {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::{Style, StyleStorage};
+
+    #[test]
+    fn defaults_share_storage_and_writes_preserve_value_semantics() {
+        let initial = StyleStorage::default();
+        let explicit: StyleStorage = Style::default().into();
+        assert!(std::sync::Arc::ptr_eq(&initial.0, &explicit.0));
+        let mut changed = initial.clone();
+        changed.direction = Some(super::Direction::Row);
+        assert_eq!(*initial, Style::default());
+        assert_ne!(*initial, *changed);
+        let mut cloned = changed.clone();
+        cloned.direction = None;
+        assert_ne!(*cloned, *changed);
+    }
+}

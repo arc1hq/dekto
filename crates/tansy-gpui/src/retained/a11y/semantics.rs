@@ -166,7 +166,8 @@ fn none_is_transparent_and_nested_none_reparents_to_the_nearest_published_ancest
         style: Style {
             overflow: Some(Overflow::Hidden),
             ..Style::default()
-        },
+        }
+        .into(),
         ..with(Accessibility {
             hint: text("dropped"),
             state: AccessibilityState {
@@ -683,7 +684,8 @@ mod random {
                     NonNegative::new(10.0).unwrap_or_else(|error| unreachable!("{error}")),
                 )),
                 ..Style::default()
-            },
+            }
+            .into(),
             accessibility: (other & 0x40 != 0).then(|| Box::new(declaration(bits))),
             ..Props::default()
         }
@@ -1025,7 +1027,8 @@ fn stopped_or_explicitly_transparent_indicator_needs_no_accessibility_clip_bound
                     style: Style {
                         overflow: Some(Overflow::Hidden),
                         ..Style::default()
-                    },
+                    }
+                    .into(),
                     ..with(declared(role, None))
                 },
                 animating,

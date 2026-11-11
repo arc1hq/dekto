@@ -157,7 +157,7 @@ fn transition_only_style_patches_do_no_layout_work() -> TestResult {
     );
     for (index, props) in [
         PropsPatch {
-            style: Patch::Set(transition.clone()),
+            style: Patch::Set(transition.clone().into()),
             ..PropsPatch::default()
         },
         PropsPatch {

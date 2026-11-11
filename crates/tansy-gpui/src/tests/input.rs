@@ -14,7 +14,7 @@ const OTHER: u64 = 65_537;
 
 fn input_props(text: &str, placeholder: &str, style: Style) -> Box<TextInputProps> {
     let mut props = TextInputProps::default();
-    props.props.style = style;
+    *props.props.style = style;
     props.default_value = text.into();
     props.placeholder = placeholder.into();
     Box::new(props)
@@ -422,7 +422,7 @@ fn padding_ancestor_scroll_and_scale_keep_hit_and_paint_consistent() -> TestResu
                 SCROLLER,
                 Props {
                     scroll: tansy_core::Scroll::Vertical,
-                    style: sized(240.0, 100.0),
+                    style: (sized(240.0, 100.0)).into(),
                     ..Props::default()
                 },
             ),
@@ -532,10 +532,13 @@ fn an_unchanged_frame_neither_reshapes_nor_rescrolls() -> TestResult {
             Op::Patch {
                 id: id(INPUT),
                 props: PropsPatch {
-                    style: Patch::Set(Style {
-                        color: Some(Color::from([200, 0, 0, 255])),
-                        ..sized(200.0, 30.0)
-                    }),
+                    style: Patch::Set(
+                        (Style {
+                            color: Some(Color::from([200, 0, 0, 255])),
+                            ..sized(200.0, 30.0)
+                        })
+                        .into(),
+                    ),
                     ..PropsPatch::default()
                 },
             },
@@ -575,7 +578,7 @@ fn inputs_outside_a_list_window_are_never_shaped() -> TestResult {
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
                 })),
-                style: sized(200.0, 100.0),
+                style: (sized(200.0, 100.0)).into(),
                 ..Props::default()
             },
         ),

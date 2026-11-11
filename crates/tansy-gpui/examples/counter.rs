@@ -36,7 +36,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             style: Style {
                                 gap: Some(gap),
                                 ..Default::default()
-                            },
+                            }
+                            .into(),
                             ..Default::default()
                         }),
                     },
@@ -56,7 +57,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 height: Some(Length::Points(height)),
                                 background: Some([210, 230, 255, 255].into()),
                                 ..Default::default()
-                            },
+                            }
+                            .into(),
                             ..Default::default()
                         }),
                     },

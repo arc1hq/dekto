@@ -41,14 +41,14 @@ pub(super) fn sized(width: f64, height: f64) -> Style {
 pub(super) fn pressable(style: Style) -> Props {
     Props {
         press: true,
-        style,
+        style: style.into(),
         ..Default::default()
     }
 }
 
 pub(super) fn styled(style: Style) -> Props {
     Props {
-        style,
+        style: style.into(),
         ..Default::default()
     }
 }
@@ -145,7 +145,7 @@ pub(super) fn hidden(paragraph: bool) -> Vec<Vec<Op>> {
     let props = Props {
         hidden: true,
         press: true,
-        style: sized(200.0, 200.0),
+        style: (sized(200.0, 200.0)).into(),
         ..Props::default()
     };
     vec![
@@ -371,15 +371,18 @@ pub(super) fn growth_changes() -> Vec<Vec<Op>> {
     let restyle = |width: Length| Op::Patch {
         id: id(middle),
         props: tansy_core::PropsPatch {
-            style: tansy_core::Patch::Set(Style {
-                width: Some(width),
-                height: Some(Length::Percent(huge)),
-                gap: Some(huge),
-                padding: Some([huge; 4].into()),
-                grow: Some(huge),
-                shrink: Some(huge),
-                ..Default::default()
-            }),
+            style: tansy_core::Patch::Set(
+                (Style {
+                    width: Some(width),
+                    height: Some(Length::Percent(huge)),
+                    gap: Some(huge),
+                    padding: Some([huge; 4].into()),
+                    grow: Some(huge),
+                    shrink: Some(huge),
+                    ..Default::default()
+                })
+                .into(),
+            ),
             ..Default::default()
         },
     };

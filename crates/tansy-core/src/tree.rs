@@ -46,8 +46,8 @@ struct Node {
 }
 
 // Arena nodes are inline; growing each record penalizes mounts even without lists.
-// Accessibility took this from 488 to 496; inline transitions add 8 aligned bytes.
-const _: () = assert!(size_of::<Node>() <= 504);
+// Shared out-of-line style keeps elements compact without changing sibling links.
+const _: () = assert!(size_of::<Node>() <= 160);
 
 /// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
 #[derive(Clone, Copy)]
@@ -190,6 +190,18 @@ std::thread_local! {
 }
 
 impl Storage {
+    fn reserve(&mut self, additional: usize) {
+        let required = self.0.len() + additional;
+        debug_assert!(required <= MAX_NODES);
+        let capacity = self.0.capacity();
+        if required > capacity {
+            // Compact ops release less batch memory on apply. Keep arena slack bounded
+            // too, while geometric growth still amortizes repeated small insertions.
+            let grown = capacity + capacity.div_ceil(2);
+            self.0.reserve_exact(required.max(grown) - self.0.len());
+        }
+    }
+
     // Slots are created only by allocate and remain in bounds until journal rollback.
     #[allow(clippy::indexing_slicing)]
     fn entry(&mut self, slot: Slot) -> &mut Option<Node> {
@@ -781,7 +793,6 @@ impl Tree {
         // cover; the identity map holds live nodes only and grows by every create.
         let additional = creates.min(MAX_NODES - self.ids.len());
         self.slots
-            .0
             .reserve(additional.saturating_sub(self.free.len()));
         self.ids.reserve(additional);
         let mut journal = std::mem::take(&mut self.journal);
@@ -2879,9 +2890,23 @@ mod tests {
         assert!(measured.into_iter().all(|accesses| accesses < 40));
         Ok(())
     }
+
+    #[test]
+    fn compact_arena_keeps_geometric_slack_below_doubling() {
+        let mut storage = Storage(Vec::with_capacity(1_000));
+        storage.0.resize_with(1_000, || None);
+        storage.reserve(1);
+        assert_eq!(storage.0.capacity(), 1_500);
+        storage.0.resize_with(1_500, || None);
+        storage.reserve(1);
+        assert_eq!(storage.0.capacity(), 2_250);
+        storage.reserve(4_000);
+        assert_eq!(storage.0.capacity(), 5_500);
+    }
+
     #[test]
     fn node_record_size_stays_compact() {
-        assert_eq!(size_of::<Node>(), 504);
+        assert_eq!(size_of::<Node>(), 160);
         assert_eq!(size_of::<NodeChange>(), 32);
         println!(
             "Node={} NodeChange={}",
