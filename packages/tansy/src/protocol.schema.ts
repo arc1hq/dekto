@@ -5,6 +5,9 @@ import {
   MAX_IMAGE_DATA_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
+  MAX_LIST_COUNT,
+  MAX_LIST_RUNS,
+  MAX_LIST_SPLICES,
   MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
   MAX_TRANSITION_DURATION_MS,
@@ -40,21 +43,32 @@ export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "bold"]);
 export const overflow = z.enum(["visible", "hidden"]);
 export const scroll = z.enum(["none", "vertical", "horizontal", "both"]);
+const listIndex = z.int().min(0).max(0xffffffff);
 export const list = z.union([
   z
     .strictObject({
       axis: z.enum(["vertical", "horizontal"]),
       item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
       overscan: nonnegative.optional(),
+      windowed: z.literal(true).optional(),
     })
-    .refine((value) => !("overscan" in value) || value.overscan !== undefined),
+    .refine(
+      (value) =>
+        (!("overscan" in value) || value.overscan !== undefined) &&
+        (!("windowed" in value) || value.windowed !== undefined),
+    ),
   z
     .strictObject({
       axis: z.enum(["vertical", "horizontal"]),
       estimated_item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
       overscan: nonnegative.optional(),
+      windowed: z.literal(true).optional(),
     })
-    .refine((value) => !("overscan" in value) || value.overscan !== undefined),
+    .refine(
+      (value) =>
+        (!("overscan" in value) || value.overscan !== undefined) &&
+        (!("windowed" in value) || value.windowed !== undefined),
+    ),
 ]);
 export const cursor = z.enum(["default", "pointer", "text"]);
 export const accessibilityRole = z.enum([
@@ -351,6 +365,35 @@ const setInputState = z
 /** Every op; `set_input_state` has two shapes, so it sits beside the tagged union. */
 export const op = z.union([
   z.discriminatedUnion("op", [
+    z
+      .strictObject({
+        op: z.literal("list_rows"),
+        id,
+        revision: utf16Offset,
+        count: z.int().min(0).max(MAX_LIST_COUNT),
+        mounted: z
+          .array(
+            z.strictObject({
+              start: listIndex,
+              count: listIndex.min(1),
+            }),
+          )
+          .max(MAX_LIST_RUNS),
+        splices: z
+          .array(
+            z
+              .strictObject({
+                at: listIndex,
+                remove: listIndex,
+                insert: listIndex,
+              })
+              .refine((value) => value.remove > 0 || value.insert > 0),
+          )
+          .min(1)
+          .max(MAX_LIST_SPLICES)
+          .optional(),
+      })
+      .refine((value) => !("splices" in value) || value.splices !== undefined),
     z.strictObject({
       op: z.literal("set_slider_value"),
       id,
@@ -530,6 +573,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("slider_range"), id }),
   z.strictObject({ code: z.literal("slider_mode"), id }),
   z.strictObject({ code: z.literal("slider_revision"), id }),
+  z.strictObject({ code: z.literal("list_rows"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({
     code: z.enum([

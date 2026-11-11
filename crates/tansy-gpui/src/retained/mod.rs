@@ -79,6 +79,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         hidden,
         scroll,
         list,
+        list_rows,
         input,
         image,
         indicator,
@@ -103,6 +104,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || hidden
             || scroll
             || list
+            || list_rows
             || input
             || image
             || indicator

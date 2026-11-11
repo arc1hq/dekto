@@ -116,6 +116,10 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
 fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     let code = match reason {
+        Reason::ListRows { id } => {
+            object.set("id", id.get())?;
+            "list_rows"
+        }
         Reason::Version { actual, expected } => {
             object.set("actual", *actual)?;
             object.set("expected", *expected)?;

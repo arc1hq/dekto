@@ -504,3 +504,25 @@ const measuredRows: ListProps<{ id: string }> = {
   renderItem: typedRows.renderItem,
 };
 List(measuredRows);
+
+/** Windowed lists retain one canonical true-or-absent flag. */
+export type WindowedChecks = [
+  Assert<
+    {
+      axis: "vertical";
+      item_extent: number;
+      windowed: true;
+    } extends Wire.ListConfig
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      axis: "vertical";
+      item_extent: number;
+      windowed: false;
+    } extends Wire.ListConfig
+      ? true
+      : false
+  >,
+];

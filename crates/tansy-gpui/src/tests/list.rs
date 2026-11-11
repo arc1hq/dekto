@@ -11,6 +11,7 @@ fn config(
     overscan: Option<f64>,
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
+        windowed: false,
         axis,
         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
         overscan: overscan.map(Overscan::new).transpose()?,
@@ -5193,6 +5194,7 @@ fn measured_config(
     overscan: f64,
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
+        windowed: false,
         axis,
         extent: tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(extent)?),
         overscan: Some(Overscan::new(overscan)?),

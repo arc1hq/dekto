@@ -29,6 +29,7 @@ fn over_cap_rows() -> Result<Vec<Op>, Box<dyn Error>> {
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    windowed: false,
                     axis: ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),

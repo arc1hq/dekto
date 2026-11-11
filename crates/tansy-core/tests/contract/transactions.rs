@@ -584,6 +584,7 @@ fn text_wire_shape_has_no_scroll() {
 fn rust_text_cannot_carry_or_patch_list() {
     let node = id(65536);
     let config = ListConfig {
+        windowed: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0).unwrap()),
         overscan: None,

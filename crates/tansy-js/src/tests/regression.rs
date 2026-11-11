@@ -108,6 +108,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
             id,
             high_water: Some(id),
         },
+        Reason::ListRows { id },
         Reason::Missing { id },
         Reason::Kind { id },
         Reason::Attached { id, parent },

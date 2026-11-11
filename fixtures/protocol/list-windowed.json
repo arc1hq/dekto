@@ -1,0 +1,178 @@
+{
+  "roots": [],
+  "steps": [
+    {
+      "batch": {
+        "version": 19,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 40,
+                  "windowed": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40.0,
+                "windowed": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 19,
+        "ops": [
+          {
+            "op": "list_rows",
+            "id": 65536,
+            "revision": 1,
+            "count": 16777216,
+            "mounted": [],
+            "splices": [
+              {
+                "at": 0,
+                "remove": 0,
+                "insert": 16777216
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40.0,
+                "windowed": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 19,
+        "ops": [
+          {
+            "op": "list_rows",
+            "id": 65536,
+            "revision": 1,
+            "count": 16777216,
+            "mounted": []
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40.0,
+                "windowed": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 19,
+        "ops": [
+          {
+            "op": "list_rows",
+            "id": 65536,
+            "revision": 1,
+            "count": 16777216,
+            "mounted": []
+          },
+          {
+            "op": "list_rows",
+            "id": 65536,
+            "revision": 0,
+            "count": 0,
+            "mounted": []
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "list_rows",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 19,
+        "ops": [
+          {
+            "op": "list_rows",
+            "id": 65536,
+            "revision": 1,
+            "count": 16777216,
+            "mounted": [
+              {
+                "start": 0,
+                "count": 1
+              }
+            ]
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "list_rows",
+          "id": 65536
+        }
+      }
+    }
+  ]
+}

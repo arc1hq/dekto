@@ -1,0 +1,53 @@
+{
+  "roots": [],
+  "steps": [
+    {
+      "batch": {
+        "version": 19,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "horizontal",
+                  "estimated_item_extent": 56,
+                  "windowed": true
+                }
+              }
+            }
+          },
+          {
+            "op": "list_rows",
+            "id": 65536,
+            "revision": 0,
+            "count": 0,
+            "mounted": []
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "horizontal",
+                "estimated_item_extent": 56.0,
+                "windowed": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

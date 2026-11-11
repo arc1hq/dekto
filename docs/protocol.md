@@ -1,4 +1,4 @@
-# Tansy protocol version 18
+# Tansy protocol version 19
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":17,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":17}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":19,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":19}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -220,7 +220,7 @@ mode with the other in one patch is legal. Separate ops cannot temporarily
 violate this rule, even if a later op would fix it. Failure rolls back the
 whole batch.
 
-The native windowing contract in version 17 is:
+The native windowing contract is:
 
 - Each direct child is one row, in child order. Rows lie back to back along
   `axis`, separated by the list's `gap`, inside its padding box.
@@ -366,6 +366,50 @@ is a new row), measurement or scroll callbacks, imperative scrolling, follow-tai
 or sticky rows, a frame-time bound for a single expensive row, or that all rows
 of a window are ready in the first frame.
 
+### Windowed lists
+
+A list config optionally carries `"windowed": true`. Absence selects the existing
+all-children mode; explicit false, null and unknown fields fail decode. Fixed and
+estimated sizing retain their existing exclusive shapes. Adding or removing this
+flag resets the logical declaration to count 0, revision 0 and no mounted runs.
+Native offset and measurement reset belongs to the windowed renderer integration.
+
+`{"op":"list_rows","id":65536,"revision":1,"count":1000,"mounted":[{"start":10,"count":2}],"splices":[{"at":0,"remove":0,"insert":1000}]}`
+declares logical rows for a View with a windowed list. Its children, in core order,
+bind to the concatenated logical indices of `mounted`. Logical count allocates no
+per-row storage. Hidden mounted rows retain the ordinary list hiding rules; apps
+should filter data instead of hiding unmounted logical rows.
+
+Decode accepts an integer count in `0..=MAX_LIST_COUNT` (2^24), a safe integer
+revision in `0..=2^53-1`, and 0..`MAX_LIST_RUNS` (16) exact `{start,count}` runs.
+Run fields are u32 integers and run count must be positive. Optional `splices` is
+1..`MAX_LIST_SPLICES` (256) exact `{at,remove,insert}` u32 objects, each with a
+positive remove or insert; absence means no edits, while an empty array fails
+decode. Caps are checked before allocating collection storage from declared lengths.
+
+Each op with splices must use previous revision + 1, without exceeding the safe
+integer range. Without splices it keeps the revision and logical count. Initially
+N rows require revision 1 and one insert splice at 0. Splices are processed in one
+pass against the running count: `at + remove` cannot exceed it; `at` must be at
+least the preceding `at + insert` in final coordinates; the resulting count must
+finish equal to the declared bounded count. Runs must be
+ascending, nonoverlapping, and end within that count.
+
+Check order is target existence → View with windowed list (`kind`) → second
+`list_rows` for that list in the batch (`list_rows`) → revision → splices → runs.
+After ordered ops, touched surviving windowed lists must have summed run lengths
+equal to their direct child count, checked in O(runs) using maintained child counts.
+A mismatch is batch-level `list_rows`; if multiple lists mismatch the smallest ID
+is reported. All failures restore logical declarations, revisions and child counts.
+`list_rows` has stable `{code:"list_rows",id:ID}` reason payload at op or batch level.
+It counts as one op and carries no text bytes.
+
+`NodeChange.list_rows` marks changed logical declarations. `ChangeSet.list_splices`
+owns nonempty accepted splice arrays in op order, at most one per list per batch.
+Mode resets also invalidate the declaration through `list` and `list_rows`.
+This wire stage defines no range channel or range event. Until renderer integration,
+windowed children render as ordinary mounted list rows.
+
 ## Focus and keyboard
 
 Version 7 adds retained `focusable` (boolean, default false) and `focus_style`
@@ -428,7 +472,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":18,"ops":[]}`. Both fields are required.
+A Batch is `{"version":19,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -439,6 +483,7 @@ A Batch is `{"version":18,"ops":[]}`. Both fields are required.
 | insert           | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
 | remove           | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
 | destroy          | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
+| list_rows        | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed list (see Windowed lists)              |
 | set_slider_value | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
 | set_input_state  | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
 
@@ -450,7 +495,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 18,
+  "version": 19,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -980,12 +1025,13 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":18}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":19}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
 | code            | Level           | Additional reason payload                                                                                                                       | Trigger                                                                                               |
 | --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| list_rows       | op/batch        | id:ID                                                                                                                                           | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                    |
 | image_request   | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                                                |
 | slider_mode     | op              | id:ID                                                                                                                                           | Conflicting create values, mounted value patch, or request on uncontrolled Slider                     |
 | slider_revision | op              | id:ID                                                                                                                                           | Ahead, duplicate or exhausted controlled Slider request                                               |
@@ -1013,7 +1059,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 ### Check order
 
-- Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops.
+- Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops → touched windowed-list run/child totals.
 - Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
@@ -1076,3 +1122,5 @@ Version 16 adds `transition_duration` and `transition_easing` Style fields, incl
 Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_range`, and discrete `value_change`, `slide_start` and `slide_end` wire events. Controlled Slider requests are reserved for v18.
 
 Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
+
+Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. Range events and channels are a subsequent integration stage.

@@ -257,3 +257,23 @@ fn reserve_leaves_other_trees_alone() {
 fn node_state_keeps_its_compact_size_with_list_placement() {
     assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 208);
 }
+
+#[test]
+fn logical_rows_with_accessibility_are_not_accessibility_only()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut tree = tansy_core::Tree::new();
+    let mut changes = tree.apply(tansy_core::Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops: vec![tansy_core::Op::Create {
+            id: NodeId::new(tansy_core::FIRST_NODE_ID)?,
+            kind: tansy_core::Kind::View(tansy_core::Props::default()),
+        }],
+    })?;
+    let change = changes.live.first_mut().ok_or("missing invalidation")?;
+    change.created = false;
+    change.accessibility = true;
+    assert!(super::accessibility_only(change));
+    change.list_rows = true;
+    assert!(!super::accessibility_only(change));
+    Ok(())
+}

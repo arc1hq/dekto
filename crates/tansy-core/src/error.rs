@@ -49,6 +49,12 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Invalid windowed rows revision, splice, run or final child binding.
+    #[error("invalid list rows at {id:?}")]
+    ListRows {
+        /// Rejected list.
+        id: NodeId,
+    },
     /// Controlled slider mode cannot change.
     #[error("invalid slider mode at {id:?}")]
     SliderMode {

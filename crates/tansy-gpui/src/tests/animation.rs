@@ -372,6 +372,7 @@ fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
             },
             list: if virtualized {
                 Some(Box::new(tansy_core::ListConfig {
+                    windowed: false,
                     axis: tansy_core::ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
                     overscan: Some(tansy_core::Overscan::new(0.0)?),
@@ -942,6 +943,7 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
     let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let list = Props {
         list: Some(Box::new(tansy_core::ListConfig {
+            windowed: false,
             axis: tansy_core::ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(40.0)?),
             overscan: Some(tansy_core::Overscan::new(0.0)?),
@@ -1357,6 +1359,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
         let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let list = Props {
             list: Some(Box::new(tansy_core::ListConfig {
+                windowed: false,
                 axis: tansy_core::ListAxis::Vertical,
                 extent: if measured {
                     tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(80.0)?)
@@ -1414,6 +1417,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
                     id: id(65536),
                     props: PropsPatch {
                         list: Some(Box::new(Patch::Set(tansy_core::ListConfig {
+                            windowed: false,
                             axis: tansy_core::ListAxis::Vertical,
                             extent: tansy_core::ListExtent::Estimated(
                                 tansy_core::EstimatedItemExtent::new(80.0)?,

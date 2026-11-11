@@ -1176,6 +1176,15 @@ mod frame_tests {
         PROTOCOL_VERSION, Props, Style,
     };
 
+    fn frame_list_config() -> Result<Box<ListConfig>, tansy_core::ValueError> {
+        Ok(Box::new(ListConfig {
+            windowed: false,
+            axis: ListAxis::Vertical,
+            extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
+            overscan: Some(Overscan::new(0.0)?),
+        }))
+    }
+
     #[test]
     fn inactive_frames_build_nothing_and_active_builder_visits_only_rows_in_view()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1198,11 +1207,7 @@ mod frame_tests {
             Op::Create {
                 id: list,
                 kind: Kind::View(Props {
-                    list: Some(Box::new(ListConfig {
-                        axis: ListAxis::Vertical,
-                        extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
-                        overscan: Some(Overscan::new(0.0)?),
-                    })),
+                    list: Some(frame_list_config()?),
                     style: Style {
                         width: Some(Length::Points(NonNegative::new(200.0)?)),
                         height: Some(Length::Points(NonNegative::new(100.0)?)),
@@ -1355,6 +1360,7 @@ mod frame_tests {
             unreachable!("view fixture")
         };
         list_props.list = Some(Box::new(ListConfig {
+            windowed: false,
             axis: ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
             overscan: Some(Overscan::new(80.0)?),
@@ -2221,6 +2227,7 @@ pub mod measurement {
                         axis: tansy_core::ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
                         overscan: Some(tansy_core::Overscan::new(0.0)?),
+                        windowed: false,
                     })),
                     style: Style {
                         width: Some(Length::Points(NonNegative::new(200.0)?)),

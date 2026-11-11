@@ -241,6 +241,12 @@ impl Storage {
 // Large payloads are boxed so a structural inverse stays small for wide lists.
 #[derive(Debug, Clone, PartialEq)]
 enum Undo {
+    Rows {
+        id: NodeId,
+        slot: Slot,
+        previous: Option<crate::ListRowsState>,
+        splices: Box<[crate::ListSplice]>,
+    },
     Created {
         slot: Slot,
         reused: bool,
@@ -314,6 +320,8 @@ enum Undo {
 /// Native root registration is separate: initialize roots when registering them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeSet {
+    /// Accepted logical edits in op order, at most one entry per list.
+    pub list_splices: Vec<(NodeId, Box<[crate::ListSplice]>)>,
     /// Final live nodes requiring initialization or refresh, once per identity.
     pub live: Vec<NodeChange>,
     /// Every formerly live destroyed identity, including subtree descendants.
@@ -365,6 +373,8 @@ pub struct NodeChange {
     pub scroll: bool,
     /// List configuration changed.
     pub list: bool,
+    /// Logical row declaration changed.
+    pub list_rows: bool,
     /// Input declaration changed; the live edit buffer is preserved.
     pub input: bool,
     /// Image source, geometry or lifecycle interests changed.
@@ -404,6 +414,7 @@ impl NodeChange {
             hidden: false,
             scroll: false,
             list: false,
+            list_rows: false,
             input: false,
             image: false,
             indicator: false,
@@ -468,6 +479,9 @@ pub struct Tree {
     // Inputs that received `set_input_state` in the batch being applied. Empty outside
     // apply; the allocation is retained across commits like the journal's.
     requested: HashSet<NodeId>,
+    rows_requested: HashSet<NodeId>,
+    rows_touched: HashSet<NodeId>,
+    rows: HashMap<NodeId, crate::ListRowsState>,
     free: Vec<Slot>,
     roots: Vec<Slot>,
     high_water: Option<NodeId>,
@@ -476,10 +490,19 @@ pub struct Tree {
     image_bytes: usize,
 }
 
+/// Tree totals a failed batch restores; the journal restores everything else.
+#[derive(Clone, Copy)]
+struct Totals {
+    high_water: Option<NodeId>,
+    text_bytes: usize,
+    image_bytes: usize,
+}
+
 impl PartialEq for Tree {
     fn eq(&self, other: &Self) -> bool {
         // Reusable scratch allocations and marks are not retained application state.
-        self.slots == other.slots
+        self.rows == other.rows
+            && self.slots == other.slots
             && self.ids == other.ids
             && self.free == other.free
             && self.roots == other.roots
@@ -746,8 +769,11 @@ impl Tree {
             .checked_add(1)
             .ok_or_else(|| fail(Reason::Revision))?;
         let previous_high_water = self.high_water;
-        let previous_text_bytes = self.text_bytes;
-        let previous_image_bytes = self.image_bytes;
+        let saved = Totals {
+            high_water: previous_high_water,
+            text_bytes: self.text_bytes,
+            image_bytes: self.image_bytes,
+        };
         // The validation pass already visits every op. Reserve bounded mount storage
         // once instead of repeatedly copying the large inline node arena and journal.
         // Creates take free slots first, so the arena grows only by what they cannot
@@ -763,15 +789,16 @@ impl Tree {
         debug_assert!(self.requested.is_empty());
         for (op, value) in batch.ops.into_iter().enumerate() {
             if let Err(reason) = self.apply_op(value, &mut journal) {
-                self.requested.clear();
-                self.rollback(&mut journal);
-                self.journal = journal;
-                self.high_water = previous_high_water;
-                self.text_bytes = previous_text_bytes;
-                self.image_bytes = previous_image_bytes;
+                self.abort(journal, saved);
                 return Err(ApplyError::Op { op, reason });
             }
         }
+        if let Some(id) = self.rows_mismatch() {
+            self.abort(journal, saved);
+            return Err(fail(Reason::ListRows { id }));
+        }
+        self.rows_requested.clear();
+        self.rows_touched.clear();
         self.requested.clear();
         self.revision = revision;
         let mut changes = self.changes(&journal, previous_high_water);
@@ -781,15 +808,43 @@ impl Tree {
         Ok(changes)
     }
 
-    fn changes(&mut self, journal: &[Undo], previous_high_water: Option<NodeId>) -> ChangeSet {
-        // Text-only commits are common and need neither deduplication nor identity
-        // reconstruction. Avoid scratch bookkeeping and allocate exactly one result.
+    /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
+    /// back and restores the totals saved before its first op.
+    fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
+        self.rows_requested.clear();
+        self.rows_touched.clear();
+        self.requested.clear();
+        self.rollback(&mut journal);
+        self.journal = journal;
+        self.high_water = saved.high_water;
+        self.text_bytes = saved.text_bytes;
+        self.image_bytes = saved.image_bytes;
+    }
+
+    fn rows_mismatch(&self) -> Option<NodeId> {
+        self.rows_touched
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.rows.get(id).is_some_and(|state| {
+                    state
+                        .mounted
+                        .iter()
+                        .map(|run| u64::from(run.count))
+                        .sum::<u64>()
+                        != state.children as u64
+                })
+            })
+            .min()
+    }
+
+    fn text_only_changes(&self, journal: &[Undo]) -> Option<ChangeSet> {
         if let [Undo::Text { slot, text }] = journal {
             let node = self.slots.get(*slot);
             let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
                 unreachable!("text journal target changed kind");
             };
-            return ChangeSet {
+            return Some(ChangeSet {
                 live: if text == current {
                     Vec::new()
                 } else {
@@ -801,7 +856,17 @@ impl Tree {
                 retired_channels: Vec::new(),
                 slider_events: Vec::new(),
                 created_images: false,
-            };
+                list_splices: Vec::new(),
+            });
+        }
+        None
+    }
+
+    fn changes(&mut self, journal: &[Undo], previous_high_water: Option<NodeId>) -> ChangeSet {
+        // Text-only commits are common and need neither deduplication nor identity
+        // reconstruction. Avoid scratch bookkeeping and allocate exactly one result.
+        if let Some(changes) = self.text_only_changes(journal) {
+            return changes;
         }
         let mut changes = ChangeSet::default();
         self.marks
@@ -815,6 +880,14 @@ impl Tree {
         // slot now holds a replacement. Each final live slot has one output index.
         for undo in journal.iter().rev() {
             match undo {
+                Undo::Rows {
+                    id, slot, previous, ..
+                } => {
+                    let rows_differ = previous.as_ref() != self.rows.get(id);
+                    self.update_change(*slot, &mut changes, is_created, |change, _| {
+                        change.list_rows = rows_differ;
+                    });
+                }
                 Undo::Destroyed { slot, node } => {
                     if !is_created(node.id) {
                         changes.destroyed.push(node.id);
@@ -883,6 +956,13 @@ impl Tree {
                         };
                     });
                 }
+            }
+        }
+        for undo in journal {
+            if let Undo::Rows { id, splices, .. } = undo
+                && !splices.is_empty()
+            {
+                changes.list_splices.push((*id, splices.clone()));
             }
         }
         self.slider_events(journal, &mut changes);
@@ -1482,63 +1562,141 @@ impl Tree {
         Ok(())
     }
 
+    /// Rows live outside the inline arena so non-list node sizes stay fixed.
+    fn sync_rows_mode(&mut self, slot: Slot, journal: &mut Vec<Undo>) {
+        let id = self.node(slot).id;
+        let windowed = matches!(
+            &self.node(slot).kind,
+            NodeKind::Element(Kind::View(props))
+                if props.list.as_ref().is_some_and(|list| list.windowed)
+        );
+        // Every create and patch passes here: without a windowed list anywhere there
+        // is no mode to leave, so ordinary trees pay no hash lookup.
+        if !windowed && self.rows.is_empty() {
+            return;
+        }
+        if windowed {
+            self.rows_touched.insert(id);
+        }
+        if windowed != self.rows.contains_key(&id) {
+            let previous = self.rows.remove(&id);
+            if windowed {
+                let children = self.handle(slot).children().count();
+                self.rows.insert(
+                    id,
+                    crate::ListRowsState {
+                        children,
+                        ..crate::ListRowsState::default()
+                    },
+                );
+            }
+            self.rows_touched.insert(id);
+            journal.push(Undo::Rows {
+                id,
+                slot,
+                previous,
+                splices: Box::default(),
+            });
+        }
+    }
+
+    /// Borrow the logical declaration of a windowed list, including detached lists.
+    #[must_use]
+    pub fn list_rows(&self, id: NodeId) -> Option<&crate::ListRowsState> {
+        self.rows.get(&id)
+    }
+
+    fn apply_rows(
+        &mut self,
+        request: crate::ListRowsRequest,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let id = request.id;
+        let slot = self.slot(id)?;
+        let state = self.rows.get_mut(&id).ok_or(Reason::Kind { id })?;
+        if !self.rows_requested.insert(id) {
+            return Err(Reason::ListRows { id });
+        }
+        let previous = state.clone();
+        state.update(&request)?;
+        self.rows_touched.insert(id);
+        journal.push(Undo::Rows {
+            id,
+            slot,
+            previous: Some(previous),
+            splices: request.splices,
+        });
+        Ok(())
+    }
+
+    fn apply_create(
+        &mut self,
+        id: NodeId,
+        mut kind: Kind,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        if id.get() < FIRST_NODE_ID || self.high_water.is_some_and(|high_water| id <= high_water) {
+            return Err(Reason::Id {
+                id,
+                high_water: self.high_water,
+            });
+        }
+        validate_create_kind(id, &kind)?;
+        limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
+        if let Kind::Raw(text) = &kind {
+            self.text_bytes = self.text_total(0, text.len())?;
+        }
+        if let Kind::Image(image) = &kind {
+            validate_image(id, image)?;
+            let total = self
+                .image_bytes
+                .saturating_add(image.source.value.as_str().len());
+            limit(
+                Resource::TotalImageBytes,
+                total,
+                crate::MAX_TOTAL_IMAGE_BYTES,
+            )?;
+            self.image_bytes = total;
+        }
+        let edit_state = if let Kind::TextInput(input) = &kind {
+            validate_input(id, input)?;
+            let initial = input.value.as_deref().unwrap_or(&input.default_value);
+            let state = crate::editing::EditState::new(initial, input.max_length_utf16)
+                .map_err(|_| Reason::InputText { id })?;
+            self.text_bytes = self.text_total(0, state.text().len())?;
+            self.text_bytes = self.text_total(0, input.placeholder.len())?;
+            Some(Box::new(state))
+        } else {
+            None
+        };
+        if let Kind::Slider(slider) = &mut kind {
+            slider.initialize(id)?;
+        }
+        self.charge_declaration(&mut kind)?;
+        let (slot, reused) = self.allocate(Node {
+            edit_state,
+            id,
+            kind: NodeKind::Element(kind),
+            parent: None,
+            first_child: None,
+            last_child: None,
+            previous: None,
+            next: None,
+        });
+        journal.push(Undo::Created { slot, reused });
+        self.sync_rows_mode(slot, journal);
+        self.high_water = Some(id);
+        Ok(())
+    }
+
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
-            Op::Create { id, mut kind } => {
-                if id.get() < FIRST_NODE_ID
-                    || self.high_water.is_some_and(|high_water| id <= high_water)
-                {
-                    return Err(Reason::Id {
-                        id,
-                        high_water: self.high_water,
-                    });
-                }
-                validate_create_kind(id, &kind)?;
-                limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
-                if let Kind::Raw(text) = &kind {
-                    self.text_bytes = self.text_total(0, text.len())?;
-                }
-                if let Kind::Image(image) = &kind {
-                    validate_image(id, image)?;
-                    let total = self
-                        .image_bytes
-                        .saturating_add(image.source.value.as_str().len());
-                    limit(
-                        Resource::TotalImageBytes,
-                        total,
-                        crate::MAX_TOTAL_IMAGE_BYTES,
-                    )?;
-                    self.image_bytes = total;
-                }
-                let edit_state = if let Kind::TextInput(input) = &kind {
-                    validate_input(id, input)?;
-                    let initial = input.value.as_deref().unwrap_or(&input.default_value);
-                    let state = crate::editing::EditState::new(initial, input.max_length_utf16)
-                        .map_err(|_| Reason::InputText { id })?;
-                    self.text_bytes = self.text_total(0, state.text().len())?;
-                    self.text_bytes = self.text_total(0, input.placeholder.len())?;
-                    Some(Box::new(state))
-                } else {
-                    None
-                };
-                if let Kind::Slider(slider) = &mut kind {
-                    slider.initialize(id)?;
-                }
-                self.charge_declaration(&mut kind)?;
-                let (slot, reused) = self.allocate(Node {
-                    edit_state,
-                    id,
-                    kind: NodeKind::Element(kind),
-                    parent: None,
-                    first_child: None,
-                    last_child: None,
-                    previous: None,
-                    next: None,
-                });
-                journal.push(Undo::Created { slot, reused });
-                self.high_water = Some(id);
+            Op::ListRows(request) => self.apply_rows(*request, journal)?,
+            Op::Create { id, kind } => self.apply_create(id, kind, journal)?,
+            Op::Patch { id, props } => {
+                self.apply_props(id, props, journal)?;
+                self.sync_rows_mode(self.slot(id)?, journal);
             }
-            Op::Patch { id, props } => self.apply_props(id, props, journal)?,
             Op::Text { id, text } => {
                 let slot = self.slot(id)?;
                 let NodeKind::Element(Kind::Raw(old)) = &self.node(slot).kind else {
@@ -1752,6 +1910,20 @@ impl Tree {
                 stack.push(slot);
                 child = self.node(slot).next;
             }
+            let id = self.node(slot).id;
+            // Destroying a large subtree must not pay a lookup per node when no
+            // windowed list exists.
+            if let Some(previous) = (!self.rows.is_empty())
+                .then(|| self.rows.remove(&id))
+                .flatten()
+            {
+                journal.push(Undo::Rows {
+                    id,
+                    slot,
+                    previous: Some(previous),
+                    splices: Box::default(),
+                });
+            }
             let node = self.slots.take(slot);
             self.text_bytes -= owned_text_bytes(&node);
             if let NodeKind::Element(Kind::Image(image)) = &node.kind {
@@ -1867,6 +2039,14 @@ impl Tree {
     }
 
     fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
+        // Only windowed lists count children; ordinary trees skip the lookup.
+        if !self.rows.is_empty() {
+            let id = self.node(parent).id;
+            if let Some(state) = self.rows.get_mut(&id) {
+                state.children += 1;
+                self.rows_touched.insert(id);
+            }
+        }
         debug_assert!(self.node(child).parent.is_none());
         let previous = before.map_or(self.node(parent).last_child, |anchor| {
             self.node(anchor).previous
@@ -1888,6 +2068,14 @@ impl Tree {
     }
 
     fn detach(&mut self, parent: Slot, child: Slot) {
+        // Only windowed lists count children; ordinary trees skip the lookup.
+        if !self.rows.is_empty() {
+            let id = self.node(parent).id;
+            if let Some(state) = self.rows.get_mut(&id) {
+                state.children -= 1;
+                self.rows_touched.insert(id);
+            }
+        }
         debug_assert_eq!(self.node(child).parent, Some(parent));
         let previous = self.node(child).previous;
         let next = self.node(child).next;
@@ -1910,6 +2098,12 @@ impl Tree {
     fn rollback(&mut self, journal: &mut Vec<Undo>) {
         for undo in journal.drain(..).rev() {
             match undo {
+                Undo::Rows { id, previous, .. } => {
+                    self.rows.remove(&id);
+                    if let Some(previous) = previous {
+                        self.rows.insert(id, previous);
+                    }
+                }
                 Undo::Created { slot, reused } => {
                     let node = self.slots.take(slot);
                     self.ids.remove(&node.id);
@@ -1992,6 +2186,7 @@ impl Tree {
                 Undo::SliderReply { .. } | Undo::InputResync { .. } => {}
             }
         }
+        self.rows_touched.clear();
     }
 }
 
@@ -2217,6 +2412,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.hidden
         || change.scroll
         || change.list
+        || change.list_rows
         || change.input
         || change.slider
         || change.indicator
@@ -2353,6 +2549,74 @@ mod tests {
         );
         assert_eq!(tree, before);
         assert!(!apply(&mut tree, vec![])?.created_images);
+        Ok(())
+    }
+
+    #[test]
+    fn rows_splice_validation_and_binding_do_not_scan_mounted_children()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let list = NodeId::new(FIRST_NODE_ID)?;
+        let mut accesses_by_count = Vec::new();
+        for count in [2_000_u32, 20_000] {
+            let mut tree = Tree::new();
+            let config = crate::ListConfig {
+                windowed: true,
+                axis: crate::ListAxis::Vertical,
+                extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
+                overscan: None,
+            };
+            let mut ops = vec![Op::Create {
+                id: list,
+                kind: Kind::View(Props {
+                    list: Some(Box::new(config)),
+                    ..Props::default()
+                }),
+            }];
+            for offset in 0..count {
+                let child = NodeId::new(FIRST_NODE_ID + 1 + u64::from(offset))?;
+                ops.push(Op::Create {
+                    id: child,
+                    kind: Kind::View(Props::default()),
+                });
+                ops.push(Op::Append {
+                    parent: list,
+                    child,
+                });
+            }
+            let mounted: Box<[_]> = Box::new([crate::ListRun { start: 0, count }]);
+            ops.push(Op::ListRows(Box::new(crate::ListRowsRequest::new(
+                list,
+                1,
+                count,
+                mounted.clone(),
+                Box::new([crate::ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: count,
+                }]),
+            )?)));
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            })?;
+            let splices = (0..u32::try_from(crate::MAX_LIST_SPLICES)?)
+                .map(|at| crate::ListSplice {
+                    at,
+                    remove: 1,
+                    insert: 1,
+                })
+                .collect();
+            STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![Op::ListRows(Box::new(crate::ListRowsRequest::new(
+                    list, 2, count, mounted, splices,
+                )?))],
+            })?;
+            accesses_by_count.push(STORAGE_ACCESSES.with(std::cell::Cell::get));
+        }
+        assert_eq!(accesses_by_count.first(), accesses_by_count.last());
+        assert!(accesses_by_count.into_iter().all(|accesses| accesses < 20));
         Ok(())
     }
 

@@ -16,6 +16,10 @@ mod tree;
 
 mod values;
 
+mod list;
+
+pub use list::*;
+
 pub use accessibility::*;
 
 pub use error::*;
@@ -31,7 +35,7 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;

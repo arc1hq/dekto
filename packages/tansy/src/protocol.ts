@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 18 as const;
+export const PROTOCOL_VERSION = 19 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -71,6 +71,7 @@ export interface Accessibility {
 /** Exclusive fixed or naturally measured native list declaration. */
 export type ListConfig = {
   axis: "vertical" | "horizontal";
+  windowed?: true;
   overscan?: number;
 } & (
   | { item_extent: number; estimated_item_extent?: never }
@@ -301,6 +302,14 @@ export type Kind =
       text_input?: never;
     };
 export type Op =
+  | {
+      op: "list_rows";
+      id: NodeId;
+      revision: number;
+      count: number;
+      mounted: ListRun[];
+      splices?: ListSplice[];
+    }
   | { op: "create"; id: NodeId; kind: Kind }
   | { op: "patch"; id: NodeId; props: PropsPatch }
   | { op: "text"; id: NodeId; text: string }
@@ -426,6 +435,7 @@ export type Reason =
         | "slider_range"
         | "slider_mode"
         | "slider_revision"
+        | "list_rows"
         | "input_mode"
         | "input_text"
         | "input_revision"
@@ -447,3 +457,21 @@ export type ApplyError =
 export const MAX_KEY_BYTES = 32;
 /** Maximum UTF-8 byte length of one string, including event text; mirrors tansy-core. */
 export const MAX_TEXT_BYTES = 1_048_576;
+
+/** Maximum logical row count, independent of mounted children. */
+export const MAX_LIST_COUNT = 1 << 24;
+/** Maximum mounted ranges per list_rows declaration. */
+export const MAX_LIST_RUNS = 16;
+/** Maximum logical edits per list_rows declaration. */
+export const MAX_LIST_SPLICES = 256;
+/** Consecutive logical indices bound to core children. */
+export interface ListRun {
+  start: number;
+  count: number;
+}
+/** Logical edit in ascending final coordinates. */
+export interface ListSplice {
+  at: number;
+  remove: number;
+  insert: number;
+}

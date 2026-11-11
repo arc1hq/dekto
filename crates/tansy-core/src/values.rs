@@ -6,6 +6,9 @@ pub const MAX_MAGNITUDE: f64 = 16_777_216.0;
 /// Typed construction constraints; decoders add paths at their own boundary.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValueError {
+    /// Invalid windowed rows wire shape or bound.
+    #[error("invalid list rows declaration")]
+    ListRows,
     /// A transition duration must be whole milliseconds in the supported range.
     #[error("transition_duration: {value} must be an integer in 0..={max}", max = MAX_TRANSITION_DURATION_MS)]
     TransitionDuration {

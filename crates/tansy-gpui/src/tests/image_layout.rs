@@ -509,6 +509,7 @@ fn list_row_island_relayouts_on_readiness_and_keeps_its_extent() -> TestResult {
                 PARENT,
                 Props {
                     list: Some(Box::new(ListConfig {
+                        windowed: false,
                         axis: ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: None,

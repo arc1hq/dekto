@@ -297,6 +297,8 @@ pub enum Kind {
     serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Op {
+    /// Declare logical rows and the mounted child binding of a windowed list.
+    ListRows(Box<crate::ListRowsRequest>),
     /// Allocate a detached node with initial content.
     Create {
         /// Fresh increasing JS ID.
@@ -1256,6 +1258,8 @@ impl ListExtent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "ListWire", into = "ListWire"))]
 pub struct ListConfig {
+    /// Mount only the logical rows declared by `list_rows`.
+    pub windowed: bool,
     /// Axis along which rows advance and scroll.
     pub axis: ListAxis,
     /// Exclusive fixed or estimated main-axis sizing declaration.
@@ -1278,6 +1282,12 @@ enum ListWire {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixedListWire {
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "decode_windowed"
+    )]
+    windowed: bool,
     axis: ListAxis,
     item_extent: crate::ItemExtent,
     #[serde(
@@ -1292,6 +1302,12 @@ struct FixedListWire {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EstimatedListWire {
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "decode_windowed"
+    )]
+    windowed: bool,
     axis: ListAxis,
     estimated_item_extent: crate::EstimatedItemExtent,
     #[serde(
@@ -1310,11 +1326,13 @@ impl From<ListWire> for ListConfig {
                 axis: value.axis,
                 extent: ListExtent::Fixed(value.item_extent),
                 overscan: value.overscan,
+                windowed: value.windowed,
             },
             ListWire::Estimated(value) => Self {
                 axis: value.axis,
                 extent: ListExtent::Estimated(value.estimated_item_extent),
                 overscan: value.overscan,
+                windowed: value.windowed,
             },
         }
     }
@@ -1328,11 +1346,13 @@ impl From<ListConfig> for ListWire {
                 axis: value.axis,
                 item_extent,
                 overscan: value.overscan,
+                windowed: value.windowed,
             }),
             ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
                 axis: value.axis,
                 estimated_item_extent,
                 overscan: value.overscan,
+                windowed: value.windowed,
             }),
         }
     }
@@ -2181,5 +2201,14 @@ impl From<SliderValueRequest> for SliderValueWire {
             expected_revision: request.expected_revision,
             value: request.value,
         }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn decode_windowed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if <bool as serde::Deserialize>::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("windowed must be true or absent"))
     }
 }

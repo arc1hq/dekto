@@ -1099,3 +1099,28 @@ fn controlled_slider_request_rejects_nonfinite_numbers() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn windowed_live_arrays_are_bounded_before_reading_entries() -> TestResult {
+    for (field, cap) in [
+        ("mounted", tansy_core::MAX_LIST_RUNS),
+        ("splices", tansy_core::MAX_LIST_SPLICES),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});const values = Array({});Object.defineProperty(values,'0',{{get(){{console.log('entry accessed');throw Error('entry')}}}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'list_rows',id:65536,revision:0,count:0,mounted:[],{field}:values}}]}})}}catch(error){{console.log(error instanceof TypeError, error.message)}}",
+            cap + 1
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_)))
+        );
+        assert!(outputs.iter().any(
+            |output| matches!(output,Output::Console{text,..} if text.contains("array entries"))
+        ));
+        assert!(outputs.iter().all(
+            |output| !matches!(output,Output::Console{text,..} if text.contains("entry accessed"))
+        ));
+    }
+    Ok(())
+}

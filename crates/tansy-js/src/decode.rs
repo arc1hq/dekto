@@ -151,6 +151,13 @@ pub(crate) struct Keys {
     load: Persistent<Atom<'static>>,
     error: Persistent<Atom<'static>>,
 
+    list_rows: Persistent<Atom<'static>>,
+    windowed: Persistent<Atom<'static>>,
+    mounted: Persistent<Atom<'static>>,
+    splices: Persistent<Atom<'static>>,
+    count: Persistent<Atom<'static>>,
+    start: Persistent<Atom<'static>>,
+    at: Persistent<Atom<'static>>,
     create: Persistent<Atom<'static>>,
     patch: Persistent<Atom<'static>>,
     append: Persistent<Atom<'static>>,
@@ -159,6 +166,7 @@ pub(crate) struct Keys {
     destroy: Persistent<Atom<'static>>,
     set_slider_value: Persistent<Atom<'static>>,
     set_input_state: Persistent<Atom<'static>>,
+    revision: Persistent<Atom<'static>>,
     expected_revision: Persistent<Atom<'static>>,
     selection: Persistent<Atom<'static>>,
     anchor: Persistent<Atom<'static>>,
@@ -274,6 +282,13 @@ impl Keys {
             load: key("load")?,
             error: key("error")?,
 
+            list_rows: key("list_rows")?,
+            windowed: key("windowed")?,
+            mounted: key("mounted")?,
+            splices: key("splices")?,
+            count: key("count")?,
+            start: key("start")?,
+            at: key("at")?,
             create: key("create")?,
             patch: key("patch")?,
             append: key("append")?,
@@ -282,6 +297,7 @@ impl Keys {
             destroy: key("destroy")?,
             set_slider_value: key("set_slider_value")?,
             set_input_state: key("set_input_state")?,
+            revision: key("revision")?,
             expected_revision: key("expected_revision")?,
             selection: key("selection")?,
             anchor: key("anchor")?,
@@ -630,6 +646,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                 })
             }
+            tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
@@ -637,6 +654,80 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
     /// Decodes `set_input_state`: `id` and `expected_revision` are required, `text` and
     /// `selection` optional but not both absent, and `selection` is an exact object.
+    fn list_rows(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.revision,
+                &self.keys.count,
+                &self.keys.mounted,
+                &self.keys.splices,
+            ],
+        )?;
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision = integer(self.get(&object, &self.keys.revision)?).field("revision")?;
+        let count = list_integer(self.get(&object, &self.keys.count)?).field("count")?;
+        if count > tansy_core::MAX_LIST_COUNT {
+            return Err(fail(Reason::Range(ValueError::ListRows))).field("count");
+        }
+        let (array, length) = self
+            .array(
+                self.get(&object, &self.keys.mounted)?,
+                tansy_core::MAX_LIST_RUNS,
+            )
+            .field("mounted")?;
+        let mut mounted = Vec::with_capacity(length);
+        for index in 0..length {
+            let index = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
+            let run = self.fields(
+                array.get(index).map_err(engine)?,
+                &[&self.keys.start, &self.keys.count],
+            )?;
+            let start = list_integer(self.get(&run, &self.keys.start)?).field("start")?;
+            let count = list_integer(self.get(&run, &self.keys.count)?).field("count")?;
+            if count == 0 {
+                return Err(fail(Reason::Range(ValueError::ListRows)));
+            }
+            mounted.push(tansy_core::ListRun { start, count });
+        }
+        let mut splices = Vec::new();
+        if present & (1 << 5) != 0 {
+            let (array, length) = self
+                .array(
+                    self.get(&object, &self.keys.splices)?,
+                    tansy_core::MAX_LIST_SPLICES,
+                )
+                .field("splices")?;
+            if length == 0 {
+                return Err(fail(Reason::Range(ValueError::ListRows))).field("splices");
+            }
+            splices.reserve(length);
+            for index in 0..length {
+                let index = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
+                let splice = self.fields(
+                    array.get(index).map_err(engine)?,
+                    &[&self.keys.at, &self.keys.remove, &self.keys.insert],
+                )?;
+                splices.push(tansy_core::ListSplice {
+                    at: list_integer(self.get(&splice, &self.keys.at)?).field("at")?,
+                    remove: list_integer(self.get(&splice, &self.keys.remove)?).field("remove")?,
+                    insert: list_integer(self.get(&splice, &self.keys.insert)?).field("insert")?,
+                });
+            }
+        }
+        tansy_core::ListRowsRequest::new(
+            target,
+            revision,
+            count,
+            mounted.into_boxed_slice(),
+            splices.into_boxed_slice(),
+        )
+        .map(|request| Op::ListRows(Box::new(request)))
+        .map_err(|error| fail(error.into()))
+    }
+
     fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
         let (object, present) = self.scan_object(
             object,
@@ -1279,6 +1370,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.item_extent,
                 &self.keys.overscan,
                 &self.keys.estimated_item_extent,
+                &self.keys.windowed,
             ],
         )?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
@@ -1320,6 +1412,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             None
         };
         Ok(Box::new(ListConfig {
+            windowed: if present & (1 << 4) != 0 {
+                if !boolean(self.get(&object, &self.keys.windowed)?).field("windowed")? {
+                    return Err(fail(Reason::UnknownVariant)).field("windowed");
+                }
+                true
+            } else {
+                false
+            },
             axis,
             extent,
             overscan,
@@ -2240,4 +2340,8 @@ fn slider_step(value: Value<'_>) -> Result<f64, DecodeError> {
         ));
     }
     Ok(value)
+}
+
+fn list_integer(value: Value<'_>) -> Result<u32, DecodeError> {
+    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }

@@ -338,6 +338,7 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
             65536,
             Props {
                 list: Some(Box::new(ListConfig {
+                    windowed: false,
                     axis: ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(40.0)?),
                     overscan: Some(Overscan::new(0.0)?),
