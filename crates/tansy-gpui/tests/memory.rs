@@ -197,6 +197,7 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
         );
     }
     native_list_memory()?;
+    accessibility_memory()?;
     Ok(())
 }
 
@@ -218,5 +219,70 @@ fn native_list_memory() -> TestResult {
     let growth = live_bytes() - baseline;
     eprintln!("20k native list after end-to-end-and-back scroll: {growth} bytes growth");
     assert!(growth < 512 * 1024, "derived rows grew by {growth} bytes");
+    Ok(())
+}
+
+/// Uses the single allocator-observing test so no other test perturbs the baseline.
+fn accessibility_memory() -> TestResult {
+    for name in ["list", "scroll", "app"] {
+        let mut harness = shapes::AccessibilityHarness::new()?;
+        let shape = shapes::accessibility_shape(name)?;
+        for batch in shape.batches {
+            harness.apply(batch)?;
+        }
+        assert!(harness.scroll(shape.middle));
+        let allocations = ALLOCATOR.stats().allocations;
+        let inactive = harness.publish(false);
+        assert_eq!(ALLOCATOR.stats().allocations, allocations);
+        assert_eq!(
+            (inactive.builds, inactive.nodes, inactive.listeners),
+            (0, 0, 0)
+        );
+        assert_eq!(harness.retained_entries(), 0);
+        for _ in 0..8 {
+            harness.redraw();
+            harness.publish(true);
+        }
+        let baseline = live_bytes();
+        for frame in 0..192 {
+            match frame % 3 {
+                0 => harness.redraw(),
+                1 => {
+                    assert!(harness.scroll(if frame % 2 == 0 { -37.0 } else { 37.0 }));
+                }
+                _ => harness.apply(shapes::relabel(
+                    shape.label,
+                    if frame % 2 == 0 {
+                        shapes::WIDER_LABEL
+                    } else {
+                        shapes::SHORT_LABEL
+                    },
+                ))?,
+            }
+            let sample = harness.publish(true);
+            assert_eq!(sample.builds, 1);
+            assert!(sample.nodes > 0);
+            assert!(sample.listeners >= sample.nodes);
+            assert_eq!(harness.retained_entries(), 2 * sample.nodes);
+            if name == "list" {
+                assert!(
+                    sample.nodes < 100,
+                    "native list publication must stay window bounded"
+                );
+            }
+            let growth = live_bytes() - baseline;
+            assert!(
+                growth <= SLACK_BYTES,
+                "{name} frame {frame}: accessibility heap grew by {growth} bytes"
+            );
+        }
+        eprintln!(
+            "{name}: active accessibility 192 frames, live growth {} bytes, retained entries {}",
+            live_bytes() - baseline,
+            harness.retained_entries()
+        );
+        harness.publish(false);
+        assert_eq!(harness.retained_entries(), 0);
+    }
     Ok(())
 }

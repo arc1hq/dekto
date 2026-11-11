@@ -523,3 +523,90 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
     shape.content = shape.viewport;
     Ok(shape)
 }
+
+/// Explicit headless accessibility publication measurements; no platform adapter work.
+#[cfg(feature = "test-support")]
+pub use crate::retained::a11y::measurement::{
+    Harness as AccessibilityHarness, Sample as AccessibilitySample,
+};
+
+/// Benchmark shape with a scroll target and a raw-text update target.
+#[cfg(feature = "test-support")]
+pub struct AccessibilityShape {
+    /// Batches mounted in order before measurement.
+    pub batches: Vec<Batch>,
+    /// Raw node in a row near the initial middle position, or the app's usual label.
+    pub label: NodeId,
+    /// Initial wheel delta to place the viewport near the middle.
+    pub middle: f32,
+}
+
+/// Builds the D1 native list, labelled `ScrollView` or existing nested app workload.
+/// The `ScrollView` has 5,000 semantic row nodes plus its clip (raw strings excluded).
+///
+/// # Errors
+/// Returns invalid benchmark identities or constant dimensions.
+#[cfg(feature = "test-support")]
+pub fn accessibility_shape(name: &str) -> Result<AccessibilityShape, ValueError> {
+    let root = NodeId::new(0)?;
+    if name == "app" {
+        let viewport = node(0)?;
+        let mounted = mount_from(Shape::App, 5_000, viewport, Labels::Distinct, 1)?;
+        let mut ops = vec![
+            Op::Create {
+                id: viewport,
+                kind: Kind::View(Props {
+                    scroll: Scroll::Vertical,
+                    style: Style {
+                        grow: Some(NonNegative::new(1.0)?),
+                        ..Style::default()
+                    },
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: root,
+                child: viewport,
+            },
+        ];
+        ops.extend(mounted.batch.ops);
+        return Ok(AccessibilityShape {
+            batches: vec![Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            }],
+            label: mounted.label,
+            middle: -1_000.0,
+        });
+    }
+    let native = name == "list";
+    let mut shape = if native {
+        list(20_000, root, 0)?
+    } else {
+        scroll_list(2_500, root, 0)?
+    };
+    if !native {
+        for batch in &mut shape.batches {
+            for op in &mut batch.ops {
+                if let Op::Create {
+                    id,
+                    kind: Kind::View(props),
+                } = op
+                    && *id != shape.viewport
+                    && *id != shape.content
+                {
+                    props.accessibility = Some(Box::new(tansy_core::Accessibility {
+                        label: tansy_core::AccessibilityText::new("Labelled row".into())?,
+                        ..Default::default()
+                    }));
+                }
+            }
+        }
+    }
+    let row = if native { 10_000 } else { 1_250 };
+    Ok(AccessibilityShape {
+        batches: shape.batches,
+        label: node(4 + 3 * row)?,
+        middle: if native { -250_000.0 } else { -31_250.0 },
+    })
+}
