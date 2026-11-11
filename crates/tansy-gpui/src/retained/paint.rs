@@ -265,7 +265,11 @@ fn radii(decoration: &Decoration, bounds: Bounds<Pixels>) -> Corners<Pixels> {
 }
 
 /// The padding box of a node painted at `bounds` with device-pixel `border` widths.
-fn padding_box(bounds: Bounds<Pixels>, border: taffy::Rect<f32>, scale: f32) -> Bounds<Pixels> {
+pub(super) fn padding_box(
+    bounds: Bounds<Pixels>,
+    border: taffy::Rect<f32>,
+    scale: f32,
+) -> Bounds<Pixels> {
     let left = px(border.left / scale);
     let top = px(border.top / scale);
     let right = px(border.right / scale);
@@ -697,8 +701,34 @@ fn record_native_leaf(
     if matches!(traversal.nodes.get(visited.slot).content, Content::Image(_)) {
         record_image(traversal, scratch, visited);
     }
+    if traversal.nodes.get(visited.slot).interest.slider {
+        record_slider(traversal, scratch, visited);
+    }
     if looping {
         record_indicator(traversal, scratch, visited);
+    }
+}
+
+/// Queues a slider's track, fill and thumb between its background and its border, at
+/// the live value core holds, under the clip in effect at the node.
+fn record_slider(traversal: &Traversal<'_>, scratch: &mut Scratch, visited: &Visited) {
+    let state = traversal.nodes.get(visited.slot);
+    let Some(tansy_core::NodeKind::Element(tansy_core::Kind::Slider(slider))) =
+        traversal.tree.get(state.id).map(tansy_core::NodeRef::kind)
+    else {
+        unreachable!("slider interest is set only for live sliders");
+    };
+    let content = super::slider::content_box(
+        traversal.layout,
+        state.layout,
+        visited.bounds,
+        traversal.scale,
+    );
+    for quad in super::slider::quads(slider, content, visited.opacity) {
+        scratch.quad(ClippedQuad {
+            quad,
+            clip: visited.context.clip,
+        });
     }
 }
 

@@ -33,6 +33,7 @@ mod list_index;
 mod nodes;
 mod paint;
 mod scroll;
+mod slider;
 mod text;
 
 #[cfg(test)]
@@ -323,6 +324,8 @@ pub(crate) struct Renderer {
     focus: focus::Focus,
     /// The input a primary press placed the caret in, while that press is held.
     input_drag: Option<NodeId>,
+    /// The slider a primary press is dragging, while that press is held.
+    slider_drag: Option<slider::Drag>,
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
     // merely because visibility changes. Source replacement and destruction release them.
     ready_images: HashMap<NodeId, image::ReadyImage>,
@@ -372,6 +375,7 @@ impl Renderer {
             counters: Counters::default(),
             focus: focus::Focus::default(),
             input_drag: None,
+            slider_drag: None,
             ready_images: HashMap::new(),
             estimated_lists: HashSet::new(),
             resized_images: HashSet::new(),
@@ -707,6 +711,7 @@ impl Renderer {
         state.interest = nodes::Interest {
             press: props.press,
             hover: props.focusable || overlay::hover_relevant(props),
+            slider: matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
         };
         let hidden_changed = state.hidden != props.hidden;
         state.hidden = props.hidden;

@@ -183,7 +183,8 @@ impl Renderer {
     }
 
     /// Button release at `position`. Any release ends the press, as it clears every
-    /// press mark; a primary release also returns the press target it completes.
+    /// press mark, and any slider drag, queueing its `slide_end`; a primary release
+    /// also returns the press target it completes.
     pub(crate) fn release(
         &mut self,
         tree: &Tree,
@@ -196,6 +197,7 @@ impl Renderer {
         let mut effect = Effect::default();
         self.focus.pointer_press = None;
         self.input_drag = None;
+        self.end_slider_drag(tree);
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
         Release {
@@ -454,6 +456,7 @@ impl Renderer {
     /// nothing hovered or pressed; otherwise two set lookups per changed node, plus
     /// O(depth) while a press is held or when a chain is affected.
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.commit_slider_drag(tree);
         if self.interaction.hovered.is_empty() && self.interaction.pressed.is_empty() {
             return;
         }

@@ -608,3 +608,24 @@ by `NSWorkspace` and `NSAccessibility`. Notification registration in the paired
 objc2-foundation 0.3.2 requires unsafe calls (generated/NSNotification.rs:145,212),
 so Tansy uses activation refresh: changing the setting while Tansy stays active is
 observed on its next activation. Non-macOS readers leave GPUI's default flag alone.
+
+## Slider paint and pointer drag
+
+A Slider draws three ordinary quads (track, fill, thumb) between its background and
+border, recorded by `record_slider` (crates/tansy-gpui/src/retained/paint.rs) from
+geometry in crates/tansy-gpui/src/retained/slider.rs. `Window::paint_quad` snaps quad
+bounds to device pixels (crates/gpui/src/window.rs:4934;
+crates/gpui/src/window.rs:3525), and the scene drops a quad whose clipped bounds are
+empty (crates/gpui/src/scene.rs:87), which is why a zero-length fill is not recorded.
+
+The drag needs no GPUI drag API. AppKit keeps sending `mouseDragged:` to the view that
+took the press while the button is held, even outside the window; GPUI converts it to a
+`MouseMoveEvent` with `pressed_button` set and window coordinates that may lie outside
+the window (crates/gpui_macos/src/events.rs:298). `Window::dispatch_mouse_event`
+calls every registered mouse listener regardless of hit testing
+(crates/gpui/src/window.rs:6215), so the surface element's move listener sees the
+whole drag and clamps it to the track. The up listener drains `slide_end` and delivers
+it before any press the same release completes
+(crates/tansy-gpui/src/retained/element.rs:256). Headless tests cover the event path
+through `simulate_mouse_*` (crates/gpui/src/app/test_context.rs:935); real pointer
+capture outside the window on macOS was not exercised.

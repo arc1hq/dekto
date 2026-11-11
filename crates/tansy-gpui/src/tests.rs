@@ -135,3 +135,5 @@ mod diagnostics;
 mod animation;
 
 mod slider_events;
+
+mod slider;

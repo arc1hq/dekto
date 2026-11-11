@@ -65,12 +65,15 @@ pub(super) struct Interest {
     pub(super) press: bool,
     /// It has a hover overlay or a cursor, so hover must resolve to it.
     pub(super) hover: bool,
+    /// It is a Slider: it draws its track, fill and thumb, and a press on it drags its
+    /// value, so it takes a region even when it declares nothing else.
+    pub(super) slider: bool,
 }
 
 impl Interest {
     /// Whether it needs a hit region at all.
     pub(super) fn any(self) -> bool {
-        self.press || self.hover
+        self.press || self.hover || self.slider
     }
 }
 
@@ -146,6 +149,7 @@ impl NodeState {
             interest: Interest {
                 press: false,
                 hover: false,
+                slider: false,
             },
             hidden: false,
             clips: false,

@@ -1,9 +1,10 @@
 //! The single GPUI element that draws a surface. It requests one window-filling layout
 //! node from GPUI and lays out, paints and hit-tests the tree itself.
 //!
-//! Pointer input never reaches JS except as a completed press: moves, exits, wheel
-//! deltas and press-down change native hover, press, scroll and input selection state
-//! and at most request a repaint. The cursor goes through GPUI's own per-hitbox cursor requests,
+//! Pointer input reaches JS only as a completed press and as the events its native
+//! state changes post (`change_text`, `value_change`, `slide_start`, `slide_end`):
+//! moves, exits, wheel deltas and press-down change native hover, press, scroll,
+//! input selection and slider value state and at most request a repaint. The cursor goes through GPUI's own per-hitbox cursor requests,
 //! as `div` sets `mouse_cursor`: one hitbox covers the surface and each frame requests
 //! the cursor the renderer resolved for the pointer.
 use crate::application::Surface;
@@ -172,11 +173,13 @@ impl Element for SurfaceElement {
                 let delivery = surface.update(cx, |surface, cx| {
                     let Surface { tree, renderer, .. } = surface;
                     let mut repaint = renderer.pointer_moved(tree, event.position);
-                    if event.pressed_button == Some(MouseButton::Left)
-                        && renderer.drag_input(tree, event.position)
-                    {
-                        repaint = true;
-                        window.invalidate_character_coordinates();
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        if renderer.drag_input(tree, event.position) {
+                            repaint = true;
+                            window.invalidate_character_coordinates();
+                        }
+                        // A moved thumb needs a frame and no layout.
+                        repaint |= renderer.drag_slider(tree, event.position);
                     }
                     if repaint {
                         cx.notify();
@@ -220,6 +223,8 @@ impl Element for SurfaceElement {
                         if renderer.press_input(tree, event.position, event.modifiers.shift) {
                             window.invalidate_character_coordinates();
                         }
+                        // After focus moved, so `slide_start` follows the focus events.
+                        renderer.press_slider(tree, event.position);
                         cx.notify();
                         (surface.renderer.focus_events(), surface.event.clone())
                     });
@@ -237,16 +242,24 @@ impl Element for SurfaceElement {
             }
             let primary = event.button == MouseButton::Left;
             // Resolve inside the lease, deliver after it ends: the callback may re-enter.
-            let press = surface
-                .update(cx, |surface, cx| {
-                    let (press, repaint) = surface.release(event.position, primary);
-                    if repaint {
-                        cx.notify();
-                    }
-                    press
-                })
-                .ok()
-                .flatten();
+            let Ok((press, ended, callback)) = surface.update(cx, |surface, cx| {
+                let (press, repaint) = surface.release(event.position, primary);
+                if repaint {
+                    cx.notify();
+                }
+                (
+                    press,
+                    surface.renderer.focus_events(),
+                    surface.event.clone(),
+                )
+            }) else {
+                return;
+            };
+            // A drag's `slide_end` precedes the press the same release completes, as a
+            // pointer-up precedes its click.
+            for event in ended {
+                callback(event);
+            }
             if let Some((event, callback)) = press {
                 cx.stop_propagation();
                 callback(event);
