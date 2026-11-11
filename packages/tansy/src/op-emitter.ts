@@ -46,31 +46,54 @@ export function owesInputRequest(instance: TextInputNode): boolean {
 }
 const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
 const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
-/**
- * Maps one endpoint of the last native selection onto the requested text, so a
- * reassert (a transform, a rejected keystroke) does not throw the caret to the end.
- * An endpoint at the end of the native text stays at the end; any other keeps its
- * UTF-16 offset, clamped to the new length and moved back to the start of a
- * surrogate pair it would split.
- */
-function mapOffset(offset: number, native: string, text: string): number {
-  if (offset >= native.length) return text.length;
-  const clamped = Math.min(offset, text.length);
-  return clamped > 0 &&
-    isHighSurrogate(text.charCodeAt(clamped - 1)) &&
-    isLowSurrogate(text.charCodeAt(clamped))
-    ? clamped - 1
-    : clamped;
+/** Moves an endpoint back if mapping would split a surrogate pair. */
+function fixSurrogateBoundary(offset: number, text: string): number {
+  return offset > 0 &&
+    isHighSurrogate(text.charCodeAt(offset - 1)) &&
+    isLowSurrogate(text.charCodeAt(offset))
+    ? offset - 1
+    : offset;
 }
-/** `mapOffset` applied to both endpoints, keeping the selection's direction. */
+/**
+ * Maps both endpoints through the changed middle, preserving unchanged prefix
+ * offsets and suffix distances from the end without reversing the selection.
+ */
 function mapSelection(
   selection: TextSelection,
   native: string,
   text: string,
 ): TextSelection {
+  const sharedLength = Math.min(native.length, text.length);
+  let prefixLength = 0;
+  while (
+    prefixLength < sharedLength &&
+    native.charCodeAt(prefixLength) === text.charCodeAt(prefixLength)
+  )
+    prefixLength++;
+  let suffixLength = 0;
+  while (
+    suffixLength < sharedLength - prefixLength &&
+    native.charCodeAt(native.length - suffixLength - 1) ===
+      text.charCodeAt(text.length - suffixLength - 1)
+  )
+    suffixLength++;
+
+  const nativeMiddleEnd = native.length - suffixLength;
+  const textMiddleEnd = text.length - suffixLength;
+  function mapOffset(offset: number): number {
+    // Prefer the suffix at an empty middle so a rejected deletion restores the
+    // caret after the deleted text. An empty prefix has no endpoint to preserve.
+    const mapped =
+      offset >= nativeMiddleEnd
+        ? text.length - (native.length - offset)
+        : prefixLength > 0 && offset <= prefixLength
+          ? offset
+          : textMiddleEnd;
+    return fixSurrogateBoundary(mapped, text);
+  }
   return {
-    anchor: mapOffset(selection.anchor, native, text),
-    head: mapOffset(selection.head, native, text),
+    anchor: mapOffset(selection.anchor),
+    head: mapOffset(selection.head),
   };
 }
 /** The request an input owes, against the observed revision, never a predicted one. */

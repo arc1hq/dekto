@@ -1488,12 +1488,12 @@ test("an uppercase transform typed mid-text keeps the caret where the user typed
   expect(runtime.errors).toEqual([]);
 });
 
-test("a filter transform clamps the caret to the shorter text", () => {
+test("a filter transform maps the caret before the preserved suffix", () => {
   const { runtime } = mountControlled("filter", "ab");
   // Digits pasted between "a" and "b" leave the caret at 5 of 6, before "b".
   controlledSnapshot(runtime, "a1234b", 1, false, null, caret(5));
-  expect(since(runtime, 1)).toEqual([[request(1, "ab", caret(2))]]);
-  controlledSnapshot(runtime, "ab", 2, true, null, caret(2));
+  expect(since(runtime, 1)).toEqual([[request(1, "ab", caret(1))]]);
+  controlledSnapshot(runtime, "ab", 2, true, null, caret(1));
   // A caret at the end of the native text stays at the end of the request.
   controlledSnapshot(runtime, "ab1", 3, false, null, caret(3));
   expect(since(runtime, 2)).toEqual([[request(3, "ab", caret(2))]]);
@@ -1504,12 +1504,104 @@ test("a mapped selection never splits a surrogate pair", () => {
   const { runtime } = mountControlled("filter", "😀");
   // Native "1😀" (3 UTF-16 units), selected backward from the end to after "1".
   controlledSnapshot(runtime, "1😀", 1, false, null, { anchor: 3, head: 1 });
-  // Offset 1 of "😀" falls between its two units, so the head moves back to 0.
+  // The suffix keeps both endpoints at the same distance from its end.
   expect(since(runtime, 1)).toEqual([
     [request(1, "😀", { anchor: 2, head: 0 })],
   ]);
   expect(runtime.errors).toEqual([]);
 });
+
+test.each([
+  {
+    name: "rejected middle insertion",
+    value: "abcd",
+    native: "abxcd",
+    selection: caret(3),
+    mapped: caret(2),
+  },
+  {
+    name: "rejected middle deletion",
+    value: "abcd",
+    native: "acd",
+    selection: caret(1),
+    mapped: caret(2),
+  },
+  {
+    name: "range spanning the changed middle",
+    value: "abXYcd",
+    native: "abzcd",
+    selection: { anchor: 1, head: 4 },
+    mapped: { anchor: 1, head: 5 },
+  },
+  {
+    name: "backward range spanning the changed middle",
+    value: "abXYcd",
+    native: "abzcd",
+    selection: { anchor: 4, head: 1 },
+    mapped: { anchor: 5, head: 1 },
+  },
+  {
+    name: "surrogate pairs in the prefix and suffix",
+    value: "😀ab😀",
+    native: "😀axb😀",
+    selection: { anchor: 2, head: 4 },
+    mapped: { anchor: 2, head: 3 },
+  },
+  {
+    name: "surrogate pair in the replaced middle",
+    value: "a😀b",
+    native: "axyb",
+    selection: caret(2),
+    mapped: caret(3),
+  },
+  {
+    name: "shared low surrogate requires boundary fix-up",
+    value: "😀x",
+    native: "\u{1fa00}x",
+    selection: caret(0),
+    mapped: caret(0),
+  },
+  {
+    name: "shared high surrogate keeps the new middle whole",
+    value: "😁x",
+    native: "😀yx",
+    selection: caret(2),
+    mapped: caret(2),
+  },
+  {
+    name: "non-overlapping prefix and suffix in repeated text",
+    value: "aaa",
+    native: "aaaa",
+    selection: caret(3),
+    mapped: caret(3),
+  },
+])(
+  "controlled caret mapping: $name",
+  ({ value, native, selection, mapped }) => {
+    const { runtime } = mountControlled("reject", value);
+    controlledSnapshot(runtime, native, 1, false, null, selection);
+    expect(since(runtime, 1)).toEqual([[request(1, value, mapped)]]);
+    expect(runtime.errors).toEqual([]);
+  },
+);
+
+test.each([
+  { initial: "abcd", selection: caret(2), value: "WXYZ" },
+  { initial: "abcd", selection: caret(0), value: "WXYZ" },
+  { initial: "", selection: caret(0), value: "hello" },
+])(
+  "programmatic replacement maps $initial to $value at the new end",
+  ({ initial, selection, value }) => {
+    const { runtime } = mountControlled("accept", initial);
+    controlledSnapshot(runtime, initial, 1, true, null, selection);
+    runtime.api.setParentValue(value);
+    runtime.drain();
+    expect(since(runtime, 1)).toEqual([
+      [request(1, value), { op: "text", id: 65539, text: `=${value}` }],
+    ]);
+    expect(runtime.errors).toEqual([]);
+  },
+);
 
 test("a resync of an unseen revision reasserts once without calling onChangeText", () => {
   const { runtime, changes } = mountControlled("reject");
