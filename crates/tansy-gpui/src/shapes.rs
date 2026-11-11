@@ -524,6 +524,174 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
     Ok(shape)
 }
 
+/// Row main extent, in points, of a lean list row at a given index.
+pub type RowExtent = fn(usize) -> f64;
+
+/// Every row 25 points: the fixed benchmark's item extent.
+#[must_use]
+pub fn uniform_extent(_row: usize) -> f64 {
+    25.0
+}
+
+/// Rows alternate 20 and 100 points, starting with 20.
+#[must_use]
+pub fn alternating_extent(row: usize) -> f64 {
+    if row.is_multiple_of(2) { 20.0 } else { 100.0 }
+}
+
+/// Deterministic fractional extents from 20 to 29 points in quarter-point steps,
+/// so prefix sums far down a 50k list carry fractions.
+#[must_use]
+pub fn varied_extent(row: usize) -> f64 {
+    // `row * 7919 % 37` is below 37, so the conversion is exact.
+    20.0 + f64::from(u8::try_from(row.wrapping_mul(7919) % 37).unwrap_or(0)) * 0.25
+}
+
+/// Row contents and list configuration of a `lean_list`.
+#[derive(Clone, Copy, Debug)]
+pub struct LeanRows {
+    /// The list's fixed item extent, which estimated mode replaces.
+    pub item_extent: f64,
+    /// Each row's explicit height, by row index.
+    pub extent: RowExtent,
+    /// The list's explicit width; `None` stretches it across the window.
+    pub cross: Option<f64>,
+    /// Whether every row takes Tab focus.
+    pub focusable: bool,
+}
+
+impl LeanRows {
+    /// Stretched, unfocusable rows with heights from `extent` and item extent 25.
+    #[must_use]
+    pub fn new(extent: RowExtent) -> Self {
+        Self {
+            item_extent: 25.0,
+            extent,
+            cross: None,
+            focusable: false,
+        }
+    }
+}
+
+/// Vertical native list of `rows` single-View rows under `root`: one node per row plus
+/// the list itself, so 50k rows stay well inside core's node cap. Identities start at
+/// `node(base)`; row `i` is `node(base + 1 + i)`. The list grows to fill `root`.
+///
+/// # Errors
+/// Returns identity errors, or a value error when an extent is not a valid length.
+pub fn lean_list(
+    rows: usize,
+    root: NodeId,
+    base: usize,
+    contents: &LeanRows,
+) -> Result<ScrollList, ValueError> {
+    let ids = Ids(base);
+    let viewport = ids.get(0)?;
+    let mut ops = vec![Op::Create {
+        id: viewport,
+        kind: Kind::View(Props {
+            style: Style {
+                grow: Some(NonNegative::new(1.0)?),
+                width: contents
+                    .cross
+                    .map(|width| NonNegative::new(width).map(tansy_core::Length::Points))
+                    .transpose()?,
+                ..Style::default()
+            },
+            list: Some(Box::new(tansy_core::ListConfig {
+                axis: tansy_core::ListAxis::Vertical,
+                extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(
+                    contents.item_extent,
+                )?),
+                overscan: None,
+            })),
+            ..Props::default()
+        }),
+    }];
+    let mut row_ids = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let id = ids.get(1 + row)?;
+        row_ids.push(id);
+        let shade = u8::try_from(row % 2).unwrap_or(0) * 16;
+        let height = NonNegative::new((contents.extent)(row))?;
+        ops.extend([
+            Op::Create {
+                id,
+                kind: Kind::View(Props {
+                    focusable: contents.focusable,
+                    style: Style {
+                        height: Some(tansy_core::Length::Points(height)),
+                        background: Some(Color::from([240 - shade, 242, 246, 255])),
+                        ..Style::default()
+                    },
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: viewport,
+                child: id,
+            },
+        ]);
+    }
+    ops.push(Op::Append {
+        parent: root,
+        child: viewport,
+    });
+    Ok(ScrollList {
+        batches: ops
+            .chunks(tansy_core::MAX_OPS)
+            .map(|chunk| Batch {
+                version: PROTOCOL_VERSION,
+                ops: chunk.to_vec(),
+            })
+            .collect(),
+        viewport,
+        content: viewport,
+        rows: row_ids,
+    })
+}
+
+/// Deterministic paragraph for rich row `row`: one to four sentences, so rows wrap
+/// to different line counts in a 640-point window.
+#[must_use]
+pub fn wrapped_text(row: usize) -> String {
+    let sentences = 1 + row.wrapping_mul(7919) % 4;
+    let mut text = format!("Row {row}.");
+    for sentence in 0..sentences {
+        text.push_str(if sentence % 2 == 0 {
+            " A deterministic sentence that is long enough to wrap in a narrow window."
+        } else {
+            " Another clause adds a second width so line breaks differ between rows."
+        });
+    }
+    text
+}
+
+/// The fixed native `list` with every paragraph replaced by `wrapped_text`: three
+/// nodes per row, so 20k rows stay inside core's node cap. Raw text of row `i` is
+/// `node(base + 4 + 3 * i)`.
+///
+/// # Errors
+/// Returns invalid identity or constant measurement errors.
+pub fn wrapped_list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueError> {
+    let mut shape = list(rows, root, base)?;
+    let first_raw = node(base.saturating_add(4))?.get();
+    for batch in &mut shape.batches {
+        for op in &mut batch.ops {
+            if let Op::Create {
+                id,
+                kind: Kind::Raw(text),
+            } = op
+                && let Some(offset) = id.get().checked_sub(first_raw)
+                && offset % 3 == 0
+            {
+                *text = wrapped_text(usize::try_from(offset / 3).unwrap_or(usize::MAX));
+            }
+        }
+    }
+    Ok(shape)
+}
+
 /// Explicit headless accessibility publication measurements; no platform adapter work.
 #[cfg(feature = "test-support")]
 pub use crate::retained::a11y::measurement::{
@@ -609,4 +777,129 @@ pub fn accessibility_shape(name: &str) -> Result<AccessibilityShape, ValueError>
         label: node(4 + 3 * row)?,
         middle: if native { -250_000.0 } else { -31_250.0 },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LeanRows, lean_list, uniform_extent, wrapped_list, wrapped_text};
+    use crate::headless::{EstimatedApplyError, Headless};
+    use std::error::Error;
+    use tansy_core::{MAX_NODES, MAX_OPS, NodeId, Op};
+
+    type TestResult = Result<(), Box<dyn Error>>;
+
+    fn created(list: &super::ScrollList) -> usize {
+        list.batches
+            .iter()
+            .flat_map(|batch| &batch.ops)
+            .filter(|op| matches!(op, Op::Create { .. }))
+            .count()
+    }
+
+    #[test]
+    fn large_benchmark_lists_fit_core_limits() -> TestResult {
+        let root = NodeId::new(0)?;
+        let lean = lean_list(50_000, root, 0, &LeanRows::new(uniform_extent))?;
+        assert_eq!(created(&lean), 50_001);
+        let wrapped = wrapped_list(20_000, root, 0)?;
+        assert_eq!(created(&wrapped), 60_001);
+        for list in [&lean, &wrapped] {
+            assert!(created(list) < MAX_NODES);
+            assert!(list.batches.iter().all(|batch| batch.ops.len() <= MAX_OPS));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wrapped_rows_carry_distinct_deterministic_text() {
+        assert_eq!(wrapped_text(3), wrapped_text(3));
+        let lengths: std::collections::HashSet<_> =
+            (0..8).map(|row| wrapped_text(row).len() / 64).collect();
+        assert!(lengths.len() >= 3, "rows wrap to different line counts");
+    }
+
+    fn mount(window: &mut Headless, list: &super::ScrollList, estimate: f64) -> TestResult {
+        let (final_batch, earlier) = list.batches.split_last().ok_or("a batch")?;
+        for batch in earlier {
+            window.handle().submit(batch.clone())?;
+            window.apply_next()?;
+        }
+        window.handle().submit(final_batch.clone())?;
+        window.apply_next_estimated(list.viewport, estimate)?;
+        Ok(())
+    }
+
+    #[test]
+    fn uniform_estimated_window_is_ready_after_one_continuation() -> TestResult {
+        let mut window = Headless::new()?;
+        let list = lean_list(2_000, window.root(), 0, &LeanRows::new(uniform_extent))?;
+        let before = window.frames();
+        mount(&mut window, &list, 25.0)?;
+        assert_eq!(window.frames(), before + 1);
+        let first = window.list_window(list.viewport).ok_or("list state")?;
+        assert!(first.estimated);
+        assert_eq!(first.computations, 32, "one frame's shared budget");
+        assert_eq!(window.next_frame(), 1);
+        assert_eq!(window.next_frame(), 0, "ready after one continuation");
+        let ready = window.list_window(list.viewport).ok_or("list state")?;
+        // 480 viewport points plus one viewport of overscan below the top.
+        assert_eq!(
+            (ready.measured, ready.realized, ready.candidates),
+            (39, 39, 39)
+        );
+        assert_eq!(ready.computations, 39);
+        Ok(())
+    }
+
+    #[test]
+    fn zero_cross_estimated_list_never_requests_a_continuation() -> TestResult {
+        let mut window = Headless::new()?;
+        let list = lean_list(
+            100,
+            window.root(),
+            0,
+            &LeanRows {
+                cross: Some(0.0),
+                focusable: true,
+                ..LeanRows::new(uniform_extent)
+            },
+        )?;
+        mount(&mut window, &list, 25.0)?;
+        assert_eq!(window.next_frame(), 0);
+        window.native_key_frame("tab");
+        assert_eq!(window.next_frame(), 0, "focus inside schedules no work");
+        let state = window.list_window(list.viewport).ok_or("list state")?;
+        assert_eq!(
+            (state.realized, state.candidates, state.computations),
+            (0, 0, 0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn estimated_selection_rejects_bad_estimates_and_non_lists() -> TestResult {
+        let mut window = Headless::new()?;
+        let list = lean_list(10, window.root(), 0, &LeanRows::new(uniform_extent))?;
+        for estimate in [0.0, -1.0, f64::NAN, f64::INFINITY, 1.0e9] {
+            assert!(matches!(
+                window.apply_next_estimated(list.viewport, estimate),
+                Err(EstimatedApplyError::Estimate(_))
+            ));
+        }
+        for batch in &list.batches {
+            window.handle().submit(batch.clone())?;
+        }
+        let row = *list.rows.first().ok_or("a row")?;
+        assert!(matches!(
+            window.apply_next_estimated(row, 25.0),
+            Err(EstimatedApplyError::NotList(id)) if id == row
+        ));
+        let state = window.list_window(list.viewport).ok_or("list state")?;
+        assert!(!state.estimated, "the commit applied but stayed fixed");
+        assert!(matches!(
+            window.apply_next_estimated(list.viewport, 25.0),
+            Err(EstimatedApplyError::Apply(_))
+        ));
+        Ok(())
+    }
 }

@@ -559,7 +559,8 @@ impl RowIndex {
 
     /// Resets incompatible measurements to the declared provisional hint.
     pub(super) fn estimate(&mut self, estimate: f64) {
-        assert!(estimate.is_finite() && estimate > 0.0 && estimate <= MAX_MAGNITUDE);
+        // Core validates EstimatedItemExtent before any config reaches the renderer.
+        debug_assert!(estimate.is_finite() && estimate > 0.0 && estimate <= MAX_MAGNITUDE);
         self.mode = ExtentMode::Estimated(estimate);
         for row in self.identities().collect::<Vec<_>>() {
             self.set_extent(row, estimate);

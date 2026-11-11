@@ -21,6 +21,37 @@ pub enum ApplyNextError {
     Rejected(#[from] tansy_core::ApplyError),
 }
 
+/// Failures from applying a commit and selecting estimated extents for one list.
+#[derive(Debug, thiserror::Error)]
+pub enum EstimatedApplyError {
+    /// The commit could not be taken or was rejected; no list mode changed.
+    #[error(transparent)]
+    Apply(#[from] ApplyNextError),
+    /// The estimate is not finite, positive and at most `tansy_core::MAX_MAGNITUDE`;
+    /// no commit was taken.
+    #[error("estimate {0} is not a finite positive extent")]
+    Estimate(f64),
+    /// The commit applied, but `0` names no list, so its frame stayed fixed.
+    #[error("node {0:?} is not a list")]
+    NotList(NodeId),
+}
+
+/// A list's measurement window after the latest frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListWindow {
+    /// Whether the list takes its extents from intrinsic row measurement.
+    pub estimated: bool,
+    /// Rows whose extent is a valid measurement; zero for a fixed list.
+    pub measured: usize,
+    /// Row islands realized in the window: ready rows the latest frame placed.
+    pub realized: usize,
+    /// Rows the viewport-first cursor visits at the current offset, at most 512;
+    /// zero for a fixed list.
+    pub candidates: usize,
+    /// Intrinsic row computations this surface has completed, across all lists.
+    pub computations: u64,
+}
+
 /// Scroll position of a container, in logical points from the top-left of its content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollOffset {
@@ -179,6 +210,68 @@ impl Headless {
                 cx.notify();
             });
         });
+    }
+
+    /// Applies one queued commit and, in the same update, selects estimated extents
+    /// for `list`, so the commit's single drawn frame is the list's first estimated
+    /// frame. Every row starts unmeasured at `estimate` points. Returns the time the
+    /// selection itself took, an O(rows log rows) pass a wire-selected list never pays,
+    /// so benchmarks can subtract it from the frame.
+    ///
+    /// # Errors
+    /// Returns an invalid estimate before taking a commit, an empty, closed or
+    /// rejected commit, or a commit after which `list` is not a list.
+    pub fn apply_next_estimated(
+        &mut self,
+        list: NodeId,
+        estimate: f64,
+    ) -> Result<Duration, EstimatedApplyError> {
+        if !(estimate.is_finite() && estimate > 0.0 && estimate <= tansy_core::MAX_MAGNITUDE) {
+            return Err(EstimatedApplyError::Estimate(estimate));
+        }
+        let batch = self.receiver.try_recv().map_err(|error| match error {
+            async_channel::TryRecvError::Empty => ApplyNextError::Empty,
+            async_channel::TryRecvError::Closed => ApplyNextError::Closed,
+        })?;
+        let (result, listed, selection) = self.context.update(|_, cx| {
+            self.view.update(cx, |surface, cx| {
+                let result = surface.apply_observed(batch, cx);
+                let listed = surface.renderer.has_list_index(list);
+                let start = Instant::now();
+                if result.is_ok() && listed {
+                    surface.renderer.estimate_list(list, estimate);
+                    cx.notify();
+                }
+                (result, listed, start.elapsed())
+            })
+        });
+        super::application::observe_result(
+            result.clone(),
+            &*self.error,
+            self.hooks.applied.as_deref(),
+        );
+        result.map_err(ApplyNextError::Rejected)?;
+        if listed {
+            Ok(selection)
+        } else {
+            Err(EstimatedApplyError::NotList(list))
+        }
+    }
+
+    /// Runs the callbacks queued for the next native frame, as a display link would,
+    /// and returns how many ran; a renderer continuation draws exactly one frame.
+    /// Zero means nothing asked for another frame.
+    pub fn next_frame(&mut self) -> usize {
+        self.context.update(gpui::Window::simulate_next_frame)
+    }
+
+    /// Measurement window of `list` after the latest frame, or `None` when `list`
+    /// has no realized list state. Counts measured rows in O(rows).
+    pub fn list_window(&mut self, list: NodeId) -> Option<ListWindow> {
+        self.context.update(|_, cx| {
+            let surface = self.view.read(cx);
+            surface.renderer.measurement_window(&surface.tree, list)
+        })
     }
 
     /// Returns the already registered native root.

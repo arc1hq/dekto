@@ -331,7 +331,7 @@ pub(crate) struct Renderer {
     row_work: list::RowWorkBudget,
     row_phase: u8,
     continuation_frame: Option<u64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     measurement_work: list::MeasurementCounters,
 }
 
@@ -373,7 +373,7 @@ impl Renderer {
             row_work: list::RowWorkBudget::default(),
             row_phase: 0,
             continuation_frame: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             measurement_work: list::MeasurementCounters::default(),
         };
         debug_assert!(

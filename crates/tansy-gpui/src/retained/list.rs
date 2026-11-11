@@ -12,15 +12,19 @@ use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeRef, Tree};
 
 pub(super) use super::list_index::RowIndex;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Default)]
-/// Deterministic work for measurement invalidation assertions.
+/// Deterministic work for measurement invalidation assertions and benchmarks.
 pub(crate) struct MeasurementCounters {
     /// Completed intrinsic row computations.
     pub(crate) list_measurements: u64,
     /// Changed core ancestors visited, deduplicated within each batch.
     pub(crate) measurement_ancestors: u64,
     /// Core children read by the renderer.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "benchmarks read only computation counts")
+    )]
     pub(crate) child_reads: u64,
 }
 
@@ -137,8 +141,9 @@ impl Renderer {
         }
     }
 
-    /// Selects native estimated mode for headless tests until protocol tasks 1/2.
-    #[cfg(test)]
+    /// Selects native estimated mode for headless tests and benchmarks until the
+    /// protocol exposes it.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn estimate_list(&mut self, id: NodeId, estimate: f64) {
         self.list_indices
             .get_mut(&id)
@@ -147,6 +152,42 @@ impl Renderer {
         self.estimated_lists.insert(id);
         self.list_presented.remove(&id);
         self.list_restores.remove(&id);
+    }
+
+    /// Whether `id` is a list with a row index, which `estimate_list` requires.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn has_list_index(&self, id: NodeId) -> bool {
+        self.list_indices.contains_key(&id)
+    }
+
+    /// Window state of list `id` after the latest frame; `None` when `id` has no
+    /// realized list state. Counting measured rows costs O(rows); test support only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn measurement_window(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+    ) -> Option<crate::headless::ListWindow> {
+        let slot = self.nodes.slot(id)?;
+        let index = self.list_indices.get(&id)?;
+        let estimated = matches!(index.mode, ExtentMode::Estimated(_));
+        let candidates = if estimated {
+            let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+            let offset = main_axis(self.list_offset(id), geometry.axis);
+            self.measured_candidates(tree, id, geometry, offset).len()
+        } else {
+            0
+        };
+        Some(crate::headless::ListWindow {
+            estimated,
+            measured: index
+                .identities()
+                .filter(|&row| index.measured(row))
+                .count(),
+            realized: self.nodes.get(slot).children.len(),
+            candidates,
+            computations: self.measurement_work.list_measurements,
+        })
     }
 
     #[cfg(test)]
@@ -212,7 +253,7 @@ impl Renderer {
             return;
         }
         while visited.insert(node.id()) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.measurement_work.measurement_ancestors += 1;
             }
@@ -1345,7 +1386,7 @@ impl Renderer {
                     .get_mut(&id)
                     .unwrap_or_else(|| unreachable!("list index"));
                 index.intrinsic_layouts += 1;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     self.measurement_work.list_measurements += 1;
                 }
