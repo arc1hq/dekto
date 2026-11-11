@@ -47,7 +47,8 @@ struct Node {
 
 // Arena nodes are inline; growing each record penalizes mounts even without lists.
 // Shared out-of-line style keeps elements compact without changing sibling links.
-const _: () = assert!(size_of::<Node>() <= 160);
+// The out-of-line layer pointer in Props (protocol v20) is the only growth: +8 bytes.
+const _: () = assert!(size_of::<Node>() <= 168);
 
 /// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
 #[derive(Clone, Copy)]
@@ -399,6 +400,8 @@ pub struct NodeChange {
     pub slider: bool,
     /// The accessibility declaration changed. It affects neither layout nor paint.
     pub accessibility: bool,
+    /// The overlay layer declaration changed, including `open` and `animation`.
+    pub layer: bool,
     /// A `set_input_state` on this controlled input needs a reply snapshot. Unlike the
     /// other flags it is reported for created nodes too, because JS cannot know the
     /// revision an accepted request produced.
@@ -434,6 +437,7 @@ impl NodeChange {
             indicator: false,
             slider: false,
             accessibility: false,
+            layer: false,
             input_reply: None,
             slider_reply: None,
             text: false,
@@ -1409,51 +1413,15 @@ impl Tree {
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
             NodeKind::Element(Kind::View(current)) => current,
-            NodeKind::Element(Kind::ActivityIndicator(indicator))
-                if props.scroll == Patch::Keep
-                    && props
-                        .list
-                        .as_deref()
-                        .is_none_or(|update| *update == Patch::Keep) =>
-            {
+            NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_view_only(&props) => {
                 &mut indicator.props
             }
-            NodeKind::Element(Kind::Slider(slider))
-                if props.scroll == Patch::Keep
-                    && props
-                        .list
-                        .as_deref()
-                        .is_none_or(|update| *update == Patch::Keep) =>
-            {
-                &mut slider.props
-            }
-            NodeKind::Element(Kind::Image(image))
-                if props.scroll == Patch::Keep
-                    && props
-                        .list
-                        .as_deref()
-                        .is_none_or(|update| *update == Patch::Keep) =>
-            {
-                &mut image.props
-            }
-            NodeKind::Element(Kind::TextInput(input))
-                if props.scroll == Patch::Keep
-                    && props
-                        .list
-                        .as_deref()
-                        .is_none_or(|update| *update == Patch::Keep) =>
-            {
+            NodeKind::Element(Kind::Slider(slider)) if keeps_view_only(&props) => &mut slider.props,
+            NodeKind::Element(Kind::Image(image)) if keeps_view_only(&props) => &mut image.props,
+            NodeKind::Element(Kind::TextInput(input)) if keeps_view_only(&props) => {
                 &mut input.props
             }
-            NodeKind::Element(Kind::Text(current))
-                if props.scroll == Patch::Keep
-                    && props
-                        .list
-                        .as_deref()
-                        .is_none_or(|update| *update == Patch::Keep) =>
-            {
-                current
-            }
+            NodeKind::Element(Kind::Text(current)) if keeps_view_only(&props) => current,
             NodeKind::Root
             | NodeKind::Element(
                 Kind::Text(_)
@@ -1480,6 +1448,11 @@ impl Tree {
             Patch::Reset => current.list = None,
             Patch::Set(value) => current.list = Some(Box::new(value)),
         }
+        match props.layer.map(|update| *update).unwrap_or_default() {
+            Patch::Keep => {}
+            Patch::Reset => current.layer = None,
+            Patch::Set(value) => current.layer = Some(Box::new(value)),
+        }
         match props.accessibility.map(|accessibility| *accessibility) {
             None | Some(Patch::Keep) => {}
             Some(Patch::Reset) => current.accessibility = None,
@@ -1488,6 +1461,7 @@ impl Tree {
             }
         }
         let conflict = current.list.is_some() && current.scroll != Scroll::None;
+        let layered = current.layer.is_some();
         let declared = (
             crate::accessibility::declaration_bytes(old.accessibility.as_deref()),
             crate::accessibility::declaration_bytes(current.accessibility.as_deref()),
@@ -1498,6 +1472,17 @@ impl Tree {
         });
         if conflict {
             return Err(Reason::Conflict { id });
+        }
+        // Attached nodes never change parent, so this and the attach check are the only
+        // places a layer View can end up under something other than a root.
+        if layered
+            && let Some(parent) = self.node(slot).parent
+            && !matches!(self.node(parent).kind, NodeKind::Root)
+        {
+            return Err(Reason::ChildKind {
+                parent: self.node(parent).id,
+                child: id,
+            });
         }
         // The journal entry above restores the old declaration if this fails.
         self.text_bytes = self.text_total(declared.0, declared.1)?;
@@ -2057,7 +2042,8 @@ impl Tree {
                 NodeKind::Element(Kind::Text(_)),
                 NodeKind::Element(Kind::Text(_) | Kind::Raw(_))
             )
-        ) {
+        ) || (!matches!(parent_node.kind, NodeKind::Root) && has_layer(&child_node.kind))
+        {
             return Err(Reason::ChildKind { parent, child });
         }
         // A leaf child cannot be an ancestor; initial mounts remain linear even at depth.
@@ -2304,6 +2290,7 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.list = props.list != current.list;
     // Both sides are canonical, so an empty declaration never differs from none.
     change.accessibility = props.accessibility != current.accessibility;
+    change.layer = props.layer != current.layer;
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
@@ -2467,6 +2454,10 @@ fn charge_batch_image(op: &Op, image_bytes: &mut usize) -> Result<(), Reason> {
 }
 
 fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
+    if !matches!(kind, Kind::View(_)) && kind_props(kind).is_some_and(|props| props.layer.is_some())
+    {
+        return Err(Reason::Kind { id });
+    }
     if let Kind::ActivityIndicator(indicator) = kind
         && (indicator.props.scroll != Scroll::None || indicator.props.list.is_some())
     {
@@ -2497,6 +2488,25 @@ fn owns_latest_channel(kind: &NodeKind) -> bool {
     }
 }
 
+/// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`) unchanged,
+/// as a patch must on every other kind with props.
+fn keeps_view_only(props: &crate::PropsPatch) -> bool {
+    props.scroll == Patch::Keep
+        && props
+            .list
+            .as_deref()
+            .is_none_or(|update| *update == Patch::Keep)
+        && props
+            .layer
+            .as_deref()
+            .is_none_or(|update| *update == Patch::Keep)
+}
+
+/// Whether a node is a layer View, which only a root may parent.
+fn has_layer(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Element(Kind::View(props)) if props.layer.is_some())
+}
+
 fn has_changes(change: &NodeChange) -> bool {
     change.created
         || change.style
@@ -2515,6 +2525,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.indicator
         || change.image
         || change.accessibility
+        || change.layer
         || change.input_reply.is_some()
         || change.slider_reply.is_some()
         || change.text
@@ -2780,7 +2791,6 @@ mod tests {
                 - work.first().ok_or("missing baseline work")?;
             // Repeated toggles may visit the list and its journal, never its children.
             assert!(extra_toggles < 100 * 100);
-            assert_eq!(size_of::<Node>(), 160);
         }
         Ok(())
     }
@@ -3034,7 +3044,7 @@ mod tests {
 
     #[test]
     fn node_record_size_stays_compact() {
-        assert_eq!(size_of::<Node>(), 160);
+        assert_eq!(size_of::<Node>(), 168);
         assert_eq!(size_of::<NodeChange>(), 32);
         println!(
             "Node={} NodeChange={}",

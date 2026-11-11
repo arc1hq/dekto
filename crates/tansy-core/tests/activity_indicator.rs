@@ -119,7 +119,8 @@ fn rust_declarations_reject_container_props() {
 
 #[test]
 fn protocol_record_sizes_stay_compact() {
-    assert_eq!(size_of::<Op>(), 120);
-    assert_eq!(size_of::<Props>(), 56);
+    // Protocol v20's out-of-line layer adds one pointer to each record.
+    assert_eq!(size_of::<Op>(), 128);
+    assert_eq!(size_of::<Props>(), 64);
     println!("Op={} Props={}", size_of::<Op>(), size_of::<Props>());
 }

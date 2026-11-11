@@ -112,6 +112,8 @@ fn every_declared_role_publishes_its_catalogue_role() {
         (Declared::Toolbar, Some(Role::Toolbar)),
         (Declared::Alert, Some(Role::Alert)),
         (Declared::TextBox, Some(Role::TextInput)),
+        (Declared::Dialog, Some(Role::Dialog)),
+        (Declared::AlertDialog, Some(Role::AlertDialog)),
     ];
     let mut ops = Vec::new();
     for (offset, (role, _)) in (0..).zip(table) {

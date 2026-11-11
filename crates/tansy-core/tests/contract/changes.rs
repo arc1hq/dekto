@@ -86,6 +86,7 @@ impl Mirror {
                 || change.scroll
                 || change.list
                 || change.accessibility
+                || change.layer
             {
                 let old = match &mut target.kind {
                     NodeKind::Element(Kind::View(props) | Kind::Text(props)) => props,
@@ -130,6 +131,9 @@ impl Mirror {
                 }
                 if change.accessibility {
                     old.accessibility.clone_from(&new.accessibility);
+                }
+                if change.layer {
+                    old.layer.clone_from(&new.layer);
                 }
             }
             if change.text {

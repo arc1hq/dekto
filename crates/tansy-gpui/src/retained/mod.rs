@@ -80,6 +80,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         scroll,
         list,
         list_rows,
+        layer,
         input,
         image,
         indicator,
@@ -105,6 +106,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || scroll
             || list
             || list_rows
+            || layer
             || input
             || image
             || indicator

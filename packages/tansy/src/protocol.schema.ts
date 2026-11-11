@@ -72,6 +72,14 @@ export const list = z.union([
     ),
 ]);
 export const cursor = z.enum(["default", "pointer", "text"]);
+export const layerAnimation = z.enum(["none", "fade", "slide"]);
+/** Exactly one variant key; null, `{}`, unknown and extra keys all fail. */
+export const layer = z.strictObject({
+  modal: z
+    .strictObject({ animation: layerAnimation, open: z.boolean() })
+    .partial()
+    .refine((value) => Object.values(value).every((v) => v !== undefined)),
+});
 export const accessibilityRole = z.enum([
   "none",
   "button",
@@ -91,6 +99,8 @@ export const accessibilityRole = z.enum([
   "toolbar",
   "alert",
   "textbox",
+  "dialog",
+  "alertdialog",
 ]);
 const accessibilityText = z
   .string()
@@ -175,6 +185,7 @@ export const props = z
     scroll,
     list,
     accessibility,
+    layer,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -320,6 +331,7 @@ export const propsPatch = z
     scroll: patch(scroll),
     list: patch(list),
     accessibility: patch(accessibility),
+    layer: patch(layer),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -524,6 +536,9 @@ export const eventSchema = z.union([
       "focus",
       "blur",
       "submit",
+      "request_close",
+      "show",
+      "dismiss",
       "slide_start",
       "slide_end",
     ]),

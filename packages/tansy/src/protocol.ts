@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 19 as const;
+export const PROTOCOL_VERSION = 20 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -46,7 +46,9 @@ export type AccessibilityRole =
   | "menuitem"
   | "toolbar"
   | "alert"
-  | "textbox";
+  | "textbox"
+  | "dialog"
+  | "alertdialog";
 /** Declared widget state; `false` disabled/busy equal absence. */
 export interface AccessibilityState {
   disabled?: boolean;
@@ -77,6 +79,15 @@ export type ListConfig = {
   | { item_extent: number; estimated_item_extent?: never }
   | { estimated_item_extent: number; item_extent?: never }
 );
+/** Native appearance and disappearance animation of a modal layer. */
+export type LayerAnimation = "none" | "fade" | "slide";
+/**
+ * View-only overlay declaration: exactly one variant key. A layer View must be a
+ * direct child of a root. `animation` defaults to "none", `open` to true.
+ */
+export interface Layer {
+  modal: { animation?: LayerAnimation; open?: boolean };
+}
 export type Length =
   | "auto"
   | { points: number; percent?: never }
@@ -131,9 +142,11 @@ export interface Props {
   scroll?: Scroll;
   list?: ListConfig;
   accessibility?: Accessibility;
+  /** View-only; the View must be a direct child of a root. */
+  layer?: Layer;
 }
-/** Text props: the View shape without `scroll`. */
-export type TextNodeProps = Omit<Props, "scroll" | "list">;
+/** Text props: the View shape without the View-only `scroll`, `list` and `layer`. */
+export type TextNodeProps = Omit<Props, "scroll" | "list" | "layer">;
 /**
  * Single-line leaf declaration. `value` on create makes the input controlled with
  * that initial text; later values travel only as `set_input_state` ops.
@@ -183,6 +196,8 @@ export interface PropsPatch {
   scroll?: Patch<Scroll>;
   list?: Patch<ListConfig>;
   accessibility?: Patch<Accessibility>;
+  /** Anything but "keep" on a non-View target is an apply `kind` error. */
+  layer?: Patch<Layer>;
 }
 export type ImageSource =
   | { bundle: string; file?: never; data?: never }
@@ -414,6 +429,9 @@ export type Event =
             | "focus"
             | "blur"
             | "submit"
+            | "request_close"
+            | "show"
+            | "dismiss"
             | "slide_start"
             | "slide_end";
         }

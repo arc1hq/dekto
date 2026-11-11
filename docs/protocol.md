@@ -1,4 +1,4 @@
-# Tansy protocol version 19
+# Tansy protocol version 20
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":19,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":19}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":20,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":20}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -60,16 +60,19 @@
 | Slider            | no   | no   | no        | no    | no                | no     | no  | no   |
 | Raw               | no   | no   | no        | no    | no                | no     | no  | no   |
 
-| Content    | Shape/example                                                                                                                                                                    | Meaning                                                        |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                      |
-| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span       |
-| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state               |
-| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                  |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`      |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll` or `list`; either key fails decode |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value              |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                             |
+A View carrying `layer` (see Layers) is the one exception to the View row: only a Root
+may parent it.
+
+| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                  |
+| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                   |
+| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                           |
+| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                              |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer` |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list` or `layer`; any fails decode           |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                          |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                         |
 
 - `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -100,7 +103,8 @@
   `true`, `false` or `"mixed"`.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
   `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
-  `toolbar`, `alert`, `textbox`. Unknown values (including other casings) fail decode.
+  `toolbar`, `alert`, `textbox`, `dialog`, `alertdialog` (the last two from v20).
+  Unknown values (including other casings) fail decode.
   `none` is not the same as absent: it makes a node that would get an implicit role
   transparent. `textbox` names an editable text field; a TextInput publishes that
   role natively without declaring it.
@@ -431,6 +435,41 @@ native must not wait for a reply. Native range production is a subsequent integr
 stage. Until renderer integration, windowed children render as ordinary mounted list
 rows.
 
+## Layers (v20)
+
+```json
+"layer": { "modal": { "animation": "fade", "open": true } }
+```
+
+`layer` is a View-only optional prop that makes the View an overlay layer of its
+window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
+`{"set":LAYER}`, like `list`, and stored out of line.
+
+- The outer object has exactly one key naming the variant. `modal` is the only
+  variant in v20; later variants add keys without reshaping.
+- `modal` is an exact object. `animation` is `"none"`, `"fade"` or `"slide"`, default
+  `"none"`. `open` is a boolean, default `true`; `false` means the modal is closing or
+  closed.
+- `null`, an empty outer object, an unknown variant key, two variant keys, unknown
+  fields inside `modal`, an array in place of either object, an unknown animation and
+  non-boolean `open` (including `null`) fail decode in both languages.
+- Text, TextInput, Image, ActivityIndicator and Slider have no `layer` field, so
+  decoding one there is an unknown-field error. A Rust-built non-View carrying a layer
+  fails create with `kind`, and a non-keep `layer` patch on any non-View (or a root or
+  Raw) fails with `kind`.
+- A layer View must be a direct child of a root. Attaching it (append or insert)
+  under anything else fails with `child_kind {parent, child}`. A patch that leaves a
+  layer on a View attached under a non-root fails with `child_kind`, payload
+  `{parent: current parent, child: id}`. A detached layer View is legal until it is
+  attached. Attached nodes never change parent, so these two O(1) checks are the only
+  ones. Every failure rolls back the whole batch.
+- A real retained change, including one of `open` or `animation` alone, sets
+  `NodeChange::layer`. Setting an equal value or resetting an absent layer does not.
+- The events `request_close`, `show` and `dismiss` (see Events) belong to layers.
+- In v20 the layer is wire and core only: native layout, paint order, occlusion, focus
+  scope, Escape handling, animation and event production are later stages, and the
+  renderer lays a layer View out as an ordinary View until then.
+
 ## Focus and keyboard
 
 Version 7 adds retained `focusable` (boolean, default false) and `focus_style`
@@ -493,7 +532,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":19,"ops":[]}`. Both fields are required.
+A Batch is `{"version":20,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -516,7 +555,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 19,
+  "version": 20,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -958,6 +997,9 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Event       | `{"node":65536,"kind":"press","priority":"discrete"}`                                                                                                                           |
 | Submit      | `{"node":65536,"kind":"submit","priority":"discrete"}`                                                                                                                          |
+| Close ask   | `{"node":65536,"kind":"request_close","priority":"discrete"}`                                                                                                                   |
+| Show        | `{"node":65536,"kind":"show","priority":"discrete"}`                                                                                                                            |
+| Dismiss     | `{"node":65536,"kind":"dismiss","priority":"discrete"}`                                                                                                                         |
 | Focus       | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
@@ -967,7 +1009,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit, change_text and slider events use discrete only.
+- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit, change_text, slider and layer events use discrete only.
 - Future event variants own their payload data; press has no payload field.
 - `change_text` is a full snapshot of a native editable field after a text, selection or composition change, or a reply to `set_input_state`. All five payload fields are required:
   - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
@@ -995,6 +1037,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | list_range                                   | latest (`range`) | continuous |
 | value_change                                 | latest (`value`) | discrete   |
 | slide_start, slide_end                       | ordered          | discrete   |
+| request_close, show, dismiss                 | ordered          | discrete   |
 | image_load_start, image_load, image_error    | latest (`image`) | default    |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
@@ -1015,6 +1058,8 @@ Rule 2 makes text typed before a later ordered event (blur, press, or a later su
 Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Latest values are never refused for that capacity; their budgets and refusal reasons are in `docs/host.md`.
 
 Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
+
+`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. v20 defines the wire only; native production is a later stage.
 
 ## Atomicity and limits
 
@@ -1048,7 +1093,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":19}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":20}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1065,13 +1110,13 @@ Native root registration returns a Reason directly.
 | revision        | batch/native    | none                                                                                                                                            | Revision cannot increment                                                                             |
 | id              | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate                                  |
 | missing         | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                                                |
-| kind            | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child                    |
+| kind            | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, layer on non-View, text non-raw, destroy root, attach root child |
 | input_mode      | op              | id:ID                                                                                                                                           | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
 | input_text      | op              | id:ID                                                                                                                                           | Input text or selection violates single-line, UTF-16 length or scalar-boundary constraints            |
 | input_revision  | op              | id:ID                                                                                                                                           | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
 | conflict        | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                                        |
 | attached        | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                                               |
-| child_kind      | op              | parent:ID, child:ID                                                                                                                             | Matrix violation                                                                                      |
+| child_kind      | op              | parent:ID, child:ID                                                                                                                             | Matrix violation, or a layer View attached or patched under a non-root                                |
 | cycle           | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                                              |
 | not_child       | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
 
@@ -1083,16 +1128,16 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 ### Check order
 
 - Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops → touched windowed-list run/child totals.
-- Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
+- Create: ID/range/high-water → non-View carrying a layer (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
 - Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
 - Slider patch: target existence → common slider kind restrictions → any non-keep value (`slider_mode`) → next numeric/range bounds → ignored default validation → native range re-snap and revision advance.
 - set_slider_value: target existence → Slider kind → controlled (`slider_mode`) → one request per slider (`slider_revision`) → ahead (`slider_revision`) → stale (resync, done) → clamp/snap → exact echo (done) → revision exhaustion (`slider_revision`) → replace (ack).
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text single-line, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
-- Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`) → accessibility retained text cap.
+- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer patch on a non-View (values already valid) → apply all fields → list with non-none scroll (`conflict`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
-- Append/insert: parent existence → child existence → root-child kind → attached child → matrix → cycle → insertion anchor → depth.
+- Append/insert: parent existence → child existence → root-child kind → attached child → matrix, including a layer View under a non-root → cycle → insertion anchor → depth.
 - Remove: child existence → child's parent matches supplied parent.
 - Destroy: target existence → root kind → attached target → iterative destruction.
 - Native add_root: range/duplicate → node cap → revision.
@@ -1147,3 +1192,5 @@ Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_ra
 Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
 
 Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel; native production is a subsequent integration stage.
+
+Version 20 adds the retained, patchable, View-only `layer` declaration (`modal` with `animation` and `open`), the root-only attachment rule for layer Views (`child_kind` on attach and patch, `kind` on non-Views), the `NodeChange::layer` flag, the ordered discrete payload-free `request_close`, `show` and `dismiss` events, and the `dialog` and `alertdialog` roles. Native modal behaviour is a later stage.

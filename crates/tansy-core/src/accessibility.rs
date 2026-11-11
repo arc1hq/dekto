@@ -47,6 +47,10 @@ pub enum AccessibilityRole {
     Alert,
     /// Editable text field. `TextInput` publishes this role natively without it.
     TextBox,
+    /// Dialog window content, such as the root View of a modal layer.
+    Dialog,
+    /// Dialog that conveys an urgent message and expects a response.
+    AlertDialog,
 }
 
 /// A non-empty accessibility label or hint of at most `MAX_ACCESSIBILITY_TEXT_BYTES`

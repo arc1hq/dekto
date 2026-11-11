@@ -1127,3 +1127,118 @@ fn windowed_live_arrays_are_bounded_before_reading_entries() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn layer_decode_errors_name_their_path() -> TestResult {
+    for (expression, message) in [
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:null}}}]}",
+            "ops[0].kind.view.layer: expected object",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{}}}}]}",
+            "ops[0].kind.view.layer: expected exactly one variant",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{popover:{}}}}}]}",
+            "ops[0].kind.view.layer.popover: unknown field",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{modal:{animation:'spin'}}}}}]}",
+            "ops[0].kind.view.layer.modal.animation: unknown variant",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{modal:{open:null}}}}}]}",
+            "ops[0].kind.view.layer.modal.open: expected boolean",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{modal:[]}}}}]}",
+            "ops[0].kind.view.layer.modal: expected object",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{text:{layer:{modal:{}}}}}]}",
+            "ops[0].kind.text.layer: unknown field",
+        ),
+        (
+            "{version:__tansy.startup.version,ops:[{op:'patch',id:65536,props:{layer:{set:{modal:{extra:1}}}}}]}",
+            "ops[0].props.layer.set.modal.extra: unknown field",
+        ),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({expression})}}catch(e){{console.log(e.message)}}"
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Console { text, .. } if text == message)),
+            "{expression}: {outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+/// `layer` is the 33rd key of the patch scan list, past a 32-bit presence mask, so a
+/// patch naming it together with the 32nd key must decode both.
+#[test]
+fn a_layer_patch_decodes_beside_every_other_patch_key() -> TestResult {
+    let wire = serde_json::json!({
+        "version": tansy_core::PROTOCOL_VERSION,
+        "ops": [
+            {"op": "patch", "id": 65536, "props": {
+                "thumb_color": {"set": [1, 2, 3, 4]},
+                "layer": {"set": {"modal": {"animation": "slide", "open": false}}}
+            }},
+            {"op": "patch", "id": 65536, "props": {"layer": "reset"}},
+            {"op": "patch", "id": 65536, "props": {"layer": "keep", "hidden": "keep"}}
+        ]
+    });
+    let outputs = evaluate(&format!(
+        "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({wire})"
+    ))?;
+    let expected: Batch = serde_json::from_value(wire)?;
+    let Some(Op::Patch { props, .. }) = expected.ops.first() else {
+        return Err("missing patch".into());
+    };
+    assert_eq!(
+        props.layer.as_deref(),
+        Some(&Patch::Set(tansy_core::Layer::Modal(
+            tansy_core::ModalLayer {
+                animation: tansy_core::LayerAnimation::Slide,
+                open: false,
+            }
+        )))
+    );
+    assert!(props.slider.is_some());
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(actual) if *actual == expected)),
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn dialog_roles_decode_live() -> TestResult {
+    for (role, expected) in [
+        ("dialog", tansy_core::AccessibilityRole::Dialog),
+        ("alertdialog", tansy_core::AccessibilityRole::AlertDialog),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{accessibility:{{role:'{role}'}}}}}}}}]}})"
+        ))?;
+        assert!(
+            outputs.iter().any(|output| matches!(
+                output,
+                Output::Batch(Batch { ops, .. }) if matches!(
+                    ops.first(),
+                    Some(Op::Create { kind: Kind::View(props), .. })
+                        if props.accessibility.as_ref().and_then(|declared| declared.role)
+                            == Some(expected)
+                )
+            )),
+            "{role}: {outputs:?}"
+        );
+    }
+    Ok(())
+}

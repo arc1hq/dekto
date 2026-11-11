@@ -2,11 +2,16 @@ use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Acknowledgement,
     Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
-    Justify, Kind, Length, ListAxis, ListConfig, MAX_ACCESSIBILITY_TEXT_BYTES,
-    MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId, NonNegative, Op, Opacity, Overflow,
-    Overlay, Overscan, Patch, Props, PropsPatch, Scroll, Style, TextAlign, TextInputPatch,
-    TextSelection, TransitionDuration, TransitionEasing, ValueError, editing::Utf16Offset,
+    Justify, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
+    MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
+    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Props, PropsPatch,
+    Scroll, Style, TextAlign, TextInputPatch, TextSelection, TransitionDuration, TransitionEasing,
+    ValueError, editing::Utf16Offset,
 };
+
+/// One presence bit per key of a scan list, in list order. The props patch list has
+/// 33 keys, so the mask is wider than 32 bits.
+type Presence = u64;
 
 #[derive(Debug)]
 enum Segment {
@@ -201,6 +206,10 @@ pub(crate) struct Keys {
     hidden: Persistent<Atom<'static>>,
     press: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
+    layer: Persistent<Atom<'static>>,
+    modal: Persistent<Atom<'static>>,
+    animation: Persistent<Atom<'static>>,
+    open: Persistent<Atom<'static>>,
     axis: Persistent<Atom<'static>>,
     estimated_item_extent: Persistent<Atom<'static>>,
     item_extent: Persistent<Atom<'static>>,
@@ -332,6 +341,10 @@ impl Keys {
             hidden: key("hidden")?,
             press: key("press")?,
             list: key("list")?,
+            layer: key("layer")?,
+            modal: key("modal")?,
+            animation: key("animation")?,
+            open: key("open")?,
             axis: key("axis")?,
             item_extent: key("item_extent")?,
             estimated_item_extent: key("estimated_item_extent")?,
@@ -461,7 +474,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         &self,
         value: Value<'js>,
         allowed: &[&Persistent<Atom<'static>>],
-    ) -> Result<(Object<'js>, u32), DecodeError> {
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
         self.scan_object(object(value)?, allowed)
     }
     // The STRICT const selects schema enforcement without runtime branching.
@@ -470,7 +483,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         &self,
         object: Object<'js>,
         allowed: &[&Persistent<Atom<'static>>],
-    ) -> Result<(Object<'js>, u32), DecodeError> {
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
+        debug_assert!(
+            allowed.len() <= Presence::BITS as usize,
+            "a scan list must fit the presence mask"
+        );
         let mut present = 0;
         for key in object.own_keys::<Atom>(rquickjs::Filter::new().string().symbol()) {
             let key = Persistent::save(object.ctx(), key.map_err(engine)?);
@@ -883,6 +900,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.scroll,
             &self.keys.list,
             &self.keys.accessibility,
+            &self.keys.layer,
         ];
         let text_keys = [
             &self.keys.style,
@@ -901,6 +919,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         let (object, present) = self.scan(value, allowed)?;
         let mut props = self.common_props(&object, present, scrollable, false)?;
         props.accessibility = self.declaration(&object, present, accessibility)?;
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 10) != 0 {
+            props.layer = Some(Box::new(
+                self.layer(self.get(&object, &self.keys.layer).field("layer")?)
+                    .field("layer")?,
+            ));
+        }
         Ok(props)
     }
 
@@ -909,7 +933,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn declaration(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
         bit: u32,
     ) -> Result<Option<Box<Accessibility>>, DecodeError> {
         if present & (1 << bit) == 0 {
@@ -1027,7 +1051,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn common_props(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
         scrollable: Scrollable,
         focusable: bool,
     ) -> Result<Props, DecodeError> {
@@ -1363,6 +1387,30 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         Ok(result)
     }
+    /// An exact one-key layer variant; `modal` is the only one.
+    fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.modal])?;
+        if present != 1 {
+            return Err(fail(Reason::VariantCount));
+        }
+        self.modal_layer(self.get(&object, &self.keys.modal)?)
+            .map(Layer::Modal)
+            .field("modal")
+    }
+
+    fn modal_layer(&self, value: Value<'_>) -> Result<ModalLayer, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.animation, &self.keys.open])?;
+        let mut result = ModalLayer::default();
+        if present & (1 << 0) != 0 {
+            result.animation =
+                layer_animation(self.get(&object, &self.keys.animation)?).field("animation")?;
+        }
+        if present & (1 << 1) != 0 {
+            result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
+        }
+        Ok(result)
+    }
+
     fn list(&self, value: Value<'_>) -> Result<Box<ListConfig>, DecodeError> {
         let (object, present) = self.scan(
             value,
@@ -1447,7 +1495,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             decode(self, self.get(&object, &self.keys.set).field("set")?).field("set")?,
         ))
     }
-    fn scan_props_patch<'js>(&self, value: Value<'js>) -> Result<(Object<'js>, u32), DecodeError> {
+    fn scan_props_patch<'js>(
+        &self,
+        value: Value<'js>,
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
         self.scan(
             value,
             &[
@@ -1483,6 +1534,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.track_color,
                 &self.keys.fill_color,
                 &self.keys.thumb_color,
+                &self.keys.layer,
             ],
         )
     }
@@ -1492,13 +1544,33 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         let mut result = self.common_props_patch(&object, present)?;
         self.slider_patch(&object, present, &mut result)?;
         result.image = self.image_patch(&object, present)?;
+        result.layer = self.layer_patch(&object, present)?;
         Ok(result)
+    }
+
+    /// Bit 32 is `layer` in the scan list of `props_patch`. Explicit "keep" means no
+    /// change and allocates nothing, as the serde wire normalises it.
+    fn layer_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Option<Box<Patch<Layer>>>, DecodeError> {
+        if present & (1 << 32) == 0 {
+            return Ok(None);
+        }
+        let update = self
+            .patch(
+                self.get(object, &self.keys.layer).field("layer")?,
+                |decoder, value| decoder.layer(value),
+            )
+            .field("layer")?;
+        Ok((update != Patch::Keep).then(|| Box::new(update)))
     }
 
     fn common_props_patch(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
     ) -> Result<PropsPatch, DecodeError> {
         let mut result = PropsPatch::default();
         if present & (1 << 0) != 0 {
@@ -1605,7 +1677,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn slider_patch(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
         result: &mut PropsPatch,
     ) -> Result<(), DecodeError> {
         let mut slider = tansy_core::SliderPatch::default();
@@ -1699,7 +1771,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn slider_value_patch(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
         slider: &mut tansy_core::SliderPatch,
     ) -> Result<Patch<String>, DecodeError> {
         let mut input_value = Patch::Keep;
@@ -1726,7 +1798,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn slider_default_patch(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
         slider: &mut tansy_core::SliderPatch,
         input_default: &mut Patch<String>,
     ) -> Result<(), DecodeError> {
@@ -1758,7 +1830,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn image_patch(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
     ) -> Result<Option<Box<tansy_core::ImagePatch>>, DecodeError> {
         let mut image = tansy_core::ImagePatch::default();
         if present & (1 << 16) != 0 {
@@ -1796,10 +1868,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn input_patch(
         &mut self,
         object: &Object<'_>,
-        present: u32,
+        present: Presence,
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
         // Bits 9 to 15 are the input keys in the scan list of `props_patch`.
-        const INPUT_KEYS: u32 = 0x7f << 9;
+        const INPUT_KEYS: Presence = 0x7f << 9;
         if present & INPUT_KEYS == 0 {
             return Ok(None);
         }
@@ -2225,6 +2297,14 @@ fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+fn layer_animation(value: Value<'_>) -> Result<LayerAnimation, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "none" => Ok(LayerAnimation::None),
+        "fade" => Ok(LayerAnimation::Fade),
+        "slide" => Ok(LayerAnimation::Slide),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
 fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
     match text(value, 32)?.as_str() {
         "none" => Ok(AccessibilityRole::None),
@@ -2245,6 +2325,8 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "toolbar" => Ok(AccessibilityRole::Toolbar),
         "alert" => Ok(AccessibilityRole::Alert),
         "textbox" => Ok(AccessibilityRole::TextBox),
+        "dialog" => Ok(AccessibilityRole::Dialog),
+        "alertdialog" => Ok(AccessibilityRole::AlertDialog),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

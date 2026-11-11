@@ -60,9 +60,10 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     assert_eq!(size_of::<Option<TransitionDuration>>(), 2);
     assert_eq!(size_of::<Option<TransitionEasing>>(), 1);
     assert_eq!(size_of::<Style>(), 352);
-    assert_eq!(size_of::<Props>(), 56);
-    assert_eq!(size_of::<PropsPatch>(), 112);
-    assert_eq!(size_of::<Op>(), 120);
+    // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
+    assert_eq!(size_of::<Props>(), 64);
+    assert_eq!(size_of::<PropsPatch>(), 120);
+    assert_eq!(size_of::<Op>(), 128);
     assert_eq!(size_of::<NodeChange>(), 32);
     println!(
         "Style={} Props={} Op={} NodeChange={}",

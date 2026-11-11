@@ -233,8 +233,9 @@ fn snapshots_coalesce_sync_with_and_and_validate_safe_numbers() {
     assert!(ValueChange::new(f64::NAN, 0).is_err());
     assert!(ValueChange::new(f64::INFINITY, 0).is_err());
     assert!(ValueChange::new(0.0, MAX_ID + 1).is_err());
-    assert_eq!(size_of::<Op>(), 120);
-    assert_eq!(size_of::<Props>(), 56);
+    // Protocol v20's out-of-line layer adds one pointer to each record.
+    assert_eq!(size_of::<Op>(), 128);
+    assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<NodeChange>(), 32);
 }
 

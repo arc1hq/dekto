@@ -303,11 +303,17 @@ fn console_preserves_error_details_when_javascript_inspection_fails() -> TestRes
 
 #[test]
 fn console_reports_heap_exhaustion_as_an_error() -> TestResult {
+    // The engine throws `null` instead of its out-of-memory error when even that error
+    // cannot be allocated, which depends on how much slack the final failed allocation
+    // left. One over-limit request leaves ample slack, so its error always exists; the
+    // heap is then filled before the report, so formatting it still has no heap.
     let mut config = options(
         r"
+        let exhausted;
+        try { 'x'.repeat(16 * 1024 * 1024); } catch (error) { exhausted = error; }
         const retained = [];
-        try { for (;;) retained.push(new Array(1000).fill('retained')); }
-        catch (error) { console.error('Tansy React error', error); }
+        try { for (;;) retained.push(new Array(1000).fill('retained')); } catch {}
+        console.error('Tansy React error', exhausted);
         ",
     );
     config.limits.memory_bytes = 8 * 1024 * 1024;

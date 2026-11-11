@@ -275,14 +275,18 @@ fn patch_op(id: NodeId, props: PropsPatch) -> Op {
 
 #[test]
 fn op_stays_compact_because_input_patch_fields_are_boxed() {
-    // Each boxed patch group costs one pointer: input, image and accessibility.
+    // Each boxed patch group costs one pointer: input, image, accessibility and layer.
     assert_eq!(size_of::<Option<Box<TextInputPatch>>>(), size_of::<usize>());
     assert_eq!(
         size_of::<Option<Box<Patch<Accessibility>>>>(),
         size_of::<usize>()
     );
-    assert!(size_of::<PropsPatch>() <= 112);
-    assert!(size_of::<Op>() <= 120);
+    assert_eq!(
+        size_of::<Option<Box<Patch<tansy_core::Layer>>>>(),
+        size_of::<usize>()
+    );
+    assert!(size_of::<PropsPatch>() <= 120);
+    assert!(size_of::<Op>() <= 128);
 }
 
 #[test]

@@ -118,15 +118,29 @@ pub struct Props {
         )
     )]
     pub accessibility: Option<Box<crate::Accessibility>>,
+    /// Overlay layer declaration, valid only on a View that is a direct child of a
+    /// root. Stored out of line like `list`, so nodes without one pay one pointer.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_layer"
+        )
+    )]
+    pub layer: Option<Box<Layer>>,
 }
 
 // Every mount moves these records by value. Style lives behind one pointer so
 // common ops and arena nodes stay compact; hot style reads need only a dereference.
-const _: () = assert!(size_of::<Props>() <= 56);
-const _: () = assert!(size_of::<PropsPatch>() <= 112);
+// The out-of-line layer declaration adds exactly one pointer to Props and to
+// PropsPatch (protocol v20), so each cap grew by 8 bytes and no more.
+const _: () = assert!(size_of::<Props>() <= 64);
+const _: () = assert!(size_of::<PropsPatch>() <= 120);
 // Style storage shares defaults and clones; mutation preserves owned value semantics.
-// Patch remains the largest op, including its id and enum discriminant.
-const _: () = assert!(size_of::<Op>() <= 120);
+// Patch remains the largest op, including its id and enum discriminant; it grows by
+// the one layer pointer in PropsPatch.
+const _: () = assert!(size_of::<Op>() <= 128);
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
@@ -203,6 +217,9 @@ pub struct PropsPatch {
     /// props, stored out of line. `None` and `Some(Patch::Keep)` both keep it; setting
     /// an empty declaration equals resetting it.
     pub accessibility: Option<Box<Patch<crate::Accessibility>>>,
+    /// Keep, reset or replace the View-only layer declaration. The complete patch is
+    /// boxed so absence and explicit keep allocate nothing.
+    pub layer: Option<Box<Patch<Layer>>>,
 }
 
 /// Leaf input declaration. Live text belongs to the node's `EditState`; `value` selects
@@ -566,8 +583,10 @@ mod text_props {
         props: &Props,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        if props.scroll != Scroll::None || props.list.is_some() {
-            return Err(serde::ser::Error::custom("text has no scroll or list prop"));
+        if props.scroll != Scroll::None || props.list.is_some() || props.layer.is_some() {
+            return Err(serde::ser::Error::custom(
+                "text has no scroll, list or layer prop",
+            ));
         }
         serde::Serialize::serialize(
             &TextPropsRef {
@@ -608,6 +627,7 @@ mod text_props {
             scroll: Scroll::None,
             list: None,
             accessibility,
+            layer: None,
         })
     }
 }
@@ -729,6 +749,12 @@ pub enum EventKind {
     ChangeText(TextChange),
     /// Single-line submission; ordered and payload-free.
     Submit,
+    /// Escape asked the topmost open modal layer to close; ordered and payload-free.
+    RequestClose,
+    /// A modal layer finished appearing; ordered and payload-free.
+    Show,
+    /// A closing modal layer finished disappearing; ordered and payload-free.
+    Dismiss,
 }
 
 impl EventKind {
@@ -746,6 +772,9 @@ impl EventKind {
             Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
+            | Self::RequestClose
+            | Self::Show
+            | Self::Dismiss
             | Self::Press
             | Self::Focus
             | Self::Blur
@@ -768,6 +797,9 @@ impl EventKind {
             Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
+            | Self::RequestClose
+            | Self::Show
+            | Self::Dismiss
             | Self::Press
             | Self::Focus
             | Self::Blur
@@ -792,6 +824,9 @@ impl EventKind {
             | Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
+            | Self::RequestClose
+            | Self::Show
+            | Self::Dismiss
             | Self::Press
             | Self::Focus
             | Self::Blur
@@ -1174,6 +1209,9 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             SlideStart {},
             SlideEnd {},
             Submit {},
+            RequestClose {},
+            Show {},
+            Dismiss {},
             Press {},
             Focus {},
             Blur {},
@@ -1205,6 +1243,9 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::SlideStart {} => Self::SlideStart,
             Input::SlideEnd {} => Self::SlideEnd,
             Input::Submit {} => Self::Submit,
+            Input::RequestClose {} => Self::RequestClose,
+            Input::Show {} => Self::Show,
+            Input::Dismiss {} => Self::Dismiss,
             Input::Press {} => Self::Press,
             Input::Focus {} => Self::Focus,
             Input::Blur {} => Self::Blur,
@@ -1221,6 +1262,104 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::ChangeText(change) => Self::ChangeText(change),
         })
     }
+}
+
+/// Native animation of a modal layer's appearance and disappearance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum LayerAnimation {
+    /// Appear and disappear in one frame.
+    #[default]
+    None,
+    /// Fade the layer in and out.
+    Fade,
+    /// Slide the layer in from and out to the bottom edge.
+    Slide,
+}
+
+/// A modal layer: native occludes everything beneath it while it is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModalLayer {
+    /// Appearance and disappearance animation; defaults to `None`.
+    pub animation: LayerAnimation,
+    /// Whether the modal is open; false means closing or closed. Defaults to true.
+    pub open: bool,
+}
+
+impl Default for ModalLayer {
+    fn default() -> Self {
+        Self {
+            animation: LayerAnimation::None,
+            open: true,
+        }
+    }
+}
+
+/// View-only overlay declaration. On the wire it is an object with exactly one key
+/// naming the variant; `modal` is the only variant in protocol v20.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "LayerWire", into = "LayerWire"))]
+pub enum Layer {
+    /// Modal dialog layer.
+    Modal(ModalLayer),
+}
+
+// Externally tagged, so null, an empty object, an unknown key and two keys all fail.
+// The inner object goes through `MapOnly` because derived struct decoding would also
+// accept a sequence, which the TypeScript schema and the live decoder reject.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LayerWire {
+    Modal(MapOnly<ModalLayerWire>),
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModalLayerWire {
+    #[serde(default)]
+    animation: LayerAnimation,
+    #[serde(default = "modal_open")]
+    open: bool,
+}
+
+#[cfg(feature = "serde")]
+const fn modal_open() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+impl From<LayerWire> for Layer {
+    fn from(wire: LayerWire) -> Self {
+        match wire {
+            LayerWire::Modal(MapOnly(modal)) => Self::Modal(ModalLayer {
+                animation: modal.animation,
+                open: modal.open,
+            }),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Layer> for LayerWire {
+    fn from(layer: Layer) -> Self {
+        match layer {
+            Layer::Modal(modal) => Self::Modal(MapOnly(ModalLayerWire {
+                animation: modal.animation,
+                open: modal.open,
+            })),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn decode_layer<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Box<Layer>>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(|layer| Some(Box::new(layer)))
 }
 
 /// Main axis of a native fixed or measured list.
@@ -1375,7 +1514,7 @@ fn decode_overscan<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(feature = "serde")]
 mod props_patch {
-    use super::{ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
+    use super::{Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
     use crate::Overlay;
 
     /// The flat wire record. Field order matches the order before the input fields
@@ -1449,6 +1588,8 @@ mod props_patch {
         list: Patch<Box<ListConfig>>,
         #[serde(default)]
         accessibility: Patch<crate::Accessibility>,
+        #[serde(default)]
+        layer: Patch<Layer>,
     }
 
     impl From<Wire> for PropsPatch {
@@ -1520,6 +1661,8 @@ mod props_patch {
                 },
                 accessibility: (wire.accessibility != Patch::Keep)
                     .then(|| Box::new(wire.accessibility)),
+                // Explicit keep normalises to absence, as `list` does.
+                layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
             }
         }
     }
@@ -1589,6 +1732,7 @@ mod props_patch {
                     .accessibility
                     .map(|accessibility| *accessibility)
                     .unwrap_or_default(),
+                layer: patch.layer.map(|layer| *layer).unwrap_or_default(),
             }
         }
     }

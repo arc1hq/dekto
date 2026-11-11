@@ -64,3 +64,16 @@ keys and wrong `checked` values. Budget accounting and rollback edges are covere
 `crates/tansy-core/tests/accessibility.rs`.
 
 `activity-indicator.json` covers v14 leaf defaults, Root/View parents, refused children and Text parents, strict props decoding, animating keep/set/reset, kind-mismatched patches and atomic rollback. It runs through core serde/application, the live JS decoder and TypeScript validation.
+
+`layer.json` covers the v20 View-only `layer` prop: decode errors in create and patch for
+`null`, an empty or array outer object, a bare string, unknown and miscased variants, two
+variants, a `null`, array or string `modal`, unknown inner fields, bad or miscased
+animations and non-boolean `open`; `layer` on Text, TextInput, Image, ActivityIndicator and
+Slider (no such field); a detached layer View with canonical defaults; `child_kind` with
+rollback for append and insert under a View and for a layer patch on a View attached under
+a View; append and insert under a root; set, keep, equal set and reset patches; `kind` for a
+layer patch on every other kind, Raw and a root; and the `dialog` and `alertdialog` roles
+(miscased spellings fail). Its `events` cover the payload-free ordered discrete
+`request_close`, `show` and `dismiss` events, rejecting contradictory or missing priority,
+payload fields and unknown or miscased kinds; Rust also re-encodes them with the live
+QuickJS encoder.

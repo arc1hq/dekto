@@ -546,3 +546,22 @@ export type ListRangeTypeChecks = [
       : false
   >,
 ];
+
+/** The layer declaration agrees with the schema and stays View-only. */
+export type LayerTypeChecks = [
+  Assert<
+    [Wire.Layer] extends [Exact<z.infer<typeof Schema.layer>>] ? true : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.layer>>] extends [Wire.Layer] ? true : false
+  >,
+  Assert<{ modal: Record<never, never> } extends Wire.Layer ? true : false>,
+  Reject<Record<never, never> extends Wire.Layer ? true : false>,
+  Reject<{ modal: null } extends Wire.Layer ? true : false>,
+  Reject<{ modal: { animation: "spin" } } extends Wire.Layer ? true : false>,
+  Reject<{ modal: { open: "yes" } } extends Wire.Layer ? true : false>,
+  Reject<{ modal: { open: undefined } } extends Wire.Layer ? true : false>,
+  Reject<{ layer: null } extends Wire.Props ? true : false>,
+  Reject<{ layer: Wire.Layer } extends TextNodeProps ? true : false>,
+  Reject<{ layer: Wire.Layer } extends Wire.TextInputNodeProps ? true : false>,
+];

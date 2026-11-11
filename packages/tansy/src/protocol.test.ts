@@ -8,10 +8,13 @@ import {
   MAX_REQUEST_ROWS,
 } from "./protocol.js";
 import {
+  accessibilityRole,
   acknowledgementSchema,
   applyErrorSchema,
   batchSchema,
   eventSchema,
+  layer,
+  propsPatch,
   startupSchema,
 } from "./protocol.schema.js";
 import { isBatch } from "./validate.js";
@@ -584,4 +587,94 @@ test("list range accepts the named cap and an independent focus pin", () => {
   expect(eventSchema.safeParse({ ...event, end: event.end + 1 }).success).toBe(
     false,
   );
+});
+
+describe("layer schema", () => {
+  const create = (props: unknown) => ({
+    version: PROTOCOL_VERSION,
+    ops: [{ op: "create", id: 65536, kind: { view: props } }],
+  });
+  test("accepts every variant field combination and keeps defaults absent", () => {
+    for (const value of [
+      { modal: {} },
+      { modal: { animation: "none" } },
+      { modal: { animation: "fade", open: false } },
+      { modal: { animation: "slide", open: true } },
+      { modal: { open: false } },
+    ]) {
+      const decoded = layer.safeParse(value);
+      expect(decoded.success).toBe(true);
+      // Defaults are native's to fill in; the schema keeps the wire unchanged.
+      if (decoded.success) expect(decoded.data).toStrictEqual(value);
+      expect(isBatch(create({ layer: value }))).toBe(true);
+      expect(propsPatch.safeParse({ layer: { set: value } }).success).toBe(
+        true,
+      );
+    }
+    for (const value of ["keep", "reset"])
+      expect(propsPatch.safeParse({ layer: value }).success).toBe(true);
+  });
+  test("rejects explicit undefined, which JSON fixtures cannot express", () => {
+    for (const value of [
+      undefined,
+      { modal: undefined },
+      { modal: { animation: undefined } },
+      { modal: { open: undefined } },
+    ]) {
+      expect(layer.safeParse(value).success).toBe(false);
+      expect(isBatch(create({ layer: value }))).toBe(false);
+    }
+    expect(propsPatch.safeParse({ layer: undefined }).success).toBe(false);
+    expect(propsPatch.safeParse({ layer: { set: undefined } }).success).toBe(
+      false,
+    );
+  });
+  test("rejects every malformed shape and every non-View kind", () => {
+    for (const value of [
+      null,
+      {},
+      [],
+      "modal",
+      { popover: {} },
+      { modal: {}, popover: {} },
+      { modal: null },
+      { modal: [] },
+      { modal: { animation: "spin" } },
+      { modal: { open: 1 } },
+      { modal: { extra: true } },
+    ])
+      expect(layer.safeParse(value).success).toBe(false);
+    for (const kind of [
+      { text: { layer: { modal: {} } } },
+      { text_input: { layer: { modal: {} } } },
+      { activity_indicator: { layer: { modal: {} } } },
+      { slider: { layer: { modal: {} } } },
+    ])
+      expect(
+        isBatch({
+          version: PROTOCOL_VERSION,
+          ops: [{ op: "create", id: 65536, kind }],
+        }),
+      ).toBe(false);
+  });
+});
+
+test("dialog roles join the closed catalogue", () => {
+  for (const role of ["dialog", "alertdialog"])
+    expect(accessibilityRole.safeParse(role).success).toBe(true);
+  for (const role of ["Dialog", "alert_dialog", "alertDialog", "modal"])
+    expect(accessibilityRole.safeParse(role).success).toBe(false);
+});
+
+test("layer events are payload-free and discrete", () => {
+  for (const kind of ["request_close", "show", "dismiss"]) {
+    const event = { node: 65536, kind, priority: "discrete" };
+    expect(eventSchema.safeParse(event).success).toBe(true);
+    expect(
+      eventSchema.safeParse({ ...event, priority: "default" }).success,
+    ).toBe(false);
+    expect(
+      eventSchema.safeParse({ ...event, payload: undefined }).success,
+    ).toBe(false);
+  }
 });
