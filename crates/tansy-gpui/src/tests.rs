@@ -117,3 +117,5 @@ mod list;
 mod input;
 
 mod typing;
+
+mod composition;

@@ -18,7 +18,17 @@ use super::{Pending, Renderer, nodes::Content, props};
 use crate::overlay::{self, Activity, State};
 use gpui::{Pixels, Point};
 use std::collections::{HashMap, HashSet};
-use tansy_core::{ChangeSet, Cursor, NodeId, NodeRef, Tree};
+use tansy_core::{ChangeSet, Cursor, Kind, NodeId, NodeKind, NodeRef, Tree};
+
+/// The cursor hovered `node` declares: its effective style's, else the I-beam for a
+/// `TextInput`, as a browser shows over a text field.
+fn declared_cursor(node: NodeRef<'_>, pressed: bool, focused: bool) -> Option<Cursor> {
+    props(node)
+        .and_then(|props| overlay::own_cursor(props, pressed, focused))
+        .or_else(|| {
+            matches!(node.kind(), NodeKind::Element(Kind::TextInput(_))).then_some(Cursor::Text)
+        })
+}
 
 /// One node of a chain and the cursor in effect at it.
 #[derive(Clone, Copy, Debug)]
@@ -290,9 +300,7 @@ impl Renderer {
 
     fn push_hovered(&mut self, node: NodeRef<'_>) {
         let pressed = self.interaction.pressed.contains(node.id());
-        let own = props(node).and_then(|props| {
-            overlay::own_cursor(props, pressed, self.focus.shows_ring_on(node.id()))
-        });
+        let own = declared_cursor(node, pressed, self.focus.shows_ring_on(node.id()));
         self.interaction.hovered.push(node.id(), own);
     }
 
@@ -406,8 +414,8 @@ impl Renderer {
             hovered, pressed, ..
         } = &mut self.interaction;
         hovered.recompute_cursors(|id| {
-            tree.get(id).and_then(props).and_then(|props| {
-                overlay::own_cursor(props, pressed.contains(id), self.focus.shows_ring_on(id))
+            tree.get(id).and_then(|node| {
+                declared_cursor(node, pressed.contains(id), self.focus.shows_ring_on(id))
             })
         });
     }

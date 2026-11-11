@@ -22,6 +22,9 @@ pub(crate) struct Surface {
     pub(crate) failed: bool,
     pub(crate) event: EventCallback,
     pub(crate) retired: crate::transport::Retired,
+    /// The window this surface draws in, for resets that run outside its updates.
+    window: gpui::AnyWindowHandle,
+    pub(crate) session: crate::input_method::Session,
 }
 
 impl Surface {
@@ -54,6 +57,8 @@ impl Surface {
             failed: false,
             event,
             retired: Box::new(|_| {}),
+            window: window.window_handle(),
+            session: crate::input_method::Session::new(crate::input_method::platform()),
         }
     }
 
@@ -83,6 +88,8 @@ impl Surface {
                     return Err(error);
                 }
             }
+            // A commit can destroy, hide, detach or unfocus the composing input.
+            self.settle_composition(cx);
             let events = self.renderer.focus_events();
             if !events.is_empty() {
                 let callback = self.event.clone();
@@ -148,6 +155,11 @@ impl Surface {
             }
         };
         if effect != EditEffect::Unchanged {
+            let marked = self
+                .tree
+                .edit_state(id)
+                .is_some_and(|edit| edit.marked_range().is_some());
+            self.session.track(id, marked);
             self.renderer.post_text_change(&self.tree, id);
             window.invalidate_character_coordinates();
             cx.notify();
@@ -200,6 +212,85 @@ impl Surface {
         }
     }
 
+    /// Ends the composition if its input is no longer the routed input, or no longer
+    /// holds the mark (a commit replaced it). Call after anything that can move focus or
+    /// change an input outside the platform handler.
+    pub(crate) fn settle_composition(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.session.owner() else {
+            return;
+        };
+        let composing = self.renderer.focused_input(&self.tree) == Some(owner)
+            && self
+                .tree
+                .edit_state(owner)
+                .is_some_and(|edit| edit.marked_range().is_some());
+        if !composing {
+            self.commit_composition(cx);
+        }
+    }
+
+    /// Commits the composing input's marked text as plain text in that input, posting
+    /// its snapshot, then has the platform discard its session. Until the discard has
+    /// run, input-method callbacks are dropped, so the old composition can never reach
+    /// whichever input is routed next. A no-op without a composition.
+    pub(crate) fn commit_composition(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.session.owner() else {
+            return;
+        };
+        if self
+            .tree
+            .edit_state(owner)
+            .is_some_and(|edit| edit.marked_range().is_some())
+        {
+            // Unmark changes no text, so only an exhausted edit revision can refuse it;
+            // the mark then stays in the model and the platform session still ends.
+            if let Ok(EditEffect::Changed { .. }) = self.tree.edit_input(owner, EditCommand::Unmark)
+            {
+                self.renderer.post_text_change(&self.tree, owner);
+            }
+            cx.notify();
+        }
+        let Some(reset) = self.session.end() else {
+            return;
+        };
+        let window = self.window;
+        cx.spawn(async move |surface, cx| {
+            // A foreground task runs between GPUI updates, with nothing leased, so an
+            // input-method callback AppKit makes from inside the discard reaches the
+            // surface and is dropped there instead of failing to borrow the app.
+            let discard = cx
+                .update_window(window, |_, window, _| reset(window))
+                .ok()
+                .flatten();
+            if let Some(discard) = discard {
+                discard();
+            }
+            // A closed window has no surface left to reopen the gate on.
+            let _ = cx.update_window(window, |_, window, cx| {
+                window.invalidate_character_coordinates();
+                surface.update(cx, |surface, cx| {
+                    surface.session.finish();
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    /// An input-method edit (set, commit or end marked text): dropped while a session
+    /// reset is pending, because it belongs to the composition being discarded and
+    /// would otherwise land in whichever input is routed now.
+    fn composition_edit(
+        &mut self,
+        command: EditCommand<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.session.resetting() {
+            self.platform_edit(command, window, cx);
+        }
+    }
+
     /// The edit state of the input the platform handler may address now, if any.
     fn routed(&self) -> Option<(NodeId, &editing::EditState)> {
         let id = self.renderer.focused_input(&self.tree)?;
@@ -229,16 +320,10 @@ impl Surface {
         let Some(target) = self.tree.get(node) else {
             return false;
         };
-        let interested = matches!(
-            target.kind(),
-            NodeKind::Element(Kind::View(props) | Kind::Text(props)) if props.press
-        );
+        let interested = crate::retained::props(target).is_some_and(|props| props.press);
         let mut ancestor = Some(target);
         while let Some(node) = ancestor {
-            if matches!(
-                node.kind(),
-                NodeKind::Element(Kind::View(props) | Kind::Text(props)) if props.hidden
-            ) {
+            if crate::retained::props(node).is_some_and(|props| props.hidden) {
                 return false;
             }
             if node.id() == self.root {
@@ -349,7 +434,7 @@ impl gpui::EntityInputHandler for Surface {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.platform_edit(EditCommand::Unmark, window, cx);
+        self.composition_edit(EditCommand::Unmark, window, cx);
     }
 
     fn replace_text_in_range(
@@ -360,7 +445,7 @@ impl gpui::EntityInputHandler for Surface {
         cx: &mut Context<Self>,
     ) {
         let range = range.map(utf16_range);
-        self.platform_edit(EditCommand::Replace { range, text }, window, cx);
+        self.composition_edit(EditCommand::Replace { range, text }, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -373,7 +458,7 @@ impl gpui::EntityInputHandler for Surface {
     ) {
         let range = range.map(utf16_range);
         let selected = new_selected_range.map(utf16_range);
-        self.platform_edit(
+        self.composition_edit(
             EditCommand::ReplaceAndMark {
                 range,
                 text: new_text,
@@ -482,6 +567,7 @@ fn dispatch_key(
             repeat,
         );
         let consumed = input.is_some_and(|id| surface.input_key(id, keystroke, window, cx));
+        surface.settle_composition(cx);
         cx.notify();
         (
             surface.renderer.focus_events(),

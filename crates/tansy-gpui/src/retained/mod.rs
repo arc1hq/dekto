@@ -160,7 +160,7 @@ fn role(node: NodeRef<'_>) -> Option<Role> {
     }
 }
 
-fn props(node: NodeRef<'_>) -> Option<&Props> {
+pub(crate) fn props(node: NodeRef<'_>) -> Option<&Props> {
     match node.kind() {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
         NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),

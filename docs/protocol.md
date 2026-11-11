@@ -84,7 +84,7 @@
 - Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, `focusable`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; without absolute positioning, siblings overlap only through negative margins or overflowing content.
 - Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
 - Pressed follows CSS `:active`: a primary-button press-down over a region with `press` presses the node a release there would deliver to (the innermost pressable span of a paragraph, else the paragraph or View) and all its ancestors; `pressed_style` applies to any of them that declare one. The press holds while the pointer leaves the node or the window and ends on any button release, or when a commit destroys, detaches or hides the target or an ancestor of it.
-- `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow.
+- `cursor` is `"default"`, `"pointer"` or `"text"`. The pointer shows the cursor the innermost hovered node declares in its effective style, else the platform arrow. A TextInput whose effective style sets no cursor declares `"text"` (the I-beam); a style cursor on it still wins.
 - There are no hover or press-down events. JS receives nothing until a completed press, delivered on release exactly as before. All of this runs on the main thread from native state, so it continues while JS is blocked.
 
 ## Lists
@@ -169,7 +169,9 @@ Native focus and keyboard behavior follows these rules.
   change, clamped to the available range.
 - **Activation:** on a focused node with `press`, Enter delivers press on key-down.
   Space applies pressed state on key-down and delivers press on key-up only if
-  focus has not moved.
+  focus has not moved. A focused TextInput is never activated by keys: Enter
+  submits and Space types a space, with no press and no pressed state. A pointer
+  press on a TextInput with `press` is delivered as for any node.
 - **Focus-visible:** keyboard focus applies `focus_style`; any key press on a node
   with pointer focus also makes it focus-visible. Pointer focus alone does not.
 - **Focus loss:** hiding the node or an ancestor, detachment, destruction, or loss
@@ -367,7 +369,7 @@ alone emit nothing when event interest stays the same.
 
 ### TextInput (uncontrolled, v10)
 
-`{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. This stage lays out and focuses a styled leaf box; native editing, text painting and event production arrive in the surface bridge stage.
+`{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip.
 
 - `default_value`: string, default empty. Initializes the core node's owned `editing::EditState` once, with a caret at EOF and edit revision zero. Later patches are validated but ignored, including reset. The prop is never the live buffer. Remount to reinitialize.
 - `placeholder`: string, default empty; patchable. Both initial text and placeholder reject CR, LF, U+2028 and U+2029, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
@@ -376,7 +378,12 @@ alone emit nothing when event interest stays the same.
 - `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. JS dispatch wiring comes in D6.
 - Controlled `value` is reserved: create with value or any non-keep value patch returns typed `input_mode`, atomically. Controlled mode, expected revisions, set_input_state and acknowledgment/resync are coming in stage 4. No mode transition is supported on a mounted input.
 - Input props use the normal keep/reset/set patch format. Input-only fields on other kinds return `kind`. Unknown multiline/secure fields are decode failures. A malformed later op restores input props, edit constraints, byte accounting and all earlier mutations.
-- `Tree::edit_state(id)` borrows the live native buffer for an input or returns None for other/missing nodes, including after destruction. No public mutation API is added in this stage.
+- `Tree::edit_state(id)` borrows the live native buffer for an input or returns None for other/missing nodes, including after destruction. `Tree::edit_input(id, EditCommand)` is the single native edit path (keys, the platform text handler and pointer selection all use it or `Tree::set_selection`); it is not reachable from the protocol and never changes the tree revision.
+- **Native editing:** the focused input takes text and input-method composition through the platform text handler. Backspace and Delete remove whole grapheme clusters; Left/Right move by grapheme (Shift extends); Home/End and Cmd+Left/Right go to the line ends; Cmd+A selects all; a primary press places the caret and a drag or Shift+press extends the selection. Enter posts `submit` (when subscribed) and never inserts a newline; Tab traverses focus and never inserts a tab. Control, Alt and Function combinations are left to the platform.
+- **Rules held on every native route:** `editable: false` refuses every text change (selection and unmarking still work); `max_length_utf16` and `MAX_TEXT_BYTES` refuse an over-limit insertion atomically; growth never exceeds the tree's combined text budget.
+- **`change_text`** is posted after every native change of the text, selection or mark, and only when it changed and the input subscribes.
+- **Composition (macOS):** one platform focus serves every input, so whenever the input holding marked text stops being the routed input (focus moves by Tab, pointer or a commit; the input is hidden, detached, destroyed or made non-focusable) or a primary press lands anywhere, its marked text is first committed as plain text in that input (its `change_text` with `composing: null` is posted, after the focus events of a commit that caused it), then the platform input-method session is discarded. Until that discard has run, input-method set/commit/unmark callbacks are dropped, so the old composition never reaches another input. A press then places the caret as usual; if the input method committed the text itself before the press, no discard is needed. Window deactivation leaves composition to the platform. On other platforms the commit happens and there is no session to discard.
+- **Marked text** is underlined: one logical pixel in the text colour along the bottom of the line box, exactly under the marked range.
 - `NodeChange::input` flags changes to the input declaration independently of common style/focus invalidations.
 
 ## Events
@@ -402,7 +409,7 @@ alone emit nothing when event interest stays the same.
   - `composing`: the marked (input-method composition) range `{start, end}` in UTF-16 code units of `text`, or `null` when no composition is in progress. The field is required even when `null`. `start <= end`, `start == end` is an empty mark, and both ends obey the selection endpoint rules.
 - Decoders in both languages reject a `change_text` with a missing or wrongly typed field, a `null` field other than `composing`, an extra field (including in `selection` or `composing`), an array in place of `selection` or `composing`, a fractional, negative or unsafe revision, oversize text, an unpaired surrogate, an out-of-range or pair-splitting selection endpoint, or a reversed, out-of-range or pair-splitting composing range.
 - `change_text` is latest-value (see Event delivery), so a handler may see revision 3 and then revision 7. The skipped states are not recoverable and need not be, because each snapshot is complete.
-- Native emits press for a live interested View/Text on keyboard/pointer activation; no native bubbling.
+- Native emits press for a live interested View/Text on keyboard/pointer activation, and for a live interested TextInput on pointer activation only; no native bubbling.
 - JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers. TextInput `change_text` calls `onChangeText(text, {revision, selection, composing})` with the received metadata unchanged; `submit` calls `onSubmit()`. Discrete handlers run with `flushSync` semantics, so their state updates commit before any later discrete handler runs, including when default-priority work is pending.
 - JS discards events for destroyed/unmounted targets or absent handlers.
 - Hover, pressed/focus style, animations, scrolling and virtualisation execute in Rust from declarative data. Hover and press-down produce no events (see Hover, pressed and cursor).
@@ -434,7 +441,7 @@ Rule 2 makes text typed before a later ordered event (blur, press, or a later su
 
 Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Latest values are never refused for that capacity; their budgets and refusal reasons are in `docs/host.md`.
 
-Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter will emit it in the surface bridge stage. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
+Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
 
 ## Atomicity and limits
 

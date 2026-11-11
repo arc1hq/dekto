@@ -18,6 +18,15 @@ pub(super) struct Focus {
     pub(super) visits: u64,
 }
 
+/// Whether Enter and Space activate `node` when it is focused: it has `press` and is
+/// not a `TextInput`, where both keys enter text (Enter submits, Space types a space).
+fn activates(node: NodeRef<'_>) -> bool {
+    !matches!(
+        node.kind(),
+        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_))
+    ) && props(node).is_some_and(|props| props.press)
+}
+
 impl Focus {
     /// Queues a native event behind every event queued before it.
     pub(super) fn post(&mut self, event: Event) {
@@ -263,11 +272,7 @@ impl Renderer {
             }
             if name == "tab" {
                 self.tab(tree, modifiers.shift);
-            } else if let Some(node) = target.filter(|&id| {
-                tree.get(id)
-                    .and_then(props)
-                    .is_some_and(|props| props.press)
-            }) {
+            } else if let Some(node) = target.filter(|&id| tree.get(id).is_some_and(activates)) {
                 if name == "enter" {
                     self.focus.events.push(Event {
                         node,
@@ -293,11 +298,7 @@ impl Renderer {
             }
             if name == "space" {
                 if let Some(node) = self.focus.space.take().filter(|&id| {
-                    self.focus.target == Some(id)
-                        && tree
-                            .get(id)
-                            .and_then(props)
-                            .is_some_and(|props| props.press)
+                    self.focus.target == Some(id) && tree.get(id).is_some_and(activates)
                 }) {
                     self.focus.events.push(Event {
                         node,

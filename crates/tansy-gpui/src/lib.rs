@@ -1,5 +1,6 @@
 //! Main-thread desktop renderer with owned, bounded protocol transport.
 mod application;
+mod input_method;
 mod overlay;
 mod paragraph;
 mod retained;

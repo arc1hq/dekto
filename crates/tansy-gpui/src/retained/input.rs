@@ -29,6 +29,9 @@ use tansy_core::{
 /// Logical width of the caret bar.
 const CARET_WIDTH: f32 = 1.0;
 
+/// Logical thickness of the underline under marked (composing) text.
+const MARK_UNDERLINE: f32 = 1.0;
+
 /// Alpha of placeholder text relative to the text colour: the muted placeholder look.
 const PLACEHOLDER_ALPHA: f32 = 0.5;
 
@@ -108,6 +111,8 @@ struct Placement {
     scale: f32,
     /// Byte selection (ordered) and head to draw; `None` while the input lacks focus.
     focus: Option<(Range<usize>, usize)>,
+    /// Non-empty byte range of the input-method composition to underline.
+    mark: Option<Range<usize>>,
 }
 
 /// What one frame recorded for an input: its boxes, ancestor opacity and focus.
@@ -131,6 +136,7 @@ pub(crate) struct PaintedInput {
     pub(crate) origin: Point<Pixels>,
     pub(crate) selection: Option<Bounds<Pixels>>,
     pub(crate) caret: Option<Bounds<Pixels>>,
+    pub(crate) underline: Option<Bounds<Pixels>>,
     pub(crate) scroll: Pixels,
     pub(crate) line: std::sync::Arc<gpui::LineLayout>,
 }
@@ -235,6 +241,10 @@ impl InputState {
                 (ordered, selection.head.0)
             }
         });
+        let mark = edit
+            .marked_range()
+            .map(|range| range.start.0..range.end.0)
+            .filter(|range| !range.is_empty() && !shaped.placeholder);
         self.placement = Some(Placement {
             frame: frame.number,
             content: frame.content,
@@ -243,6 +253,7 @@ impl InputState {
             line_height,
             scale: frame.scale,
             focus,
+            mark,
         });
     }
 
@@ -440,14 +451,14 @@ impl InputState {
         let (Some(placement), Some(shaped)) = (&self.placement, &self.shaped) else {
             unreachable!("inputs are painted only after they are recorded");
         };
+        // GPUI snaps quad edges to device pixels; snapping here keeps the recorded
+        // rectangles identical to the drawn ones.
+        let snap = |offset: usize| {
+            let x = Self::x_for_byte(placement, shaped, offset);
+            px(layout::device(f32::from(x), placement.scale) / placement.scale)
+        };
         let selection = placement.focus.as_ref().and_then(|(range, _)| {
             (!range.is_empty()).then(|| {
-                // GPUI snaps quad edges to device pixels; snapping here keeps the
-                // recorded rectangle identical to the drawn one.
-                let snap = |offset: usize| {
-                    let x = Self::x_for_byte(placement, shaped, offset);
-                    px(layout::device(f32::from(x), placement.scale) / placement.scale)
-                };
                 let left = snap(range.start);
                 let right = snap(range.end);
                 Bounds {
@@ -455,6 +466,17 @@ impl InputState {
                     size: gpui::size(right - left, placement.line_height),
                 }
             })
+        });
+        // The composition's underline spans the marked glyphs along the bottom of the
+        // line box; the line box top and height are already device-snapped.
+        let underline = placement.mark.as_ref().map(|range| {
+            let left = snap(range.start);
+            let right = snap(range.end);
+            let thickness = px(MARK_UNDERLINE);
+            Bounds {
+                origin: gpui::point(left, placement.origin.y + placement.line_height - thickness),
+                size: gpui::size(right - left, thickness),
+            }
         });
         let caret = placement
             .focus
@@ -478,6 +500,9 @@ impl InputState {
                     window,
                     cx,
                 );
+                if let Some(bounds) = underline {
+                    window.paint_quad(fill(bounds, caret_color.opacity(shaped.opacity)));
+                }
                 if let Some(bounds) = caret {
                     window.paint_quad(fill(bounds, caret_color.opacity(shaped.opacity)));
                 }
@@ -493,6 +518,7 @@ impl InputState {
                 origin: placement.origin,
                 selection,
                 caret,
+                underline,
                 scroll: self.scroll,
                 line: std::sync::Arc::clone(&*shaped.line),
             });

@@ -188,6 +188,10 @@ impl Element for SurfaceElement {
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
                     let delivery = surface.update(cx, |surface, cx| {
+                        // A press anywhere ends a composition before it moves focus or
+                        // the caret. AppKit offers the click to the input context
+                        // first, so the input method may already have committed it.
+                        surface.commit_composition(cx);
                         let Surface { tree, renderer, .. } = surface;
                         renderer.press(tree, event.position);
                         // Focus moved first, so a press focuses an input and places
