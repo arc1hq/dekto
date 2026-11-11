@@ -45,10 +45,15 @@ export function createHostConfig(
         type !== "View" &&
         type !== "Text" &&
         type !== "TextInput" &&
-        type !== "Image"
+        type !== "Image" &&
+        type !== "ActivityIndicator"
       )
         throw new TypeError(`Unknown Tansy host component ${type}`);
-      if (context === "TextInput" || context === "Image")
+      if (
+        context === "TextInput" ||
+        context === "Image" ||
+        context === "ActivityIndicator"
+      )
         throw new TypeError(`${context} cannot contain children`);
       if (context === "Text" && type !== "Text")
         throw new TypeError(

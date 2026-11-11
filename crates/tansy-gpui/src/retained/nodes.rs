@@ -344,3 +344,13 @@ impl Nodes {
         &mut self.entries[slot.0]
     }
 }
+
+#[cfg(test)]
+mod size_tests {
+    use super::NodeState;
+
+    #[test]
+    fn node_state_size_stays_compact() {
+        assert_eq!(size_of::<NodeState>(), 208);
+    }
+}

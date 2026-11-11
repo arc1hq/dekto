@@ -17,6 +17,7 @@ import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
     AccessibilityProps {
+  animating?: boolean;
   source?: import("./protocol.js").ImageSource;
   resizeMode?: import("./protocol.js").ResizeMode;
   onLoadStart?: () => void;
@@ -132,12 +133,26 @@ export interface ImageNode extends ChildLinks, Children, Styles, Semantics {
   request: number;
   source: import("./protocol.js").ImageSource;
 }
-export type ElementNode = ViewNode | TextNode | TextInputNode | ImageNode;
+/** Native indicator host state; no animation frames cross into JS. */
+export interface ActivityIndicatorNode
+  extends ChildLinks,
+    Children,
+    Styles,
+    Semantics {
+  type: "ActivityIndicator";
+  props: HostProps;
+}
+export type ElementNode =
+  | ViewNode
+  | TextNode
+  | TextInputNode
+  | ImageNode
+  | ActivityIndicatorNode;
 export type ChildNode = ElementNode | RawNode;
 export type ParentNode = RootNode | ElementNode;
 export type Node = RootNode | ChildNode;
 export function makeElement(
-  type: "View" | "Text" | "TextInput" | "Image",
+  type: "View" | "Text" | "TextInput" | "Image" | "ActivityIndicator",
   props: HostProps,
 ): ElementNode {
   const fields = {

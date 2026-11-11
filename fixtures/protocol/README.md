@@ -4,7 +4,7 @@ Each JSON file is an independent runtime session:
 `{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
 Register roots in order, then process steps in order on the same Tree.
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
-An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 13 stable codes);
+An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 14 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
 
 Snapshots include every retained node in ascending ID order, including detached
@@ -62,3 +62,5 @@ two-, three- and four-byte characters), `kind` errors with rollback of an earlie
 accepted op, and decode errors for unknown or miscased roles, `null`, arrays, extra
 keys and wrong `checked` values. Budget accounting and rollback edges are covered by
 `crates/tansy-core/tests/accessibility.rs`.
+
+`activity-indicator.json` covers v14 leaf defaults, Root/View parents, refused children and Text parents, strict props decoding, animating keep/set/reset, kind-mismatched patches and atomic rollback. It runs through core serde/application, the live JS decoder and TypeScript validation.

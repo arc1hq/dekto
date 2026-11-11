@@ -12,7 +12,7 @@ import { normalizeStyle, StyleSheet } from "./style.js";
 function harness() {
   const batches: Batch[] = [];
   const host: Host = {
-    startup: { version: 13, roots: [0] },
+    startup: { version: 14, roots: [0] },
     acknowledge() {},
     listen() {},
     commit(batch) {
@@ -164,7 +164,7 @@ test("percentage and signed edge bounds retain the source key and value", () => 
   ).toEqual([-16777216, -16777216, -16777216, -16777216]);
   expect(
     batchSchema.safeParse({
-      version: 13,
+      version: 14,
       ops: [
         {
           op: "create",
@@ -219,4 +219,89 @@ test("edge and flex overrides survive reversed key order and invalid overwritten
       "View",
     ),
   ).toThrow("View style.color");
+});
+
+test("indicator host emits one create and one patch per changed commit", () => {
+  const { emitter, root, batches } = harness();
+  const indicator = makeElement("ActivityIndicator", {});
+  emitter.place(root, indicator);
+  emitter.flush();
+  expect(batches[0]?.ops).toEqual([
+    { op: "create", id: 65536, kind: { activity_indicator: {} } },
+    { op: "append", parent: 0, child: 65536 },
+  ]);
+  emitter.update(
+    indicator,
+    "ActivityIndicator",
+    {},
+    { animating: false, style: { color: "#010203" } },
+  );
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        animating: { set: false },
+        style: { set: { color: [1, 2, 3, 255] } },
+      },
+    },
+  ]);
+  emitter.update(indicator, "ActivityIndicator", indicator.props, {
+    animating: false,
+    style: { color: "#010203" },
+  });
+  emitter.flush();
+  expect(batches).toHaveLength(2);
+  emitter.update(indicator, "ActivityIndicator", indicator.props, {});
+  emitter.flush();
+  expect(batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { animating: "reset", style: "reset" } },
+  ]);
+});
+
+test("indicator host rejects container props on creation and updates", () => {
+  for (const props of [
+    { scroll: "none" as const },
+    { list: { axis: "vertical" as const, item_extent: 20 } },
+    { children: "bad" },
+  ]) {
+    const { emitter, root } = harness();
+    const indicator = makeElement("ActivityIndicator", props);
+    expect(() => emitter.place(root, indicator)).toThrow("ActivityIndicator");
+  }
+  const { emitter, root } = harness();
+  const indicator = makeElement("ActivityIndicator", {});
+  emitter.place(root, indicator);
+  emitter.flush();
+  expect(() =>
+    emitter.update(indicator, "ActivityIndicator", {}, { scroll: "none" }),
+  ).toThrow("ActivityIndicator");
+});
+
+test("indicator host context accepts Root/View parents and rejects children", () => {
+  const { emitter, root } = harness();
+  const config = createHostConfig(emitter, { current: 0 });
+  for (const parent of ["Root", "View"]) {
+    expect(
+      config.createInstance("ActivityIndicator", {}, root, parent).type,
+    ).toBe("ActivityIndicator");
+  }
+  expect(() =>
+    config.createInstance("ActivityIndicator", {}, root, "Text"),
+  ).toThrow("Text cannot contain View");
+  for (const child of [
+    "View",
+    "Text",
+    "TextInput",
+    "Image",
+    "ActivityIndicator",
+  ]) {
+    expect(() =>
+      config.createInstance(child, {}, root, "ActivityIndicator"),
+    ).toThrow("ActivityIndicator cannot contain children");
+  }
+  expect(() =>
+    config.createTextInstance("bad", root, "ActivityIndicator"),
+  ).toThrow("cannot contain raw text");
 });

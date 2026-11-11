@@ -4,6 +4,7 @@ import { MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
 import {
   acknowledgementSchema,
   applyErrorSchema,
+  batchSchema,
   eventSchema,
   startupSchema,
 } from "./protocol.schema.js";
@@ -125,7 +126,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 13,
+          version: 14,
           ops: [
             {
               op: "create",
@@ -253,7 +254,7 @@ test("shared Image source byte boundaries", () => {
   for (const { variant, limit } of fixture.source_boundaries) {
     for (const excess of [0, 1]) {
       const batch = {
-        version: 13,
+        version: 14,
         ops: [
           {
             op: "create",
@@ -285,7 +286,7 @@ describe("set_input_state schema", () => {
   const accepts = (changes: Record<string, unknown>, remove: string[] = []) => {
     const candidate: Record<string, unknown> = { ...op, ...changes };
     for (const key of remove) delete candidate[key];
-    return isBatch({ version: 13, ops: [candidate] });
+    return isBatch({ version: 14, ops: [candidate] });
   };
 
   test("accepts text, selection or both", () => {
@@ -338,7 +339,7 @@ describe("set_input_state schema", () => {
   test("controlled value keeps the string rules of default_value", () => {
     const create = (text_input: Record<string, unknown>) =>
       isBatch({
-        version: 13,
+        version: 14,
         ops: [{ op: "create", id: 65536, kind: { text_input } }],
       });
     expect(create({ value: "a\u{1F600}" })).toBe(true);
@@ -364,4 +365,15 @@ describe("set_input_state schema", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+test("indicator fixture batches round trip through the TypeScript schema", () => {
+  const fixture: { steps: { batch: unknown; decode_error?: boolean }[] } =
+    JSON.parse(
+      readFileSync(new URL("activity-indicator.json", directory), "utf8"),
+    );
+  for (const step of fixture.steps) {
+    if (!step.decode_error)
+      expect(batchSchema.parse(step.batch)).toEqual(step.batch);
+  }
 });

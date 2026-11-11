@@ -8,7 +8,7 @@ fn options(source: &str) -> Options {
         source: source.into(),
         name: "test-bundle.js".into(),
         startup: Startup {
-            version: 13,
+            version: 14,
             roots: vec![],
         },
         limits: Limits::default(),

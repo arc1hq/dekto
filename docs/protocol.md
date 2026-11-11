@@ -1,4 +1,4 @@
-# Tansy protocol version 13
+# Tansy protocol version 14
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":13,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":13}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":14,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":14}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -49,14 +49,15 @@
 - Every attached node occurs once in its parent's ordered list and has the matching parent link.
 - Cycles, sharing and dangling references are forbidden.
 
-| Parent    | View | Text | TextInput | Image | Raw | Root |
-| --------- | ---- | ---- | --------- | ----- | --- | ---- |
-| Root      | yes  | yes  | yes       | yes   | no  | no   |
-| View      | yes  | yes  | yes       | yes   | no  | no   |
-| Text      | no   | yes  | no        | no    | yes | no   |
-| TextInput | no   | no   | no        | no    | no  | no   |
-| Image     | no   | no   | no        | no    | no  | no   |
-| Raw       | no   | no   | no        | no    | no  | no   |
+| Parent            | View | Text | TextInput | Image | ActivityIndicator | Raw | Root |
+| ----------------- | ---- | ---- | --------- | ----- | ----------------- | --- | ---- |
+| Root              | yes  | yes  | yes       | yes   | yes               | no  | no   |
+| View              | yes  | yes  | yes       | yes   | yes               | no  | no   |
+| Text              | no   | yes  | no        | no    | no                | yes | no   |
+| TextInput         | no   | no   | no        | no    | no                | no  | no   |
+| Image             | no   | no   | no        | no    | no                | no  | no   |
+| ActivityIndicator | no   | no   | no        | no    | no                | no  | no   |
+| Raw               | no   | no   | no        | no    | no                | no  | no   |
 
 | Content    | Shape/example                                                                                                                                                                    | Meaning                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -343,7 +344,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":13,"ops":[]}`. Both fields are required.
+A Batch is `{"version":14,"ops":[]}`. Both fields are required.
 
 | Op              | Exact example                                                                                              | Semantics                                                                                     |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -364,7 +365,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 13,
+  "version": 14,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -587,6 +588,26 @@ when the mounted Image's latest committed request matches the event. Destroyed,
 hidden, superseded requests and absent handlers are discarded. Handler changes
 alone emit nothing when event interest stays the same.
 
+### ActivityIndicator (v14)
+
+`{"activity_indicator":{"animating":true,"style":{"width":{"points":20},"height":{"points":20},"color":[153,153,153,255]}}}`
+
+A leaf accepted by Root and View only; it cannot contain children. It accepts common
+`style`, `hover_style`, `pressed_style`, `focus_style`, `hidden`, `press`, `focusable`
+(default false) and `accessibility` props. `scroll` and `list` fail decode. Rust-built
+declarations carrying either fail apply with `kind`.
+
+`animating` is boolean, defaults to true, and patches with `"keep"`, `"reset"`
+(restores true), or `{"set":BOOLEAN}`. A non-keep `animating` patch on another kind
+fails apply with `kind`. Real changes set `NodeChange::indicator`; no-ops and changes
+reverted within a batch do not. Failed batches restore the entire declaration.
+
+`style.color` is the arc colour, default `[153,153,153,255]`, never inherited from
+ancestors. State overlays can override it; accumulated opacity applies as usual.
+The kind has no intrinsic size; style and flex determine its box. This stage paints
+only its background and border as a View box. Native arc animation and the implicit
+progress accessibility role are subsequent stages. There is no default label.
+
 ### TextInput (v10; controlled mode v13)
 
 `{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip.
@@ -721,7 +742,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":13}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":14}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -797,3 +818,5 @@ Version 11 adds the Image leaf, dedicated source budgets, atomic source/request 
 Version 12 adds the retained, patchable `accessibility` declaration on View, Text, TextInput and Image, with a closed role catalogue, 4096-byte labels and hints charged to the text budgets, and the `accessibility` change-set flag. Native assistive-technology mapping is a later stage.
 
 Version 13 adds controlled TextInput: `value` on create selects controlled mode; the conditional `set_input_state` op with stale/echo/composition rules; the `input_revision` error; the required `sync` field of `change_text` with its coalescing rule; and the `NodeChange::input_reply` (ack/resync) change-set field. Native reply posting and the JS controlled wrapper are the next stage.
+
+Version 14 adds the ActivityIndicator leaf with the `animating` declaration, common props, and the `indicator` change-set flag. No new error codes or events.

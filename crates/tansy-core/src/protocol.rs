@@ -173,6 +173,8 @@ impl TextInputPatch {
     serde(from = "props_patch::Wire", into = "props_patch::Wire")
 )]
 pub struct PropsPatch {
+    /// Keep, restore true or replace the activity-indicator animation declaration.
+    pub animating: Patch<bool>,
     /// Image-only changes, stored out of line to keep common ops compact.
     pub image: Option<Box<ImagePatch>>,
     /// Input-only changes. `None` and a patch whose fields are all `Keep` both mean
@@ -257,6 +259,8 @@ impl Default for TextInputProps {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Kind {
+    /// Styled leaf with a native animation declaration and no intrinsic size.
+    ActivityIndicator(Box<ActivityIndicatorProps>),
     /// Replaced leaf; this stage paints only its styled box.
     Image(Box<ImageProps>),
     /// Container of views and paragraphs.
@@ -1240,6 +1244,8 @@ mod props_patch {
     #[serde(deny_unknown_fields)]
     pub(super) struct Wire {
         #[serde(default)]
+        animating: Patch<bool>,
+        #[serde(default)]
         source: super::Patch<super::ImageRequest>,
         #[serde(default)]
         resize_mode: super::Patch<super::ResizeMode>,
@@ -1305,6 +1311,7 @@ mod props_patch {
                 submit: wire.submit,
             };
             Self {
+                animating: wire.animating,
                 // Patches without input fields, nearly all of them, allocate nothing.
                 input: (!input.is_keep()).then(|| Box::new(input)),
                 image: (!image.is_keep()).then(|| Box::new(image)),
@@ -1328,6 +1335,7 @@ mod props_patch {
             let image = patch.image.map(|image| *image).unwrap_or_default();
             let input = patch.input.map(|input| *input).unwrap_or_default();
             Self {
+                animating: patch.animating,
                 source: image.source,
                 resize_mode: image.resize_mode,
                 load_start: image.load_start,
@@ -1789,4 +1797,117 @@ impl From<ImageRequestId> for u64 {
     fn from(value: ImageRequestId) -> Self {
         value.0
     }
+}
+
+/// Activity indicator declaration; animation stays entirely on the native thread.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "indicator_props::Wire", into = "indicator_props::Wire")
+)]
+pub struct ActivityIndicatorProps {
+    /// Common properties; scroll and list are invalid for this leaf.
+    pub props: Props,
+    /// Whether the native arc runs; defaults to true and resets to true.
+    pub animating: bool,
+}
+
+impl ActivityIndicatorProps {
+    /// Base arc colour, with the native gray default; ancestor text colour is ignored.
+    /// Renderers resolve state overlays before applying this same fallback.
+    #[must_use]
+    pub fn color(&self) -> crate::Color {
+        self.props.style.color.unwrap_or(crate::Color {
+            r: 153,
+            g: 153,
+            b: 153,
+            a: 255,
+        })
+    }
+}
+
+impl Default for ActivityIndicatorProps {
+    fn default() -> Self {
+        Self {
+            props: Props::default(),
+            animating: true,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+mod indicator_props {
+    use super::{ActivityIndicatorProps, Props};
+
+    use crate::{Overlay, Style};
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    // Independent animation, visibility and interaction flags.
+    #[allow(clippy::struct_excessive_bools)]
+    pub(super) struct Wire {
+        #[serde(default = "super::indicator_default_true")]
+        animating: bool,
+        #[serde(default)]
+        style: Style,
+        #[serde(default)]
+        hover_style: Overlay,
+        #[serde(default)]
+        pressed_style: Overlay,
+        #[serde(default)]
+        focus_style: Overlay,
+        #[serde(default)]
+        press: bool,
+        #[serde(default)]
+        focusable: bool,
+        #[serde(default)]
+        hidden: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::accessibility::decode_declaration"
+        )]
+        accessibility: Option<Box<crate::Accessibility>>,
+    }
+
+    impl From<Wire> for ActivityIndicatorProps {
+        fn from(wire: Wire) -> Self {
+            Self {
+                animating: wire.animating,
+                props: Props {
+                    style: wire.style,
+                    hover_style: wire.hover_style,
+                    pressed_style: wire.pressed_style,
+                    focus_style: wire.focus_style,
+                    press: wire.press,
+                    focusable: wire.focusable,
+                    hidden: wire.hidden,
+                    accessibility: wire.accessibility,
+                    ..Props::default()
+                },
+            }
+        }
+    }
+
+    impl From<ActivityIndicatorProps> for Wire {
+        fn from(indicator: ActivityIndicatorProps) -> Self {
+            Self {
+                animating: indicator.animating,
+                style: indicator.props.style,
+                hover_style: indicator.props.hover_style,
+                pressed_style: indicator.props.pressed_style,
+                focus_style: indicator.props.focus_style,
+                press: indicator.props.press,
+                focusable: indicator.props.focusable,
+                hidden: indicator.props.hidden,
+                accessibility: indicator.props.accessibility,
+            }
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn indicator_default_true() -> bool {
+    true
 }

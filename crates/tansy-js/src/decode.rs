@@ -129,6 +129,8 @@ pub(crate) struct Keys {
     expanded: Persistent<Atom<'static>>,
     busy: Persistent<Atom<'static>>,
 
+    activity_indicator: Persistent<Atom<'static>>,
+    animating: Persistent<Atom<'static>>,
     image: Persistent<Atom<'static>>,
     source: Persistent<Atom<'static>>,
     request: Persistent<Atom<'static>>,
@@ -216,11 +218,13 @@ pub(crate) struct Keys {
     overflow: Persistent<Atom<'static>>,
     cursor: Persistent<Atom<'static>>,
 }
+fn persistent_key(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<Persistent<Atom<'static>>> {
+    Ok(Persistent::save(ctx, Atom::from_str(ctx.clone(), name)?))
+}
+
 impl Keys {
     pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
-        let key = |name: &str| -> rquickjs::Result<Persistent<Atom<'static>>> {
-            Ok(Persistent::save(ctx, Atom::from_str(ctx.clone(), name)?))
-        };
+        let key = |name: &str| persistent_key(ctx, name);
         Ok(Self {
             accessibility: key("accessibility")?,
             role: key("role")?,
@@ -233,6 +237,8 @@ impl Keys {
             expanded: key("expanded")?,
             busy: key("busy")?,
 
+            activity_indicator: key("activity_indicator")?,
+            animating: key("animating")?,
             image: key("image")?,
             source: key("source")?,
             request: key("request")?,
@@ -672,9 +678,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.raw,
                 &self.keys.text_input,
                 &self.keys.image,
+                &self.keys.activity_indicator,
             ],
         )?;
         match present {
+            32 => self
+                .indicator(self.get(&object, &self.keys.activity_indicator)?)
+                .map(|indicator| Kind::ActivityIndicator(Box::new(indicator)))
+                .field("activity_indicator"),
             16 => self
                 .image(self.get(&object, &self.keys.image)?)
                 .map(|image| Kind::Image(Box::new(image)))
@@ -973,6 +984,36 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
     }
 
+    fn indicator(
+        &mut self,
+        value: Value<'_>,
+    ) -> Result<tansy_core::ActivityIndicatorProps, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.style,
+                &self.keys.hover_style,
+                &self.keys.pressed_style,
+                &self.keys.press,
+                &self.keys.hidden,
+                &self.keys.focus_style,
+                &self.keys.focusable,
+                &self.keys.animating,
+                &self.keys.accessibility,
+            ],
+        )?;
+        let mut props = self.common_props(&object, present, Scrollable::No, false)?;
+        props.accessibility = self.declaration(&object, present, 8)?;
+        Ok(tansy_core::ActivityIndicatorProps {
+            props,
+            animating: if present & (1 << 7) != 0 {
+                boolean(self.get(&object, &self.keys.animating)?).field("animating")?
+            } else {
+                true
+            },
+        })
+    }
+
     fn image(&mut self, value: Value<'_>) -> Result<tansy_core::ImageProps, DecodeError> {
         let (object, present) = self.scan(
             value,
@@ -1174,6 +1215,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.load,
                 &self.keys.error,
                 &self.keys.accessibility,
+                &self.keys.animating,
             ],
         )
     }
@@ -1266,6 +1308,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("accessibility")?;
             // Explicit "keep" means no change; normalise as the serde wire does.
             result.accessibility = (update != Patch::Keep).then(|| Box::new(update));
+        }
+        if present & (1 << 22) != 0 {
+            result.animating = self
+                .patch(self.get(&object, &self.keys.animating)?, |_, value| {
+                    boolean(value)
+                })
+                .field("animating")?;
         }
         result.input = self.input_patch(&object, present)?;
         result.image = self.image_patch(&object, present)?;

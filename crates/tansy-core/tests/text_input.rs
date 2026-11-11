@@ -146,7 +146,7 @@ fn per_string_aggregate_and_batch_budgets_include_inputs() -> TestResult {
 fn wire_rejects_unpaired_surrogates_without_mutation() {
     for text in [r"\ud800", r"\udfff"] {
         let source = format!(
-            r#"{{"version":13,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
+            r#"{{"version":14,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
         );
         assert!(serde_json::from_str::<Batch>(&source).is_err());
     }
@@ -486,7 +486,7 @@ fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
         r#""list":{"axis":"vertical","item_extent":40}"#,
     ] {
         let source = format!(
-            r#"{{"version":13,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
+            r#"{{"version":14,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
         );
         assert!(serde_json::from_str::<Batch>(&source).is_err(), "{field}");
     }

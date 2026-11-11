@@ -220,8 +220,14 @@ export const imageProps = textProps
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+export const activityIndicatorProps = textProps
+  .safeExtend({ animating: z.boolean().optional() })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const propsPatch = z
   .strictObject({
+    animating: patch(z.boolean()),
     source: patch(imageRequest),
     resize_mode: patch(resizeMode),
     load_start: patch(z.boolean()),
@@ -250,6 +256,7 @@ export const propsPatch = z
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const kind = z.union([
+  z.strictObject({ activity_indicator: activityIndicatorProps }),
   z.strictObject({ image: imageProps }),
   z.strictObject({ text_input: textInputProps }),
   z.strictObject({ view: props }),

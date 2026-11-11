@@ -118,6 +118,17 @@ function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
     ),
   };
 }
+function validateIndicator(props: HostProps): void {
+  if (props.children !== undefined && props.children !== null)
+    throw new TypeError("ActivityIndicator cannot contain children");
+  if (props.scroll !== undefined || props.list !== undefined)
+    throw new TypeError(
+      "ActivityIndicator cannot scroll or virtualize children",
+    );
+  if (props.animating !== undefined && typeof props.animating !== "boolean")
+    throw new TypeError("ActivityIndicator animating must be boolean");
+}
+
 export function createEmitter(
   host: Host,
   fatal: (error: unknown) => void,
@@ -161,6 +172,8 @@ export function createEmitter(
       }
       const current = work.instance;
       if (current.id !== null) continue;
+      if (current.type === "ActivityIndicator")
+        validateIndicator(current.props);
       if (!Number.isSafeInteger(nextId))
         throw new Error("Tansy identity space exhausted; restart runtime");
       current.id = nextId++;
@@ -209,26 +222,35 @@ export function createEmitter(
         if (current.type === "View" && scroll !== "none") props.scroll = scroll;
       }
       const kind: Kind =
-        current.type === "Image"
+        current.type === "ActivityIndicator"
           ? {
-              image: {
+              activity_indicator: {
                 ...props,
-                source: { request: current.request, value: current.source },
-                ...(current.props.resizeMode === undefined
+                ...(current.props.animating === undefined
                   ? {}
-                  : { resize_mode: current.props.resizeMode }),
-                ...(current.props.onLoadStart ? { load_start: true } : {}),
-                ...(current.props.onLoad ? { load: true } : {}),
-                ...(current.props.onError ? { error: true } : {}),
+                  : { animating: current.props.animating }),
               },
             }
-          : current.type === "Raw"
-            ? { raw: current.hidden ? "" : current.text }
-            : current.type === "TextInput"
-              ? { text_input: props }
-              : current.type === "Text"
-                ? { text: props }
-                : { view: props };
+          : current.type === "Image"
+            ? {
+                image: {
+                  ...props,
+                  source: { request: current.request, value: current.source },
+                  ...(current.props.resizeMode === undefined
+                    ? {}
+                    : { resize_mode: current.props.resizeMode }),
+                  ...(current.props.onLoadStart ? { load_start: true } : {}),
+                  ...(current.props.onLoad ? { load: true } : {}),
+                  ...(current.props.onError ? { error: true } : {}),
+                },
+              }
+            : current.type === "Raw"
+              ? { raw: current.hidden ? "" : current.text }
+              : current.type === "TextInput"
+                ? { text_input: props }
+                : current.type === "Text"
+                  ? { text: props }
+                  : { view: props };
       ops.push({
         op: "create",
         id: nativeId(current),
@@ -311,6 +333,7 @@ export function createEmitter(
   ): void {
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
+    if (instance.type === "ActivityIndicator") validateIndicator(props);
     const baseChanged = instance.props.style !== props.style;
     const style = baseChanged
       ? normalizeStyle(props.style, instance.type)
@@ -375,6 +398,13 @@ export function createEmitter(
       instance.accessibility,
     );
     const inputPatch: PropsPatch = {};
+    if (
+      instance.type === "ActivityIndicator" &&
+      (props.animating ?? true) !== (instance.props.animating ?? true)
+    ) {
+      inputPatch.animating =
+        props.animating === undefined ? "reset" : { set: props.animating };
+    }
     // A request is checked against the limit in force when it applies, so it goes
     // before a patch that lowers the limit and after one that raises or removes it.
     let requestFirst = false;

@@ -241,7 +241,9 @@ pub(super) fn summary(tree: &Tree, root: NodeRef<'_>) -> String {
             tansy_core::NodeKind::Element(tansy_core::Kind::Text(_)) => true,
             tansy_core::NodeKind::Root
             | tansy_core::NodeKind::Element(
-                tansy_core::Kind::View(_) | tansy_core::Kind::Image(_),
+                tansy_core::Kind::View(_)
+                | tansy_core::Kind::Image(_)
+                | tansy_core::Kind::ActivityIndicator(_),
             ) => false,
         };
         if paragraph && !inline {

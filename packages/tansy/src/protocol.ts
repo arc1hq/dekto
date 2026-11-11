@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 13 as const;
+export const PROTOCOL_VERSION = 14 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -134,6 +134,7 @@ export interface TextInputNodeProps extends TextNodeProps {
 }
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
+  animating?: Patch<boolean>;
   source?: Patch<ImageRequest>;
   resize_mode?: Patch<ResizeMode>;
   load_start?: Patch<boolean>;
@@ -193,8 +194,21 @@ export const MAX_IMAGE_DATA_BYTES =
   "data:image/jpeg;base64,".length + Math.ceil((8 * 1024 * 1024) / 3) * 4;
 export const MAX_BATCH_IMAGE_BYTES = 32 * 1024 * 1024;
 export const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
+/** Native leaf; absent animating means true. Color defaults natively to gray. */
+export interface ActivityIndicatorNodeProps extends TextNodeProps {
+  animating?: boolean;
+}
 export type Kind =
   | {
+      activity_indicator: ActivityIndicatorNodeProps;
+      view?: never;
+      text?: never;
+      raw?: never;
+      image?: never;
+      text_input?: never;
+    }
+  | {
+      activity_indicator?: never;
       image: ImageNodeProps;
       view?: never;
       text?: never;
@@ -206,12 +220,14 @@ export type Kind =
       view?: never;
       text?: never;
       raw?: never;
+      activity_indicator?: never;
       image?: never;
     }
   | {
       view: Props;
       text?: never;
       raw?: never;
+      activity_indicator?: never;
       image?: never;
       text_input?: never;
     }
@@ -219,6 +235,7 @@ export type Kind =
       text: TextNodeProps;
       view?: never;
       raw?: never;
+      activity_indicator?: never;
       image?: never;
       text_input?: never;
     }
@@ -226,6 +243,7 @@ export type Kind =
       raw: string;
       view?: never;
       text?: never;
+      activity_indicator?: never;
       image?: never;
       text_input?: never;
     };

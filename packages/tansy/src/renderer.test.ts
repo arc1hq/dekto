@@ -131,9 +131,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 13, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 14, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(13);
+      expect(ack.version).toBe(14);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },

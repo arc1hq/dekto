@@ -461,3 +461,100 @@ fn failed_bitmap_paints_only_box_until_replaced() -> TestResult {
     });
     Ok(())
 }
+
+#[test]
+fn activity_indicator_paints_only_its_styled_leaf_box() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(decorated_image_style()?)),
+            append(0, 65536),
+        ],
+    )?;
+    let expected = cx.update(|window, _| format!("{:?}", window.rendered_scene().quads));
+    commit(
+        cx,
+        &view,
+        vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(65536),
+            },
+            Op::Destroy { id: id(65536) },
+        ],
+    )?;
+    commit(
+        cx,
+        &view,
+        vec![
+            Op::Create {
+                id: id(65537),
+                kind: Kind::ActivityIndicator(Box::new(tansy_core::ActivityIndicatorProps {
+                    props: styled(decorated_image_style()?),
+                    ..Default::default()
+                })),
+            },
+            append(0, 65537),
+        ],
+    )?;
+    cx.update(|window, _| {
+        let scene = window.rendered_scene();
+        // GPUI may split borders into strips; compare with the identical View box.
+        assert_eq!(format!("{:?}", scene.quads), expected);
+        assert!(scene.polychrome_sprites.is_empty());
+        assert!(scene.paths.is_empty());
+        let background = scene
+            .quads
+            .get(1)
+            .unwrap_or_else(|| unreachable!("indicator background"));
+        assert_eq!(
+            background.bounds.size,
+            size(px(104.0), px(104.0)).scale(window.scale_factor())
+        );
+    });
+    commit(
+        cx,
+        &view,
+        vec![Op::Patch {
+            id: id(65537),
+            props: PropsPatch {
+                animating: Patch::Set(false),
+                ..Default::default()
+            },
+        }],
+    )?;
+    cx.update(|window, _| assert_eq!(format!("{:?}", window.rendered_scene().quads), expected));
+    commit(
+        cx,
+        &view,
+        vec![Op::Patch {
+            id: id(65537),
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..Default::default()
+            },
+        }],
+    )?;
+    cx.update(|window, _| assert_eq!(window.rendered_scene().quads.len(), 1));
+    // With no declared size, the empty leaf has no intrinsic height to paint.
+    commit(
+        cx,
+        &view,
+        vec![Op::Patch {
+            id: id(65537),
+            props: PropsPatch {
+                hidden: Patch::Reset,
+                style: Patch::Set(Style {
+                    background: Some(Color::from([255, 0, 0, 255])),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        }],
+    )?;
+    cx.update(|window, _| assert_eq!(window.rendered_scene().quads.len(), 1));
+    Ok(())
+}

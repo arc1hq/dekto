@@ -76,6 +76,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         list,
         input,
         image,
+        indicator,
         input_reply,
         text,
         parent,
@@ -95,6 +96,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || list
             || input
             || image
+            || indicator
             || text
             || parent
             || children)
@@ -196,12 +198,18 @@ enum Derivation {
 fn role(node: NodeRef<'_>) -> Option<Role> {
     match node.kind() {
         NodeKind::Root => Some(Role::Root),
-        NodeKind::Element(Kind::View(_) | Kind::Image(_)) => Some(Role::View),
+        NodeKind::Element(Kind::View(_) | Kind::Image(_) | Kind::ActivityIndicator(_)) => {
+            Some(Role::View)
+        }
         NodeKind::Element(Kind::TextInput(_)) => Some(Role::Input),
         NodeKind::Element(Kind::Text(_)) => match node.parent().map(NodeRef::kind) {
             Some(NodeKind::Root | NodeKind::Element(Kind::View(_))) => Some(Role::Paragraph),
             Some(NodeKind::Element(
-                Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_),
+                Kind::Text(_)
+                | Kind::Raw(_)
+                | Kind::TextInput(_)
+                | Kind::Image(_)
+                | Kind::ActivityIndicator(_),
             ))
             | None => None,
         },
@@ -214,6 +222,7 @@ pub(crate) fn props(node: NodeRef<'_>) -> Option<&Props> {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
         NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
         NodeKind::Element(Kind::Image(image)) => Some(&image.props),
+        NodeKind::Element(Kind::ActivityIndicator(indicator)) => Some(&indicator.props),
         NodeKind::Root | NodeKind::Element(Kind::Raw(_)) => None,
     }
 }
@@ -228,7 +237,9 @@ fn owning_paragraph(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
             NodeKind::Root | NodeKind::Element(Kind::View(_)) => {
                 return matches!(cursor.kind(), NodeKind::Element(Kind::Text(_))).then_some(cursor);
             }
-            NodeKind::Element(Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_)) => {
+            NodeKind::Element(
+                Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_) | Kind::ActivityIndicator(_),
+            ) => {
                 unreachable!("leaf has no children")
             }
         }

@@ -249,6 +249,10 @@ enum Undo {
         slot: Slot,
         text: String,
     },
+    Indicator {
+        slot: Slot,
+        animating: bool,
+    },
     Image {
         slot: Slot,
         props: Box<crate::ImageProps>,
@@ -341,6 +345,8 @@ pub struct NodeChange {
     pub input: bool,
     /// Image source, geometry or lifecycle interests changed.
     pub image: bool,
+    /// The activity indicator animation declaration changed.
+    pub indicator: bool,
     /// The accessibility declaration changed. It affects neither layout nor paint.
     pub accessibility: bool,
     /// A `set_input_state` on this controlled input needs a reply snapshot. Unlike the
@@ -371,6 +377,7 @@ impl NodeChange {
             list: false,
             input: false,
             image: false,
+            indicator: false,
             accessibility: false,
             input_reply: None,
             text: false,
@@ -756,6 +763,9 @@ impl Tree {
                 Undo::InputResync { slot } => {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
+                Undo::Indicator { slot, animating } => {
+                    self.indicator_change(*slot, *animating, &mut changes, is_created);
+                }
                 Undo::Image { slot, props } => {
                     self.image_change(*slot, props, &mut changes, is_created);
                 }
@@ -795,25 +805,7 @@ impl Tree {
                 }
             }
         }
-        changes.live.retain(|change| {
-            change.created
-                || change.style
-                || change.hover_style
-                || change.focus_style
-                || change.pressed_style
-                || change.press
-                || change.focusable
-                || change.hidden
-                || change.scroll
-                || change.list
-                || change.input
-                || change.image
-                || change.accessibility
-                || change.input_reply.is_some()
-                || change.text
-                || change.parent
-                || change.children
-        });
+        changes.live.retain(has_changes);
         changes
     }
 
@@ -942,6 +934,21 @@ impl Tree {
         });
     }
 
+    fn indicator_change(
+        &mut self,
+        slot: Slot,
+        animating: bool,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        self.update_change(slot, changes, is_created, |change, node| {
+            let NodeKind::Element(Kind::ActivityIndicator(current)) = &node.kind else {
+                unreachable!("indicator journal changed kind");
+            };
+            change.indicator = animating != current.animating;
+        });
+    }
+
     fn image_change(
         &mut self,
         slot: Slot,
@@ -970,6 +977,21 @@ impl Tree {
         let slot = self.slot(id)?;
         self.apply_input_props(id, slot, &props, journal)?;
         self.apply_image_props(id, slot, &props, journal)?;
+        if props.animating != Patch::Keep {
+            let NodeKind::Element(Kind::ActivityIndicator(current)) = &mut self.node_mut(slot).kind
+            else {
+                return Err(Reason::Kind { id });
+            };
+            journal.push(Undo::Indicator {
+                slot,
+                animating: current.animating,
+            });
+            match props.animating {
+                Patch::Keep => {}
+                Patch::Reset => current.animating = true,
+                Patch::Set(value) => current.animating = value,
+            }
+        }
         if matches!(self.node(slot).kind, NodeKind::Element(Kind::TextInput(_)))
             && props.focusable == Patch::Reset
         {
@@ -978,6 +1000,11 @@ impl Tree {
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
             NodeKind::Element(Kind::View(current)) => current,
+            NodeKind::Element(Kind::ActivityIndicator(indicator))
+                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+            {
+                &mut indicator.props
+            }
             NodeKind::Element(Kind::Image(image))
                 if props.scroll == Patch::Keep && props.list == Patch::Keep =>
             {
@@ -995,7 +1022,11 @@ impl Tree {
             }
             NodeKind::Root
             | NodeKind::Element(
-                Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_),
+                Kind::Text(_)
+                | Kind::Raw(_)
+                | Kind::TextInput(_)
+                | Kind::Image(_)
+                | Kind::ActivityIndicator(_),
             ) => {
                 return Err(Reason::Kind { id });
             }
@@ -1430,7 +1461,11 @@ impl Tree {
             (
                 NodeKind::Root | NodeKind::Element(Kind::View(_)),
                 NodeKind::Element(
-                    Kind::View(_) | Kind::Text(_) | Kind::TextInput(_) | Kind::Image(_)
+                    Kind::View(_)
+                        | Kind::Text(_)
+                        | Kind::TextInput(_)
+                        | Kind::Image(_)
+                        | Kind::ActivityIndicator(_)
                 )
             ) | (
                 NodeKind::Element(Kind::Text(_)),
@@ -1560,6 +1595,14 @@ impl Tree {
                     };
                     *current = text;
                 }
+                Undo::Indicator { slot, animating } => {
+                    let NodeKind::Element(Kind::ActivityIndicator(current)) =
+                        &mut self.node_mut(slot).kind
+                    else {
+                        unreachable!("indicator journal changed kind");
+                    };
+                    current.animating = animating;
+                }
                 Undo::Image { slot, props } => {
                     self.node_mut(slot).kind = NodeKind::Element(Kind::Image(props));
                 }
@@ -1577,6 +1620,9 @@ impl Tree {
                         NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
                         NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
                         NodeKind::Element(Kind::Image(image)) => &mut image.props,
+                        NodeKind::Element(Kind::ActivityIndicator(indicator)) => {
+                            &mut indicator.props
+                        }
                         _ => unreachable!("props journal target changed kind"),
                     };
                     *target = *props;
@@ -1667,6 +1713,7 @@ fn kind_props(kind: &Kind) -> Option<&Props> {
         Kind::View(props) | Kind::Text(props) => Some(props),
         Kind::TextInput(input) => Some(&input.props),
         Kind::Image(image) => Some(&image.props),
+        Kind::ActivityIndicator(indicator) => Some(&indicator.props),
         Kind::Raw(_) => None,
     }
 }
@@ -1676,6 +1723,7 @@ fn kind_props_mut(kind: &mut Kind) -> Option<&mut Props> {
         Kind::View(props) | Kind::Text(props) => Some(props),
         Kind::TextInput(input) => Some(&mut input.props),
         Kind::Image(image) => Some(&mut image.props),
+        Kind::ActivityIndicator(indicator) => Some(&mut indicator.props),
         Kind::Raw(_) => None,
     }
 }
@@ -1787,6 +1835,11 @@ fn charge_batch_image(op: &Op, image_bytes: &mut usize) -> Result<(), Reason> {
 }
 
 fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
+    if let Kind::ActivityIndicator(indicator) = kind
+        && (indicator.props.scroll != Scroll::None || indicator.props.list.is_some())
+    {
+        return Err(Reason::Kind { id });
+    }
     if let Kind::Text(props) = kind
         && (props.scroll != Scroll::None || props.list.is_some())
     {
@@ -1804,6 +1857,27 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
 // TextInput and Image are disjoint kinds, each owning exactly one latest channel.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
     matches!(kind, NodeKind::Element(Kind::TextInput(_) | Kind::Image(_)))
+}
+
+fn has_changes(change: &NodeChange) -> bool {
+    change.created
+        || change.style
+        || change.hover_style
+        || change.focus_style
+        || change.pressed_style
+        || change.press
+        || change.focusable
+        || change.hidden
+        || change.scroll
+        || change.list
+        || change.input
+        || change.indicator
+        || change.image
+        || change.accessibility
+        || change.input_reply.is_some()
+        || change.text
+        || change.parent
+        || change.children
 }
 
 #[cfg(test)]
@@ -2054,5 +2128,10 @@ mod tests {
         assert_eq!(measured.first(), measured.last());
         assert!(measured.into_iter().all(|accesses| accesses < 40));
         Ok(())
+    }
+    #[test]
+    fn node_record_size_stays_compact() {
+        assert_eq!(size_of::<Node>(), 496);
+        println!("Node={}", size_of::<Node>());
     }
 }

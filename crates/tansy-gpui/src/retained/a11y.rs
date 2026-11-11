@@ -536,7 +536,9 @@ impl Shape {
     fn of_node(node: tansy_core::NodeRef<'_>) -> Self {
         match node.kind() {
             tansy_core::NodeKind::Root => Self::Root,
-            tansy_core::NodeKind::Element(tansy_core::Kind::View(_)) => Self::View,
+            tansy_core::NodeKind::Element(
+                tansy_core::Kind::View(_) | tansy_core::Kind::ActivityIndicator(_),
+            ) => Self::View,
             tansy_core::NodeKind::Element(tansy_core::Kind::Text(_)) => Self::Paragraph,
             tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_)) => Self::Input,
             tansy_core::NodeKind::Element(tansy_core::Kind::Image(_)) => Self::Image,
