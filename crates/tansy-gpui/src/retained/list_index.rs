@@ -1,0 +1,375 @@
+//! Core-order row summaries. Fixed lists use counts; measured geometry uses f64 sums.
+use std::collections::HashMap;
+use tansy_core::{MAX_MAGNITUDE, NodeId};
+
+#[derive(Clone, Copy)]
+struct RowPosition(usize);
+
+#[derive(Clone, Copy)]
+struct VisibleRank(usize);
+
+#[derive(Clone, Copy, Default, Debug)]
+struct Summary {
+    visible_count: usize,
+    extent_sum: f64,
+}
+
+impl Summary {
+    fn combine(self, right: Self) -> Self {
+        Self {
+            visible_count: self.visible_count + right.visible_count,
+            extent_sum: self.extent_sum + right.extent_sum,
+        }
+    }
+
+    fn points(self, gap: f64) -> f64 {
+        self.extent_sum + count_points(self.visible_count) * gap
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct TreeNode {
+    summary: Summary,
+    // First descendant that is a visible leaf or has two nonempty children.
+    // Bypassing unary paths gives the cursor O(log n + k), even for sparse rows.
+    branch: usize,
+}
+
+struct Row {
+    id: NodeId,
+    visible: bool,
+    extent: f64,
+}
+
+/// One complete binary tree, with core-order rows at its power-of-two leaf base.
+/// Slots beyond the last row and slot zero remain empty. Identity positions never
+/// escape this type; changes replace a leaf and recompute, never add float deltas.
+pub(super) struct RowIndex {
+    rows: Vec<Row>,
+    positions: HashMap<NodeId, RowPosition>,
+    nodes: Vec<TreeNode>,
+    capacity: usize,
+    #[cfg(test)]
+    recomputations: usize,
+    #[cfg(test)]
+    cursor_visits: std::cell::Cell<usize>,
+}
+
+impl RowIndex {
+    /// Builds counts in O(n); fixed geometry remains in the caller.
+    pub(super) fn build(rows: impl Iterator<Item = (NodeId, bool)>) -> Self {
+        Self::build_extents(rows.map(|(id, visible)| (id, visible, 0.0)))
+    }
+
+    // Core bounds row count; capacity and all child slots fit usize. Leaves are
+    // initialized before the reverse pass, and every internal child is in storage.
+    #[allow(clippy::indexing_slicing)]
+    fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
+        let rows: Vec<_> = rows
+            .map(|(id, visible, extent)| {
+                debug_assert!(extent.is_finite() && (0.0..=MAX_MAGNITUDE).contains(&extent));
+                Row {
+                    id,
+                    visible,
+                    extent,
+                }
+            })
+            .collect();
+        let capacity = rows.len().max(1).next_power_of_two();
+        let mut nodes = vec![TreeNode::default(); capacity * 2];
+        let mut positions = HashMap::with_capacity(rows.len());
+        for (position, row) in rows.iter().enumerate() {
+            let previous = positions.insert(row.id, RowPosition(position));
+            debug_assert!(previous.is_none(), "core child identities are unique");
+            nodes[capacity + position] = TreeNode {
+                summary: Self::leaf(row),
+                branch: if row.visible { capacity + position } else { 0 },
+            };
+        }
+        for cursor in (1..capacity).rev() {
+            nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
+        }
+        Self {
+            rows,
+            positions,
+            nodes,
+            capacity,
+            #[cfg(test)]
+            recomputations: 0,
+            #[cfg(test)]
+            cursor_visits: std::cell::Cell::new(0),
+        }
+    }
+
+    fn parent(cursor: usize, left: TreeNode, right: TreeNode) -> TreeNode {
+        TreeNode {
+            summary: left.summary.combine(right.summary),
+            branch: match (
+                left.summary.visible_count > 0,
+                right.summary.visible_count > 0,
+            ) {
+                (true, true) => cursor,
+                (true, false) => left.branch,
+                (false, _) => right.branch,
+            },
+        }
+    }
+
+    // A branch is cached only from this complete tree's children during build/update.
+    #[allow(clippy::indexing_slicing)]
+    fn branch(&self, cursor: usize) -> usize {
+        debug_assert!(cursor > 0 && cursor < self.nodes.len());
+        #[cfg(test)]
+        self.cursor_visits.set(self.cursor_visits.get() + 1);
+        self.nodes[cursor].branch
+    }
+
+    fn leaf(row: &Row) -> Summary {
+        Summary {
+            visible_count: usize::from(row.visible),
+            extent_sum: if row.visible { row.extent } else { 0.0 },
+        }
+    }
+
+    fn position(&self, id: NodeId) -> RowPosition {
+        *self
+            .positions
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("queries name indexed rows"))
+    }
+
+    // Positions originate in our identity map or a bounded tree descent.
+    #[allow(clippy::indexing_slicing)]
+    fn row(&self, position: RowPosition) -> &Row {
+        debug_assert!(position.0 < self.rows.len());
+        &self.rows[position.0]
+    }
+
+    // Same row-position invariant as `row`; rows never change order after build.
+    #[allow(clippy::indexing_slicing)]
+    fn row_mut(&mut self, position: RowPosition) -> &mut Row {
+        debug_assert!(position.0 < self.rows.len());
+        &mut self.rows[position.0]
+    }
+
+    // All tree cursors start at root or a valid leaf and remain below 2*capacity.
+    #[allow(clippy::indexing_slicing)]
+    fn summary(&self, cursor: usize) -> Summary {
+        debug_assert!(cursor > 0 && cursor < self.nodes.len());
+        self.nodes[cursor].summary
+    }
+
+    // A valid leaf's ancestors have both children in the complete tree allocation.
+    #[allow(clippy::indexing_slicing)]
+    fn update(&mut self, position: RowPosition) {
+        let mut cursor = self.capacity + position.0;
+        debug_assert!(position.0 < self.rows.len());
+        self.nodes[cursor] = TreeNode {
+            summary: Self::leaf(self.row(position)),
+            branch: if self.row(position).visible {
+                cursor
+            } else {
+                0
+            },
+        };
+        #[cfg(test)]
+        {
+            self.recomputations = 0;
+        }
+        while cursor > 1 {
+            cursor /= 2;
+            self.nodes[cursor] =
+                Self::parent(cursor, self.nodes[cursor * 2], self.nodes[cursor * 2 + 1]);
+            #[cfg(test)]
+            {
+                self.recomputations += 1;
+            }
+        }
+    }
+
+    /// Updates visibility in O(log n), retaining hidden rows' extent hints.
+    pub(super) fn set_visible(&mut self, id: NodeId, visible: bool) {
+        let position = self.position(id);
+        if self.row(position).visible != visible {
+            self.row_mut(position).visible = visible;
+            self.update(position);
+        }
+    }
+
+    /// Number of visible rows, including zero-extent rows.
+    pub(super) fn len(&self) -> usize {
+        self.summary(1).visible_count
+    }
+
+    /// Visible rows strictly before this identity, including when it is hidden.
+    pub(super) fn rank(&self, id: NodeId) -> usize {
+        self.prefix(self.position(id).0)
+    }
+
+    /// Visible count in the first `end` core-order rows.
+    pub(super) fn prefix(&self, end: usize) -> usize {
+        self.prefix_summary(RowPosition(end)).visible_count
+    }
+
+    fn prefix_summary(&self, end: RowPosition) -> Summary {
+        debug_assert!(end.0 <= self.rows.len());
+        if end.0 == self.capacity {
+            return self.summary(1);
+        }
+        let mut cursor = self.capacity + end.0;
+        let mut total = Summary::default();
+        // These disjoint left siblings partition the prefix. Prepending preserves
+        // core order and bounds rounding by tree height, independent of edit history.
+        while cursor > 1 {
+            if cursor & 1 == 1 {
+                total = self.summary(cursor - 1).combine(total);
+            }
+            cursor /= 2;
+        }
+        total
+    }
+
+    fn select_position(&self, rank: VisibleRank) -> Option<RowPosition> {
+        if rank.0 >= self.len() {
+            return None;
+        }
+        let mut remaining = rank.0;
+        let mut cursor = 1;
+        while cursor < self.capacity {
+            cursor *= 2;
+            let left = self.summary(cursor).visible_count;
+            if remaining >= left {
+                remaining -= left;
+                cursor += 1;
+            }
+        }
+        Some(RowPosition(cursor - self.capacity))
+    }
+
+    /// Identity at a visible rank, or None beyond the visible count.
+    pub(super) fn select(&self, rank: usize) -> Option<NodeId> {
+        self.select_position(VisibleRank(rank))
+            .map(|position| self.row(position).id)
+    }
+
+    /// Ordered window cursor; exhausted/hidden branches are skipped as subtrees.
+    pub(super) fn range(&self, first: usize, count: usize) -> impl Iterator<Item = NodeId> + '_ {
+        let mut pending = Vec::new();
+        if let Some(position) = self.select(first).map(|id| self.position(id)) {
+            let mut cursor = self.capacity + position.0;
+            pending.push(cursor);
+            while cursor > 1 {
+                if cursor & 1 == 0 && self.summary(cursor + 1).visible_count > 0 {
+                    pending.push(cursor + 1);
+                }
+                cursor /= 2;
+            }
+            pending.reverse();
+        }
+        std::iter::from_fn(move || {
+            if let Some(cursor) = pending.pop() {
+                let mut cursor = self.branch(cursor);
+                debug_assert!(cursor > 0);
+                while cursor < self.capacity {
+                    pending.push(cursor * 2 + 1);
+                    cursor = self.branch(cursor * 2);
+                }
+                return Some(self.row(RowPosition(cursor - self.capacity)).id);
+            }
+            None
+        })
+        .take(count)
+    }
+}
+
+// Extent queries are deliberately private until the precise placement/anchor stages.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "List B stages 5/6 consume measured extent queries"
+    )
+)]
+impl RowIndex {
+    /// Replaces a validated finite extent; invalid measurements leave the tree intact.
+    fn set_extent(&mut self, id: NodeId, extent: f64) -> bool {
+        if !extent.is_finite() || !(0.0..=MAX_MAGNITUDE).contains(&extent) {
+            return false;
+        }
+        let position = self.position(id);
+        self.row_mut(position).extent = extent;
+        self.update(position);
+        true
+    }
+
+    fn start(&self, id: NodeId, gap: f64, padding_start: f64) -> f64 {
+        padding_start + self.prefix_summary(self.position(id)).points(gap)
+    }
+
+    fn end(&self, id: NodeId, gap: f64, padding_start: f64) -> f64 {
+        let row = self.row(self.position(id));
+        self.start(id, gap, padding_start) + if row.visible { row.extent } else { 0.0 }
+    }
+
+    /// Caps only exposed length. Internal summaries retain uncapped navigation data.
+    fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
+        let summary = self.summary(1);
+        (padding_start
+            + padding_end
+            + summary.extent_sum
+            + count_points(summary.visible_count.saturating_sub(1)) * gap)
+            .min(MAX_MAGNITUDE)
+    }
+
+    /// First positive row whose end is strictly after offset, or None after all rows.
+    /// Gaps select the following positive row; zero rows still count for gap spacing.
+    fn seek(&self, offset: f64, gap: f64, padding_start: f64) -> Option<NodeId> {
+        if offset.is_nan() {
+            return None;
+        }
+        let mut cursor = 1;
+        let mut prefix = Summary::default();
+        if self.summary(cursor).extent_sum <= 0.0 {
+            return None;
+        }
+        while cursor < self.capacity {
+            cursor *= 2;
+            let left = self.summary(cursor);
+            let through_left = prefix.combine(left);
+            if left.visible_count == 0 || padding_start + through_left.points(gap) <= offset {
+                prefix = through_left;
+                cursor += 1;
+            }
+        }
+        if cursor - self.capacity >= self.rows.len() {
+            return None;
+        }
+        let row = self.row(RowPosition(cursor - self.capacity));
+        if row.visible && row.extent > 0.0 && self.end(row.id, gap, padding_start) > offset {
+            return Some(row.id);
+        }
+        // The charged interval can end in a gap or a zero row. Find the next
+        // positive subtree once, rather than root-searching each zero row.
+        while cursor > 1 {
+            if cursor & 1 == 0 && self.summary(cursor + 1).extent_sum > 0.0 {
+                cursor += 1;
+                while cursor < self.capacity {
+                    cursor *= 2;
+                    if self.summary(cursor).extent_sum <= 0.0 {
+                        cursor += 1;
+                    }
+                }
+                return Some(self.row(RowPosition(cursor - self.capacity)).id);
+            }
+            cursor /= 2;
+        }
+        None
+    }
+}
+
+fn count_points(count: usize) -> f64 {
+    f64::from(u32::try_from(count).unwrap_or_else(|_| unreachable!("core row budget fits u32")))
+}
+
+#[cfg(test)]
+mod tests;

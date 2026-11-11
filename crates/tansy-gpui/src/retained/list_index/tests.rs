@@ -1,0 +1,312 @@
+// Test vectors use locally bounded positions to compare the complete tree with a naive model.
+#![allow(clippy::indexing_slicing)]
+use super::*;
+
+fn id(position: usize) -> NodeId {
+    NodeId::new(u64::try_from(position + 2).unwrap_or_else(|_| unreachable!("bounded test value")))
+        .unwrap_or_else(|_| unreachable!("bounded test value"))
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() <= 1e-6, "{actual} != {expected}");
+}
+
+fn verify(index: &RowIndex, rows: &[(NodeId, bool, f64)], gap: f64) {
+    let mut count = 0;
+    let mut extent = 0.0;
+    let padding = 3.25;
+    let mut positive = Vec::new();
+    for (position, &(identity, visible, height)) in rows.iter().enumerate() {
+        assert_eq!(index.prefix(position), count);
+        assert_eq!(index.rank(identity), count);
+        let start = padding + extent + count_points(count) * gap;
+        close(index.start(identity, gap, padding), start);
+        close(
+            index.end(identity, gap, padding),
+            start + if visible { height } else { 0.0 },
+        );
+        if visible {
+            assert_eq!(index.select(count), Some(identity));
+            count += 1;
+            extent += height;
+            if height > 0.0 {
+                positive.push((identity, start, start + height));
+            }
+        }
+    }
+    assert_eq!(index.prefix(rows.len()), count);
+    assert_eq!(index.len(), count);
+    assert_eq!(index.select(count), None);
+    close(
+        index.total(gap, padding, 2.5),
+        (padding + 2.5 + extent + count_points(count.saturating_sub(1)) * gap).min(MAX_MAGNITUDE),
+    );
+    let expected: Vec<_> = rows.iter().filter(|row| row.1).map(|row| row.0).collect();
+    for first in [0, count / 2, count, count + 1] {
+        for length in [0, 1, 7, count + 1] {
+            assert_eq!(
+                index.range(first, length).collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .copied()
+                    .skip(first)
+                    .take(length)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+    for offset in [
+        -1.0,
+        0.0,
+        padding,
+        extent / 2.0,
+        extent + count_points(count) * gap + 10.0,
+    ]
+    .into_iter()
+    .chain(
+        positive
+            .iter()
+            .flat_map(|&(_, start, end)| [start, end, start.midpoint(end), end + gap / 2.0]),
+    ) {
+        let expected = positive
+            .iter()
+            .find(|&&(_, _, end)| end > offset)
+            .map(|row| row.0);
+        assert_eq!(
+            index.seek(offset, gap, padding),
+            expected,
+            "offset {offset}, gap {gap}"
+        );
+    }
+}
+
+#[test]
+fn deterministic_edit_stream_matches_naive() {
+    let mut random = 0x14ab_8391_u64;
+    let mut next = || {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        usize::try_from(random >> 32).unwrap_or_else(|_| unreachable!("bounded test value"))
+    };
+    let mut rows: Vec<_> = (0..97)
+        .map(|position| {
+            (
+                id(position),
+                position % 3 != 0,
+                f64::from(
+                    u32::try_from(position % 13)
+                        .unwrap_or_else(|_| unreachable!("bounded test value")),
+                ) / 8.0,
+            )
+        })
+        .collect();
+    let mut index = RowIndex::build_extents(rows.iter().copied());
+    for edit in 0..600 {
+        let position = next() % rows.len().max(1);
+        match next() % 5 {
+            0 if !rows.is_empty() => {
+                rows[position].1 = !rows[position].1;
+                index.set_visible(rows[position].0, rows[position].1);
+            }
+            1 if !rows.is_empty() => {
+                rows[position].2 = f64::from(
+                    u32::try_from(next() % 97)
+                        .unwrap_or_else(|_| unreachable!("bounded test value")),
+                ) / 8.0;
+                assert!(index.set_extent(rows[position].0, rows[position].2));
+                assert!(index.recomputations <= index.capacity.ilog2() as usize);
+            }
+            2 => {
+                rows.insert(
+                    position,
+                    (
+                        id(1000 + edit),
+                        next() % 2 == 0,
+                        f64::from(
+                            u32::try_from(next() % 17)
+                                .unwrap_or_else(|_| unreachable!("bounded test value")),
+                        ) / 8.0,
+                    ),
+                );
+                index = RowIndex::build_extents(rows.iter().copied());
+            }
+            3 if !rows.is_empty() => {
+                rows.remove(position);
+                index = RowIndex::build_extents(rows.iter().copied());
+            }
+            _ if !rows.is_empty() => {
+                let destination = next() % rows.len();
+                rows.swap(position, destination);
+                index = RowIndex::build_extents(rows.iter().copied());
+            }
+            _ => {}
+        }
+        verify(&index, &rows, if edit % 2 == 0 { 0.0 } else { 0.375 });
+    }
+}
+
+#[test]
+fn empty_zero_hidden_boundary_and_gap_cases() {
+    for length in [0, 1, 2, 3, 8, 97] {
+        for mask in 0..16 {
+            let rows: Vec<_> = (0..length)
+                .map(|position| {
+                    (
+                        id(position),
+                        mask & 1 == 0 || position % 3 != 0,
+                        if mask & 2 == 0 || position % 4 == 0 {
+                            2.0
+                        } else {
+                            0.0
+                        },
+                    )
+                })
+                .collect();
+            let index = RowIndex::build_extents(rows.iter().copied());
+            verify(&index, &rows, if mask & 4 == 0 { 0.0 } else { 1.0 });
+        }
+    }
+    let rows = [(id(0), true, 0.0), (id(1), false, 50.0), (id(2), true, 0.0)];
+    verify(&RowIndex::build_extents(rows.into_iter()), &rows, 2.0);
+}
+
+#[test]
+fn invalid_measurements_do_not_poison_and_hidden_hints_survive() {
+    let mut index = RowIndex::build_extents([(id(0), false, 7.0)].into_iter());
+    for invalid in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -1.0,
+        MAX_MAGNITUDE + 1.0,
+    ] {
+        assert!(!index.set_extent(id(0), invalid));
+        assert_eq!(
+            index.row(RowPosition(0)).extent.to_bits(),
+            7.0_f64.to_bits()
+        );
+    }
+    assert!(index.set_extent(id(0), 9.5));
+    close(index.total(0.0, 0.0, 0.0), 0.0);
+    index.set_visible(id(0), true);
+    close(index.total(0.0, 0.0, 0.0), 9.5);
+    assert_eq!(index.seek(f64::NAN, 0.0, 0.0), None);
+}
+
+#[test]
+fn fifty_thousand_precision_and_history_independent_updates() {
+    // Numerators / 7 are an exact rational reference independent of float summation.
+    let numerators: Vec<u32> = (0..50_000_u32)
+        .map(|position| 1 + position * 7919 % 997)
+        .collect();
+    let mut index = RowIndex::build_extents(
+        numerators
+            .iter()
+            .enumerate()
+            .map(|(position, &numerator)| (id(position), true, f64::from(numerator) / 7.0)),
+    );
+    assert_eq!(index.capacity, 65_536);
+    assert_eq!(size_of::<Summary>(), 16);
+    assert_eq!(size_of::<TreeNode>(), 24);
+    assert_eq!(index.nodes.len() * size_of::<TreeNode>(), 3_145_728);
+    assert_eq!(index.nodes.len() * size_of::<Summary>(), 2_097_152);
+    for end in [0, 1, 2, 127, 1023, 32767, 49999, 50_000] {
+        let numerator: u64 = numerators[..end]
+            .iter()
+            .map(|&value| u64::from(value))
+            .sum();
+        // This integer is < 2^53, so the conversion and rational division are exact
+        // up to a single final f64 rounding, not an accumulated naive sum.
+        let rational = f64::from(
+            u32::try_from(numerator).unwrap_or_else(|_| unreachable!("bounded test value")),
+        ) / 7.0;
+        close(index.prefix_summary(RowPosition(end)).extent_sum, rational);
+    }
+    let original: Vec<_> = index
+        .nodes
+        .iter()
+        .map(|summary| summary.summary.extent_sum.to_bits())
+        .collect();
+    let extent = index.row(RowPosition(23456)).extent;
+    for iteration in 0..200_000 {
+        assert!(index.set_extent(id(23456), if iteration % 2 == 0 { 0.3 } else { extent }));
+        assert_eq!(index.recomputations, 16);
+    }
+    assert_eq!(
+        index
+            .nodes
+            .iter()
+            .map(|summary| summary.summary.extent_sum.to_bits())
+            .collect::<Vec<_>>(),
+        original
+    );
+    for position in [0, 1, 127, 32000, 49999] {
+        let identity = id(position);
+        assert_eq!(index.select(position), Some(identity));
+        assert_eq!(
+            index.seek(
+                index.start(identity, 0.0, 0.0) + index.row(RowPosition(position)).extent / 2.0,
+                0.0,
+                0.0
+            ),
+            Some(identity)
+        );
+    }
+    let mut large =
+        RowIndex::build_extents([(id(0), true, MAX_MAGNITUDE), (id(1), true, 10.0)].into_iter());
+    close(large.total(2.0, 1.0, 1.0), MAX_MAGNITUDE);
+    assert!(large.start(id(1), 2.0, 1.0) > MAX_MAGNITUDE);
+    assert_eq!(large.seek(MAX_MAGNITUDE, 2.0, 1.0), Some(id(0)));
+    assert_eq!(large.seek(MAX_MAGNITUDE + 3.0, 2.0, 1.0), Some(id(1)));
+    large.set_visible(id(0), false);
+    close(large.total(2.0, 1.0, 1.0), 12.0);
+}
+
+#[test]
+fn sparse_window_cursor_bypasses_unary_paths() {
+    let mut index =
+        RowIndex::build((0..50_000).map(|position| (id(position), position % 4001 == 0)));
+    for toggled in [1, 4001, 9000, 49999] {
+        index.set_visible(id(toggled), true);
+        let expected: Vec<_> = index
+            .rows
+            .iter()
+            .filter(|row| row.visible)
+            .map(|row| row.id)
+            .collect();
+        for first in 0..expected.len() {
+            index.cursor_visits.set(0);
+            let window: Vec<_> = index.range(first, 7).collect();
+            assert_eq!(
+                window,
+                expected
+                    .iter()
+                    .copied()
+                    .skip(first)
+                    .take(7)
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                index.cursor_visits.get() <= 2 * window.len() + index.capacity.ilog2() as usize
+            );
+        }
+        index.set_visible(id(toggled), false);
+    }
+}
+
+#[test]
+fn seek_skips_fifty_thousand_zero_extent_rows() {
+    let index = RowIndex::build_extents((0..50_000).map(|position| {
+        (
+            id(position),
+            true,
+            if position == 49_999 { 1.0 } else { 0.0 },
+        )
+    }));
+    assert_eq!(index.len(), 50_000);
+    assert_eq!(index.seek(0.0, 0.0, 0.0), Some(id(49_999)));
+    assert_eq!(index.seek(1.0, 0.0, 0.0), None);
+    assert_eq!(index.seek(0.0, 0.25, 0.0), Some(id(49_999)));
+    assert_eq!(index.seek(12_499.75, 0.25, 0.0), Some(id(49_999)));
+}

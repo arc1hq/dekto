@@ -25,6 +25,7 @@ mod hit;
 mod interaction;
 mod layout;
 mod list;
+mod list_index;
 mod nodes;
 mod paint;
 mod scroll;
