@@ -5596,3 +5596,141 @@ fn a_fixed_list_realizes_its_whole_window_while_the_measured_budget_is_spent() -
     );
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn lb14t_non_unit_scale_large_prefix_rows_have_exact_shared_edges() -> TestResult {
+    const EXTENT: f64 = 200.0;
+    const RANK: u64 = 49_990;
+    for scale in [1.25, 2.0] {
+        for estimated in [false, true] {
+            let mut app = TestAppContext::single();
+            let (entity, cx) = app.add_window_view(|window, cx| {
+                window.set_scale_factor(scale);
+                surface(Rc::new(|_| {}), window, cx)
+            });
+            let mut ops = rows(50_000, ListAxis::Vertical, Some(0.0))?;
+            for op in &mut ops {
+                if let Op::Create {
+                    id: node,
+                    kind: Kind::View(props),
+                } = op
+                {
+                    if *node == id(LIST) {
+                        props.list = Some(if estimated {
+                            measured_config(ListAxis::Vertical, EXTENT, 0.0)?
+                        } else {
+                            config(ListAxis::Vertical, EXTENT, Some(0.0))?
+                        });
+                        props.style.height = Some(points(700.0));
+                    } else {
+                        props.style.height = Some(points(EXTENT));
+                    }
+                }
+            }
+            for chunk in ops.chunks(90_000) {
+                commit(cx, &entity, chunk.to_vec())?;
+            }
+            settle(cx);
+            wheel(cx, 9_998_000.0, false);
+            settle(cx);
+            wheel(cx, 0.5, false);
+            settle(cx);
+            assert_offset(cx, &entity, 9_998_000.5);
+            // Match GPUI's documented half-toward-zero snapping, using the exact
+            // logical prefix as an oracle independent of the renderer's f32 placement.
+            let snap = |value: f64| value.signum() * (value.abs() - 0.5).ceil();
+            let mut previous_bottom = None;
+            for rank in RANK..RANK + 4 {
+                let bounds = painted(cx, &entity, id(FIRST + rank)).ok_or("far row missing")?;
+                let start = f64::from(u32::try_from(rank)?) * EXTENT - 9_998_000.5;
+                let expected_top = snap(start * f64::from(scale));
+                let expected_bottom = snap((start + EXTENT) * f64::from(scale));
+                assert_eq!(
+                    bounds.top(),
+                    px(crate::style::number(expected_top) / scale),
+                    "scale {scale}, estimated {estimated}, rank {rank}"
+                );
+                assert_eq!(
+                    f64::from(f32::from(bounds.bottom()) * scale)
+                        .round()
+                        .to_bits(),
+                    expected_bottom.to_bits()
+                );
+                if let Some(previous_bottom) = previous_bottom {
+                    assert_eq!(
+                        previous_bottom,
+                        expected_top.to_bits(),
+                        "adjacent rows share an edge"
+                    );
+                }
+                previous_bottom = Some(expected_bottom.to_bits());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn lb14t_hidden_estimated_list_restores_its_anchor_after_edits() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    wheeled_wire_estimated_list(cx, &entity)?;
+    let before = drawn_rows(cx, &entity);
+    assert!(!before.is_empty());
+    let offset = anchored_offset(cx, &entity);
+    commit(cx, &entity, vec![hide(LIST, true)])?;
+    assert!(drawn_rows(cx, &entity).is_empty());
+    commit(cx, &entity, insert_rows(90_000, 5, FIRST))?;
+    // This row was measured at the origin, unlike the new rows' 20-point hints.
+    commit(cx, &entity, vec![remove(FIRST + 2)])?;
+    commit(cx, &entity, vec![hide(LIST, false)])?;
+    settle(cx);
+    assert_offset(cx, &entity, offset + 100.0 - 35.0);
+    assert_eq!(drawn_rows(cx, &entity), before);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn lb14t_wheel_on_unrelated_scroll_view_cancels_pending_list_reveal() -> TestResult {
+    const SCROLLER: u64 = 100_000;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = reveal_rows()?;
+    ops.extend([
+        view(
+            SCROLLER,
+            Props {
+                scroll: tansy_core::Scroll::Vertical,
+                style: sized(200.0, 100.0),
+                ..Props::default()
+            },
+        ),
+        view(
+            SCROLLER + 1,
+            styled(Style {
+                shrink: Some(NonNegative::new(0.0)?),
+                ..sized(200.0, 500.0)
+            }),
+        ),
+        append(SCROLLER, SCROLLER + 1),
+        append(0, SCROLLER),
+    ]);
+    pending_reveal_after(cx, &entity, ops)?;
+    let before = anchored_offset(cx, &entity);
+    let viewport = painted(cx, &entity, id(SCROLLER)).ok_or("unrelated viewport missing")?;
+    cx.simulate_event(gpui::ScrollEvent {
+        position: viewport.origin + point(px(50.0), px(50.0)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-25.0))),
+        ..Default::default()
+    });
+    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_offset(cx, &entity, before);
+    let offset = cx
+        .update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(SCROLLER)))
+        .ok_or("unrelated scroll state missing")?;
+    assert_eq!(offset.y.to_bits(), 25.0_f64.to_bits());
+    assert!(frames_until_idle(cx, 32) < 32);
+    assert_eq!(reveal_state(cx, &entity), (None, None));
+    assert_eq!(focus_state(cx, &entity), (Some(id(TARGET)), true));
+    Ok(())
+}

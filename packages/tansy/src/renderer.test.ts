@@ -1917,3 +1917,33 @@ test("production host forwarding reuses React-owned props", async () => {
   if (!output) throw new Error("Missing forwarding test bundle");
   runInNewContext(output);
 });
+
+test("List fixed and estimated mode switches emit exactly one list patch each", () => {
+  const runtime = realm(script);
+  runtime.api.virtualList(["a", "b"], 40, false, false);
+  runtime.drain();
+  for (const [index, estimated] of [true, false].entries()) {
+    runtime.api.virtualList(["a", "b"], 40, false, estimated);
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(index + 2);
+    expect(runtime.batches[index + 1]?.ops).toEqual([
+      {
+        op: "patch",
+        id: 65536,
+        props: {
+          list: {
+            set: {
+              axis: "vertical",
+              ...(estimated
+                ? { estimated_item_extent: 40 }
+                : { item_extent: 40 }),
+            },
+          },
+        },
+      },
+    ]);
+    runtime.api.virtualList(["a", "b"], 40, false, estimated);
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(index + 2);
+  }
+});
