@@ -1,4 +1,5 @@
-use crate::{NodeId, Overlay, Style};
+use crate::editing::{MAX_EDIT_REVISION, Utf16Offset};
+use crate::{MAX_TEXT_BYTES, NodeId, Overlay, Style, ValueError};
 
 /// Three-way property update; absence defaults to Keep.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -414,17 +415,307 @@ pub enum EventKind {
         /// Modifier snapshot.
         modifiers: Modifiers,
     },
+    /// Full snapshot of an editable field after a native text, selection or
+    /// composition change. Delivery may skip intermediate snapshots of one node.
+    ChangeText(TextChange),
 }
 
 impl EventKind {
     /// Authoritative priority mapping shared by constructors and wire encoding.
+    ///
+    /// `ChangeText` is discrete so that its state is committed before the handler of
+    /// any later discrete event (submit, blur, press) runs.
     #[must_use]
     pub const fn priority(&self) -> Priority {
         match self {
+            Self::Press
+            | Self::Focus
+            | Self::Blur
+            | Self::KeyDown { .. }
+            | Self::KeyUp { .. }
+            | Self::ChangeText(_) => Priority::Discrete,
+        }
+    }
+
+    /// Authoritative delivery mapping: the transport routes every event by this table
+    /// and nothing else, so a kind's delivery class cannot vary per event.
+    #[must_use]
+    pub const fn delivery(&self) -> Delivery {
+        match self {
             Self::Press | Self::Focus | Self::Blur | Self::KeyDown { .. } | Self::KeyUp { .. } => {
-                Priority::Discrete
+                Delivery::Ordered
+            }
+            Self::ChangeText(_) => Delivery::Latest(Channel::Text),
+        }
+    }
+
+    /// UTF-8 bytes of the variable-length strings this event owns: the key name of a
+    /// key event (at most `MAX_KEY_BYTES`) or the text of a `ChangeText` (at most
+    /// `MAX_TEXT_BYTES`). Payload-free kinds report zero. The transport charges this
+    /// against its byte budgets; fixed-size fields are covered by its per-entry overhead.
+    #[must_use]
+    pub fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Press | Self::Focus | Self::Blur => 0,
+            Self::KeyDown { key, .. } | Self::KeyUp { key, .. } => key.as_str().len(),
+            Self::ChangeText(change) => change.text().len(),
+        }
+    }
+}
+
+/// How the transport carries an event. Always derived from the kind by
+/// [`EventKind::delivery`], never chosen per event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Delivery {
+    /// FIFO in post order, bounded; an event refused at post is never delivered.
+    Ordered,
+    /// Only the newest value per (node, channel) must arrive; intermediate values may be
+    /// coalesced, but the newest value of a live node is never dropped.
+    Latest(Channel),
+}
+
+/// A latest-value stream: each node has at most one value per channel in flight.
+/// Variants are added together with the event kind that uses them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Channel {
+    /// Editable text state carried by `change_text`.
+    Text,
+}
+
+/// Direction-preserving selection in UTF-16 code units of the snapshot's text. A caret
+/// has `anchor == head`; `head < anchor` is a backward selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextSelection {
+    /// Fixed end of the selection.
+    pub anchor: Utf16Offset,
+    /// Active end of the selection, where the caret is drawn.
+    pub head: Utf16Offset,
+}
+
+/// Ordered range in UTF-16 code units of the snapshot's text; `start == end` is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextRange {
+    /// First code unit of the range.
+    pub start: Utf16Offset,
+    /// One past the last code unit of the range.
+    pub end: Utf16Offset,
+}
+
+/// Validated `change_text` payload. Construction guarantees that `text` has at most
+/// `MAX_TEXT_BYTES` UTF-8 bytes, that `revision` is at most `MAX_EDIT_REVISION`
+/// (2^53 - 1), and that every selection and composing offset is a scalar boundary no
+/// greater than the text's UTF-16 length, so none splits a surrogate pair. A composing
+/// range also has `start <= end`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "TextChangeWire", into = "TextChangeWire")
+)]
+pub struct TextChange {
+    text: String,
+    revision: u64,
+    selection: TextSelection,
+    composing: Option<TextRange>,
+}
+
+impl TextChange {
+    /// Validates a snapshot of native edit state before it can be posted or encoded.
+    ///
+    /// # Errors
+    /// Returns `TextLength` for oversized text, `EditRevision` for a revision above
+    /// `MAX_EDIT_REVISION`, `SelectionOffset` for a selection endpoint past the end of
+    /// the text or inside a surrogate pair, and `ComposingRange` for a reversed composing
+    /// range or one with such an endpoint.
+    pub fn new(
+        text: String,
+        revision: u64,
+        selection: TextSelection,
+        composing: Option<TextRange>,
+    ) -> Result<Self, ValueError> {
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(ValueError::TextLength { bytes: text.len() });
+        }
+        if revision > MAX_EDIT_REVISION {
+            return Err(ValueError::EditRevision {
+                value: revision,
+                maximum: MAX_EDIT_REVISION,
+            });
+        }
+        for offset in [selection.anchor, selection.head] {
+            if !is_scalar_boundary(&text, offset) {
+                return Err(ValueError::SelectionOffset { offset: offset.0 });
             }
         }
+        if let Some(range) = composing
+            && (range.start > range.end
+                || !is_scalar_boundary(&text, range.start)
+                || !is_scalar_boundary(&text, range.end))
+        {
+            return Err(ValueError::ComposingRange {
+                start: range.start.0,
+                end: range.end.0,
+            });
+        }
+        Ok(Self {
+            text,
+            revision,
+            selection,
+            composing,
+        })
+    }
+
+    /// Complete field text, at most `MAX_TEXT_BYTES` UTF-8 bytes.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Edit-state revision of this snapshot, at most `MAX_EDIT_REVISION`. It is the
+    /// field's own counter, not the tree revision.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Selection in UTF-16 code units of [`Self::text`], on scalar boundaries.
+    #[must_use]
+    pub const fn selection(&self) -> TextSelection {
+        self.selection
+    }
+
+    /// Marked (input-method composition) range in UTF-16 code units of
+    /// [`Self::text`], or `None` when no composition is in progress.
+    #[must_use]
+    pub const fn composing(&self) -> Option<TextRange> {
+        self.composing
+    }
+}
+
+/// Whether `offset` UTF-16 code units into `text` is within the text and not inside a
+/// surrogate pair. Linear in the text before the offset.
+fn is_scalar_boundary(text: &str, offset: Utf16Offset) -> bool {
+    let mut units = 0;
+    for character in text.chars() {
+        if units >= offset.0 {
+            break;
+        }
+        units += character.len_utf16();
+    }
+    units == offset.0
+}
+
+/// Decodes `T` only from a map. Derived struct decoding also accepts a sequence, which
+/// the TypeScript schema rejects; both decoders must give the same outcome.
+#[cfg(feature = "serde")]
+struct MapOnly<T>(T);
+
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize> serde::Serialize for MapOnly<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for MapOnly<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MapVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for MapVisitor<T> {
+            type Value = T;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("an object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer
+            .deserialize_map(MapVisitor(std::marker::PhantomData))
+            .map(Self)
+    }
+}
+
+/// Decodes a field that must be present but may be `null`; a derived `Option` field
+/// would otherwise treat absence as `null`.
+#[cfg(feature = "serde")]
+fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    serde::Deserialize::deserialize(deserializer)
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextSelectionWire {
+    anchor: usize,
+    head: usize,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextRangeWire {
+    start: usize,
+    end: usize,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextChangeWire {
+    text: String,
+    revision: u64,
+    selection: MapOnly<TextSelectionWire>,
+    #[serde(deserialize_with = "required_nullable")]
+    composing: Option<MapOnly<TextRangeWire>>,
+}
+
+#[cfg(feature = "serde")]
+impl From<TextChange> for TextChangeWire {
+    fn from(change: TextChange) -> Self {
+        Self {
+            text: change.text,
+            revision: change.revision,
+            selection: MapOnly(TextSelectionWire {
+                anchor: change.selection.anchor.0,
+                head: change.selection.head.0,
+            }),
+            composing: change.composing.map(|range| {
+                MapOnly(TextRangeWire {
+                    start: range.start.0,
+                    end: range.end.0,
+                })
+            }),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TextChangeWire> for TextChange {
+    type Error = ValueError;
+
+    fn try_from(wire: TextChangeWire) -> Result<Self, Self::Error> {
+        let MapOnly(selection) = wire.selection;
+        Self::new(
+            wire.text,
+            wire.revision,
+            TextSelection {
+                anchor: Utf16Offset(selection.anchor),
+                head: Utf16Offset(selection.head),
+            },
+            wire.composing.map(|MapOnly(range)| TextRange {
+                start: Utf16Offset(range.start),
+                end: Utf16Offset(range.end),
+            }),
+        )
     }
 }
 
@@ -492,6 +783,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
                 key: crate::Key,
                 modifiers: Modifiers,
             },
+            ChangeText(TextChange),
         }
         Ok(match Input::deserialize(deserializer)? {
             Input::Press {} => Self::Press,
@@ -507,6 +799,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
                 repeat,
             },
             Input::KeyUp { key, modifiers } => Self::KeyUp { key, modifiers },
+            Input::ChangeText(change) => Self::ChangeText(change),
         })
     }
 }

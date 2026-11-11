@@ -415,3 +415,190 @@ fn list_measurements_enforce_every_bound_and_name_the_field() {
         }
     }
 }
+
+fn selection(anchor: usize, head: usize) -> TextSelection {
+    TextSelection {
+        anchor: editing::Utf16Offset(anchor),
+        head: editing::Utf16Offset(head),
+    }
+}
+
+fn range(start: usize, end: usize) -> TextRange {
+    TextRange {
+        start: editing::Utf16Offset(start),
+        end: editing::Utf16Offset(end),
+    }
+}
+
+fn change(text: &str, anchor: usize, head: usize) -> Result<TextChange, ValueError> {
+    TextChange::new(text.to_owned(), 1, selection(anchor, head), None)
+}
+
+fn composing(text: &str, start: usize, end: usize) -> Result<TextChange, ValueError> {
+    TextChange::new(text.to_owned(), 1, selection(0, 0), Some(range(start, end)))
+}
+
+fn text_wire() -> Value {
+    json!({"node":65536,"kind":"change_text","priority":"discrete","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3}})
+}
+
+#[test]
+fn delivery_and_priority_tables_cover_every_kind() {
+    let key = Key::new("enter".into()).unwrap();
+    let text = TextChange::new("é😀".into(), 3, selection(3, 1), Some(range(1, 3))).unwrap();
+    // The match is exhaustive so that a new kind fails to compile until it has a row.
+    let row = |kind: &EventKind| match kind {
+        EventKind::Press | EventKind::Focus | EventKind::Blur => (Delivery::Ordered, 0),
+        EventKind::KeyDown { .. } | EventKind::KeyUp { .. } => (Delivery::Ordered, 5),
+        EventKind::ChangeText(_) => (Delivery::Latest(Channel::Text), 6),
+    };
+    let kinds = [
+        EventKind::Press,
+        EventKind::Focus,
+        EventKind::Blur,
+        EventKind::KeyDown {
+            key: key.clone(),
+            modifiers: Modifiers::default(),
+            repeat: false,
+        },
+        EventKind::KeyUp {
+            key,
+            modifiers: Modifiers::default(),
+        },
+        EventKind::ChangeText(text),
+    ];
+    for kind in kinds {
+        let (delivery, payload) = row(&kind);
+        assert_eq!(kind.priority(), Priority::Discrete, "{kind:?}");
+        assert_eq!(kind.delivery(), delivery, "{kind:?}");
+        assert_eq!(kind.payload_bytes(), payload, "{kind:?}");
+    }
+}
+
+#[test]
+fn change_text_bounds_text_bytes_and_revision() {
+    let largest = "a".repeat(MAX_TEXT_BYTES);
+    let event = EventKind::ChangeText(
+        TextChange::new(largest.clone(), 0, selection(0, MAX_TEXT_BYTES), None).unwrap(),
+    );
+    assert_eq!(event.payload_bytes(), MAX_TEXT_BYTES);
+    // The bound is UTF-8 bytes, not UTF-16 units: half as many two-byte scalars fit.
+    assert!(change(&"é".repeat(MAX_TEXT_BYTES / 2), 0, 0).is_ok());
+    for text in [
+        format!("{largest}a"),
+        format!("{}a", "é".repeat(MAX_TEXT_BYTES / 2)),
+    ] {
+        assert_eq!(
+            change(&text, 0, 0),
+            Err(ValueError::TextLength {
+                bytes: MAX_TEXT_BYTES + 1
+            })
+        );
+        let mut wire = text_wire();
+        wire["text"] = json!(text);
+        wire["selection"] = json!({"anchor":0,"head":0});
+        wire["composing"] = json!(null);
+        assert!(serde_json::from_value::<Event>(wire).is_err());
+    }
+    let maximum = editing::MAX_EDIT_REVISION;
+    let accepted = TextChange::new(String::new(), maximum, selection(0, 0), None).unwrap();
+    assert_eq!(accepted.revision(), maximum);
+    assert_eq!(
+        TextChange::new(String::new(), maximum + 1, selection(0, 0), None),
+        Err(ValueError::EditRevision {
+            value: maximum + 1,
+            maximum
+        })
+    );
+    for revision in [json!(maximum + 1), json!(u64::MAX), json!(1e3), json!(-1)] {
+        let mut wire = text_wire();
+        wire["revision"] = revision.clone();
+        assert!(serde_json::from_value::<Event>(wire).is_err(), "{revision}");
+    }
+}
+
+#[test]
+fn change_text_selection_must_be_scalar_boundaries_within_utf16_length() {
+    // "a😀é" is 1 + 2 + 1 UTF-16 units; offset 2 splits the surrogate pair.
+    let text = "a😀é";
+    for offset in [0, 1, 3, 4] {
+        let accepted = change(text, offset, 4 - offset).unwrap();
+        assert_eq!(accepted.selection(), selection(offset, 4 - offset));
+    }
+    for (anchor, head, rejected) in [(2, 0, 2), (0, 2, 2), (5, 0, 5), (0, 7, 7), (1, 6, 6)] {
+        assert_eq!(
+            change(text, anchor, head),
+            Err(ValueError::SelectionOffset { offset: rejected })
+        );
+    }
+    // A UTF-8 byte offset (é is two bytes) is not a valid UTF-16 offset.
+    assert!(change("é", 0, 2).is_err());
+    assert!(change("", 0, 1).is_err());
+}
+
+#[test]
+fn change_text_composing_must_be_an_ordered_scalar_range() {
+    let text = "a😀é";
+    for (start, end) in [(0, 0), (1, 3), (3, 4), (0, 4), (4, 4)] {
+        let accepted = composing(text, start, end).unwrap();
+        assert_eq!(accepted.composing(), Some(range(start, end)));
+    }
+    assert_eq!(change(text, 0, 0).unwrap().composing(), None);
+    for (start, end) in [(3, 1), (0, 2), (2, 3), (2, 2), (0, 5), (5, 5)] {
+        assert_eq!(
+            composing(text, start, end),
+            Err(ValueError::ComposingRange { start, end }),
+            "{start}..{end}"
+        );
+    }
+    // Selection is validated first, so a bad selection reports the selection.
+    assert_eq!(
+        TextChange::new(text.into(), 1, selection(2, 0), Some(range(3, 1))),
+        Err(ValueError::SelectionOffset { offset: 2 })
+    );
+}
+
+#[test]
+fn change_text_wire_is_exact_and_rejects_lone_surrogates() {
+    let event = Event {
+        node: id(65536),
+        kind: EventKind::ChangeText(
+            TextChange::new("a😀".into(), 9, selection(3, 1), Some(range(1, 3))).unwrap(),
+        ),
+    };
+    let wire = json!(&event);
+    assert_eq!(wire, text_wire());
+    assert_eq!(
+        serde_json::from_value::<Event>(wire.clone()).unwrap(),
+        event
+    );
+    let mut caret = wire.clone();
+    caret["composing"] = json!(null);
+    let decoded = serde_json::from_value::<Event>(caret.clone()).unwrap();
+    assert_eq!(json!(decoded), caret);
+    // serde_json refuses unpaired surrogate escapes, so no Rust String can carry one.
+    for text in [r"\ud800", r"\udc00", r"a\ude00\ud83d"] {
+        let lone = format!(
+            r#"{{"node":65536,"kind":"change_text","text":"{text}","revision":1,"selection":{{"anchor":0,"head":0}},"composing":null,"priority":"discrete"}}"#
+        );
+        assert!(serde_json::from_str::<Event>(&lone).is_err(), "{text}");
+    }
+    let mut missing = wire.clone();
+    missing.as_object_mut().unwrap().remove("composing");
+    assert!(serde_json::from_value::<Event>(missing).is_err());
+    // Derived struct decoding would accept sequences; the wire allows only objects.
+    for (field, value) in [("selection", json!([3, 1])), ("composing", json!([1, 3]))] {
+        let mut sequence = wire.clone();
+        sequence[field] = value;
+        assert!(
+            serde_json::from_value::<Event>(sequence).is_err(),
+            "{field}"
+        );
+    }
+    let mut extra = wire.clone();
+    extra["selection"]["direction"] = json!("backward");
+    assert!(serde_json::from_value::<Event>(extra).is_err());
+    let mut invalid = wire;
+    invalid["priority"] = json!("default");
+    assert!(serde_json::from_value::<Event>(invalid).is_err());
+}

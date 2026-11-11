@@ -19,11 +19,15 @@ fn shared_fixture_outcomes() {
         }
         if let Some(events) = fixture.get("events") {
             for entry in events.as_array().unwrap() {
+                let decoded = serde_json::from_value::<Event>(entry["event"].clone());
                 assert_eq!(
-                    serde_json::from_value::<Event>(entry["event"].clone()).is_err(),
+                    decoded.is_err(),
                     entry.get("decode_error") == Some(&json!(true)),
                     "{path:?}: {entry}"
                 );
+                if let Ok(event) = decoded {
+                    assert_eq!(json!(event), entry["event"], "{path:?}: round trip");
+                }
             }
         }
         for root in fixture["roots"].as_array().unwrap() {

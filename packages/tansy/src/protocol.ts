@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 8 as const;
+export const PROTOCOL_VERSION = 9 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -127,10 +127,32 @@ export interface KeyUpEvent {
 export interface KeyEvent extends KeyUpEvent {
   repeat: boolean;
 }
+/** UTF-16 selection: `anchor === head` is a caret, `head < anchor` is backward. */
+export interface TextSelection {
+  anchor: number;
+  head: number;
+}
+/** Ordered UTF-16 range: `start <= end`; `start === end` is empty. */
+export interface TextRange {
+  start: number;
+  end: number;
+}
+/**
+ * Full snapshot of a native editable field. Delivery is latest-value: snapshots of
+ * one node arrive in revision order, but intermediate revisions may be skipped.
+ * `composing` is the marked input-method range, or null when none is in progress.
+ */
+export interface ChangeTextEvent {
+  text: string;
+  revision: number;
+  selection: TextSelection;
+  composing: TextRange | null;
+}
 export type Event = { node: NodeId; priority: "discrete" } & (
   | { kind: "press" | "focus" | "blur" }
   | ({ kind: "key_down" } & KeyEvent)
   | ({ kind: "key_up" } & KeyUpEvent)
+  | ({ kind: "change_text" } & ChangeTextEvent)
 );
 export type Reason =
   | { code: "version"; actual: number; expected: number }
@@ -161,3 +183,5 @@ export type ApplyError =
 
 /** Maximum UTF-8 byte length of a native key name; mirrors tansy-core. */
 export const MAX_KEY_BYTES = 32;
+/** Maximum UTF-8 byte length of one string, including event text; mirrors tansy-core. */
+export const MAX_TEXT_BYTES = 1_048_576;

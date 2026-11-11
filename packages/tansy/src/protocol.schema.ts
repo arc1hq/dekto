@@ -1,6 +1,6 @@
 import { z } from "zod";
 /** Every wire change requires a matching native version. */
-import { MAX_KEY_BYTES, PROTOCOL_VERSION } from "./protocol.js";
+import { MAX_KEY_BYTES, MAX_TEXT_BYTES, PROTOCOL_VERSION } from "./protocol.js";
 
 import { MAX_LAYOUT_POINTS } from "./style.js";
 
@@ -164,6 +164,36 @@ const key = z
       value.length > 0 &&
       new TextEncoder().encode(value).length <= MAX_KEY_BYTES,
   );
+const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
+/** Rust strings cannot hold an unpaired surrogate, so the wire cannot either. */
+const wellFormed = (value: string) => {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (isHighSurrogate(unit) && isLowSurrogate(value.charCodeAt(index + 1)))
+      index++;
+    else if (isHighSurrogate(unit) || isLowSurrogate(unit)) return false;
+  }
+  return true;
+};
+// Every UTF-16 unit encodes to at least one UTF-8 byte, so the length test is a
+// cheap early rejection before encoding.
+const eventText = z
+  .string()
+  .refine(
+    (value) =>
+      value.length <= MAX_TEXT_BYTES &&
+      wellFormed(value) &&
+      new TextEncoder().encode(value).length <= MAX_TEXT_BYTES,
+  );
+/** Offset within `text` that does not split a surrogate pair. */
+const scalarBoundary = (text: string, offset: number) =>
+  offset <= text.length &&
+  !(
+    isHighSurrogate(text.charCodeAt(offset - 1)) &&
+    isLowSurrogate(text.charCodeAt(offset))
+  );
+const utf16Offset = z.number().int().min(0);
 const eventBase = { node: id, priority: z.literal("discrete") };
 export const eventSchema = z.union([
   z.strictObject({ ...eventBase, kind: z.enum(["press", "focus", "blur"]) }),
@@ -180,6 +210,26 @@ export const eventSchema = z.union([
     key,
     modifiers: modifiersSchema,
   }),
+  z
+    .strictObject({
+      ...eventBase,
+      kind: z.literal("change_text"),
+      text: eventText,
+      revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      selection: z.strictObject({ anchor: utf16Offset, head: utf16Offset }),
+      composing: z
+        .strictObject({ start: utf16Offset, end: utf16Offset })
+        .nullable(),
+    })
+    .refine(
+      (event) =>
+        scalarBoundary(event.text, event.selection.anchor) &&
+        scalarBoundary(event.text, event.selection.head) &&
+        (event.composing === null ||
+          (event.composing.start <= event.composing.end &&
+            scalarBoundary(event.text, event.composing.start) &&
+            scalarBoundary(event.text, event.composing.end))),
+    ),
 ]);
 export const reasonSchema = z.union([
   z.strictObject({

@@ -42,6 +42,25 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
                 object.set("modifiers", encode_modifiers(ctx, *modifiers)?)?;
                 "key_up"
             }
+            EventKind::ChangeText(change) => {
+                object.set("text", change.text())?;
+                object.set("revision", change.revision())?;
+                let selection = Object::new(ctx.clone())?;
+                selection.set("anchor", change.selection().anchor.0)?;
+                selection.set("head", change.selection().head.0)?;
+                object.set("selection", selection)?;
+                let composing = match change.composing() {
+                    Some(range) => {
+                        let object = Object::new(ctx.clone())?;
+                        object.set("start", range.start.0)?;
+                        object.set("end", range.end.0)?;
+                        object.into_value()
+                    }
+                    None => Value::new_null(ctx.clone()),
+                };
+                object.set("composing", composing)?;
+                "change_text"
+            }
         },
     )?;
     object.set(

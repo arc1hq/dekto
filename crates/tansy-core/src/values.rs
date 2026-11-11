@@ -65,6 +65,35 @@ pub enum ValueError {
         /// Rejected byte length.
         bytes: usize,
     },
+    /// Event text exceeds `MAX_TEXT_BYTES`.
+    #[error("text length {bytes} exceeds {} UTF-8 bytes", crate::MAX_TEXT_BYTES)]
+    TextLength {
+        /// Rejected byte length.
+        bytes: usize,
+    },
+    /// Editing revision exceeds the exact JavaScript integer range.
+    #[error("revision {value} exceeds {maximum}")]
+    EditRevision {
+        /// Rejected primitive.
+        value: u64,
+        /// Inclusive upper bound.
+        maximum: u64,
+    },
+    /// Selection endpoint is past the text's UTF-16 length or splits a surrogate pair.
+    #[error("selection offset {offset} is not a UTF-16 scalar boundary of the text")]
+    SelectionOffset {
+        /// Rejected UTF-16 offset.
+        offset: usize,
+    },
+    /// Composing range is reversed, past the text's UTF-16 length or splits a
+    /// surrogate pair.
+    #[error("composing range {start}..{end} is not an ordered UTF-16 scalar range of the text")]
+    ComposingRange {
+        /// Rejected start offset.
+        start: usize,
+        /// Rejected end offset.
+        end: usize,
+    },
 }
 
 macro_rules! scalar {

@@ -64,7 +64,7 @@ fn usage_and_bounded_bundle() -> TestResult {
 #[test]
 fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult {
     for source in [
-        "__tansy.acknowledge({version:8});__tansy.commit({bad:true})",
+        "__tansy.acknowledge({version:9});__tansy.commit({bad:true})",
         "__tansy.acknowledge({version:3})",
         "throw Error('evaluation failed')",
     ] {
@@ -117,7 +117,7 @@ fn apply_failure_reaches_runtime_and_stops_it() -> TestResult {
     let (sender, outputs) = mpsc::channel();
     let runtime = tansy_js::spawn(
         options(
-            "__tansy.acknowledge({version:8});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
+            "__tansy.acknowledge({version:9});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
         ),
         move |output| {
             let _ = sender.send(output);
@@ -158,7 +158,7 @@ fn shutdown_interrupts_busy_engine_and_releases_full_renderer_queue() -> TestRes
         let (sender, outputs) = mpsc::channel();
         let runtime = tansy_js::spawn(
             options(if full {
-                "__tansy.acknowledge({version:8});__tansy.commit({version:8,ops:[]})"
+                "__tansy.acknowledge({version:9});__tansy.commit({version:9,ops:[]})"
             } else {
                 "console.log('entering loop');while(true){}"
             }),
@@ -290,11 +290,11 @@ fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
         }
     };
     let source = r"
-        __tansy.acknowledge({version:8});
+        __tansy.acknowledge({version:9});
         __tansy.listen({event(){
-            __tansy.commit({version:8,ops:[]});
+            __tansy.commit({version:9,ops:[]});
         },fatal(){}});
-        __tansy.commit({version:8,ops:[
+        __tansy.commit({version:9,ops:[
             {op:'create',id:65536,kind:{view:{
                 press:true,style:{width:{percent:100},height:{percent:100}}
             }}},
@@ -330,7 +330,7 @@ mod stall;
 fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish() -> TestResult {
     let native = Headless::new()?;
     let mut session = Session::new(None);
-    session.start(options("__tansy.acknowledge({version:8})"), native.handle());
+    session.start(options("__tansy.acknowledge({version:9})"), native.handle());
     session.apply_error(ApplyError::Batch {
         reason: Reason::Revision,
     });

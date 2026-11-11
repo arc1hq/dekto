@@ -156,7 +156,7 @@ fn wrong_version_is_batch_error() {
         Err(ApplyError::Batch {
             reason: Reason::Version {
                 actual: 1,
-                expected: 8
+                expected: 9
             }
         })
     );

@@ -29,7 +29,7 @@ fn fatal_slot_survives_full_queue_and_rejects_later_events() -> TestResult {
     handle.apply_error(ApplyError::Batch {
         reason: tansy_core::Reason::Version {
             actual: 1,
-            expected: 8,
+            expected: 9,
         },
     })?;
     assert!(matches!(handle.event(event), Err(Error::Stopped)));
@@ -92,7 +92,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
     let mut reasons = vec![
         Reason::Version {
             actual: 1,
-            expected: 8,
+            expected: 9,
         },
         Reason::Revision,
         Reason::Id {
@@ -163,7 +163,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
             serde_json::to_value(&event)?
         );
         let keys = crate::decode::Keys::new(&ctx)?;
-        let value: Value = ctx.eval("({version:8,ops:[]})")?;
+        let value: Value = ctx.eval("({version:9,ops:[]})")?;
         assert_eq!(
             crate::decode::benchmark_batch::<false>(value.clone(), &keys)?,
             crate::decode::batch(value, &keys)?
@@ -175,7 +175,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
 #[test]
 fn malformed_registration_preserves_session_and_listeners() -> TestResult {
     let outputs = manual(
-        "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:8});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:8,ops:[]})",
+        "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:9});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:9,ops:[]})",
         vec![Step::Ordered(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
@@ -245,7 +245,7 @@ fn check_envelope_encoders(
     parent: tansy_core::NodeId,
 ) -> TestResult {
     let startup = Startup {
-        version: 8,
+        version: 9,
         roots: vec![parent, id],
     };
     ctx.globals()
@@ -263,9 +263,9 @@ fn check_envelope_encoders(
         (
             encode::Fatal::Version {
                 actual: 2,
-                expected: 8,
+                expected: 9,
             },
-            serde_json::json!({"kind":"version","actual":2,"expected":8}),
+            serde_json::json!({"kind":"version","actual":2,"expected":9}),
         ),
     ] {
         ctx.globals().set("encoded", encode::fatal(ctx, &fatal)?)?;
@@ -315,32 +315,33 @@ fn keyboard_events_encode_owned_payloads() -> TestResult {
 }
 
 #[test]
-fn shared_keyboard_payload_validation_precedes_live_encoding() -> TestResult {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../fixtures/protocol/keyboard-events.json"
-    ))?;
+fn shared_event_payload_validation_precedes_live_encoding() -> TestResult {
     let runtime = rquickjs::Runtime::new()?;
     let context = rquickjs::Context::full(&runtime)?;
-    context.with(|ctx| -> TestResult {
-        for entry in fixture
-            .get("events")
-            .and_then(serde_json::Value::as_array)
-            .ok_or("missing event fixtures")?
-        {
-            let decoded =
-                serde_json::from_value::<Event>(entry.get("event").ok_or("missing event")?.clone());
-            if entry.get("decode_error") == Some(&serde_json::json!(true)) {
-                assert!(decoded.is_err());
-            } else {
-                let event = decoded?;
-                ctx.globals().set("encoded", encode::event(&ctx, &event)?)?;
-                let json: String = ctx.eval("JSON.stringify(encoded)")?;
-                assert_eq!(
-                    serde_json::from_str::<serde_json::Value>(&json)?,
-                    *entry.get("event").ok_or("missing event")?
-                );
+    for source in [
+        include_str!("../../../../fixtures/protocol/keyboard-events.json"),
+        include_str!("../../../../fixtures/protocol/text-events.json"),
+    ] {
+        let fixture: serde_json::Value = serde_json::from_str(source)?;
+        context.with(|ctx| -> TestResult {
+            for entry in fixture
+                .get("events")
+                .and_then(serde_json::Value::as_array)
+                .ok_or("missing event fixtures")?
+            {
+                let wire = entry.get("event").ok_or("missing event")?;
+                let decoded = serde_json::from_value::<Event>(wire.clone());
+                if entry.get("decode_error") == Some(&serde_json::json!(true)) {
+                    assert!(decoded.is_err(), "{wire}");
+                } else {
+                    ctx.globals()
+                        .set("encoded", encode::event(&ctx, &decoded?)?)?;
+                    let json: String = ctx.eval("JSON.stringify(encoded)")?;
+                    assert_eq!(serde_json::from_str::<serde_json::Value>(&json)?, *wire);
+                }
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

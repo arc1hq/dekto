@@ -1,0 +1,822 @@
+{
+  "roots": [],
+  "steps": [],
+  "events": [
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "",
+        "revision": 0,
+        "selection": {
+          "anchor": 0,
+          "head": 0
+        },
+        "composing": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "ab",
+        "revision": 2,
+        "selection": {
+          "anchor": 2,
+          "head": 2
+        },
+        "composing": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 7,
+        "selection": {
+          "anchor": 5,
+          "head": 1
+        },
+        "composing": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "a\ud83d\ude00b",
+        "revision": 3,
+        "selection": {
+          "anchor": 3,
+          "head": 3
+        },
+        "composing": {
+          "start": 1,
+          "end": 3
+        }
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "a\ud83d\ude00b",
+        "revision": 4,
+        "selection": {
+          "anchor": 1,
+          "head": 1
+        },
+        "composing": {
+          "start": 1,
+          "end": 1
+        }
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "a\ud83d\ude00b",
+        "revision": 5,
+        "selection": {
+          "anchor": 4,
+          "head": 0
+        },
+        "composing": {
+          "start": 0,
+          "end": 4
+        }
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "\u00e9",
+        "revision": 1,
+        "selection": {
+          "anchor": 1,
+          "head": 0
+        },
+        "composing": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "x",
+        "revision": 9007199254740991,
+        "selection": {
+          "anchor": 0,
+          "head": 1
+        },
+        "composing": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1.5,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": -1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 9007199254740992,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": null,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": "1",
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 6
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 6,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 1.5,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": -1
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": null
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5,
+          "direction": "forward"
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "start": 0,
+          "end": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": null,
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": [0, 5],
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "\ud83d\ude00",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 1
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "\ud83d\ude00",
+        "revision": 1,
+        "selection": {
+          "anchor": 3,
+          "head": 2
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "\u00e9",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 2
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": false
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": true
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": 0
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": [1, 3]
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": 3,
+          "end": 1
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": 0,
+          "end": 6
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": 6,
+          "end": 6
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": 0.5,
+          "end": 1
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": -1,
+          "end": 1
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": "0",
+          "end": 1
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": 0
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "start": 0,
+          "end": 1,
+          "extra": 1
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": {
+          "anchor": 0,
+          "head": 1
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "a\ud83d\ude00b",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 0
+        },
+        "composing": {
+          "start": 0,
+          "end": 2
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "a\ud83d\ude00b",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 0
+        },
+        "composing": {
+          "start": 2,
+          "end": 4
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        }
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": null,
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": 5,
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null,
+        "extra": true
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "default",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "priority": "continuous",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": null,
+        "kind": "change_text",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change",
+        "priority": "discrete",
+        "text": "hello",
+        "revision": 1,
+        "selection": {
+          "anchor": 0,
+          "head": 5
+        },
+        "composing": null
+      },
+      "decode_error": true
+    }
+  ]
+}

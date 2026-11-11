@@ -1,4 +1,4 @@
-import { MAX_KEY_BYTES } from "./protocol.js";
+import { MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
@@ -28,10 +28,15 @@ describe("shared decode outcomes", () => {
         expect(isBatch(step.batch)).toBe(step.decode_error !== true));
     }
     for (const [index, entry] of (fixture.events ?? []).entries()) {
-      test(`${name} event ${index}`, () =>
-        expect(eventSchema.safeParse(entry.event).success).toBe(
-          entry.decode_error !== true,
-        ));
+      test(`${name} event ${index}`, () => {
+        const decoded = eventSchema.safeParse(entry.event);
+        expect(decoded.success).toBe(entry.decode_error !== true);
+        // A valid event decodes to exactly the fixture value, so it re-encodes unchanged.
+        if (decoded.success)
+          expect(JSON.parse(JSON.stringify(decoded.data))).toStrictEqual(
+            entry.event,
+          );
+      });
     }
     if (fixture.startup)
       test("startup round trip", () =>
@@ -120,7 +125,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 8,
+          version: 9,
           ops: [
             {
               op: "create",
@@ -137,3 +142,98 @@ for (const field of ["item_extent", "overscan"]) {
     });
   }
 }
+
+describe("change_text event schema", () => {
+  const event = {
+    node: 65536,
+    kind: "change_text",
+    priority: "discrete",
+    text: "a\u{1F600}é",
+    revision: 1,
+    selection: { anchor: 0, head: 4 },
+    composing: null,
+  };
+  const parses = (changes: Record<string, unknown>) =>
+    eventSchema.safeParse({ ...event, ...changes }).success;
+
+  test("accepts selection endpoints only on scalar boundaries", () => {
+    // "a😀é" is 1 + 2 + 1 UTF-16 units; offset 2 splits the surrogate pair.
+    for (const offset of [0, 1, 3, 4]) {
+      expect(parses({ selection: { anchor: offset, head: 4 - offset } })).toBe(
+        true,
+      );
+    }
+    for (const selection of [
+      { anchor: 2, head: 0 },
+      { anchor: 0, head: 2 },
+      { anchor: 5, head: 0 },
+      { anchor: 0, head: 1.5 },
+      { anchor: -1, head: 0 },
+      [0, 4],
+      { start: 0, end: 4 },
+      { anchor: 0, head: 4, direction: "forward" },
+    ])
+      expect(parses({ selection })).toBe(false);
+  });
+
+  test("bounds text by UTF-8 bytes and rejects unpaired surrogates", () => {
+    const caret = { anchor: 0, head: 0 };
+    expect(parses({ text: "a".repeat(MAX_TEXT_BYTES), selection: caret })).toBe(
+      true,
+    );
+    expect(
+      parses({ text: "é".repeat(MAX_TEXT_BYTES / 2), selection: caret }),
+    ).toBe(true);
+    for (const text of [
+      "a".repeat(MAX_TEXT_BYTES + 1),
+      `${"é".repeat(MAX_TEXT_BYTES / 2)}a`,
+      "\ud800",
+      "\udc00",
+      "a\ude00\ud83d",
+      "\ud83d\ud83d\ude00",
+    ])
+      expect(parses({ text, selection: caret })).toBe(false);
+  });
+
+  test("accepts composing only as an ordered scalar range or null", () => {
+    for (const [start, end] of [
+      [0, 0],
+      [1, 3],
+      [3, 4],
+      [0, 4],
+      [4, 4],
+    ])
+      expect(parses({ composing: { start, end } })).toBe(true);
+    for (const composing of [
+      { start: 3, end: 1 },
+      { start: 0, end: 2 },
+      { start: 2, end: 3 },
+      { start: 0, end: 5 },
+      { start: 0, end: 1.5 },
+      { start: -1, end: 1 },
+      { start: 0 },
+      { start: 0, end: 1, extra: 1 },
+      [1, 3],
+      false,
+      true,
+      undefined,
+    ])
+      expect(parses({ composing })).toBe(false);
+    const { composing: _, ...missing } = event;
+    expect(eventSchema.safeParse(missing).success).toBe(false);
+  });
+
+  test("bounds revision to a safe integer", () => {
+    expect(parses({ revision: Number.MAX_SAFE_INTEGER })).toBe(true);
+    for (const revision of [
+      Number.MAX_SAFE_INTEGER + 1,
+      -1,
+      0.5,
+      Number.NaN,
+      "1",
+      null,
+      undefined,
+    ])
+      expect(parses({ revision })).toBe(false);
+  });
+});

@@ -1,4 +1,4 @@
-# Tansy protocol version 8
+# Tansy protocol version 9
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                     |
 | -------------------------------------- | ------------------------- | --------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":8,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":8}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":9,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":9}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -175,8 +175,9 @@ Native focus and keyboard behavior follows these rules.
   focused node; no focused node means no key events. JS cannot prevent native
   defaults because the main thread never waits on JS. A key name exceeding
   `MAX_KEY_BYTES` omits only the JS key event; native focus-visible, navigation
-  and activation handling still runs. Repeat key-down events are
-  dropped when the event queue is full; other events follow `QueueFull`.
+  and activation handling still runs. Focus and key events are ordered and
+  follow the refusal rule in Event delivery; repeat key-down events are also
+  dropped when the event queue is full.
 - **Key-up routing:** each initial key-down records its target. Key-up goes to that
   target if it is still live, shown, attached and focusable, even if focus moved.
   Tab therefore sends both key events to the old focus target. A key-down with no
@@ -203,7 +204,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":8,"ops":[]}`. Both fields are required.
+A Batch is `{"version":9,"ops":[]}`. Both fields are required.
 
 | Op      | Exact example                                              | Semantics                                    |
 | ------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -223,7 +224,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 8,
+  "version": 9,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -284,24 +285,56 @@ Initial mount example:
 
 ## Events
 
-| Message  | Exact example                                                                                                                                                                   |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Event    | `{"node":65536,"kind":"press","priority":"discrete"}`                                                                                                                           |
-| Focus    | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
-| Blur     | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
-| Key down | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
-| Key up   | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
+| Message     | Exact example                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event       | `{"node":65536,"kind":"press","priority":"discrete"}`                                                                                                                           |
+| Focus       | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
+| Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
+| Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
+| Key up      | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
+| Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"priority":"discrete"}`                         |
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press, focus, blur and key events use discrete only.
+- Priority classes are discrete, continuous and default; current press, focus, blur, key and change_text events use discrete only.
 - Future event variants own their payload data; press has no payload field.
+- `change_text` is a full snapshot of a native editable field after a text, selection or composition change. All four payload fields are required:
+  - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
+  - `revision`: the field's edit-state revision, an integer in 0..=2^53−1 (`MAX_EDIT_REVISION`). It is not the tree revision. Snapshots of one node never arrive with a decreasing revision.
+  - `selection`: `{anchor, head}` in UTF-16 code units of `text`. `anchor == head` is a caret; `head < anchor` is a backward selection. Each endpoint is an integer no greater than the UTF-16 length of `text` and never falls inside a surrogate pair.
+  - `composing`: the marked (input-method composition) range `{start, end}` in UTF-16 code units of `text`, or `null` when no composition is in progress. The field is required even when `null`. `start <= end`, `start == end` is an empty mark, and both ends obey the selection endpoint rules.
+- Decoders in both languages reject a `change_text` with a missing or wrongly typed field, a `null` field other than `composing`, an extra field (including in `selection` or `composing`), an array in place of `selection` or `composing`, a fractional, negative or unsafe revision, oversize text, an unpaired surrogate, an out-of-range or pair-splitting selection endpoint, or a reversed, out-of-range or pair-splitting composing range.
+- `change_text` is latest-value (see Event delivery), so a handler may see revision 3 and then revision 7. The skipped states are not recoverable and need not be, because each snapshot is complete.
 - Native emits press for a live interested View/Text on keyboard/pointer activation; no native bubbling.
 - JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers.
 - JS discards events for destroyed/unmounted targets or absent handlers.
 - Hover, pressed/focus style, animations, scrolling and virtualisation execute in Rust from declarative data. Hover and press-down produce no events (see Hover, pressed and cursor).
 - Wheel and trackpad input scrolls on the main thread with no JS involvement: the innermost scroll container under the pointer that can still move along an axis takes the delta on that axis and passes the remainder to the next one out. Axes are independent. Line deltas are converted with GPUI's own `Window::line_height()`. Offsets stop at the edges; there is no rubber-banding (it needs animation, a later stage). A static indicator bar is drawn along each scroll axis whose content overflows; it does not fade and cannot be dragged yet.
 - Future measure APIs read a published layout snapshot on JS, never synchronously enter the main thread.
+
+### Event delivery
+
+`EventKind::delivery()` in `tansy-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
+
+| Kind                                 | Delivery        | Priority |
+| ------------------------------------ | --------------- | -------- |
+| press, focus, blur, key_down, key_up | ordered         | discrete |
+| change_text                          | latest (`text`) | discrete |
+
+- **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
+- **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.
+
+The following rules are normative for every transport between native and JS. Here a key's value is the payload of the latest event posted for that key.
+
+1. Ordered events are delivered in post order. One refused at post is never delivered.
+2. For every key K and every delivered ordered event D, the most recent K value JS received before D is the value K had when D was posted. If K had not been posted since its last delivery, JS has already seen that value.
+3. After the queue drains, JS has received each live key's newest posted value.
+4. Between two consecutive ordered events, latest values for different keys may arrive in any relative order. Intermediate values of one key may be skipped. A key's values arrive in post order, so a stale value never follows a newer one.
+5. Latest values for a node destroyed by an applied batch may still be delivered. JS discards them, as it does for any event whose target is unmounted.
+
+Rule 2 makes text typed before a later ordered event (blur, press, or a later submit) arrive before it, for every field, not only the event's own node, and it does so without sequence numbers on the wire. `change_text` is discrete so that React commits its state before the handler of any later discrete event runs. Delivery semantics are implemented and tested in Rust only; the shared fixtures cover payload decoding, not delivery order.
+
+Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Budgets for latest values and their refusal reasons are specified with the transport stage that enforces them. Until then the `tansy-js` transport carries `change_text` as an ordered event, so the latest-class guarantees above do not yet hold; no native producer emits `change_text` yet.
 
 ## Atomicity and limits
 
@@ -331,7 +364,7 @@ Initial mount example:
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":8}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":9}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -387,3 +420,5 @@ Version 6 changes add the `hover_style` and `pressed_style` overlays on View and
 Version 7 changes add focusable and focus_style props and change-set flags, bounded owned key payloads, and discrete focus, blur and key events. Focus and keyboard behavior is native.
 
 Version 8 changes add the View-only `list` declaration and change-set flag, the `conflict` apply error, and the fixed-extent row/window contract.
+
+Version 9 changes add the discrete `change_text` event with its full-snapshot payload and the Event delivery contract (ordered and latest-value classes).
