@@ -61,14 +61,20 @@ export interface TextInputProps
   /**
    * Makes the input controlled: native editing still echoes every keystroke at once,
    * and after each commit and each native change the field is brought back to `value`
-   * whenever they differ and no composition is in progress. To accept typing, update
-   * `value` from `onChangeText`. Whether `value` is present is fixed on mount; switch
-   * between controlled and uncontrolled by remounting (a new `key`).
+   * whenever they differ and no composition is in progress, keeping the caret's
+   * offset (clamped to the new text; a caret at the end stays at the end). To accept
+   * typing, update `value` from `onChangeText`. Whether `value` is present is fixed on
+   * mount; switch between controlled and uncontrolled by remounting (a new `key`).
    */
   value?: string;
   placeholder?: string;
   editable?: boolean;
-  /** Inclusive UTF-16 length limit, at most MAX_TEXT_BYTES. */
+  /**
+   * Inclusive UTF-16 length limit, at most MAX_TEXT_BYTES, on what is added. Like a
+   * browser `maxlength`, lowering it below the current text keeps that text; typing
+   * is then refused and deleting allowed until the text fits. A controlled `value`
+   * longer than the limit is an error.
+   */
   maxLength?: number;
   style?: StyleInput<TextStyle>;
   hoverStyle?: StyleInput<TextStyle>;
@@ -246,6 +252,7 @@ function session(host: Host) {
           instance.native = {
             text: event.text,
             revision: event.revision,
+            selection: event.selection,
             composing: event.composing !== null,
           };
           // A sync snapshot only answers a request; it is never a user edit.

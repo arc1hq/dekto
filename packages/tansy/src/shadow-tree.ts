@@ -10,6 +10,7 @@ import type {
   ListConfig,
   Scroll,
   Style,
+  TextSelection,
 } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 /** Host props share a wire-compatible style input; component validation enforces kind. */
@@ -96,7 +97,18 @@ export interface RawNode extends ChildLinks {
 export interface NativeInput {
   text: string;
   revision: number;
+  /** In UTF-16 units of `text`, as the snapshot reported it. */
+  selection: TextSelection;
   composing: boolean;
+}
+/** The state native creates an input with: the text, a caret at its end, revision zero. */
+export function initialNative(text: string): NativeInput {
+  return {
+    text,
+    revision: 0,
+    selection: { anchor: text.length, head: text.length },
+    composing: false,
+  };
 }
 export interface TextInputNode extends ChildLinks, Children, Styles, Semantics {
   type: "TextInput";
@@ -111,6 +123,8 @@ export interface TextInputNode extends ChildLinks, Children, Styles, Semantics {
    * request is sent against the same revision while the first is in flight.
    */
   requested: number | null;
+  /** Whether the value/defaultValue mode-switch warning was shown for this input. */
+  modeWarned: boolean;
 }
 export interface ImageNode extends ChildLinks, Children, Styles, Semantics {
   type: "Image";
@@ -166,8 +180,9 @@ export function makeElement(
       ...fields,
       type,
       controlled: props.value !== undefined,
-      native: { text: props.value ?? "", revision: 0, composing: false },
+      native: initialNative(props.value ?? ""),
       requested: null,
+      modeWarned: false,
     };
   return { ...fields, type };
 }

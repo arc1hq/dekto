@@ -11,11 +11,13 @@ import {
   type PropsPatch,
   type SetInputStateOp,
   type TextInputNodeProps,
+  type TextSelection,
 } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
   type ChildNode,
   type ElementNode,
+  initialNative,
   link,
   nativeId,
   type ParentNode,
@@ -42,6 +44,35 @@ export function owesInputRequest(instance: TextInputNode): boolean {
     instance.requested !== instance.native.revision
   );
 }
+const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
+/**
+ * Maps one endpoint of the last native selection onto the requested text, so a
+ * reassert (a transform, a rejected keystroke) does not throw the caret to the end.
+ * An endpoint at the end of the native text stays at the end; any other keeps its
+ * UTF-16 offset, clamped to the new length and moved back to the start of a
+ * surrogate pair it would split.
+ */
+function mapOffset(offset: number, native: string, text: string): number {
+  if (offset >= native.length) return text.length;
+  const clamped = Math.min(offset, text.length);
+  return clamped > 0 &&
+    isHighSurrogate(text.charCodeAt(clamped - 1)) &&
+    isLowSurrogate(text.charCodeAt(clamped))
+    ? clamped - 1
+    : clamped;
+}
+/** `mapOffset` applied to both endpoints, keeping the selection's direction. */
+function mapSelection(
+  selection: TextSelection,
+  native: string,
+  text: string,
+): TextSelection {
+  return {
+    anchor: mapOffset(selection.anchor, native, text),
+    head: mapOffset(selection.head, native, text),
+  };
+}
 /** The request an input owes, against the observed revision, never a predicted one. */
 function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
   const value = instance.props.value;
@@ -57,6 +88,11 @@ function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
     id: nativeId(instance),
     expected_revision: instance.native.revision,
     text: value,
+    selection: mapSelection(
+      instance.native.selection,
+      instance.native.text,
+      value,
+    ),
   };
 }
 export function createEmitter(
@@ -123,7 +159,7 @@ export function createEmitter(
             // Mode is fixed by the props the instance was created with.
             const value = current.props.value ?? current.native.text;
             props.value = value;
-            current.native = { text: value, revision: 0, composing: false };
+            current.native = initialNative(value);
             if (
               process.env.NODE_ENV !== "production" &&
               current.props.defaultValue !== undefined
@@ -322,11 +358,15 @@ export function createEmitter(
     if (instance.type === "TextInput") {
       if (
         process.env.NODE_ENV !== "production" &&
+        !instance.modeWarned &&
         (props.value !== undefined) !== instance.controlled
-      )
+      ) {
+        // Once per input: a mismatched parent re-renders it on every keystroke.
+        instance.modeWarned = true;
         console.warn(
           "TextInput: switching between value and defaultValue needs a remount (change its key)",
         );
+      }
       requestFirst =
         props.maxLength !== undefined &&
         (instance.props.maxLength === undefined ||

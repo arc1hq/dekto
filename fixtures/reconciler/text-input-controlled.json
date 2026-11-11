@@ -66,7 +66,11 @@
           "op": "set_input_state",
           "id": 65537,
           "expected_revision": 0,
-          "text": "hello"
+          "text": "hello",
+          "selection": {
+            "anchor": 5,
+            "head": 5
+          }
         },
         {
           "op": "text",
@@ -82,7 +86,11 @@
           "op": "set_input_state",
           "id": 65537,
           "expected_revision": 1,
-          "text": "ok"
+          "text": "ok",
+          "selection": {
+            "anchor": 2,
+            "head": 2
+          }
         },
         {
           "op": "patch",
@@ -116,7 +124,11 @@
           "op": "set_input_state",
           "id": 65537,
           "expected_revision": 2,
-          "text": "longer"
+          "text": "longer",
+          "selection": {
+            "anchor": 6,
+            "head": 6
+          }
         },
         {
           "op": "text",

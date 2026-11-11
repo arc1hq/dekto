@@ -1134,16 +1134,13 @@ impl Tree {
         }
         patch_field(&mut next.change_text, &patch.change_text);
         patch_field(&mut next.submit, &patch.submit);
-        // default_value is historical; a new limit constrains the live buffer instead.
         validate_input_text(id, &next.placeholder)?;
-        let state = self
-            .node(slot)
-            .edit_state
-            .as_ref()
-            .unwrap_or_else(|| unreachable!("input owns state"));
-        if next.max_length_utf16.is_some_and(|limit| {
-            limit > MAX_TEXT_BYTES || state.text().encode_utf16().count() > limit
-        }) {
+        // default_value is historical, and live text over a lowered limit is kept: the
+        // limit constrains later insertions only (`EditState::set_max_length`).
+        if next
+            .max_length_utf16
+            .is_some_and(|limit| limit > MAX_TEXT_BYTES)
+        {
             return Err(Reason::InputText { id });
         }
         let text_bytes = self.text_total(input.placeholder.len(), next.placeholder.len())?;

@@ -420,15 +420,6 @@
             "op": "patch",
             "id": 65536,
             "props": {
-              "placeholder": {
-                "set": "rollback"
-              }
-            }
-          },
-          {
-            "op": "patch",
-            "id": 65536,
-            "props": {
               "max_length_utf16": {
                 "set": 2
               }
@@ -436,14 +427,48 @@
           }
         ]
       },
-      "error": {
-        "level": "op",
-        "op": 1,
-        "reason": {
-          "code": "input_text",
-          "id": 65536
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "a😀",
+              "placeholder": "Next",
+              "editable": true,
+              "max_length_utf16": 2,
+              "change_text": true,
+              "submit": true
+            }
+          },
+          "parent": 0,
+          "children": []
         }
-      }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "a😀",
+          "revision": 0,
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          },
+          "composing": null
+        }
+      ]
     },
     {
       "batch": {

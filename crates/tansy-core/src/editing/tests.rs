@@ -488,3 +488,49 @@ fn native_selection_keeps_mark_and_rejects_exhausted_revision() -> Result<(), Ed
     assert_eq!(state, before);
     Ok(())
 }
+
+#[test]
+fn a_limit_lowered_below_the_text_refuses_insertions_and_allows_deletions() -> Result<(), EditError>
+{
+    let mut state = EditState::new("abcd", None)?;
+    state.set_max_length(Some(2));
+    assert_eq!(state.text(), "abcd");
+    let over = EditError::MaxLengthExceeded { limit: 2 };
+    let before = state.clone();
+    // Typing, composing, and replacing a selection with shorter text that still
+    // leaves the field over the limit all insert text, so all are refused whole.
+    assert_eq!(state.replace_text_in_range(None, "x"), Err(over));
+    assert_eq!(
+        state.replace_and_mark_text_in_range(None, "x", None),
+        Err(over)
+    );
+    assert_eq!(
+        state.replace_text_in_range(Some(units(1, 3)), "y"),
+        Err(over)
+    );
+    assert_eq!(state, before);
+    // Deleting (Backspace, Delete, an empty replacement or an empty mark) always
+    // applies, even while the text stays over the limit.
+    state.backspace()?;
+    assert_eq!(state.text(), "abc");
+    state.home(false)?;
+    state.delete()?;
+    assert_eq!(state.text(), "bc");
+    state.replace_text_in_range(Some(units(1, 2)), "")?;
+    assert_eq!(state.text(), "b");
+    // Back under the limit, insertions that fit apply again.
+    state.replace_text_in_range(None, "z")?;
+    assert_eq!(state.text(), "bz");
+    assert_eq!(state.replace_text_in_range(None, "q"), Err(over));
+    // A replacement whose result fits is admitted even from over the limit.
+    let mut long = EditState::new("abcd", None)?;
+    long.set_max_length(Some(2));
+    long.replace_and_mark_text_in_range(Some(units(0, 4)), "", None)?;
+    assert_eq!(long.text(), "");
+    let mut long = EditState::new("abcd", None)?;
+    long.set_max_length(Some(2));
+    long.select_all()?;
+    long.replace_text_in_range(None, "😀")?;
+    assert_eq!(long.text(), "😀");
+    Ok(())
+}

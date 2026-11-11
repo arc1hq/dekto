@@ -295,6 +295,9 @@ pub(crate) struct ReplacedState {
 }
 
 /// Owned single-line text; all mutations are atomic and revisioned.
+/// The UTF-16 limit bounds insertions: after the tree lowers it below the live text,
+/// that text is kept, deletions still apply and any edit that inserts text is refused
+/// unless its result fits the limit.
 /// IME endpoints may be scalar boundaries inside a grapheme. Native moves snap both
 /// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,9 +310,10 @@ pub struct EditState {
 }
 
 impl EditState {
-    // Tree validation checks the current buffer before changing this constraint.
+    // Like a browser `maxlength`, a lowered limit never truncates or rejects the live
+    // text: the user may have typed past it before JS sees the change, and failing the
+    // batch would stop the app. The limit then only refuses insertions (see `replace`).
     pub(crate) fn set_max_length(&mut self, limit: Option<usize>) {
-        debug_assert!(limit.is_none_or(|maximum| self.text.encode_utf16().count() <= maximum));
         self.max_length_utf16 = limit;
     }
 
@@ -358,9 +362,11 @@ impl EditState {
     /// Replaces explicit UTF-16 range, else mark, else ordered selection.
     /// Normalizes line separators, clears the mark and places the caret after insertion.
     /// Ranges use [`utf16_range_to_utf8`]; limit/exhaustion errors change nothing.
+    /// Empty text (a deletion) is never refused by the UTF-16 limit.
     ///
     /// # Errors
-    /// Returns a length error if the edit exceeds either limit, or
+    /// Returns a length error if the result exceeds the byte limit, or a non-empty
+    /// insertion leaves it over the UTF-16 limit, or
     /// [`EditError::RevisionExhausted`] if a change cannot advance the revision.
     pub fn replace_text_in_range(
         &mut self,
@@ -376,7 +382,7 @@ impl EditState {
     /// rule. `None` places a caret after insertion. Errors leave all state unchanged.
     ///
     /// # Errors
-    /// Returns a length error if the edit exceeds either limit, or
+    /// Returns a length error by the same rules as `replace_text_in_range`, or
     /// [`EditError::RevisionExhausted`] if a change cannot advance the revision.
     pub fn replace_and_mark_text_in_range(
         &mut self,
@@ -699,7 +705,12 @@ impl EditState {
         }
         let mut candidate = self.text.clone();
         candidate.replace_range(range.start.0..range.end.0, &insertion);
-        validate_length(&candidate, self.max_length_utf16)?;
+        // Live text may exceed a limit lowered after it was typed. An edit that inserts
+        // nothing only shortens the text, so it is always admitted: the user can always
+        // delete their way back under the limit.
+        if !insertion.is_empty() {
+            validate_length(&candidate, self.max_length_utf16)?;
+        }
         let selection = relative.map_or_else(
             || Selection::caret(range.start.0 + insertion.len()),
             |relative| {

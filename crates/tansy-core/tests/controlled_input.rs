@@ -746,3 +746,59 @@ fn coalescing_keeps_a_snapshot_a_sync_reply_only_if_both_were() -> TestResult {
     }
     Ok(())
 }
+
+fn limit_patch(id: NodeId, limit: usize) -> Op {
+    Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                max_length_utf16: Patch::Set(limit),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }
+}
+
+#[test]
+fn a_limit_lowered_while_the_user_types_past_it_never_fails_the_batch() -> TestResult {
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![controlled(node(0), "ab", |props| {
+        props.max_length_utf16 = Some(5);
+    })]))?;
+    // JS saw revision 0 and commits a lower limit; meanwhile native typed to "abcd".
+    for text in ["c", "d"] {
+        tree.edit_input(node(0), EditCommand::Replace { range: None, text })?;
+    }
+    let changes = tree.apply(batch(vec![
+        set(node(0), 0, Some("ab"), None)?,
+        limit_patch(node(0), 3),
+    ]))?;
+    // The request was stale and the limit applies to later insertions only.
+    assert_eq!(replies(&changes), [(node(0), InputReply::Resync)]);
+    let edit = state(&tree, node(0))?;
+    assert_eq!((edit.text(), edit.revision()), ("abcd", 2));
+    assert!(
+        tree.edit_input(
+            node(0),
+            EditCommand::Replace {
+                range: None,
+                text: "e"
+            }
+        )
+        .is_err()
+    );
+    tree.edit_input(node(0), EditCommand::Backspace)?;
+    assert_eq!(state(&tree, node(0))?.text(), "abc");
+    // JS controls request text, so text over the limit stays an error, even text
+    // equal to what the user may keep natively.
+    let before = tree.clone();
+    assert_eq!(
+        op_error(tree.apply(batch(vec![set(node(0), 3, Some("abcd"), None)?]))),
+        Some((0, Reason::InputText { id: node(0) }))
+    );
+    assert_eq!(tree, before);
+    tree.apply(batch(vec![set(node(0), 3, Some("ab"), None)?]))?;
+    assert_eq!(state(&tree, node(0))?.text(), "ab");
+    Ok(())
+}

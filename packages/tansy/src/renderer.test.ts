@@ -26,7 +26,7 @@ let setParentValue;
 function Controlled({policy,initial,extra,record}){
  const [value,setValue]=useState(initial);
  setParentValue=setValue;
- const onChangeText=policy==='none'?undefined:(text,metadata)=>{record(text,metadata.revision); if(policy==='accept') setValue(text); else if(policy==='upper') setValue(text.toUpperCase());};
+ const onChangeText=policy==='none'?undefined:(text,metadata)=>{record(text,metadata.revision); if(policy==='accept') setValue(text); else if(policy==='upper') setValue(text.toUpperCase()); else if(policy==='filter') setValue(text.replace(/[0-9]/g,''));};
  return h(View,null,h(TextInput,{value,onChangeText,...extra}),h(Text,null,'='+value));
 }
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
@@ -87,7 +87,7 @@ type API = {
   ): void;
   editor(submitted: (text: string) => void): void;
   controlled(
-    policy: "accept" | "reject" | "upper" | "none",
+    policy: "accept" | "reject" | "upper" | "filter" | "none",
     initial: string,
     extra?: Record<string, unknown>,
     record?: (text: string, revision: number) => void,
@@ -1299,6 +1299,7 @@ function controlledSnapshot(
   revision: number,
   sync: boolean,
   composing: { start: number; end: number } | null = null,
+  selection = { anchor: text.length, head: text.length },
 ) {
   runtime.event({
     node: CONTROLLED,
@@ -1306,19 +1307,26 @@ function controlledSnapshot(
     priority: "discrete",
     text,
     revision,
-    selection: { anchor: text.length, head: text.length },
+    selection,
     composing,
     sync,
   });
 }
-function request(expected: number, text: string) {
+/** A request whose selection defaults to a caret at the end of `text`. */
+function request(
+  expected: number,
+  text: string,
+  selection = { anchor: text.length, head: text.length },
+) {
   return {
     op: "set_input_state",
     id: CONTROLLED,
     expected_revision: expected,
     text,
+    selection,
   };
 }
+const caret = (offset: number) => ({ anchor: offset, head: offset });
 /** The batches committed since `start`, as op lists. */
 function since(runtime: ReturnType<typeof realm>, start: number) {
   return runtime.batches.slice(start).map((batch) => batch.ops);
@@ -1385,7 +1393,7 @@ scenario("text-input-controlled", (runtime) => {
 });
 
 function mountControlled(
-  policy: "accept" | "reject" | "upper" | "none",
+  policy: "accept" | "reject" | "upper" | "filter" | "none",
   initial = "",
 ) {
   const runtime = realm(script);
@@ -1463,6 +1471,46 @@ test("a parent that transforms the text gets one request per edit and no feedbac
   expect(runtime.errors).toEqual([]);
 });
 
+test("an uppercase transform typed mid-text keeps the caret where the user typed", () => {
+  const { runtime } = mountControlled("upper", "ABCD");
+  // The user typed "x" between "B" and "C"; the caret follows it, at 3 of 5.
+  controlledSnapshot(runtime, "ABxCD", 1, false, null, caret(3));
+  expect(since(runtime, 1)).toEqual([
+    [request(1, "ABXCD", caret(3)), { op: "text", id: 65539, text: "=ABXCD" }],
+  ]);
+  // A backward selection keeps its direction.
+  controlledSnapshot(runtime, "ABXCD", 2, true, null, caret(3));
+  controlledSnapshot(runtime, "AbXCD", 3, false, null, { anchor: 4, head: 1 });
+  // The parent's value is unchanged, so the request is the commit's only op.
+  expect(since(runtime, 2)).toEqual([
+    [request(3, "ABXCD", { anchor: 4, head: 1 })],
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a filter transform clamps the caret to the shorter text", () => {
+  const { runtime } = mountControlled("filter", "ab");
+  // Digits pasted between "a" and "b" leave the caret at 5 of 6, before "b".
+  controlledSnapshot(runtime, "a1234b", 1, false, null, caret(5));
+  expect(since(runtime, 1)).toEqual([[request(1, "ab", caret(2))]]);
+  controlledSnapshot(runtime, "ab", 2, true, null, caret(2));
+  // A caret at the end of the native text stays at the end of the request.
+  controlledSnapshot(runtime, "ab1", 3, false, null, caret(3));
+  expect(since(runtime, 2)).toEqual([[request(3, "ab", caret(2))]]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a mapped selection never splits a surrogate pair", () => {
+  const { runtime } = mountControlled("filter", "😀");
+  // Native "1😀" (3 UTF-16 units), selected backward from the end to after "1".
+  controlledSnapshot(runtime, "1😀", 1, false, null, { anchor: 3, head: 1 });
+  // Offset 1 of "😀" falls between its two units, so the head moves back to 0.
+  expect(since(runtime, 1)).toEqual([
+    [request(1, "😀", { anchor: 2, head: 0 })],
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
 test("a resync of an unseen revision reasserts once without calling onChangeText", () => {
   const { runtime, changes } = mountControlled("reject");
   controlledSnapshot(runtime, "a", 1, false);
@@ -1517,19 +1565,30 @@ test("unmounting a controlled input drops its later snapshots", () => {
   expect(changes).toEqual([]);
 });
 
-test("switching a mounted TextInput between value and defaultValue warns and patches nothing", () => {
+test("switching a mounted TextInput between value and defaultValue warns once and patches nothing", () => {
   const { runtime } = mountControlled("reject", "v");
-  runtime.api.controlled("reject", "v", {
-    value: undefined,
-    defaultValue: "d",
-  });
-  runtime.drain();
-  expect(runtime.batches).toHaveLength(1);
+  // Every commit while the mode differs would warn again without the latch.
+  for (const placeholder of ["one", "two", "three"]) {
+    runtime.api.controlled("reject", "v", {
+      value: undefined,
+      defaultValue: "d",
+      placeholder,
+    });
+    runtime.drain();
+  }
+  expect(runtime.batches).toHaveLength(4);
   expect(runtime.warnings).toHaveLength(1);
+  // Only the placeholder changed natively.
+  expect(
+    since(runtime, 1)
+      .flat()
+      .every((op) => op.op === "patch"),
+  ).toBe(true);
+  const batches = runtime.batches.length;
   // Without a value there is nothing to reassert.
   controlledSnapshot(runtime, "vx", 1, false);
   runtime.drain();
-  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.batches).toHaveLength(batches);
   // An uncontrolled input never sends requests, even when given a value later.
   const uncontrolled = realm(script);
   uncontrolled.api.input({ defaultValue: "d" });

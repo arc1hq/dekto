@@ -171,21 +171,19 @@ fn input_defaults_and_reset_keep_focus_and_constraints_consistent() -> TestResul
             ..PropsPatch::default()
         },
     }]))?;
-    let before = tree.clone();
-    assert!(
-        tree.apply(batch(vec![Op::Patch {
-            id,
-            props: PropsPatch {
-                input: Some(Box::new(TextInputPatch {
-                    max_length_utf16: Patch::Set(1),
-                    ..TextInputPatch::default()
-                })),
-                ..PropsPatch::default()
-            }
-        }]))
-        .is_err()
-    );
-    assert_eq!(tree, before);
+    // A limit below the live text is accepted and keeps the text (see
+    // `a_lowered_limit_keeps_live_text_and_refuses_only_insertions`).
+    tree.apply(batch(vec![Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                max_length_utf16: Patch::Set(1),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "😀");
     tree.apply(batch(vec![Op::Patch {
         id,
         props: PropsPatch {
@@ -795,5 +793,115 @@ fn native_growth_stops_at_the_combined_text_budget() -> TestResult {
         tree.edit_input(id, insert("z")),
         Err(InputEditError::Edit(EditError::TextTooLong))
     );
+    Ok(())
+}
+
+fn limit_patch(id: NodeId, limit: Patch<usize>) -> Op {
+    patch_op(
+        id,
+        PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                max_length_utf16: limit,
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    )
+}
+
+#[test]
+fn a_lowered_limit_keeps_live_text_and_refuses_only_insertions() -> TestResult {
+    use tansy_core::editing::{EditCommand, EditError, InputEditError};
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![input_with(id, "ab", |props| {
+        props.max_length_utf16 = Some(5);
+    })]))?;
+    // The user types past the limit JS is about to set, before JS sees the edit.
+    for text in ["c", "d"] {
+        tree.edit_input(id, EditCommand::Replace { range: None, text })?;
+    }
+    let revision = tree.edit_state(id).ok_or("missing state")?.revision();
+    // The lowering batch succeeds: no truncation, no error, no edit revision.
+    tree.apply(batch(vec![limit_patch(id, Patch::Set(3))]))?;
+    let edit = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!((edit.text(), edit.revision()), ("abcd", revision));
+    assert_eq!(tree.text_bytes(), 4);
+    let refused = Err(InputEditError::Edit(EditError::MaxLengthExceeded {
+        limit: 3,
+    }));
+    let before = tree.clone();
+    assert_eq!(
+        tree.edit_input(
+            id,
+            EditCommand::Replace {
+                range: None,
+                text: "e"
+            }
+        ),
+        refused
+    );
+    assert_eq!(tree, before);
+    tree.edit_input(id, EditCommand::Backspace)?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "abc");
+    // At the limit, typing is refused by the ordinary rule.
+    assert_eq!(
+        tree.edit_input(
+            id,
+            EditCommand::Replace {
+                range: None,
+                text: "e"
+            }
+        ),
+        refused
+    );
+    tree.edit_input(id, EditCommand::Backspace)?;
+    tree.edit_input(
+        id,
+        EditCommand::Replace {
+            range: None,
+            text: "e",
+        },
+    )?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "abe");
+    assert_eq!(tree.text_bytes(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_rejected_batch_restores_the_limit_it_lowered() -> TestResult {
+    use tansy_core::editing::EditCommand;
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let mut tree = Tree::new();
+    tree.apply(batch(vec![input_with(id, "abc", |props| {
+        props.max_length_utf16 = Some(5);
+    })]))?;
+    let before = tree.clone();
+    let missing = NodeId::new(FIRST_NODE_ID + 9)?;
+    assert!(matches!(
+        tree.apply(batch(vec![
+            limit_patch(id, Patch::Set(1)),
+            Op::Destroy { id: missing },
+        ])),
+        Err(ApplyError::Op { op: 1, .. })
+    ));
+    assert_eq!(tree, before);
+    // The restored limit of five admits typing again.
+    tree.edit_input(
+        id,
+        EditCommand::Replace {
+            range: None,
+            text: "d",
+        },
+    )?;
+    assert_eq!(tree.edit_state(id).ok_or("missing state")?.text(), "abcd");
+    // An oversized limit is still an error.
+    assert!(matches!(
+        tree.apply(batch(vec![limit_patch(id, Patch::Set(MAX_TEXT_BYTES + 1))])),
+        Err(ApplyError::Op {
+            op: 0,
+            reason: Reason::InputText { .. }
+        })
+    ));
     Ok(())
 }

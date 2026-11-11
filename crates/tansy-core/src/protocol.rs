@@ -142,7 +142,8 @@ pub struct TextInputPatch {
     pub placeholder: Patch<String>,
     /// Whether native edits are allowed; defaults to true.
     pub editable: Patch<bool>,
-    /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`.
+    /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`, on later insertions;
+    /// live text already over a lowered limit is kept.
     pub max_length_utf16: Patch<usize>,
     /// Controlled value; the mode is fixed at creation, so application rejects
     /// anything but `Keep`. Later values travel as `Op::SetInputState`.
@@ -221,7 +222,8 @@ pub struct TextInputProps {
     pub placeholder: String,
     /// Whether native edits are allowed; defaults to true.
     pub editable: bool,
-    /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`.
+    /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`, on later insertions;
+    /// live text already over a lowered limit is kept.
     pub max_length_utf16: Option<usize>,
     /// Initial text of a controlled input; `None` creates an uncontrolled input. Like
     /// `default_value` it initializes the live buffer once and is never the live text.

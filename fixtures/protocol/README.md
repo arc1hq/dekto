@@ -41,7 +41,9 @@ a stale request's resync, an exact echo with no reply, a request on an input cre
 in the same batch, a stale request beside a valid sibling, every apply error with
 rollback of an earlier op (`input_revision` for a future revision and a second request
 in one batch; `input_text` for pair-splitting, out-of-range, new-text-relative and
-multiline selections or text and `max_length_utf16`; `input_mode`, `kind`, `missing`),
+multiline selections or text and `max_length_utf16`, including request text equal to
+live text that a lowered limit kept; `input_mode`, `kind`, `missing`), a limit lowered
+below the live text that keeps it and owes no reply,
 mode errors for `value` with `default_value` and for `value`/`default_value` patches,
 and decode errors for every malformed request shape (no text or selection, `null`,
 arrays, extra keys, fractional, negative, string and unsafe revisions or offsets). Its
