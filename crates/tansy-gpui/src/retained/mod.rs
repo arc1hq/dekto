@@ -605,6 +605,8 @@ impl Renderer {
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
             self.nodes.get_mut(slot).content =
                 Content::Image(Box::new(image::ImageState::new(props)));
+            // An Image's own box is its measured leaf, like an input's.
+            self.layout.bind_image(container);
         }
         self.nodes.get_mut(slot).marks.fresh = true;
         self.nodes.get_mut(slot).hidden = props(node).is_some_and(|props| props.hidden);
@@ -706,6 +708,8 @@ impl Renderer {
             let image = state
                 .image_mut()
                 .unwrap_or_else(|| unreachable!("Image nodes own image state"));
+            // A replaced source's bitmap and natural size are already gone: the surface
+            // calls `reset_image`, which restyles the leaf, before applying the commit.
             image.refresh(props);
             if let Some(ready) = self.ready_images.get(&node.id()) {
                 image.ready = Some(ready.clone());
@@ -1002,7 +1006,13 @@ impl Renderer {
             };
             self.counters.styled += 1;
             let node = state.layout;
+            let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));
             if self.layout.set_style(node, style) {
+                self.counters.layout_writes += 1;
+            }
+            if let Some(intrinsic) = intrinsic
+                && self.layout.set_intrinsic(node, intrinsic)
+            {
                 self.counters.layout_writes += 1;
             }
         }

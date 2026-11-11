@@ -21,6 +21,31 @@ pub(super) struct LayoutNode(taffy::NodeId);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TextLeaf(pub(super) Slot);
 
+/// Natural content size of a ready image in device pixels. Both sides are finite and
+/// positive, so the aspect ratio is always defined.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Intrinsic {
+    width: f32,
+    height: f32,
+}
+
+impl Intrinsic {
+    /// `None` unless both sides are finite and positive.
+    pub(super) fn new(width: f32, height: f32) -> Option<Self> {
+        let usable = |side: f32| side.is_finite() && side > 0.0;
+        (usable(width) && usable(height)).then_some(Self { width, height })
+    }
+}
+
+/// What a Taffy leaf's context measures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Leaf {
+    /// Shaped text, measured by the caller's callback.
+    Text(TextLeaf),
+    /// A replaced image box; `None` while no bitmap is ready, which measures zero.
+    Image(Option<Intrinsic>),
+}
+
 /// Device-pixel geometry of one node relative to its layout parent, before snapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Placement {
@@ -70,7 +95,7 @@ pub(super) struct Extent {
 /// The tree always holds the window root, created with it and styled `root_style`;
 /// nothing restyles or removes it, and only `reserve` replaces its handle.
 pub(super) struct LayoutTree {
-    taffy: TaffyTree<TextLeaf>,
+    taffy: TaffyTree<Leaf>,
     root: LayoutNode,
     row_bounds: std::collections::HashMap<LayoutNode, Placement>,
     scratch: Vec<taffy::NodeId>,
@@ -155,9 +180,46 @@ impl LayoutTree {
     }
 
     pub(super) fn bind(&mut self, leaf: LayoutNode, owner: Slot) {
-        if let Err(error) = self.taffy.set_node_context(leaf.0, Some(TextLeaf(owner))) {
+        if let Err(error) = self
+            .taffy
+            .set_node_context(leaf.0, Some(Leaf::Text(TextLeaf(owner))))
+        {
             unreachable!("live text leaf: {error}");
         }
+    }
+
+    /// Makes a childless node an image leaf that measures zero until `set_intrinsic`.
+    pub(super) fn bind_image(&mut self, leaf: LayoutNode) {
+        debug_assert!(
+            self.taffy
+                .children(leaf.0)
+                .is_ok_and(|children| children.is_empty()),
+            "images have no children"
+        );
+        if let Err(error) = self.taffy.set_node_context(leaf.0, Some(Leaf::Image(None))) {
+            unreachable!("live image leaf: {error}");
+        }
+    }
+
+    /// Stores an image leaf's natural size, dirtying the leaf and its ancestors only
+    /// when it changed. Returns whether it did.
+    pub(super) fn set_intrinsic(&mut self, leaf: LayoutNode, intrinsic: Option<Intrinsic>) -> bool {
+        let current = self.taffy.get_node_context(leaf.0).copied();
+        debug_assert!(
+            matches!(current, Some(Leaf::Image(_))),
+            "only bound image leaves have a natural size"
+        );
+        if current == Some(Leaf::Image(intrinsic)) {
+            return false;
+        }
+        // Taffy marks the leaf and every ancestor dirty with the new context.
+        if let Err(error) = self
+            .taffy
+            .set_node_context(leaf.0, Some(Leaf::Image(intrinsic)))
+        {
+            unreachable!("live image leaf: {error}");
+        }
+        true
     }
 
     /// Removes a node that no parent lists any more. Its own children become parentless.
@@ -390,14 +452,7 @@ impl LayoutTree {
         let result =
             self.taffy
                 .compute_layout_with_measure(root.0, available, |inputs, _, leaf, style| {
-                    taffy::compute_leaf_layout(
-                        inputs,
-                        style,
-                        |_, _| 0.0,
-                        |known, available| {
-                            leaf.map_or(taffy::Size::ZERO, |leaf| measure(*leaf, known, available))
-                        },
-                    )
+                    leaf_layout(inputs, style, leaf.copied(), &mut measure)
                 });
         if let Err(error) = result {
             unreachable!("Taffy layout over live nodes: {error}");
@@ -425,19 +480,168 @@ impl LayoutTree {
         let result =
             self.taffy
                 .compute_layout_with_measure(root.0, available, |inputs, _, leaf, style| {
-                    taffy::compute_leaf_layout(
-                        inputs,
-                        style,
-                        |_, _| 0.0,
-                        |known, available| match leaf {
-                            Some(leaf) => measure(*leaf, known, available),
-                            None => taffy::Size::ZERO,
-                        },
-                    )
+                    leaf_layout(inputs, style, leaf.copied(), &mut measure)
                 });
         if let Err(error) = result {
             unreachable!("Taffy layout over live nodes: {error}");
         }
+    }
+}
+
+/// Lays out one childless node: text through `measure`, images as replaced boxes, and
+/// anything else (an empty `View`) as an empty box.
+fn leaf_layout(
+    inputs: taffy::LayoutInput,
+    style: &taffy::Style,
+    leaf: Option<Leaf>,
+    measure: &mut impl FnMut(
+        TextLeaf,
+        taffy::Size<Option<f32>>,
+        taffy::Size<AvailableSpace>,
+    ) -> taffy::Size<f32>,
+) -> taffy::LayoutOutput {
+    match leaf {
+        Some(Leaf::Text(text)) => taffy::compute_leaf_layout(
+            inputs,
+            style,
+            |_, _| 0.0,
+            |known, available| measure(text, known, available),
+        ),
+        Some(Leaf::Image(intrinsic)) => {
+            let content = intrinsic.map_or(taffy::Size::ZERO, |intrinsic| {
+                replaced_content(inputs, style, intrinsic)
+            });
+            taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| content)
+        }
+        None => taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| taffy::Size::ZERO),
+    }
+}
+
+/// Content-box size of a replaced image box, in device pixels.
+///
+/// Mirrors how `compute_leaf_layout` resolves the box: a known dimension wins, then the
+/// style size resolved against the parent (percentages included), each clamped by its
+/// min/max. An axis that is still unknown follows the other through the natural
+/// aspect ratio; with neither known, the natural size is scaled to satisfy min/max
+/// as CSS 2.1 section 10.4 prescribes for replaced elements. `compute_leaf_layout` then
+/// adds border and padding and clamps again, which leaves these sizes unchanged except
+/// where a derived side itself violates its own min/max.
+fn replaced_content(
+    inputs: taffy::LayoutInput,
+    style: &taffy::Style,
+    intrinsic: Intrinsic,
+) -> taffy::Size<f32> {
+    use taffy::{MaybeMath, MaybeResolve, ResolveOrZero};
+    let calc = |_: *const (), _: f32| 0.0;
+    let parent = inputs.parent_size;
+    let inset = (style.padding.resolve_or_zero(parent.width, calc)
+        + style.border.resolve_or_zero(parent.width, calc))
+    .sum_axes();
+    let size = match inputs.sizing_mode {
+        taffy::SizingMode::ContentSize => inputs.known_dimensions,
+        taffy::SizingMode::InherentSize => inputs
+            .known_dimensions
+            .or(style.size.maybe_resolve(parent, calc)),
+    };
+    // Unlike `compute_leaf_layout`, content sizing keeps the box's own min/max: flex
+    // base sizes and automatic minimums are content sizes, and for a replaced box CSS
+    // carries a cross-axis bound through the ratio into them (Flexbox 9.2.3 and 4.5).
+    // Without it a max width would narrow the box but leave its height natural.
+    let min = style.min_size.maybe_resolve(parent, calc);
+    let max = style.max_size.maybe_resolve(parent, calc);
+    // Every style here is border-box sized; the ratio applies to the content box.
+    let resolved = taffy::Size {
+        width: size
+            .width
+            .map(|width| (width.maybe_clamp(min.width, max.width) - inset.width).max(0.0)),
+        height: size
+            .height
+            .map(|height| (height.maybe_clamp(min.height, max.height) - inset.height).max(0.0)),
+    };
+    match (resolved.width, resolved.height) {
+        (Some(width), Some(height)) => taffy::Size { width, height },
+        (Some(width), None) => taffy::Size {
+            width,
+            height: width * intrinsic.height / intrinsic.width,
+        },
+        (None, Some(height)) => taffy::Size {
+            width: height * intrinsic.width / intrinsic.height,
+            height,
+        },
+        (None, None) => {
+            let content = |bound: Option<f32>, inset: f32, unbounded: f32| {
+                bound.map_or(unbounded, |bound| (bound - inset).max(0.0))
+            };
+            natural_within(
+                intrinsic,
+                Limits::new(
+                    content(min.width, inset.width, 0.0),
+                    content(max.width, inset.width, f32::INFINITY),
+                ),
+                Limits::new(
+                    content(min.height, inset.height, 0.0),
+                    content(max.height, inset.height, f32::INFINITY),
+                ),
+            )
+        }
+    }
+}
+
+/// Inclusive content-box bounds of one axis. `max` is never below `min`, which gives
+/// min the precedence the protocol specifies when a style declares min above max.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Limits {
+    min: f32,
+    max: f32,
+}
+
+impl Limits {
+    fn new(min: f32, max: f32) -> Self {
+        Self {
+            min,
+            max: max.max(min),
+        }
+    }
+}
+
+/// The CSS 2.1 section 10.4 constraint table for a replaced element whose width and
+/// height are both auto: the natural size, scaled uniformly into the bounds where
+/// that is possible and clamped per axis only where it is not.
+fn natural_within(natural: Intrinsic, horizontal: Limits, vertical: Limits) -> taffy::Size<f32> {
+    let Intrinsic { width, height } = natural;
+    // `Intrinsic` sides are positive, so both divisions are defined.
+    let height_for = |width_side: f32| width_side * height / width;
+    let width_for = |height_side: f32| height_side * width / height;
+    let wide = width > horizontal.max;
+    let narrow = width < horizontal.min;
+    let tall = height > vertical.max;
+    let short = height < vertical.min;
+    let (fitted_width, fitted_height) = match (wide, narrow, tall, short) {
+        (false, false, false, false) => (width, height),
+        (true, _, false, false) => (horizontal.max, height_for(horizontal.max).max(vertical.min)),
+        (_, true, false, false) => (horizontal.min, height_for(horizontal.min).min(vertical.max)),
+        (false, false, true, _) => (width_for(vertical.max).max(horizontal.min), vertical.max),
+        (false, false, _, true) => (width_for(vertical.min).min(horizontal.max), vertical.min),
+        (true, _, true, _) => {
+            if horizontal.max / width <= vertical.max / height {
+                (horizontal.max, height_for(horizontal.max).max(vertical.min))
+            } else {
+                (width_for(vertical.max).max(horizontal.min), vertical.max)
+            }
+        }
+        (_, true, _, true) => {
+            if horizontal.min / width <= vertical.min / height {
+                (width_for(vertical.min).min(horizontal.max), vertical.min)
+            } else {
+                (horizontal.min, height_for(horizontal.min).min(vertical.max))
+            }
+        }
+        (_, true, true, _) => (horizontal.min, vertical.max),
+        (true, _, _, true) => (horizontal.max, vertical.min),
+    };
+    taffy::Size {
+        width: fitted_width,
+        height: fitted_height,
     }
 }
 
@@ -610,7 +814,7 @@ pub(super) fn container_style(
 }
 
 /// `taffy` configured as every layout tree is, holding only a root styled `root_style`.
-fn rooted_taffy(mut taffy: TaffyTree<TextLeaf>) -> (TaffyTree<TextLeaf>, LayoutNode) {
+fn rooted_taffy(mut taffy: TaffyTree<Leaf>) -> (TaffyTree<Leaf>, LayoutNode) {
     // GPUI snaps absolute edges after layout; Taffy's own rounding would differ.
     taffy.disable_rounding();
     debug_assert_eq!(taffy.total_node_count(), 0);
@@ -618,7 +822,7 @@ fn rooted_taffy(mut taffy: TaffyTree<TextLeaf>) -> (TaffyTree<TextLeaf>, LayoutN
     (taffy, root)
 }
 
-fn new_leaf(taffy: &mut TaffyTree<TextLeaf>, style: taffy::Style) -> LayoutNode {
+fn new_leaf(taffy: &mut TaffyTree<Leaf>, style: taffy::Style) -> LayoutNode {
     match taffy.new_leaf(style) {
         Ok(node) => LayoutNode(node),
         Err(error) => unreachable!("leaf creation is infallible: {error}"),
@@ -654,5 +858,58 @@ fn text_leaf_style() -> taffy::Style {
         align_content: AlignContent::default(),
         justify_content: JustifyContent::default(),
         ..taffy::Style::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Intrinsic, Limits, natural_within};
+
+    fn fit(min_width: f32, max_width: f32, min_height: f32, max_height: f32) -> (f32, f32) {
+        let natural = Intrinsic::new(40.0, 20.0).unwrap_or_else(|| unreachable!("positive"));
+        let size = natural_within(
+            natural,
+            Limits::new(min_width, max_width),
+            Limits::new(min_height, max_height),
+        );
+        (size.width, size.height)
+    }
+
+    #[test]
+    fn every_row_of_the_replaced_constraint_table() {
+        let open = f32::INFINITY;
+        // Within bounds.
+        assert_eq!(fit(0.0, open, 0.0, open), (40.0, 20.0));
+        // One violation: scaled uniformly, then floored or capped by the other axis.
+        assert_eq!(fit(0.0, 20.0, 0.0, open), (20.0, 10.0));
+        assert_eq!(fit(0.0, 20.0, 15.0, open), (20.0, 15.0));
+        assert_eq!(fit(80.0, open, 0.0, open), (80.0, 40.0));
+        assert_eq!(fit(80.0, open, 0.0, 30.0), (80.0, 30.0));
+        assert_eq!(fit(0.0, open, 0.0, 10.0), (20.0, 10.0));
+        assert_eq!(fit(30.0, open, 0.0, 10.0), (30.0, 10.0));
+        assert_eq!(fit(0.0, open, 40.0, open), (80.0, 40.0));
+        assert_eq!(fit(0.0, 60.0, 40.0, open), (60.0, 40.0));
+        // Both too large: the tighter ratio wins.
+        assert_eq!(fit(0.0, 20.0, 0.0, 15.0), (20.0, 10.0));
+        assert_eq!(fit(0.0, 30.0, 0.0, 10.0), (20.0, 10.0));
+        // Both too small: the larger ratio wins.
+        assert_eq!(fit(60.0, open, 40.0, open), (80.0, 40.0));
+        assert_eq!(fit(100.0, open, 30.0, open), (100.0, 50.0));
+        // Opposite violations: both bounds apply.
+        assert_eq!(fit(50.0, open, 0.0, 10.0), (50.0, 10.0));
+        assert_eq!(fit(0.0, 30.0, 30.0, open), (30.0, 30.0));
+    }
+
+    #[test]
+    fn min_takes_precedence_over_a_smaller_max_and_sides_must_be_positive() {
+        assert_eq!(fit(50.0, 10.0, 0.0, f32::INFINITY), (50.0, 25.0));
+        for (width, height) in [
+            (0.0, 1.0),
+            (1.0, 0.0),
+            (f32::NAN, 1.0),
+            (1.0, f32::INFINITY),
+        ] {
+            assert!(Intrinsic::new(width, height).is_none());
+        }
     }
 }

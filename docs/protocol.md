@@ -471,11 +471,32 @@ source changes; equivalent one-key source objects do not emit a patch.
 | center  | Centered uniform scale-down-only; never upscale                       |
 
 A ready native bitmap paints between the background and border, inside the
-border-inset content box (Image padding is forbidden). Supply explicit width and
-height for this stage: there is no intrinsic sizing; unknown intrinsic dimensions
-contribute zero and ordinary style/min/flex constraints still apply. Contain and
-center can leave transparent letterboxing. Zero-size boxes or bitmaps paint no pixels.
-Geometry uses logical points and does not change with the window backing scale.
+border-inset content box (Image padding is forbidden). Contain and center can leave
+transparent letterboxing. Zero-size boxes or bitmaps paint no pixels. Geometry uses
+logical points and does not change with the window backing scale.
+
+An Image is a measured replaced box. Its natural size is the decoded pixel size
+divided by a density of 1, so one pixel is one logical point at every backing scale;
+moving a window between 1x and 2x displays never changes it. The natural size sizes
+the content box; border widths are added around it.
+
+- Both width and height resolved (from style, percentages included, or from flex
+  stretching and growth): the style decides; the bitmap is fitted by `resize_mode`.
+- One axis resolved: that axis is clamped by its min/max, the other follows the
+  natural aspect ratio and is then clamped by its own min/max.
+- Neither resolved: the natural size, scaled uniformly into the min/max bounds as
+  CSS 2.1 section 10.4 prescribes for replaced elements; only when no uniform scale
+  satisfies both axes does each axis clamp on its own. Min takes precedence over a
+  smaller max. Flex base sizes and automatic minimum sizes use the same result, so a
+  max width also limits the derived height, and a flex item does not shrink below its
+  natural size unless its min size or `overflow: "hidden"` allows it.
+
+Before a bitmap is ready, after a load error, and from the commit that replaces the
+source until the new bitmap is ready, the natural size is unknown and contributes
+zero; explicit style, min and flex constraints still apply. No size is guessed.
+Readiness and source replacement relayout only the Image's own leaf and its ancestors
+(no new tree revision; siblings keep cached measurements) and request a frame. Inside
+a native list row, readiness relayouts that row within its declared extent.
 
 Image pixels obey the recorded rectangular ancestor clips and accumulated ancestor
 and own opacity. Radius is the box border radius minus the border width, clamped
@@ -537,7 +558,6 @@ never removes an atlas entry while its frame is being assembled. Decodes and
 bounded retirement batches temporarily retain data outside the resident cache
 budget. GPU atlas slack, driver allocations, encoded input and decoder scratch are
 not covered by the 128 MiB decoded-cache budget; it is not a total RSS/VRAM limit.
-Loading does not add intrinsic sizing.
 
 `load_start`, `load`, `error` are independent booleans, default false, patchable and
 resettable. Native emits only subscribed lifecycle states, using interests at posting

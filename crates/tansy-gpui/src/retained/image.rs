@@ -9,6 +9,9 @@ use tansy_core::ResizeMode;
 const MAX_DIMENSION: u32 = 4096;
 /// Mirrors `tansy_assets::MAX_PIXELS`; independently bounds native bitmap admission.
 const MAX_PIXELS: u64 = 4 * 1024 * 1024;
+/// Decoded pixels per logical point. Sources cannot declare a density yet, so one
+/// pixel is one point; the window's backing scale never enters it.
+const DENSITY: f32 = 1.0;
 
 /// Validation errors at the native bitmap seam, before GPUI can access a frame.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -219,6 +222,25 @@ impl ImageState {
         }
     }
 
+    /// Decoded pixel size of the ready bitmap, if any.
+    pub(super) fn natural(&self) -> Option<Size<Pixels>> {
+        self.ready.as_ref().map(|ready| ready.pixels)
+    }
+
+    /// Natural layout size in device pixels at backing scale `scale`: decoded pixels
+    /// divided by `DENSITY` give logical points, independent of the window's scale.
+    /// `None` while no bitmap is ready.
+    pub(super) fn intrinsic(&self, scale: f32) -> Option<super::layout::Intrinsic> {
+        let pixels = self.natural()?;
+        let intrinsic = super::layout::Intrinsic::new(
+            f32::from(pixels.width) / DENSITY * scale,
+            f32::from(pixels.height) / DENSITY * scale,
+        );
+        // Ready bitmaps are 1..=4096 pixels per side and frame scales are positive.
+        debug_assert!(intrinsic.is_some(), "ready bitmaps have a usable size");
+        intrinsic
+    }
+
     pub(super) fn refresh(&mut self, props: &tansy_core::ImageProps) {
         if self.source != props.source {
             self.source = props.source.clone();
@@ -239,13 +261,19 @@ impl super::Renderer {
             .clone()
     }
 
+    /// Forgets the bitmap of `id`. A live Image that had one loses its natural size,
+    /// so its layout leaf is restyled at the next frame, which the caller schedules.
     pub(crate) fn reset_image(&mut self, id: tansy_core::NodeId) {
         self.ready_images.remove(&id);
         if let Some(slot) = self.nodes.slot(id)
             && let Some(image) = self.nodes.get_mut(slot).image_mut()
         {
+            let resized = image.ready.is_some();
             image.ready = None;
             image.error = None;
+            if resized {
+                self.queue_restyle(slot);
+            }
         }
     }
 
@@ -277,6 +305,7 @@ impl super::Renderer {
     }
 
     /// Installs an already validated bitmap on a live Image; caller schedules repaint.
+    /// A changed natural size restyles the Image's layout leaf at the next frame.
     pub(crate) fn set_ready_image(&mut self, id: tansy_core::NodeId, ready: ReadyImage) -> bool {
         self.ready_images.insert(id, ready.clone());
         let Some(slot) = self.nodes.slot(id) else {
@@ -292,7 +321,13 @@ impl super::Renderer {
         {
             image.error = None;
         }
+        let resized = image.natural() != Some(ready.pixels);
         image.ready = Some(ready);
+        // Only this leaf's measure changes: Taffy relayouts its ancestors, and its
+        // siblings keep their cached measurements.
+        if resized {
+            self.queue_restyle(slot);
+        }
         true
     }
 }

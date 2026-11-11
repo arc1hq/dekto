@@ -125,3 +125,5 @@ mod composition;
 mod images;
 
 mod image_loading;
+
+mod image_layout;
