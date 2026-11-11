@@ -255,7 +255,8 @@ pub(super) fn summary(tree: &Tree, root: NodeRef<'_>) -> String {
             | tansy_core::NodeKind::Element(
                 tansy_core::Kind::View(_)
                 | tansy_core::Kind::Image(_)
-                | tansy_core::Kind::ActivityIndicator(_),
+                | tansy_core::Kind::ActivityIndicator(_)
+                | tansy_core::Kind::Slider(_),
             ) => false,
         };
         if paragraph && !inline {

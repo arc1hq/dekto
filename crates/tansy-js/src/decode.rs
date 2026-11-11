@@ -129,6 +129,15 @@ pub(crate) struct Keys {
     expanded: Persistent<Atom<'static>>,
     busy: Persistent<Atom<'static>>,
 
+    slider: Persistent<Atom<'static>>,
+    min: Persistent<Atom<'static>>,
+    max: Persistent<Atom<'static>>,
+    step: Persistent<Atom<'static>>,
+    value_change: Persistent<Atom<'static>>,
+    slide: Persistent<Atom<'static>>,
+    track_color: Persistent<Atom<'static>>,
+    fill_color: Persistent<Atom<'static>>,
+    thumb_color: Persistent<Atom<'static>>,
     activity_indicator: Persistent<Atom<'static>>,
     animating: Persistent<Atom<'static>>,
     image: Persistent<Atom<'static>>,
@@ -242,6 +251,15 @@ impl Keys {
             expanded: key("expanded")?,
             busy: key("busy")?,
 
+            slider: key("slider")?,
+            min: key("min")?,
+            max: key("max")?,
+            step: key("step")?,
+            value_change: key("value_change")?,
+            slide: key("slide")?,
+            track_color: key("track_color")?,
+            fill_color: key("fill_color")?,
+            thumb_color: key("thumb_color")?,
             activity_indicator: key("activity_indicator")?,
             animating: key("animating")?,
             image: key("image")?,
@@ -687,9 +705,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.text_input,
                 &self.keys.image,
                 &self.keys.activity_indicator,
+                &self.keys.slider,
             ],
         )?;
         match present {
+            64 => self
+                .slider(self.get(&object, &self.keys.slider)?)
+                .map(|slider| Kind::Slider(Box::new(slider)))
+                .field("slider"),
             32 => self
                 .indicator(self.get(&object, &self.keys.activity_indicator)?)
                 .map(|indicator| Kind::ActivityIndicator(Box::new(indicator)))
@@ -992,6 +1015,81 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
     }
 
+    fn slider(&mut self, value: Value<'_>) -> Result<tansy_core::SliderProps, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.style,
+                &self.keys.hover_style,
+                &self.keys.pressed_style,
+                &self.keys.press,
+                &self.keys.hidden,
+                &self.keys.focus_style,
+                &self.keys.focusable,
+                &self.keys.accessibility,
+                &self.keys.default_value,
+                &self.keys.min,
+                &self.keys.max,
+                &self.keys.step,
+                &self.keys.disabled,
+                &self.keys.value_change,
+                &self.keys.slide,
+                &self.keys.track_color,
+                &self.keys.fill_color,
+                &self.keys.thumb_color,
+            ],
+        )?;
+        let mut result = tansy_core::SliderProps {
+            props: self.common_props(&object, present, Scrollable::No, true)?,
+            ..Default::default()
+        };
+        result.props.accessibility = self.declaration(&object, present, 7)?;
+        if present & (1 << 8) != 0 {
+            result.default_value = Some(
+                slider_number(self.get(&object, &self.keys.default_value)?)
+                    .field("default_value")?,
+            );
+        }
+        if present & (1 << 9) != 0 {
+            result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
+        }
+        if present & (1 << 10) != 0 {
+            result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
+        }
+        if present & (1 << 11) != 0 {
+            result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
+        }
+        if present & (1 << 12) != 0 {
+            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        }
+        if present & (1 << 13) != 0 {
+            result.value_change =
+                boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
+        }
+        if present & (1 << 14) != 0 {
+            result.slide = boolean(self.get(&object, &self.keys.slide)?).field("slide")?;
+        }
+        if present & (1 << 15) != 0 {
+            result.track_color = Some(
+                self.color(self.get(&object, &self.keys.track_color)?)
+                    .field("track_color")?,
+            );
+        }
+        if present & (1 << 16) != 0 {
+            result.fill_color = Some(
+                self.color(self.get(&object, &self.keys.fill_color)?)
+                    .field("fill_color")?,
+            );
+        }
+        if present & (1 << 17) != 0 {
+            result.thumb_color = Some(
+                self.color(self.get(&object, &self.keys.thumb_color)?)
+                    .field("thumb_color")?,
+            );
+        }
+        Ok(result)
+    }
+
     fn indicator(
         &mut self,
         value: Value<'_>,
@@ -1243,17 +1341,37 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.error,
                 &self.keys.accessibility,
                 &self.keys.animating,
+                &self.keys.min,
+                &self.keys.max,
+                &self.keys.step,
+                &self.keys.disabled,
+                &self.keys.value_change,
+                &self.keys.slide,
+                &self.keys.track_color,
+                &self.keys.fill_color,
+                &self.keys.thumb_color,
             ],
         )
     }
 
     fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
         let (object, present) = self.scan_props_patch(value)?;
+        let mut result = self.common_props_patch(&object, present)?;
+        self.slider_patch(&object, present, &mut result)?;
+        result.image = self.image_patch(&object, present)?;
+        Ok(result)
+    }
+
+    fn common_props_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+    ) -> Result<PropsPatch, DecodeError> {
         let mut result = PropsPatch::default();
         if present & (1 << 0) != 0 {
             result.style = self
                 .patch(
-                    self.get(&object, &self.keys.style).field("style")?,
+                    self.get(object, &self.keys.style).field("style")?,
                     |decoder, value| decoder.style(value),
                 )
                 .field("style")?;
@@ -1261,7 +1379,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 1) != 0 {
             result.hover_style = self
                 .patch(
-                    self.get(&object, &self.keys.hover_style)
+                    self.get(object, &self.keys.hover_style)
                         .field("hover_style")?,
                     |decoder, value| decoder.overlay(value),
                 )
@@ -1270,7 +1388,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 2) != 0 {
             result.pressed_style = self
                 .patch(
-                    self.get(&object, &self.keys.pressed_style)
+                    self.get(object, &self.keys.pressed_style)
                         .field("pressed_style")?,
                     |decoder, value| decoder.overlay(value),
                 )
@@ -1279,7 +1397,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 3) != 0 {
             result.press = self
                 .patch(
-                    self.get(&object, &self.keys.press).field("press")?,
+                    self.get(object, &self.keys.press).field("press")?,
                     |_, value| boolean(value),
                 )
                 .field("press")?;
@@ -1287,23 +1405,28 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 4) != 0 {
             result.hidden = self
                 .patch(
-                    self.get(&object, &self.keys.hidden).field("hidden")?,
+                    self.get(object, &self.keys.hidden).field("hidden")?,
                     |_, value| boolean(value),
                 )
                 .field("hidden")?;
         }
         if present & (1 << 8) != 0 {
-            result.list = self
+            let update = self
                 .patch(
-                    self.get(&object, &self.keys.list).field("list")?,
+                    self.get(object, &self.keys.list).field("list")?,
                     |decoder, value| decoder.list(value),
                 )
                 .field("list")?;
+            result.list = match update {
+                Patch::Keep => None,
+                Patch::Reset => Some(Box::new(Patch::Reset)),
+                Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
+            };
         }
         if present & (1 << 7) != 0 {
             result.scroll = self
                 .patch(
-                    self.get(&object, &self.keys.scroll).field("scroll")?,
+                    self.get(object, &self.keys.scroll).field("scroll")?,
                     |_, value| scroll(value),
                 )
                 .field("scroll")?;
@@ -1311,7 +1434,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 5) != 0 {
             result.focus_style = self
                 .patch(
-                    self.get(&object, &self.keys.focus_style)
+                    self.get(object, &self.keys.focus_style)
                         .field("focus_style")?,
                     |decoder, value| decoder.overlay(value),
                 )
@@ -1320,7 +1443,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 6) != 0 {
             result.focusable = self
                 .patch(
-                    self.get(&object, &self.keys.focusable).field("focusable")?,
+                    self.get(object, &self.keys.focusable).field("focusable")?,
                     |_, value| boolean(value),
                 )
                 .field("focusable")?;
@@ -1328,7 +1451,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & (1 << 21) != 0 {
             let update = self
                 .patch(
-                    self.get(&object, &self.keys.accessibility)
+                    self.get(object, &self.keys.accessibility)
                         .field("accessibility")?,
                     Decoder::accessibility,
                 )
@@ -1338,15 +1461,133 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         if present & (1 << 22) != 0 {
             result.animating = self
-                .patch(self.get(&object, &self.keys.animating)?, |_, value| {
+                .patch(self.get(object, &self.keys.animating)?, |_, value| {
                     boolean(value)
                 })
                 .field("animating")?;
         }
-        result.input = self.input_patch(&object, present)?;
-        result.image = self.image_patch(&object, present)?;
         Ok(result)
     }
+
+    fn slider_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+        result: &mut PropsPatch,
+    ) -> Result<(), DecodeError> {
+        let mut slider = tansy_core::SliderPatch::default();
+        let mut input_default = Patch::Keep;
+        let input_present = present & !(1 << 9);
+        self.slider_default_patch(object, present, &mut slider, &mut input_default)?;
+        if present & (1 << 23) != 0 {
+            slider.min = self
+                .patch(self.get(object, &self.keys.min)?, |_, value| {
+                    slider_number(value)
+                })
+                .field("min")?;
+        }
+        if present & (1 << 24) != 0 {
+            slider.max = self
+                .patch(self.get(object, &self.keys.max)?, |_, value| {
+                    slider_number(value)
+                })
+                .field("max")?;
+        }
+        if present & (1 << 25) != 0 {
+            slider.step = self
+                .patch(self.get(object, &self.keys.step)?, |_, value| {
+                    slider_step(value)
+                })
+                .field("step")?;
+        }
+        if present & (1 << 26) != 0 {
+            slider.disabled = self
+                .patch(self.get(object, &self.keys.disabled)?, |_, value| {
+                    boolean(value)
+                })
+                .field("disabled")?;
+        }
+        if present & (1 << 27) != 0 {
+            slider.value_change = self
+                .patch(self.get(object, &self.keys.value_change)?, |_, value| {
+                    boolean(value)
+                })
+                .field("value_change")?;
+        }
+        if present & (1 << 28) != 0 {
+            slider.slide = self
+                .patch(self.get(object, &self.keys.slide)?, |_, value| {
+                    boolean(value)
+                })
+                .field("slide")?;
+        }
+        if present & (1 << 29) != 0 {
+            slider.track_color = self
+                .patch(
+                    self.get(object, &self.keys.track_color)?,
+                    |decoder, value| decoder.color(value),
+                )
+                .field("track_color")?;
+        }
+        if present & (1 << 30) != 0 {
+            slider.fill_color = self
+                .patch(
+                    self.get(object, &self.keys.fill_color)?,
+                    |decoder, value| decoder.color(value),
+                )
+                .field("fill_color")?;
+        }
+        if present & (1 << 31) != 0 {
+            slider.thumb_color = self
+                .patch(
+                    self.get(object, &self.keys.thumb_color)?,
+                    |decoder, value| decoder.color(value),
+                )
+                .field("thumb_color")?;
+        }
+        result.slider = (!slider.is_keep()).then(|| Box::new(slider));
+        result.input = self.input_patch(object, input_present)?;
+        if input_default != Patch::Keep {
+            result
+                .input
+                .get_or_insert_with(|| Box::new(TextInputPatch::default()))
+                .default_value = input_default;
+        }
+        Ok(())
+    }
+
+    fn slider_default_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+        slider: &mut tansy_core::SliderPatch,
+        input_default: &mut Patch<String>,
+    ) -> Result<(), DecodeError> {
+        if present & (1 << 9) != 0 {
+            let value = self
+                .get(object, &self.keys.default_value)
+                .field("default_value")?;
+            let update = self
+                .patch(value, |decoder, value| {
+                    if value.is_number() {
+                        Ok(SliderDefault::Number(slider_number(value)?))
+                    } else {
+                        decoder.raw(value).map(SliderDefault::Text)
+                    }
+                })
+                .field("default_value")?;
+            match update {
+                Patch::Keep => {}
+                Patch::Reset => *input_default = Patch::Reset,
+                Patch::Set(SliderDefault::Number(number)) => {
+                    slider.default_value = Patch::Set(number);
+                }
+                Patch::Set(SliderDefault::Text(text)) => *input_default = Patch::Set(text),
+            }
+        }
+        Ok(())
+    }
+
     fn image_patch(
         &mut self,
         object: &Object<'_>,
@@ -1910,4 +2151,27 @@ fn batch_impl<const STRICT: bool>(value: Value<'_>, keys: &Keys) -> Result<Batch
         );
     }
     Ok(Batch { version, ops })
+}
+
+enum SliderDefault {
+    Text(String),
+    Number(f64),
+}
+
+fn slider_number(value: Value<'_>) -> Result<f64, DecodeError> {
+    tansy_core::slider::validate_number(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn slider_step(value: Value<'_>) -> Result<f64, DecodeError> {
+    let value = slider_number(value)?;
+    if value < 0.0 {
+        return Err(fail(
+            tansy_core::ValueError::BelowMinimum {
+                value,
+                minimum: 0.0,
+            }
+            .into(),
+        ));
+    }
+    Ok(value)
 }

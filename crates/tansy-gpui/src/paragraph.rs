@@ -131,7 +131,11 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
             }
             NodeKind::Root
             | NodeKind::Element(
-                Kind::View(_) | Kind::TextInput(_) | Kind::Image(_) | Kind::ActivityIndicator(_),
+                Kind::View(_)
+                | Kind::TextInput(_)
+                | Kind::Image(_)
+                | Kind::ActivityIndicator(_)
+                | Kind::Slider(_),
             ) => {
                 unreachable!("core enforces text children")
             }

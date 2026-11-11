@@ -418,11 +418,11 @@ fn default_overscan_and_content_cap_bound_the_window() -> TestResult {
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                list: Patch::Set(config(
+                list: boxed_list_patch(Patch::Set(config(
                     ListAxis::Vertical,
                     16_777_216.0,
                     Some(16_777_216.0),
-                )?),
+                )?)),
                 ..PropsPatch::default()
             },
         }],
@@ -557,7 +557,7 @@ fn removing_list_mode_restores_all_children_and_normal_geometry() -> TestResult 
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                list: Patch::Reset,
+                list: boxed_list_patch(Patch::Reset),
                 ..PropsPatch::default()
             },
         }],
@@ -1268,7 +1268,7 @@ fn a_scroll_view_becomes_a_list_in_one_patch() -> TestResult {
             id: id(LIST),
             props: PropsPatch {
                 scroll: Patch::Set(Scroll::None),
-                list: Patch::Set(config(ListAxis::Vertical, 20.0, Some(0.0))?),
+                list: boxed_list_patch(Patch::Set(config(ListAxis::Vertical, 20.0, Some(0.0))?)),
                 ..PropsPatch::default()
             },
         }],
@@ -1314,7 +1314,7 @@ fn an_axis_patch_turns_a_vertical_list_horizontal() -> TestResult {
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                list: Patch::Set(config(ListAxis::Horizontal, 20.0, Some(0.0))?),
+                list: boxed_list_patch(Patch::Set(config(ListAxis::Horizontal, 20.0, Some(0.0))?)),
                 ..PropsPatch::default()
             },
         }],
@@ -1400,7 +1400,7 @@ fn reset_with_thousands_of_hidden_rows_is_linear() -> TestResult {
             vec![Op::Patch {
                 id: id(LIST),
                 props: PropsPatch {
-                    list: Patch::Reset,
+                    list: boxed_list_patch(Patch::Reset),
                     ..PropsPatch::default()
                 },
             }],
@@ -1659,11 +1659,11 @@ fn percentage_growth_after_list_switches_matches_fresh_mounts() -> TestResult {
                     vec![Op::Patch {
                         id: id(LIST),
                         props: PropsPatch {
-                            list: if target_list {
+                            list: boxed_list_patch(if target_list {
                                 Patch::Set(config(ListAxis::Vertical, 20.0, Some(0.0))?)
                             } else {
                                 Patch::Reset
-                            },
+                            }),
                             ..PropsPatch::default()
                         },
                     }],
@@ -1713,14 +1713,14 @@ fn a_view_with_hidden_children_becomes_a_list_without_orphaned_slots() -> TestRe
             id: id(LIST),
             props: PropsPatch {
                 scroll: Patch::Set(if list { Scroll::None } else { Scroll::Vertical }),
-                list: if list {
+                list: boxed_list_patch(if list {
                     Patch::Set(
                         config(ListAxis::Vertical, 20.0, Some(0.0))
                             .unwrap_or_else(|error| unreachable!("valid list config: {error}")),
                     )
                 } else {
                     Patch::Reset
-                },
+                }),
                 ..PropsPatch::default()
             },
         }]
@@ -2511,7 +2511,7 @@ fn an_item_extent_patch_keeps_the_anchor_row_and_its_offset_into_it() -> TestRes
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                list: Patch::Set(config(ListAxis::Vertical, 40.0, Some(0.0))?),
+                list: boxed_list_patch(Patch::Set(config(ListAxis::Vertical, 40.0, Some(0.0))?)),
                 ..PropsPatch::default()
             },
         }],
@@ -2695,7 +2695,7 @@ fn an_overscan_patch_keeps_the_index_and_the_anchor() -> TestResult {
         vec![Op::Patch {
             id: id(LIST),
             props: PropsPatch {
-                list: Patch::Set(config(ListAxis::Vertical, 20.0, Some(40.0))?),
+                list: boxed_list_patch(Patch::Set(config(ListAxis::Vertical, 20.0, Some(40.0))?)),
                 ..PropsPatch::default()
             },
         }],
@@ -4616,7 +4616,7 @@ fn commits_during_a_pending_reveal_keep_or_drop_it_as_the_focus_model_says() -> 
             _ => vec![Op::Patch {
                 id: id(LIST),
                 props: PropsPatch {
-                    list: Patch::Reset,
+                    list: boxed_list_patch(Patch::Reset),
                     ..PropsPatch::default()
                 },
             }],
@@ -5125,7 +5125,7 @@ fn fixed_to_estimated_through_the_seam_and_back_keeps_geometry_and_modes_apart()
             vec![Op::Patch {
                 id: id(LIST),
                 props: PropsPatch {
-                    list,
+                    list: boxed_list_patch(list),
                     ..PropsPatch::default()
                 },
             }],
@@ -5178,7 +5178,7 @@ fn wire_estimated_modes_measure_reset_and_remove_native_state() -> TestResult {
     let patch = |list| Op::Patch {
         id: id(LIST),
         props: PropsPatch {
-            list,
+            list: boxed_list_patch(list),
             ..PropsPatch::default()
         },
     };
@@ -5253,7 +5253,7 @@ fn verify_fixed_and_removed_modes(
     let patch = |list| Op::Patch {
         id: id(LIST),
         props: PropsPatch {
-            list,
+            list: boxed_list_patch(list),
             ..PropsPatch::default()
         },
     };
@@ -5360,4 +5360,15 @@ fn quiet_estimated_frames_reuse_the_window_and_still_see_every_change() -> TestR
     // The anchor row grew below the offset, so its successors move down.
     assert_eq!(top(cx, &entity, FIRST + 2), Some(59.0));
     Ok(())
+}
+
+// Wire semantics are unchanged; only the cold native patch representation is boxed.
+fn boxed_list_patch(
+    update: Patch<Box<tansy_core::ListConfig>>,
+) -> Option<Box<Patch<tansy_core::ListConfig>>> {
+    match update {
+        Patch::Keep => None,
+        Patch::Reset => Some(Box::new(Patch::Reset)),
+        Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
+    }
 }

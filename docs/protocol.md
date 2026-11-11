@@ -1,4 +1,4 @@
-# Tansy protocol version 16
+# Tansy protocol version 17
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":16,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":16}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":17,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":17}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -49,15 +49,16 @@
 - Every attached node occurs once in its parent's ordered list and has the matching parent link.
 - Cycles, sharing and dangling references are forbidden.
 
-| Parent            | View | Text | TextInput | Image | ActivityIndicator | Raw | Root |
-| ----------------- | ---- | ---- | --------- | ----- | ----------------- | --- | ---- |
-| Root              | yes  | yes  | yes       | yes   | yes               | no  | no   |
-| View              | yes  | yes  | yes       | yes   | yes               | no  | no   |
-| Text              | no   | yes  | no        | no    | no                | yes | no   |
-| TextInput         | no   | no   | no        | no    | no                | no  | no   |
-| Image             | no   | no   | no        | no    | no                | no  | no   |
-| ActivityIndicator | no   | no   | no        | no    | no                | no  | no   |
-| Raw               | no   | no   | no        | no    | no                | no  | no   |
+| Parent            | View | Text | TextInput | Image | ActivityIndicator | Slider | Raw | Root |
+| ----------------- | ---- | ---- | --------- | ----- | ----------------- | ------ | --- | ---- |
+| Root              | yes  | yes  | yes       | yes   | yes               | yes    | no  | no   |
+| View              | yes  | yes  | yes       | yes   | yes               | yes    | no  | no   |
+| Text              | no   | yes  | no        | no    | no                | no     | yes | no   |
+| TextInput         | no   | no   | no        | no    | no                | no     | no  | no   |
+| Image             | no   | no   | no        | no    | no                | no     | no  | no   |
+| ActivityIndicator | no   | no   | no        | no    | no                | no     | no  | no   |
+| Slider            | no   | no   | no        | no    | no                | no     | no  | no   |
+| Raw               | no   | no   | no        | no    | no                | no     | no  | no   |
 
 | Content    | Shape/example                                                                                                                                                                    | Meaning                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -219,7 +220,7 @@ mode with the other in one patch is legal. Separate ops cannot temporarily
 violate this rule, even if a later op would fix it. Failure rolls back the
 whole batch.
 
-The native windowing contract in version 16 is:
+The native windowing contract in version 17 is:
 
 - Each direct child is one row, in child order. Rows lie back to back along
   `axis`, separated by the list's `gap`, inside its padding box.
@@ -398,7 +399,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":16,"ops":[]}`. Both fields are required.
+A Batch is `{"version":17,"ops":[]}`. Both fields are required.
 
 | Op              | Exact example                                                                                              | Semantics                                                                                     |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -419,7 +420,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 16,
+  "version": 17,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -689,6 +690,82 @@ role or label; a label alone publishes a named Group, preserving explicit author
 intent without announcing ongoing progress. Declared roles always win, including
 `none`; accessibility-hidden nodes remain omitted. There is no default label.
 
+### Slider (v17, uncontrolled)
+
+```json
+{
+  "slider": {
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "default_value": 50,
+    "disabled": false,
+    "value_change": true,
+    "slide": true,
+    "track_color": [200, 200, 200, 255],
+    "fill_color": [0, 122, 255, 255],
+    "thumb_color": [255, 255, 255, 255]
+  }
+}
+```
+
+Slider is a leaf accepted by Root and View only, with no children. Common props are
+those of Image: style, hover/focus/pressed overlays, hidden, press, accessibility and
+focusable (default **true**). Scroll and list keys fail decode; Rust declarations
+carrying them fail apply with `kind`. A non-keep slider-only patch on another kind
+fails apply with `kind`. The current renderer draws its styled empty box; native
+paint, drag, keyboard and accessibility adjustments are subsequent stages.
+
+- `min`, `max`, `step`, `default_value`: finite numbers of magnitude at most
+  9007199254740991 (2^53−1), including fractions. `step` must be nonnegative.
+  Defaults are min 0, max 1, step 0 (continuous), default_value = min.
+- A create or patch with max < min returns `{"code":"slider_range","id":ID}`.
+  Equal bounds are legal and pin the value. Rust native calls also reject unsafe
+  numbers atomically. Numeric failures from wire data occur during decode.
+- Initialization clamps the initial value to the range, then snaps it to the nearest
+  step anchored at min, with ties toward the larger value. The largest reachable
+  step is the largest step at or below max; an off-step max is unreachable. Step 0
+  clamps without snapping. Subnormal steps whose quotient overflows behave continuously
+  at f64 precision, keeping every arithmetic result finite.
+- `default_value` initializes once. Later set/reset patches validate and ignore it;
+  they never change the declaration or live state. The shared patch key accepts a
+  number for Slider or a string for TextInput; the wrong type on a target is `kind`.
+- `disabled`, `value_change` and `slide` are booleans, default false, patchable and
+  resettable. Disabled refuses native edits, including unchanged values. Range
+  patches still clamp and snap while disabled.
+- `track_color`, `fill_color`, `thumb_color` are optional RGBA tuples, resettable to
+  native defaults `[200,200,200,255]`, `[0,122,255,255]`, `[255,255,255,255]`.
+- `Tree::slider_state(id)` exposes the native value and its revision (0..=2^53−1),
+  including detached sliders. `Tree::set_slider_value(id, f64)` is native-only:
+  clamps/snaps, refuses disabled changes and returns whether the value changed.
+  It never changes the tree revision. A real change advances the slider revision;
+  exhaustion refuses the change with `revision` and leaves state untouched.
+- A min/max/step patch re-clamps and re-snaps the live value; a changed value advances
+  the slider revision. `NodeChange::slider` flags the net declaration/live-state
+  difference. Failed batches restore the declaration, value and revision. Successful
+  batches expose subscribed final snapshots in `ChangeSet::slider_events`, once per
+  surviving changed slider, in first slider-patch order. These are native changes
+  (`sync: false`), even when a patch changed the range. Destroyed sliders emit none.
+
+Exact event shapes (all **discrete**):
+
+```json
+{"node":65536,"kind":"value_change","value":0.5,"revision":1,"sync":false,"priority":"discrete"}
+{"node":65536,"kind":"slide_start","priority":"discrete"}
+{"node":65536,"kind":"slide_end","priority":"discrete"}
+```
+
+`value_change` uses latest delivery on the `value` channel. Its value has the same
+finite magnitude bound; revision is a safe nonnegative integer. `sync` is required.
+`ValueChange::coalesce` keeps the newest value/revision and ANDs sync, like TextChange.
+`slide_start`/`slide_end` are ordered and payload-free, pointer-only; keyboard and
+accessibility changes produce only value snapshots. Missing/extra fields and a
+contradictory priority fail decode. Slide events require the `slide` subscription;
+value changes require `value_change`. The transport must deliver the newest value
+before a later slide_end, allowing completion callbacks to use that value.
+Transport routing and event posting are SL1b/SL2 work; v18 adds controlled requests.
+There is no `set_slider_value` wire op in v17.
+
 ### TextInput (v10; controlled mode v13)
 
 `{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip.
@@ -745,7 +822,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit and change_text events use discrete only.
+- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit, change_text and slider events use discrete only.
 - Future event variants own their payload data; press has no payload field.
 - `change_text` is a full snapshot of a native editable field after a text, selection or composition change, or a reply to `set_input_state`. All five payload fields are required:
   - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
@@ -770,6 +847,8 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | -------------------------------------------- | ---------------- | -------- |
 | press, focus, blur, key_down, key_up, submit | ordered          | discrete |
 | change_text                                  | latest (`text`)  | discrete |
+| value_change                                 | latest (`value`) | discrete |
+| slide_start, slide_end                       | ordered          | discrete |
 | image_load_start, image_load, image_error    | latest (`image`) | default  |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
@@ -823,13 +902,14 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":16}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":17}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
 | code           | Level           | Additional reason payload                                                                                                                       | Trigger                                                                                               |
 | -------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | image_request  | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                                                |
+| slider_range   | op/native       | id:ID                                                                                                                                           | Slider maximum is below minimum; native invalid numeric input                                         |
 | image_source   | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                                                 |
 | version        | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                                             |
 | limit          | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
@@ -909,3 +989,5 @@ together. Both modes use keyed commit anchoring; changing mode or axis resets to
 the new mode's clamped start. There is no version fallback or new host function.
 
 Version 16 adds `transition_duration` and `transition_easing` Style fields, including overlay declarations, with bounded whole-millisecond durations and native easing curves. The renderer does not animate them yet.
+
+Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_range`, and discrete `value_change`, `slide_start` and `slide_end` wire events. Controlled Slider requests are reserved for v18.

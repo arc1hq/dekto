@@ -134,6 +134,8 @@ pub(super) fn layout(style: &core::Style) -> StyleRefinement {
     result
 }
 
+// This exhaustive test oracle keeps each native leaf kind visible in one match.
+#[allow(clippy::too_many_lines)]
 fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
     // An explicit postorder stack keeps untrusted nesting off the Rust call stack.
     enum Work<'a> {
@@ -170,6 +172,10 @@ fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
                 let children = built.drain(start..).collect::<Vec<_>>();
                 let mut view = div();
                 match node.kind() {
+                    NodeKind::Element(Kind::Slider(slider)) => {
+                        *view.style() =
+                            layout(&style::bounded_percentages(&slider.props.style, growth).0);
+                    }
                     NodeKind::Root => {
                         view = view.flex().flex_col().size_full().children(children);
                     }

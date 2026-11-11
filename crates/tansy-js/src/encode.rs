@@ -53,6 +53,14 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
                 )?;
                 "image_error"
             }
+            EventKind::ValueChange(change) => {
+                object.set("value", change.value())?;
+                object.set("revision", change.revision())?;
+                object.set("sync", change.sync())?;
+                "value_change"
+            }
+            EventKind::SlideStart => "slide_start",
+            EventKind::SlideEnd => "slide_end",
             EventKind::Submit => "submit",
             EventKind::Press => "press",
             EventKind::Focus => "focus",
@@ -182,6 +190,10 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             object.set("parent", parent.get())?;
             object.set("child", child.get())?;
             "not_child"
+        }
+        Reason::SliderRange { id } => {
+            object.set("id", id.get())?;
+            "slider_range"
         }
         Reason::Conflict { id } => {
             object.set("id", id.get())?;

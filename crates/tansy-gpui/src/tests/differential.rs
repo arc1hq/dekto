@@ -281,7 +281,11 @@ fn parents_for(tree: &Tree, child: NodeId) -> Vec<NodeId> {
             NodeKind::Root | NodeKind::Element(Kind::View(_)) => !inline,
             NodeKind::Element(Kind::Text(_)) => inline || text,
             NodeKind::Element(
-                Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_) | Kind::ActivityIndicator(_),
+                Kind::Raw(_)
+                | Kind::TextInput(_)
+                | Kind::Image(_)
+                | Kind::ActivityIndicator(_)
+                | Kind::Slider(_),
             ) => false,
         })
         .map(NodeRef::id)
@@ -375,7 +379,11 @@ fn toggle(model: &Tree, node: usize) -> Option<Vec<Op>> {
             }
             NodeKind::Root
             | NodeKind::Element(
-                Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_) | Kind::ActivityIndicator(_),
+                Kind::Raw(_)
+                | Kind::TextInput(_)
+                | Kind::Image(_)
+                | Kind::ActivityIndicator(_)
+                | Kind::Slider(_),
             ) => None,
         })
         .collect();
@@ -432,7 +440,7 @@ fn intend(model: &Tree, action: &Action, next_id: &mut u64) -> Option<Vec<Op>> {
                 press: press.map_or(Patch::Keep, Patch::Set),
                 hidden: hidden.map_or(Patch::Keep, Patch::Set),
                 scroll: Patch::Keep,
-                list: Patch::Keep,
+                list: None,
                 ..PropsPatch::default()
             },
         }]),

@@ -49,6 +49,12 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Slider maximum is below its minimum.
+    #[error("invalid slider range at {id:?}")]
+    SliderRange {
+        /// Rejected slider.
+        id: NodeId,
+    },
     /// Request decreased or changed source reused the committed request identity.
     #[error("image request reused at {id:?}")]
     ImageRequest {

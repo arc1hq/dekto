@@ -57,9 +57,10 @@ const _: () = assert!(SEALED_STATE_BYTES >= tansy_core::MAX_TEXT_BYTES + ENTRY_O
 /// Every latest channel, for retiring all of a node's keys.
 const CHANNELS: [Channel; 2] = [Channel::Text, Channel::Image];
 
-// Stops compiling when core adds a channel, so `CHANNELS` cannot fall behind.
+// Exhaustive core catalogue. SL1b must add Value to CHANNELS and its transport slots;
+// SL1a declares its wire shape only, so Value is intentionally absent there.
 const _: fn(Channel) = |channel| match channel {
-    Channel::Text | Channel::Image => {}
+    Channel::Text | Channel::Image | Channel::Value => {}
 };
 
 /// Absolute position of an entry in one log.

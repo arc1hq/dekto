@@ -5,6 +5,7 @@ import {
   MAX_IMAGE_DATA_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
+  MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
   MAX_TRANSITION_DURATION_MS,
   PROTOCOL_VERSION,
@@ -241,15 +242,48 @@ export const activityIndicatorProps = textProps
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+/** Numeric slider inputs use the safe-integer magnitude bound, including fractions. */
+export const sliderNumber = z
+  .number()
+  .min(-MAX_SLIDER_NUMBER)
+  .max(MAX_SLIDER_NUMBER);
+export const sliderProps = textProps
+  .safeExtend({
+    default_value: sliderNumber.optional(),
+    min: sliderNumber.optional(),
+    max: sliderNumber.optional(),
+    step: sliderNumber.min(0).optional(),
+    disabled: z.boolean().optional(),
+    value_change: z.boolean().optional(),
+    slide: z.boolean().optional(),
+    track_color: color.optional(),
+    fill_color: color.optional(),
+    thumb_color: color.optional(),
+  })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const propsPatch = z
   .strictObject({
+    min: patch(sliderNumber),
+    max: patch(sliderNumber),
+    step: patch(sliderNumber.min(0)),
+    disabled: patch(z.boolean()),
+    value_change: patch(z.boolean()),
+    slide: patch(z.boolean()),
+    track_color: patch(color),
+    fill_color: patch(color),
+    thumb_color: patch(color),
+
     animating: patch(z.boolean()),
     source: patch(imageRequest),
     resize_mode: patch(resizeMode),
     load_start: patch(z.boolean()),
     load: patch(z.boolean()),
     error: patch(z.boolean()),
-    default_value: patch(z.string().refine((value) => wellFormed(value))),
+    default_value: patch(
+      z.union([z.string().refine((value) => wellFormed(value)), sliderNumber]),
+    ),
     placeholder: patch(z.string().refine((value) => wellFormed(value))),
     editable: patch(z.boolean()),
     max_length_utf16: patch(
@@ -272,6 +306,7 @@ export const propsPatch = z
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const kind = z.union([
+  z.strictObject({ slider: sliderProps }),
   z.strictObject({ activity_indicator: activityIndicatorProps }),
   z.strictObject({ image: imageProps }),
   z.strictObject({ text_input: textInputProps }),
@@ -384,6 +419,13 @@ const scalarBoundary = (text: string, offset: number) =>
 const eventBase = { node: id, priority: z.literal("discrete") };
 const imageBase = { node: id, priority: z.literal("default"), request: id };
 export const eventSchema = z.union([
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("value_change"),
+    value: sliderNumber,
+    revision: id,
+    sync: z.boolean(),
+  }),
   z.strictObject({ ...imageBase, kind: z.literal("image_load_start") }),
   z.strictObject({
     ...imageBase,
@@ -405,7 +447,14 @@ export const eventSchema = z.union([
   }),
   z.strictObject({
     ...eventBase,
-    kind: z.enum(["press", "focus", "blur", "submit"]),
+    kind: z.enum([
+      "press",
+      "focus",
+      "blur",
+      "submit",
+      "slide_start",
+      "slide_end",
+    ]),
   }),
   z.strictObject({
     ...eventBase,
@@ -469,6 +518,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("missing"), id }),
   z.strictObject({ code: z.literal("kind"), id }),
   z.strictObject({ code: z.literal("conflict"), id }),
+  z.strictObject({ code: z.literal("slider_range"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({
     code: z.enum([

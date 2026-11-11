@@ -80,6 +80,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         image,
         indicator,
         input_reply,
+        slider: _,
         text,
         parent,
         children,
@@ -201,9 +202,9 @@ enum Derivation {
 fn role(node: NodeRef<'_>) -> Option<Role> {
     match node.kind() {
         NodeKind::Root => Some(Role::Root),
-        NodeKind::Element(Kind::View(_) | Kind::Image(_) | Kind::ActivityIndicator(_)) => {
-            Some(Role::View)
-        }
+        NodeKind::Element(
+            Kind::View(_) | Kind::Image(_) | Kind::ActivityIndicator(_) | Kind::Slider(_),
+        ) => Some(Role::View),
         NodeKind::Element(Kind::TextInput(_)) => Some(Role::Input),
         NodeKind::Element(Kind::Text(_)) => match node.parent().map(NodeRef::kind) {
             Some(NodeKind::Root | NodeKind::Element(Kind::View(_))) => Some(Role::Paragraph),
@@ -212,7 +213,8 @@ fn role(node: NodeRef<'_>) -> Option<Role> {
                 | Kind::Raw(_)
                 | Kind::TextInput(_)
                 | Kind::Image(_)
-                | Kind::ActivityIndicator(_),
+                | Kind::ActivityIndicator(_)
+                | Kind::Slider(_),
             ))
             | None => None,
         },
@@ -225,6 +227,7 @@ pub(crate) fn props(node: NodeRef<'_>) -> Option<&Props> {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
         NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
         NodeKind::Element(Kind::Image(image)) => Some(&image.props),
+        NodeKind::Element(Kind::Slider(slider)) => Some(&slider.props),
         NodeKind::Element(Kind::ActivityIndicator(indicator)) => Some(&indicator.props),
         NodeKind::Root | NodeKind::Element(Kind::Raw(_)) => None,
     }
@@ -241,7 +244,11 @@ fn owning_paragraph(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
                 return matches!(cursor.kind(), NodeKind::Element(Kind::Text(_))).then_some(cursor);
             }
             NodeKind::Element(
-                Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_) | Kind::ActivityIndicator(_),
+                Kind::Raw(_)
+                | Kind::TextInput(_)
+                | Kind::Image(_)
+                | Kind::ActivityIndicator(_)
+                | Kind::Slider(_),
             ) => {
                 unreachable!("leaf has no children")
             }

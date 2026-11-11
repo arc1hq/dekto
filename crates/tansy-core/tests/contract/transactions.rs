@@ -156,7 +156,7 @@ fn wrong_version_is_batch_error() {
         Err(ApplyError::Batch {
             reason: Reason::Version {
                 actual: 1,
-                expected: 16
+                expected: 17
             }
         })
     );
@@ -614,7 +614,7 @@ fn rust_text_cannot_carry_or_patch_list() {
         }],
     })
     .unwrap();
-    for list in [Patch::Set(Box::new(config)), Patch::Reset] {
+    for list in [Patch::Set(config), Patch::Reset] {
         let before = tree.clone();
         assert_eq!(
             tree.apply(Batch {
@@ -622,7 +622,7 @@ fn rust_text_cannot_carry_or_patch_list() {
                 ops: vec![Op::Patch {
                     id: node,
                     props: PropsPatch {
-                        list,
+                        list: Some(Box::new(list)),
                         ..PropsPatch::default()
                     }
                 }]
@@ -640,14 +640,14 @@ fn rust_text_cannot_carry_or_patch_list() {
 fn estimated_mode_switch_rolls_back_and_preserves_conflict_precedence() {
     let mut tree = Tree::new();
     tree.apply(
-        serde_json::from_value(json!({"version":16,"ops":[
+        serde_json::from_value(json!({"version":17,"ops":[
             {"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":40}}}}
         ]}))
         .unwrap(),
     )
     .unwrap();
     let before = tree.clone();
-    let switched: Batch = serde_json::from_value(json!({"version":16,"ops":[
+    let switched: Batch = serde_json::from_value(json!({"version":17,"ops":[
         {"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","estimated_item_extent":40}}}},
         {"op":"patch","id":65536,"props":{"scroll":{"set":"vertical"}}}
     ]})).unwrap();
@@ -659,7 +659,7 @@ fn estimated_mode_switch_rolls_back_and_preserves_conflict_precedence() {
         })
     );
     assert_eq!(tree, before);
-    let conflict: Batch = serde_json::from_value(json!({"version":16,"ops":[
+    let conflict: Batch = serde_json::from_value(json!({"version":17,"ops":[
         {"op":"create","id":65537,"kind":{"view":{"list":{"axis":"vertical","estimated_item_extent":40},"scroll":"vertical"}}}
     ]})).unwrap();
     assert_eq!(

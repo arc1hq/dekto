@@ -67,6 +67,7 @@ fn declaration(tree: &Tree, node: u64) -> Option<Accessibility> {
         Kind::View(props) | Kind::Text(props) => props,
         Kind::TextInput(input) => &input.props,
         Kind::Image(image) => &image.props,
+        Kind::Slider(slider) => &slider.props,
         Kind::ActivityIndicator(indicator) => &indicator.props,
         Kind::Raw(_) => panic!("raw has no props"),
     };

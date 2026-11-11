@@ -1,5 +1,7 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 16 as const;
+export const PROTOCOL_VERSION = 17 as const;
+/** Largest finite magnitude accepted for slider numbers (fractions are legal). */
+export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
 export type Direction = "row" | "column";
 /** Native transition curves; these are not CSS cubic-bezier curves. */
@@ -146,13 +148,23 @@ export interface TextInputNodeProps extends TextNodeProps {
 }
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
+  min?: Patch<number>;
+  max?: Patch<number>;
+  step?: Patch<number>;
+  disabled?: Patch<boolean>;
+  value_change?: Patch<boolean>;
+  slide?: Patch<boolean>;
+  track_color?: Patch<Color>;
+  fill_color?: Patch<Color>;
+  thumb_color?: Patch<Color>;
+
   animating?: Patch<boolean>;
   source?: Patch<ImageRequest>;
   resize_mode?: Patch<ResizeMode>;
   load_start?: Patch<boolean>;
   load?: Patch<boolean>;
   error?: Patch<boolean>;
-  default_value?: Patch<string>;
+  default_value?: Patch<string | number>;
   placeholder?: Patch<string>;
   editable?: Patch<boolean>;
   max_length_utf16?: Patch<number>;
@@ -210,8 +222,31 @@ export const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
 export interface ActivityIndicatorNodeProps extends TextNodeProps {
   animating?: boolean;
 }
+/** Uncontrolled native slider; focusable defaults true. */
+export interface SliderNodeProps extends TextNodeProps {
+  default_value?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  value_change?: boolean;
+  slide?: boolean;
+  track_color?: Color;
+  fill_color?: Color;
+  thumb_color?: Color;
+}
 export type Kind =
   | {
+      slider: SliderNodeProps;
+      activity_indicator?: never;
+      image?: never;
+      text_input?: never;
+      view?: never;
+      text?: never;
+      raw?: never;
+    }
+  | {
+      slider?: never;
       activity_indicator: ActivityIndicatorNodeProps;
       view?: never;
       text?: never;
@@ -220,6 +255,7 @@ export type Kind =
       text_input?: never;
     }
   | {
+      slider?: never;
       activity_indicator?: never;
       image: ImageNodeProps;
       view?: never;
@@ -232,6 +268,7 @@ export type Kind =
       view?: never;
       text?: never;
       raw?: never;
+      slider?: never;
       activity_indicator?: never;
       image?: never;
     }
@@ -239,6 +276,7 @@ export type Kind =
       view: Props;
       text?: never;
       raw?: never;
+      slider?: never;
       activity_indicator?: never;
       image?: never;
       text_input?: never;
@@ -247,6 +285,7 @@ export type Kind =
       text: TextNodeProps;
       view?: never;
       raw?: never;
+      slider?: never;
       activity_indicator?: never;
       image?: never;
       text_input?: never;
@@ -255,6 +294,7 @@ export type Kind =
       raw: string;
       view?: never;
       text?: never;
+      slider?: never;
       activity_indicator?: never;
       image?: never;
       text_input?: never;
@@ -338,7 +378,16 @@ export type Event =
       | ({ kind: "image_error" } & ImageErrorEvent)
     ))
   | ({ node: NodeId; priority: "discrete" } & (
-      | { kind: "press" | "focus" | "blur" | "submit" }
+      | {
+          kind:
+            | "press"
+            | "focus"
+            | "blur"
+            | "submit"
+            | "slide_start"
+            | "slide_end";
+        }
+      | { kind: "value_change"; value: number; revision: number; sync: boolean }
       | ({ kind: "key_down" } & KeyEvent)
       | ({ kind: "key_up" } & KeyUpEvent)
       | ({ kind: "change_text" } & ChangeTextEvent)
@@ -367,6 +416,7 @@ export type Reason =
         | "missing"
         | "kind"
         | "conflict"
+        | "slider_range"
         | "input_mode"
         | "input_text"
         | "input_revision"

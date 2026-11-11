@@ -131,6 +131,8 @@ const _: () = assert!(size_of::<Props>() <= 400);
 // out-of-line accessibility patch adds a third, taking it to 448 (`Patch<Box<_>>` inline
 // would cost 16, because `Box` has a single niche and `Patch` needs two).
 // Inline transition declarations add another 8 aligned bytes, taking Op to 456.
+// Slider adds one cold pointer; boxing the whole list patch (instead of its Set
+// payload) saves the same eight bytes, preserving Op at 456 with one box per group.
 const _: () = assert!(size_of::<Op>() <= 456);
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
@@ -174,6 +176,8 @@ impl TextInputPatch {
     serde(from = "props_patch::Wire", into = "props_patch::Wire")
 )]
 pub struct PropsPatch {
+    /// Slider-only declarations, stored out of line.
+    pub slider: Option<Box<crate::SliderPatch>>,
     /// Keep, restore true or replace the activity-indicator animation declaration.
     pub animating: Patch<bool>,
     /// Image-only changes, stored out of line to keep common ops compact.
@@ -200,8 +204,9 @@ pub struct PropsPatch {
     /// rejected by `Tree::apply` with a `kind` error.
     pub scroll: Patch<Scroll>,
     /// Keep, reset or replace the View-only list configuration.
-    /// Replacement data is stored out of line to keep non-list operations compact.
-    pub list: Patch<Box<ListConfig>>,
+    /// The complete patch is boxed so absence and explicit keep allocate nothing.
+    /// This saves eight bytes for the boxed slider group, keeping Op at 456 bytes.
+    pub list: Option<Box<Patch<ListConfig>>>,
     /// Keep, reset or replace the whole accessibility declaration on any kind with
     /// props, stored out of line. `None` and `Some(Patch::Keep)` both keep it; setting
     /// an empty declaration equals resetting it.
@@ -260,6 +265,8 @@ impl Default for TextInputProps {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Kind {
+    /// Native uncontrolled numeric leaf.
+    Slider(Box<crate::SliderProps>),
     /// Styled leaf with a native animation declaration and no intrinsic size.
     ActivityIndicator(Box<ActivityIndicatorProps>),
     /// Replaced leaf; this stage paints only its styled box.
@@ -669,6 +676,12 @@ pub struct Modifiers {
     serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum EventKind {
+    /// Native numeric snapshot.
+    ValueChange(crate::ValueChange),
+    /// Pointer sliding began.
+    SlideStart,
+    /// Pointer sliding ended.
+    SlideEnd,
     /// A committed image request began loading.
     ImageLoadStart {
         /// Request identity for stale-event rejection.
@@ -731,12 +744,15 @@ impl EventKind {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Priority::Default
             }
-            Self::Submit
+            Self::SlideStart
+            | Self::SlideEnd
+            | Self::Submit
             | Self::Press
             | Self::Focus
             | Self::Blur
             | Self::KeyDown { .. }
             | Self::KeyUp { .. }
+            | Self::ValueChange(_)
             | Self::ChangeText(_) => Priority::Discrete,
         }
     }
@@ -749,13 +765,16 @@ impl EventKind {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
-            Self::Submit
+            Self::SlideStart
+            | Self::SlideEnd
+            | Self::Submit
             | Self::Press
             | Self::Focus
             | Self::Blur
             | Self::KeyDown { .. }
             | Self::KeyUp { .. } => Delivery::Ordered,
             Self::ChangeText(_) => Delivery::Latest(Channel::Text),
+            Self::ValueChange(_) => Delivery::Latest(Channel::Value),
         }
     }
 
@@ -769,10 +788,13 @@ impl EventKind {
             Self::ImageLoadStart { .. }
             | Self::ImageLoad { .. }
             | Self::ImageError { .. }
+            | Self::SlideStart
+            | Self::SlideEnd
             | Self::Submit
             | Self::Press
             | Self::Focus
-            | Self::Blur => 0,
+            | Self::Blur
+            | Self::ValueChange(_) => 0,
             Self::KeyDown { key, .. } | Self::KeyUp { key, .. } => key.as_str().len(),
             Self::ChangeText(change) => change.text().len(),
         }
@@ -794,6 +816,8 @@ pub enum Delivery {
 /// Variants are added together with the event kind that uses them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
+    /// Slider numeric snapshots.
+    Value,
     /// Image lifecycle state shared by start, success and failure.
     Image,
     /// Editable text state carried by `change_text`.
@@ -1069,7 +1093,7 @@ impl TryFrom<TextChangeWire> for TextChange {
 }
 
 /// Owned native event. Priority is derived, never independently mutable.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "EventWire", into = "EventWire"))]
 pub struct Event {
@@ -1142,6 +1166,9 @@ impl<'de> serde::Deserialize<'de> for EventKind {
                 code: ImageErrorCode,
             },
 
+            ValueChange(crate::ValueChange),
+            SlideStart {},
+            SlideEnd {},
             Submit {},
             Press {},
             Focus {},
@@ -1169,6 +1196,9 @@ impl<'de> serde::Deserialize<'de> for EventKind {
                 height,
             },
             Input::ImageError { request, code } => Self::ImageError { request, code },
+            Input::ValueChange(change) => Self::ValueChange(change),
+            Input::SlideStart {} => Self::SlideStart,
+            Input::SlideEnd {} => Self::SlideEnd,
             Input::Submit {} => Self::Submit,
             Input::Press {} => Self::Press,
             Input::Focus {} => Self::Focus,
@@ -1331,6 +1361,25 @@ mod props_patch {
     #[serde(deny_unknown_fields)]
     pub(super) struct Wire {
         #[serde(default)]
+        min: Patch<crate::slider::SliderNumber>,
+        #[serde(default)]
+        max: Patch<crate::slider::SliderNumber>,
+        #[serde(default)]
+        step: Patch<crate::slider::StepNumber>,
+        #[serde(default)]
+        disabled: Patch<bool>,
+        #[serde(default)]
+        value_change: Patch<bool>,
+        #[serde(default)]
+        slide: Patch<bool>,
+        #[serde(default)]
+        track_color: Patch<crate::Color>,
+        #[serde(default)]
+        fill_color: Patch<crate::Color>,
+        #[serde(default)]
+        thumb_color: Patch<crate::Color>,
+
+        #[serde(default)]
         animating: Patch<bool>,
         #[serde(default)]
         source: super::Patch<super::ImageRequest>,
@@ -1344,7 +1393,7 @@ mod props_patch {
         error: super::Patch<bool>,
 
         #[serde(default)]
-        default_value: Patch<String>,
+        default_value: Patch<crate::slider::DefaultValue>,
         #[serde(default)]
         placeholder: Patch<String>,
         #[serde(default)]
@@ -1388,8 +1437,29 @@ mod props_patch {
                 load: wire.load,
                 error: wire.error,
             };
+            let mut slider = crate::SliderPatch {
+                min: wire.min.map_number(),
+                max: wire.max.map_number(),
+                step: wire.step.map_number(),
+                disabled: wire.disabled,
+                value_change: wire.value_change,
+                slide: wire.slide,
+                track_color: wire.track_color,
+                fill_color: wire.fill_color,
+                thumb_color: wire.thumb_color,
+                ..crate::SliderPatch::default()
+            };
+            let default_value = match wire.default_value {
+                Patch::Keep => Patch::Keep,
+                Patch::Reset => Patch::Reset,
+                Patch::Set(crate::slider::DefaultValue::Text(text)) => Patch::Set(text),
+                Patch::Set(crate::slider::DefaultValue::Number(number)) => {
+                    slider.default_value = Patch::Set(number.0);
+                    Patch::Keep
+                }
+            };
             let input = TextInputPatch {
-                default_value: wire.default_value,
+                default_value,
                 placeholder: wire.placeholder,
                 editable: wire.editable,
                 max_length_utf16: wire.max_length_utf16,
@@ -1398,6 +1468,7 @@ mod props_patch {
                 submit: wire.submit,
             };
             Self {
+                slider: (!slider.is_keep()).then(|| Box::new(slider)),
                 animating: wire.animating,
                 // Patches without input fields, nearly all of them, allocate nothing.
                 input: (!input.is_keep()).then(|| Box::new(input)),
@@ -1410,7 +1481,11 @@ mod props_patch {
                 focusable: wire.focusable,
                 hidden: wire.hidden,
                 scroll: wire.scroll,
-                list: wire.list,
+                list: match wire.list {
+                    Patch::Keep => None,
+                    Patch::Reset => Some(Box::new(Patch::Reset)),
+                    Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
+                },
                 accessibility: (wire.accessibility != Patch::Keep)
                     .then(|| Box::new(wire.accessibility)),
             }
@@ -1419,16 +1494,36 @@ mod props_patch {
 
     impl From<PropsPatch> for Wire {
         fn from(patch: PropsPatch) -> Self {
+            let slider = patch.slider.map(|slider| *slider).unwrap_or_default();
             let image = patch.image.map(|image| *image).unwrap_or_default();
             let input = patch.input.map(|input| *input).unwrap_or_default();
             Self {
+                min: slider.min.into_number(),
+                max: slider.max.into_number(),
+                step: slider.step.into_number(),
+                disabled: slider.disabled,
+                value_change: slider.value_change,
+                slide: slider.slide,
+                track_color: slider.track_color,
+                fill_color: slider.fill_color,
+                thumb_color: slider.thumb_color,
                 animating: patch.animating,
                 source: image.source,
                 resize_mode: image.resize_mode,
                 load_start: image.load_start,
                 load: image.load,
                 error: image.error,
-                default_value: input.default_value,
+                default_value: match slider.default_value {
+                    Patch::Set(value) => Patch::Set(crate::slider::DefaultValue::Number(
+                        crate::slider::SliderNumber(value),
+                    )),
+                    Patch::Reset => Patch::Reset,
+                    Patch::Keep => match input.default_value {
+                        Patch::Keep => Patch::Keep,
+                        Patch::Reset => Patch::Reset,
+                        Patch::Set(text) => Patch::Set(crate::slider::DefaultValue::Text(text)),
+                    },
+                },
                 placeholder: input.placeholder,
                 editable: input.editable,
                 max_length_utf16: input.max_length_utf16,
@@ -1443,7 +1538,11 @@ mod props_patch {
                 focusable: patch.focusable,
                 hidden: patch.hidden,
                 scroll: patch.scroll,
-                list: patch.list,
+                list: match patch.list.map(|update| *update).unwrap_or_default() {
+                    Patch::Keep => Patch::Keep,
+                    Patch::Reset => Patch::Reset,
+                    Patch::Set(config) => Patch::Set(Box::new(config)),
+                },
                 accessibility: patch
                     .accessibility
                     .map(|accessibility| *accessibility)

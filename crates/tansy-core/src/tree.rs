@@ -249,6 +249,11 @@ enum Undo {
         slot: Slot,
         text: String,
     },
+    Slider {
+        id: NodeId,
+        slot: Slot,
+        props: Box<crate::SliderProps>,
+    },
     Indicator {
         slot: Slot,
         animating: bool,
@@ -309,6 +314,8 @@ pub struct ChangeSet {
     /// Destroyed identities that owned latest-value channels before this commit.
     /// This subset excludes nodes created and destroyed in the same commit.
     pub retired_channels: Vec<NodeId>,
+    /// Native numeric snapshots caused by successful range patches, in op order.
+    pub slider_events: Vec<crate::Event>,
 }
 
 /// Final-state invalidations for one live identity. Content and parent flags compare
@@ -352,6 +359,8 @@ pub struct NodeChange {
     pub image: bool,
     /// The activity indicator animation declaration changed.
     pub indicator: bool,
+    /// Slider declaration or live value changed.
+    pub slider: bool,
     /// The accessibility declaration changed. It affects neither layout nor paint.
     pub accessibility: bool,
     /// A `set_input_state` on this controlled input needs a reply snapshot. Unlike the
@@ -384,6 +393,7 @@ impl NodeChange {
             input: false,
             image: false,
             indicator: false,
+            slider: false,
             accessibility: false,
             input_reply: None,
             text: false,
@@ -529,6 +539,32 @@ impl Tree {
     #[must_use]
     pub fn edit_state(&self, id: NodeId) -> Option<&crate::editing::EditState> {
         self.get(id)?.node.edit_state.as_deref()
+    }
+
+    /// Returns live numeric state for a retained slider, including detached nodes.
+    #[must_use]
+    pub fn slider_state(&self, id: NodeId) -> Option<&crate::SliderState> {
+        match &self.get(id)?.node.kind {
+            NodeKind::Element(Kind::Slider(slider)) => Some(&slider.state),
+            _ => None,
+        }
+    }
+
+    /// Applies a native numeric change without changing the tree revision. Disabled
+    /// sliders refuse changes. Returns whether the snapped value changed.
+    ///
+    /// # Errors
+    /// Rejects missing/wrong kinds, invalid numbers and exhausted revisions atomically.
+    pub fn set_slider_value(&mut self, id: NodeId, value: f64) -> Result<bool, Reason> {
+        crate::slider::validate_number(value).map_err(|_| Reason::SliderRange { id })?;
+        let slot = self.slot(id)?;
+        let NodeKind::Element(Kind::Slider(slider)) = &mut self.node_mut(slot).kind else {
+            return Err(Reason::Kind { id });
+        };
+        if slider.disabled {
+            return Ok(false);
+        }
+        slider.state.set(slider.snap(value))
     }
 
     /// Replaces the selection of input `id` from a native pointer gesture. Not reachable
@@ -739,6 +775,7 @@ impl Tree {
                 },
                 destroyed: Vec::new(),
                 retired_channels: Vec::new(),
+                slider_events: Vec::new(),
             };
         }
         let mut changes = ChangeSet::default();
@@ -768,6 +805,14 @@ impl Tree {
                 }
                 Undo::InputResync { slot } => {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
+                }
+                Undo::Slider { slot, props, .. } => {
+                    self.update_change(*slot, &mut changes, is_created, |change, node| {
+                        let NodeKind::Element(Kind::Slider(current)) = &node.kind else {
+                            unreachable!("slider journal changed kind");
+                        };
+                        change.slider = props != current;
+                    });
                 }
                 Undo::Indicator { slot, animating } => {
                     self.indicator_change(*slot, *animating, &mut changes, is_created);
@@ -811,8 +856,39 @@ impl Tree {
                 }
             }
         }
+        self.slider_events(journal, &mut changes);
         changes.live.retain(has_changes);
         changes
+    }
+
+    fn slider_events(&self, journal: &[Undo], changes: &mut ChangeSet) {
+        let mut emitted = HashSet::new();
+        for undo in journal {
+            if let Undo::Slider { id, props, .. } = undo {
+                let Some(node) = self.get(*id) else {
+                    continue;
+                };
+                let node = node.node;
+                let NodeKind::Element(Kind::Slider(current)) = &node.kind else {
+                    unreachable!("live slider journal identity changed kind");
+                };
+                if props.state.revision() != current.state.revision()
+                    && current.value_change
+                    && emitted.insert(node.id)
+                {
+                    changes.slider_events.push(crate::Event {
+                        node: node.id,
+                        kind: crate::EventKind::ValueChange(
+                            crate::ValueChange::new(
+                                current.state.value(),
+                                current.state.revision(),
+                            )
+                            .unwrap_or_else(|_| unreachable!("validated slider state")),
+                        ),
+                    });
+                }
+            }
+        }
     }
 
     /// Reports a creation unless a later destruction in this commit retired it.
@@ -974,15 +1050,100 @@ impl Tree {
         });
     }
 
-    fn apply_props(
+    fn apply_slider_props(
         &mut self,
         id: NodeId,
-        mut props: crate::PropsPatch,
+        slot: Slot,
+        props: &crate::PropsPatch,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
-        let slot = self.slot(id)?;
-        self.apply_input_props(id, slot, &props, journal)?;
-        self.apply_image_props(id, slot, &props, journal)?;
+        let Some(update) = props.slider.as_deref().filter(|update| !update.is_keep()) else {
+            return Ok(());
+        };
+        let NodeKind::Element(Kind::Slider(current)) = &self.node(slot).kind else {
+            return Err(Reason::Kind { id });
+        };
+        let mut next = current.clone();
+        match update.min {
+            Patch::Keep => {}
+            Patch::Reset => next.min = 0.0,
+            Patch::Set(value) => next.min = value,
+        }
+        match update.max {
+            Patch::Keep => {}
+            Patch::Reset => next.max = 1.0,
+            Patch::Set(value) => next.max = value,
+        }
+        match update.step {
+            Patch::Keep => {}
+            Patch::Reset => next.step = 0.0,
+            Patch::Set(value) => next.step = value,
+        }
+        match update.disabled {
+            Patch::Keep => {}
+            Patch::Reset => next.disabled = false,
+            Patch::Set(value) => next.disabled = value,
+        }
+        match update.value_change {
+            Patch::Keep => {}
+            Patch::Reset => next.value_change = false,
+            Patch::Set(value) => next.value_change = value,
+        }
+        match update.slide {
+            Patch::Keep => {}
+            Patch::Reset => next.slide = false,
+            Patch::Set(value) => next.slide = value,
+        }
+        match update.track_color {
+            Patch::Keep => {}
+            Patch::Reset => next.track_color = None,
+            Patch::Set(value) => next.track_color = Some(value),
+        }
+        match update.fill_color {
+            Patch::Keep => {}
+            Patch::Reset => next.fill_color = None,
+            Patch::Set(value) => next.fill_color = Some(value),
+        }
+        match update.thumb_color {
+            Patch::Keep => {}
+            Patch::Reset => next.thumb_color = None,
+            Patch::Set(value) => next.thumb_color = Some(value),
+        }
+        if let Patch::Set(value) = update.default_value {
+            crate::slider::validate_number(value).map_err(|_| Reason::SliderRange { id })?;
+        }
+        next.validate(id)?;
+        if update.min != Patch::Keep || update.max != Patch::Keep || update.step != Patch::Keep {
+            next.state.set(next.snap(next.state.value()))?;
+        }
+        journal.push(Undo::Slider {
+            id,
+            slot,
+            props: current.clone(),
+        });
+        self.node_mut(slot).kind = NodeKind::Element(Kind::Slider(next));
+        Ok(())
+    }
+
+    fn apply_leaf_props(
+        &mut self,
+        id: NodeId,
+        slot: Slot,
+        props: &mut crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        if matches!(self.node(slot).kind, NodeKind::Element(Kind::Slider(_)))
+            && let Some(input) = &mut props.input
+        {
+            match input.default_value {
+                Patch::Keep => {}
+                Patch::Reset => input.default_value = Patch::Keep,
+                Patch::Set(_) => return Err(Reason::Kind { id }),
+            }
+        }
+        self.apply_slider_props(id, slot, props, journal)?;
+        self.apply_input_props(id, slot, props, journal)?;
+        self.apply_image_props(id, slot, props, journal)?;
         if props.animating != Patch::Keep {
             let NodeKind::Element(Kind::ActivityIndicator(current)) = &mut self.node_mut(slot).kind
             else {
@@ -998,31 +1159,69 @@ impl Tree {
                 Patch::Set(value) => current.animating = value,
             }
         }
-        if matches!(self.node(slot).kind, NodeKind::Element(Kind::TextInput(_)))
-            && props.focusable == Patch::Reset
+        if matches!(
+            self.node(slot).kind,
+            NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_))
+        ) && props.focusable == Patch::Reset
         {
             props.focusable = Patch::Set(true);
         }
+        Ok(())
+    }
+
+    fn apply_props(
+        &mut self,
+        id: NodeId,
+        mut props: crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(id)?;
+        self.apply_leaf_props(id, slot, &mut props, journal)?;
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
             NodeKind::Element(Kind::View(current)) => current,
             NodeKind::Element(Kind::ActivityIndicator(indicator))
-                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+                if props.scroll == Patch::Keep
+                    && props
+                        .list
+                        .as_deref()
+                        .is_none_or(|update| *update == Patch::Keep) =>
             {
                 &mut indicator.props
             }
+            NodeKind::Element(Kind::Slider(slider))
+                if props.scroll == Patch::Keep
+                    && props
+                        .list
+                        .as_deref()
+                        .is_none_or(|update| *update == Patch::Keep) =>
+            {
+                &mut slider.props
+            }
             NodeKind::Element(Kind::Image(image))
-                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+                if props.scroll == Patch::Keep
+                    && props
+                        .list
+                        .as_deref()
+                        .is_none_or(|update| *update == Patch::Keep) =>
             {
                 &mut image.props
             }
             NodeKind::Element(Kind::TextInput(input))
-                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+                if props.scroll == Patch::Keep
+                    && props
+                        .list
+                        .as_deref()
+                        .is_none_or(|update| *update == Patch::Keep) =>
             {
                 &mut input.props
             }
             NodeKind::Element(Kind::Text(current))
-                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+                if props.scroll == Patch::Keep
+                    && props
+                        .list
+                        .as_deref()
+                        .is_none_or(|update| *update == Patch::Keep) =>
             {
                 current
             }
@@ -1032,7 +1231,8 @@ impl Tree {
                 | Kind::Raw(_)
                 | Kind::TextInput(_)
                 | Kind::Image(_)
-                | Kind::ActivityIndicator(_),
+                | Kind::ActivityIndicator(_)
+                | Kind::Slider(_),
             ) => {
                 return Err(Reason::Kind { id });
             }
@@ -1046,10 +1246,10 @@ impl Tree {
         patch(&mut current.focusable, props.focusable);
         patch(&mut current.hidden, props.hidden);
         patch(&mut current.scroll, props.scroll);
-        match props.list {
+        match props.list.map(|update| *update).unwrap_or_default() {
             Patch::Keep => {}
             Patch::Reset => current.list = None,
-            Patch::Set(value) => current.list = Some(value),
+            Patch::Set(value) => current.list = Some(Box::new(value)),
         }
         match props.accessibility.map(|accessibility| *accessibility) {
             None | Some(Patch::Keep) => {}
@@ -1245,6 +1445,10 @@ impl Tree {
                 } else {
                     None
                 };
+                if let Kind::Slider(slider) = &mut kind {
+                    slider.validate(id)?;
+                    slider.state = crate::SliderState::initial(slider);
+                }
                 self.charge_declaration(&mut kind)?;
                 let (slot, reused) = self.allocate(Node {
                     edit_state,
@@ -1471,6 +1675,7 @@ impl Tree {
                         | Kind::Text(_)
                         | Kind::TextInput(_)
                         | Kind::Image(_)
+                        | Kind::Slider(_)
                         | Kind::ActivityIndicator(_)
                 )
             ) | (
@@ -1601,6 +1806,9 @@ impl Tree {
                     };
                     *current = text;
                 }
+                Undo::Slider { slot, props, .. } => {
+                    self.node_mut(slot).kind = NodeKind::Element(Kind::Slider(props));
+                }
                 Undo::Indicator { slot, animating } => {
                     let NodeKind::Element(Kind::ActivityIndicator(current)) =
                         &mut self.node_mut(slot).kind
@@ -1625,6 +1833,7 @@ impl Tree {
                     let target = match &mut self.node_mut(slot).kind {
                         NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
                         NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
+                        NodeKind::Element(Kind::Slider(slider)) => &mut slider.props,
                         NodeKind::Element(Kind::Image(image)) => &mut image.props,
                         NodeKind::Element(Kind::ActivityIndicator(indicator)) => {
                             &mut indicator.props
@@ -1724,6 +1933,7 @@ fn kind_props(kind: &Kind) -> Option<&Props> {
         Kind::View(props) | Kind::Text(props) => Some(props),
         Kind::TextInput(input) => Some(&input.props),
         Kind::Image(image) => Some(&image.props),
+        Kind::Slider(slider) => Some(&slider.props),
         Kind::ActivityIndicator(indicator) => Some(&indicator.props),
         Kind::Raw(_) => None,
     }
@@ -1734,6 +1944,7 @@ fn kind_props_mut(kind: &mut Kind) -> Option<&mut Props> {
         Kind::View(props) | Kind::Text(props) => Some(props),
         Kind::TextInput(input) => Some(&mut input.props),
         Kind::Image(image) => Some(&mut image.props),
+        Kind::Slider(slider) => Some(&mut slider.props),
         Kind::ActivityIndicator(indicator) => Some(&mut indicator.props),
         Kind::Raw(_) => None,
     }
@@ -1867,7 +2078,10 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
 
 // TextInput and Image are disjoint kinds, each owning exactly one latest channel.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
-    matches!(kind, NodeKind::Element(Kind::TextInput(_) | Kind::Image(_)))
+    matches!(
+        kind,
+        NodeKind::Element(Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_))
+    )
 }
 
 fn has_changes(change: &NodeChange) -> bool {
@@ -1883,6 +2097,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.scroll
         || change.list
         || change.input
+        || change.slider
         || change.indicator
         || change.image
         || change.accessibility

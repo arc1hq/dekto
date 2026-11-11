@@ -126,7 +126,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 16,
+          version: 17,
           ops: [
             {
               op: "create",
@@ -254,7 +254,7 @@ test("shared Image source byte boundaries", () => {
   for (const { variant, limit } of fixture.source_boundaries) {
     for (const excess of [0, 1]) {
       const batch = {
-        version: 16,
+        version: 17,
         ops: [
           {
             op: "create",
@@ -286,7 +286,7 @@ describe("set_input_state schema", () => {
   const accepts = (changes: Record<string, unknown>, remove: string[] = []) => {
     const candidate: Record<string, unknown> = { ...op, ...changes };
     for (const key of remove) delete candidate[key];
-    return isBatch({ version: 16, ops: [candidate] });
+    return isBatch({ version: 17, ops: [candidate] });
   };
 
   test("accepts text, selection or both", () => {
@@ -339,7 +339,7 @@ describe("set_input_state schema", () => {
   test("controlled value keeps the string rules of default_value", () => {
     const create = (text_input: Record<string, unknown>) =>
       isBatch({
-        version: 16,
+        version: 17,
         ops: [{ op: "create", id: 65536, kind: { text_input } }],
       });
     expect(create({ value: "a\u{1F600}" })).toBe(true);
@@ -392,7 +392,7 @@ for (const fields of [
   test(`estimated list rejects ${JSON.stringify(fields)}`, () => {
     expect(
       isBatch({
-        version: 16,
+        version: 17,
         ops: [
           {
             op: "create",
@@ -409,7 +409,7 @@ test("transition wire values reject nonfinite live numbers and round-trip bounda
   for (const value of [NaN, Infinity, -Infinity, -1, 1.5, 10001, "100", null]) {
     expect(
       isBatch({
-        version: 16,
+        version: 17,
         ops: [
           {
             op: "create",
@@ -423,7 +423,7 @@ test("transition wire values reject nonfinite live numbers and round-trip bounda
   for (const duration of [0, 10000]) {
     for (const easing of ["linear", "ease_in", "ease_out", "ease_in_out"]) {
       const batch = {
-        version: 16,
+        version: 17,
         ops: [
           {
             op: "create",
@@ -444,4 +444,84 @@ test("transition wire values reject nonfinite live numbers and round-trip bounda
       );
     }
   }
+});
+
+describe("slider numeric boundaries", () => {
+  for (const field of ["min", "max", "step", "default_value"]) {
+    for (const value of [
+      NaN,
+      Infinity,
+      -Infinity,
+      Number.MAX_SAFE_INTEGER + 1,
+      undefined,
+      null,
+    ]) {
+      test(`${field} rejects ${String(value)}`, () => {
+        expect(
+          isBatch({
+            version: 17,
+            ops: [
+              { op: "create", id: 65536, kind: { slider: { [field]: value } } },
+            ],
+          }),
+        ).toBe(false);
+        expect(
+          isBatch({
+            version: 17,
+            ops: [
+              { op: "patch", id: 65536, props: { [field]: { set: value } } },
+            ],
+          }),
+        ).toBe(false);
+      });
+    }
+  }
+  test("numeric default_value is slider-specific while string remains legal for inputs", () => {
+    expect(
+      isBatch({
+        version: 17,
+        ops: [
+          {
+            op: "create",
+            id: 65536,
+            kind: { slider: { default_value: "text" } },
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isBatch({
+        version: 17,
+        ops: [
+          {
+            op: "create",
+            id: 65536,
+            kind: { text_input: { default_value: 0.5 } },
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isBatch({
+        version: 17,
+        ops: [
+          { op: "patch", id: 65536, props: { default_value: { set: 0.5 } } },
+        ],
+      }),
+    ).toBe(true);
+  });
+  test("nonfinite event values fail validation", () => {
+    for (const value of [NaN, Infinity, -Infinity]) {
+      expect(
+        eventSchema.safeParse({
+          node: 65536,
+          kind: "value_change",
+          priority: "discrete",
+          value,
+          revision: 0,
+          sync: false,
+        }).success,
+      ).toBe(false);
+    }
+  });
 });
