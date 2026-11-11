@@ -129,3 +129,33 @@ test("List rejects both and neither extent even from untyped callers", () => {
     );
   }
 });
+
+test("getItemAccessibility declares each wrapper row, outside renderItem, and keyExtractor keys win", () => {
+  const calls: [string, number][] = [];
+  const element = List({
+    ...props,
+    getItemAccessibility(item, index) {
+      calls.push([item, index]);
+      // A non-literal result skips excess-property checks, as untyped JS would.
+      const declared = { accessibilityLabel: `Row ${item}`, key: "spoofed" };
+      return declared;
+    },
+  });
+  if (!isValidElement<{ children: ReactNode }>(element))
+    throw Error("Missing list View");
+  const rows = Children.toArray(element.props.children);
+  expect(
+    rows.map((row) =>
+      isValidElement<{ accessibilityLabel: string; children: ReactNode }>(row)
+        ? [row.key, row.props.accessibilityLabel, row.props.children]
+        : undefined,
+    ),
+  ).toEqual([
+    [".$a", "Row a", "a"],
+    [".$b", "Row b", "b"],
+  ]);
+  expect(calls).toEqual([
+    ["a", 0],
+    ["b", 1],
+  ]);
+});

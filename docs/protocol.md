@@ -235,7 +235,8 @@ The native windowing contract in version 17 is:
 - Hidden rows take no space and no gap. Gaps occur only between visible rows.
 - Offset is native and clamped as for any scroll container, and is keyed-anchored
   across commits. Before a commit changes a list's rows (insert, remove, move,
-  hide, unhide), its `item_extent` or its style (gap, padding), the native side
+  hide, unhide), its declared extent (`item_extent` or `estimated_item_extent`)
+  or its style (gap, padding), the native side
   records the anchor: the first visible row whose end lies strictly after the
   viewport's leading edge, identified by its native node identity, and the
   signed number of points from that row's start to the edge. That is the
@@ -283,7 +284,9 @@ The native windowing contract in version 17 is:
   before the viewport or is longer than it is aligned to its start, and a row
   that ends after it is aligned to its end. The focus target's own box is then
   revealed as in any scroll container, and the window follows the resulting
-  offset in the same frame. A focused row leaving the window keeps focus.
+  offset in the same frame. In an estimated list this holds only for a row whose
+  island is ready; otherwise the reveal is pending, as described below. A focused
+  row leaving the window keeps focus.
 
 Both modes retain every React row in the core tree and realize only the
 native window described above. Leaving that window is not a hide or detach:
@@ -303,13 +306,18 @@ main margins and sibling flex grow/shrink/basis do not participate. Actual row
 extents may be zero. Hidden rows contribute neither extent nor gap. Dirty and
 evicted rows retain their last measured extent as a hint. An estimate edit
 updates only never-measured rows; same-axis edits preserve measured hints.
-Mode changes discard all measurements. Axis changes retain the index but reset incompatible measurement hints to the
-declared estimate.
+Mode changes discard all measurements. Axis changes retain the index but reset
+every row's hint, measured or not, to the declared estimate. An estimate edit is a
+commit like any other: the keyed anchor absorbs the change of never-measured rows
+above it, so rows on screen do not move.
 
-The surface shares a budget of 32 row-island computations per native frame,
-including nested lists, re-entry and focus retries. Each measured list admits
-at most 512 distinct candidates/ready islands per frame. Focus destinations
-come first, then visible anchors, viewport rows and overscan; lists share work
+Estimated lists share a surface budget of 32 row-island computations per native
+frame, including nested lists, re-entry after eviction and focus retries. A row
+whose island is already ready and clean costs nothing. Fixed lists take no
+tokens: they lay out their whole window in every frame, as before. Each estimated
+list considers at most 512 distinct candidate rows per frame and keeps at most
+that many ready islands; the rest of its window stays placeholders. Focus
+destinations come first, then visible anchors, viewport rows and overscan; lists share work
 fairly across continuation frames. Unready rows reserve native placeholder
 space and show the list background, without hit targets, press completion or
 focus rings. Cached clean rows can paint. Native continuation frames stop when
@@ -327,15 +335,36 @@ cancels the old reveal. An unreachable destination (content cap, empty main
 viewport, or zero cross extent in an estimated list) drops the reveal while
 keeping focus. Native window selection uses logical visible/overscan intervals independently
 of which rows have ready islands. Accessibility uses logical viewport rows
-plus their neighbours, including placeholders.
+plus one neighbour on each side and the row holding focus wherever it is,
+including placeholders (see Accessibility).
 
 Invalid measured geometry keeps the prior hint and reports the native-only
 `RenderDiagnostic::InvalidExtent { list, row }`, at most once per row/signature,
 after layout/paint outside the surface lease. This is neither an ApplyError nor
 a wire event; no measurement or offset crosses the protocol. The rejected row
-can render clipped to its retained hint. All list content is capped at 2^24
-points; f64 prefix sums and subtract-before-narrowing keep placement precision
-independent of long scroll offsets.
+leaves the window in that frame; a later frame lays it out at its retained hint,
+without measuring or reporting it again under the same signature, and
+continuation frames then stop. A changed signature measures and may report
+again. All list content is capped at 2^24 points; f64 prefix sums and subtract-before-narrowing keep placement precision
+independent of long scroll offsets. List offsets, maxima, anchors and wheel
+remainders are f64 logical points; a row's viewport-relative position is
+`(start - offset) * scale`, computed in f64 and only then narrowed to f32 device
+pixels, so sub-point wheel steps move rows at any prefix.
+
+The JS `List` guarantees: the config it emits is exactly one of the two wire
+shapes; it throws a `TypeError` before rendering when both or neither of
+`itemExtent` and `estimatedItemExtent` are present (an explicitly undefined
+one counts as present), or when either value or `overscan` is outside its wire
+range; `getItemAccessibility(item, index)` declares accessibility on each wrapper
+row, outside `renderItem`'s content, and cannot replace the row's key (its result
+is typed, not filtered: an untyped caller's extra View props reach the wrapper); a
+duplicate `keyExtractor` result throws in development builds only; changing only
+the declared extent emits one `list` patch and an unchanged render emits nothing.
+It does not guarantee, and the native side does not provide: per-item estimates,
+string keys on the wire (row identity is the wrapper's native node, so a remount
+is a new row), measurement or scroll callbacks, imperative scrolling, follow-tail
+or sticky rows, a frame-time bound for a single expensive row, or that all rows
+of a window are ready in the first frame.
 
 ## Focus and keyboard
 

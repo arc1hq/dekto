@@ -367,3 +367,29 @@ fn deduplication_survives_index_rebuilds_and_a_returning_row_reports_again() -> 
     assert_eq!(log.borrow().len(), 2);
     Ok(())
 }
+
+/// A rejected row is not a permanent hole: a later frame lays it out at its retained
+/// hint, without measuring or reporting again, and continuation frames then stop.
+#[::core::prelude::v1::test]
+fn a_rejected_row_is_drawn_at_its_retained_hint_and_frames_stop() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (log, sink) = recorder();
+    let (entity, mut cx) = measured(&mut app, sink)?;
+    let layouts = measurements(&mut cx, &entity);
+    let mut idle = false;
+    for _ in 0..16 {
+        if cx.update(gpui::Window::simulate_next_frame) == 0 {
+            idle = true;
+            break;
+        }
+        cx.run_until_parked();
+    }
+    assert!(idle, "continuation frames stop");
+    let bad = painted(&mut cx, &entity, id(BAD)).ok_or("rejected row drawn")?;
+    assert_eq!((bad.top(), bad.size.height), (px(0.0), px(20.0)));
+    let good = painted(&mut cx, &entity, id(GOOD)).ok_or("valid row drawn")?;
+    assert_eq!((good.top(), good.size.height), (px(20.0), px(30.0)));
+    assert_eq!(measurements(&mut cx, &entity), layouts);
+    assert_eq!(*log.borrow(), [invalid()]);
+    Ok(())
+}
