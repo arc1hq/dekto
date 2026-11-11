@@ -2,8 +2,8 @@
 //! node from GPUI and lays out, paints and hit-tests the tree itself.
 //!
 //! Pointer input never reaches JS except as a completed press: moves, exits, wheel
-//! deltas and press-down change native hover, press and scroll state and at most
-//! request a repaint. The cursor goes through GPUI's own per-hitbox cursor requests,
+//! deltas and press-down change native hover, press, scroll and input selection state
+//! and at most request a repaint. The cursor goes through GPUI's own per-hitbox cursor requests,
 //! as `div` sets `mouse_cursor`: one hitbox covers the surface and each frame requests
 //! the cursor the renderer resolved for the pointer.
 use crate::application::Surface;
@@ -133,7 +133,11 @@ impl Element for SurfaceElement {
                 }
                 let _ = surface.update(cx, |surface, cx| {
                     let Surface { tree, renderer, .. } = surface;
-                    if renderer.pointer_moved(tree, event.position) {
+                    let mut repaint = renderer.pointer_moved(tree, event.position);
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        repaint |= renderer.drag_input(tree, event.position);
+                    }
+                    if repaint {
                         cx.notify();
                     }
                 });
@@ -158,7 +162,11 @@ impl Element for SurfaceElement {
             move |event: &MouseDownEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
                     let delivery = surface.update(cx, |surface, cx| {
-                        surface.renderer.press(&surface.tree, event.position);
+                        let Surface { tree, renderer, .. } = surface;
+                        renderer.press(tree, event.position);
+                        // Focus moved first, so a press focuses an input and places
+                        // its caret in one gesture.
+                        renderer.press_input(tree, event.position, event.modifiers.shift);
                         cx.notify();
                         (surface.renderer.focus_events(), surface.event.clone())
                     });

@@ -185,6 +185,7 @@ impl Renderer {
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.focus.pointer_press = None;
+        self.input_drag = None;
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
         Release {
@@ -377,6 +378,13 @@ impl Renderer {
         if reach.text && matches!(self.nodes.get(slot).content, Content::Paragraph(_)) {
             self.queue_paragraph(slot, pending);
             effect.repaint = true;
+        }
+        if reach.text && matches!(self.nodes.get(slot).content, Content::Input(_)) {
+            // A font size or line height overlay changes the input's measure.
+            let writes = self.counters.layout_writes;
+            self.refresh_input(slot, node);
+            effect.repaint = true;
+            effect.relayout |= self.counters.layout_writes != writes;
         }
     }
 

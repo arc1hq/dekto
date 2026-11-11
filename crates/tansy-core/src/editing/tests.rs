@@ -430,3 +430,61 @@ fn local_boundary_queries_match_a_full_segmentation_scan() -> Result<(), EditErr
     }
     Ok(())
 }
+
+#[test]
+fn grapheme_range_spans_clusters_and_is_empty_at_boundaries() {
+    // a, e + combining acute, a ZWJ family, a flag pair.
+    let text = "ae\u{301}👨‍👩‍👧🇯🇵";
+    let family = 4..4 + "👨‍👩‍👧".len();
+    let flag = family.end..text.len();
+    let range = |offset| {
+        let found = grapheme_range(text, ByteOffset(offset));
+        found.start.0..found.end.0
+    };
+    assert_eq!(range(0), 0..0);
+    assert_eq!(range(1), 1..1);
+    assert_eq!(range(2), 1..4);
+    // Inside the combining mark's scalar: rounded back to its start first.
+    assert_eq!(range(3), 1..4);
+    assert_eq!(range(4), 4..4);
+    // Every later scalar boundary, and every byte inside a later scalar, is interior.
+    let first_scalar = family.start + "👨".len();
+    for interior in first_scalar..family.end {
+        assert_eq!(range(interior), family.clone());
+    }
+    // A byte inside the first scalar rounds back to the cluster's own boundary.
+    assert_eq!(range(family.start + 1), family.start..family.start);
+    assert_eq!(range(flag.start + 4), flag.clone());
+    assert_eq!(range(text.len()), text.len()..text.len());
+    assert_eq!(range(usize::MAX), text.len()..text.len());
+    assert_eq!(
+        grapheme_range("", ByteOffset(3)),
+        ByteOffset(0)..ByteOffset(0)
+    );
+}
+
+#[test]
+fn native_selection_keeps_mark_and_rejects_exhausted_revision() -> Result<(), EditError> {
+    let mut state = EditState::new("abc", None)?;
+    state.replace_and_mark_text_in_range(Some(units(1, 2)), "x", None)?;
+    let marked = state.marked_range();
+    assert!(marked.is_some());
+    let selection = Selection {
+        anchor: ByteOffset(0),
+        head: ByteOffset(3),
+    };
+    assert!(state.set_selection(selection).is_ok());
+    assert_eq!(state.marked_range(), marked);
+    assert_eq!(state.selection(), selection);
+    state.revision = MAX_EDIT_REVISION;
+    let before = state.clone();
+    assert_eq!(
+        state.set_selection(Selection {
+            anchor: ByteOffset(1),
+            head: ByteOffset(1),
+        }),
+        Err(SelectionError::RevisionExhausted)
+    );
+    assert_eq!(state, before);
+    Ok(())
+}

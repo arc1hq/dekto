@@ -125,6 +125,14 @@ impl Snapshot {
                 Content::View if properties.is_some_and(|props| props.focusable) => {
                     Some(Node::new(Role::Group))
                 }
+                Content::Input(_) => {
+                    let mut node = Node::new(Role::TextInput);
+                    let edit = tree
+                        .edit_state(state.id)
+                        .unwrap_or_else(|| unreachable!("a TextInput owns edit state"));
+                    node.set_value(edit.text());
+                    Some(node)
+                }
                 // common_filter skips GenericContainer parents, so even a purely
                 // structural clip needs a Group to retain its clipping boundary.
                 Content::View if state.clips => Some(Node::new(Role::Group)),
@@ -266,6 +274,30 @@ mod tests {
             tree: Some(accesskit::Tree::new(accesskit::NodeId(0))),
             focus: accesskit::NodeId(1),
         }
+    }
+
+    // Bounds come from the shared paint geometry like every other node (see the
+    // geometry tests below); this checks only what is specific to inputs.
+    #[test]
+    fn text_input_publishes_its_live_value_not_its_placeholder() {
+        let props = tansy_core::TextInputProps {
+            default_value: "draft".into(),
+            placeholder: "never the value".into(),
+            ..tansy_core::TextInputProps::default()
+        };
+        let tree = tree(create(65_536, Kind::TextInput(Box::new(props)), 0));
+        let renderer = Renderer::new(&tree, id(0));
+        let published = update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0));
+        let node = published
+            .nodes
+            .iter()
+            .find(|(node, _)| *node == accesskit::NodeId(65_536))
+            .map_or_else(
+                || unreachable!("published test input"),
+                |(_, node)| node.clone(),
+            );
+        assert_eq!(node.role(), Role::TextInput);
+        assert_eq!(node.value(), Some("draft"));
     }
 
     #[test]

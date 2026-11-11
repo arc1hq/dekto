@@ -475,6 +475,29 @@ impl Tree {
         self.get(id)?.node.edit_state.as_deref()
     }
 
+    /// Replaces the selection of input `id` from a native pointer gesture. Not reachable
+    /// from the protocol. Text and composition are untouched; the edit revision
+    /// advances only when the selection changes. The tree revision never changes.
+    ///
+    /// # Errors
+    /// Rejects unknown nodes, non-inputs, endpoints past EOF or inside a scalar, and an
+    /// exhausted edit revision, leaving every state unchanged.
+    pub fn set_selection(
+        &mut self,
+        id: NodeId,
+        selection: crate::editing::Selection,
+    ) -> Result<crate::editing::EditEffect, crate::editing::SelectionError> {
+        let slot = *self
+            .ids
+            .get(&id)
+            .ok_or(crate::editing::SelectionError::UnknownNode { id })?;
+        self.node_mut(slot)
+            .edit_state
+            .as_deref_mut()
+            .ok_or(crate::editing::SelectionError::NotInput { id })?
+            .set_selection(selection)
+    }
+
     /// Returns borrowed native roots in registration order.
     pub fn roots(&self) -> impl Iterator<Item = NodeRef<'_>> {
         self.roots.iter().map(|&slot| self.handle(slot))

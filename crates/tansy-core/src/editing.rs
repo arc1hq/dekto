@@ -73,6 +73,57 @@ pub enum EditError {
     RevisionExhausted,
 }
 
+/// A rejected native selection change; the state is left unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum SelectionError {
+    /// No live node has this identity.
+    #[error("node {} does not exist", id.get())]
+    UnknownNode {
+        /// The requested node.
+        id: crate::NodeId,
+    },
+    /// The node exists but is not a text input.
+    #[error("node {} is not a text input", id.get())]
+    NotInput {
+        /// The requested node.
+        id: crate::NodeId,
+    },
+    /// An endpoint lies past the end of the text.
+    #[error("selection endpoint {offset} is past the text's {length} bytes")]
+    OutOfBounds {
+        /// The rejected byte offset.
+        offset: usize,
+        /// The text's length in bytes.
+        length: usize,
+    },
+    /// An endpoint lies inside a UTF-8 scalar.
+    #[error("selection endpoint {offset} is inside a UTF-8 scalar")]
+    NotScalarBoundary {
+        /// The rejected byte offset.
+        offset: usize,
+    },
+    /// No further changed state can be represented by a safe-integer revision.
+    #[error("editing revision exhausted")]
+    RevisionExhausted,
+}
+
+/// The extended grapheme cluster around `offset`, for snapping a native hit.
+/// A grapheme boundary returns the empty range at it. An offset inside a scalar is
+/// first rounded back to the scalar's start; an offset past EOF clamps to EOF.
+/// Linear in the text length at worst; usually proportional to the cluster.
+#[must_use]
+pub fn grapheme_range(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
+    let offset = text.floor_char_boundary(offset.0);
+    let mut cursor = GraphemeCursor::new(offset, text.len(), true);
+    if grapheme_query(cursor.is_boundary(text, 0)) {
+        return ByteOffset(offset)..ByteOffset(offset);
+    }
+    let start = grapheme_query(cursor.prev_boundary(text, 0)).unwrap_or(0);
+    let mut cursor = GraphemeCursor::new(offset, text.len(), true);
+    let end = grapheme_query(cursor.next_boundary(text, 0)).unwrap_or(text.len());
+    ByteOffset(start)..ByteOffset(end)
+}
+
 /// Converts an arbitrary UTF-16 offset to a scalar-safe byte offset in linear time.
 /// Surrogate interiors round forward to the scalar's end; excess offsets clamp to EOF.
 #[must_use]
@@ -265,6 +316,33 @@ impl EditState {
     /// Returns [`EditError::RevisionExhausted`] if a change cannot advance the revision.
     pub fn end(&mut self, extend: bool) -> Result<EditEffect, EditError> {
         self.move_to(self.text.len(), extend)
+    }
+
+    /// Native pointer selection: replaces anchor and head, retaining text and mark.
+    /// Endpoints must be scalar boundaries within the text; the caller snaps pointer
+    /// hits to graphemes. Advances the revision only when the selection changes.
+    pub(crate) fn set_selection(
+        &mut self,
+        selection: Selection,
+    ) -> Result<EditEffect, SelectionError> {
+        for endpoint in [selection.anchor, selection.head] {
+            if endpoint.0 > self.text.len() {
+                return Err(SelectionError::OutOfBounds {
+                    offset: endpoint.0,
+                    length: self.text.len(),
+                });
+            }
+            if !self.text.is_char_boundary(endpoint.0) {
+                return Err(SelectionError::NotScalarBoundary { offset: endpoint.0 });
+            }
+        }
+        self.publish(None, selection, self.marked.clone())
+            .map_err(|error| match error {
+                EditError::RevisionExhausted => SelectionError::RevisionExhausted,
+                EditError::TextTooLong | EditError::MaxLengthExceeded { .. } => {
+                    unreachable!("a selection change never edits text")
+                }
+            })
     }
 
     /// Selects the entire text with anchor zero and head EOF, retaining the mark.

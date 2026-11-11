@@ -30,14 +30,14 @@ pub(super) enum Rebuild {
 
 /// Font size and line height of the paragraph root; spans cannot change them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Metrics {
-    font_size: Pixels,
+pub(super) struct Metrics {
+    pub(super) font_size: Pixels,
     /// Unsnapped logical line height.
     line_height: Pixels,
 }
 
 impl Metrics {
-    fn of(style: &tansy_core::Style) -> Self {
+    pub(super) fn of(style: &tansy_core::Style) -> Self {
         let font_size = px(style::number(
             style
                 .font_size
@@ -54,7 +54,7 @@ impl Metrics {
     }
 
     // `Window::pixel_snap`, which GPUI's text element applies to its line height.
-    fn snapped_line_height(self, scale: f32) -> Pixels {
+    pub(super) fn snapped_line_height(self, scale: f32) -> Pixels {
         px(layout::device(f32::from(self.line_height), scale) / scale)
     }
 }

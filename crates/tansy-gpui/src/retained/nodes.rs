@@ -1,7 +1,7 @@
 //! Arena of derived per-node state. Only nodes that take part in layout own state: the
 //! window root, every `View`, and every `Text` whose parent is a `View` or the root (a
 //! paragraph). Nested spans and raw strings belong to their paragraph and own nothing.
-use super::{layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
+use super::{input::InputState, layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
 use gpui::{Bounds, Hsla, Pixels};
 use std::collections::HashMap;
 use tansy_core::NodeId;
@@ -22,6 +22,8 @@ pub(super) enum Content {
     Root,
     View,
     Paragraph(Box<ParagraphState>),
+    /// A `TextInput`: a measured leaf that draws one line of its live edit text.
+    Input(Box<InputState>),
 }
 
 /// Paint-only style of a container, in the units GPUI's `div` painted with.
@@ -152,14 +154,46 @@ impl NodeState {
     pub(super) fn paragraph_ref(&self) -> Option<&ParagraphState> {
         match &self.content {
             Content::Paragraph(paragraph) => Some(paragraph),
-            Content::Root | Content::View => None,
+            Content::Root | Content::View | Content::Input(_) => None,
+        }
+    }
+
+    pub(super) fn input_ref(&self) -> Option<&InputState> {
+        match &self.content {
+            Content::Input(input) => Some(input),
+            Content::Root | Content::View | Content::Paragraph(_) => None,
+        }
+    }
+
+    pub(super) fn input_mut(&mut self) -> Option<&mut InputState> {
+        match &mut self.content {
+            Content::Input(input) => Some(input),
+            Content::Root | Content::View | Content::Paragraph(_) => None,
         }
     }
 
     pub(super) fn paragraph_mut(&mut self) -> Option<&mut ParagraphState> {
         match &mut self.content {
             Content::Paragraph(paragraph) => Some(paragraph),
-            Content::Root | Content::View => None,
+            Content::Root | Content::View | Content::Input(_) => None,
+        }
+    }
+
+    /// The measure of a text leaf: a paragraph's shaped text or an input's line.
+    pub(super) fn measure(
+        &mut self,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
+        scale: f32,
+        text: &gpui::WindowTextSystem,
+        counters: &mut super::Counters,
+    ) -> taffy::Size<f32> {
+        match &mut self.content {
+            Content::Paragraph(paragraph) => {
+                paragraph.measure(known, available, scale, text, counters)
+            }
+            Content::Input(input) => input.measure(scale, counters),
+            Content::Root | Content::View => unreachable!("only text owners have leaves"),
         }
     }
 }

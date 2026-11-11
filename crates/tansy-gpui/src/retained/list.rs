@@ -275,6 +275,7 @@ impl Renderer {
                     }
                     self.queue_resync(slot, pending);
                 }
+                Content::Input(_) => {}
                 Content::Root => unreachable!("rows are never roots"),
             }
             cursor += 1;
@@ -684,17 +685,13 @@ impl Renderer {
         if self.layout.dirty(node) {
             self.layout
                 .compute_island(node, width, height, |TextLeaf(owner), known, available| {
-                    self.nodes
-                        .get_mut(owner)
-                        .paragraph_mut()
-                        .unwrap_or_else(|| unreachable!("text owner"))
-                        .measure(
-                            known,
-                            available,
-                            scale,
-                            window.text_system(),
-                            &mut self.counters,
-                        )
+                    self.nodes.get_mut(owner).measure(
+                        known,
+                        available,
+                        scale,
+                        window.text_system(),
+                        &mut self.counters,
+                    )
                 });
             self.invalidate_island_order(row);
         }

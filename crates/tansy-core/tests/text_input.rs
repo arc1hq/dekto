@@ -490,3 +490,76 @@ fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn native_selection_validates_endpoints_and_advances_only_on_change() -> TestResult {
+    use tansy_core::editing::{ByteOffset, EditEffect, Selection, SelectionError};
+    let mut tree = Tree::new();
+    let root = NodeId::new(0)?;
+    tree.add_root(root)?;
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    let view = NodeId::new(FIRST_NODE_ID + 1)?;
+    tree.apply(batch(vec![
+        input(id, "a😀b", "hint"),
+        Op::Create {
+            id: view,
+            kind: Kind::View(Props::default()),
+        },
+    ]))?;
+    let tree_revision = tree.revision();
+    let selection = |anchor, head| Selection {
+        anchor: ByteOffset(anchor),
+        head: ByteOffset(head),
+    };
+    assert_eq!(
+        tree.set_selection(id, selection(5, 1))?,
+        EditEffect::Changed {
+            text: false,
+            selection: true,
+            mark: false,
+        }
+    );
+    let state = tree.edit_state(id).ok_or("missing state")?;
+    assert_eq!(state.selection(), selection(5, 1));
+    assert_eq!(state.revision(), 1);
+    assert_eq!(state.text(), "a😀b");
+    // Repeating the selection is unchanged and keeps the revision.
+    assert_eq!(
+        tree.set_selection(id, selection(5, 1))?,
+        EditEffect::Unchanged
+    );
+    let before = tree.clone();
+    for (target, requested, error) in [
+        (
+            id,
+            selection(0, 7),
+            SelectionError::OutOfBounds {
+                offset: 7,
+                length: 6,
+            },
+        ),
+        (
+            id,
+            selection(2, 0),
+            SelectionError::NotScalarBoundary { offset: 2 },
+        ),
+        (view, selection(0, 0), SelectionError::NotInput { id: view }),
+        (
+            NodeId::new(FIRST_NODE_ID + 9)?,
+            selection(0, 0),
+            SelectionError::UnknownNode {
+                id: NodeId::new(FIRST_NODE_ID + 9)?,
+            },
+        ),
+    ] {
+        assert_eq!(tree.set_selection(target, requested), Err(error));
+        assert_eq!(tree, before);
+    }
+    assert_eq!(
+        tree.edit_state(id)
+            .map(tansy_core::editing::EditState::revision),
+        Some(1)
+    );
+    assert_eq!(tree.revision(), tree_revision);
+    Ok(())
+}

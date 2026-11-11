@@ -82,6 +82,7 @@ fn difference(before: Counters, after: Counters) -> Counters {
         list_rebuilds: after.list_rebuilds - before.list_rebuilds,
         list_rows: after.list_rows - before.list_rows,
         growth_child_reads: after.growth_child_reads - before.growth_child_reads,
+        input_reveals: after.input_reveals - before.input_reveals,
     }
 }
 

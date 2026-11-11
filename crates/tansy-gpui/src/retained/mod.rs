@@ -22,6 +22,7 @@ pub(crate) mod a11y;
 mod element;
 mod focus;
 mod hit;
+mod input;
 mod interaction;
 mod layout;
 mod list;
@@ -36,6 +37,8 @@ mod text;
 mod tests;
 
 pub(crate) use element::SurfaceElement;
+#[cfg(test)]
+pub(crate) use input::PaintedInput;
 
 use crate::overlay::{self, Activity};
 use gpui::{Bounds, Pixels, Point, Window};
@@ -79,6 +82,8 @@ pub(crate) struct Counters {
     pub(crate) list_rows: u64,
     /// Core children read while propagating percentage growth outside list windows.
     pub(crate) growth_child_reads: u64,
+    /// Text input scroll offsets recomputed after a text, selection, width or shape change.
+    pub(crate) input_reveals: u64,
 }
 
 #[cfg(test)]
@@ -101,6 +106,7 @@ impl std::ops::Sub for Counters {
             list_rebuilds: self.list_rebuilds - earlier.list_rebuilds,
             list_rows: self.list_rows - earlier.list_rows,
             growth_child_reads: self.growth_child_reads - earlier.growth_child_reads,
+            input_reveals: self.input_reveals - earlier.input_reveals,
         }
     }
 }
@@ -111,6 +117,7 @@ enum Role {
     Root,
     View,
     Paragraph,
+    Input,
 }
 
 impl Role {
@@ -119,7 +126,8 @@ impl Role {
         match self {
             // Registered with the window, never created by a commit.
             Role::Root => 0,
-            Role::View => 1,
+            // A container; an input's own box is its measured leaf.
+            Role::View | Role::Input => 1,
             // A container and its measured text leaf.
             Role::Paragraph => 2,
         }
@@ -137,7 +145,8 @@ enum Derivation {
 fn role(node: NodeRef<'_>) -> Option<Role> {
     match node.kind() {
         NodeKind::Root => Some(Role::Root),
-        NodeKind::Element(Kind::View(_) | Kind::TextInput(_)) => Some(Role::View),
+        NodeKind::Element(Kind::View(_)) => Some(Role::View),
+        NodeKind::Element(Kind::TextInput(_)) => Some(Role::Input),
         NodeKind::Element(Kind::Text(_)) => match node.parent().map(NodeRef::kind) {
             Some(NodeKind::Root | NodeKind::Element(Kind::View(_))) => Some(Role::Paragraph),
             Some(NodeKind::Element(Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_))) | None => {
@@ -229,6 +238,8 @@ pub(crate) struct Renderer {
     interaction: Interaction,
     counters: Counters,
     focus: focus::Focus,
+    /// The input a primary press placed the caret in, while that press is held.
+    input_drag: Option<NodeId>,
 }
 
 impl Renderer {
@@ -254,6 +265,7 @@ impl Renderer {
             interaction: Interaction::default(),
             counters: Counters::default(),
             focus: focus::Focus::default(),
+            input_drag: None,
         };
         debug_assert!(
             tree.get(root)
@@ -279,21 +291,7 @@ impl Renderer {
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
-        let derivations = self.derivations(&live_changes);
-        self.reserve_created(&derivations);
-        for (&(_, node), derivation) in live_changes.iter().zip(derivations) {
-            match derivation {
-                Derivation::Create(role) => {
-                    let slot = self.create(node, role);
-                    pending.fresh.push(slot);
-                }
-                Derivation::Retire(slot) => {
-                    self.nodes.get_mut(slot).marks.retire = true;
-                    pending.retire.push(slot);
-                }
-                Derivation::Keep => {}
-            }
-        }
+        self.derive(&live_changes, &mut pending);
         let fresh = std::mem::take(&mut pending.fresh);
         for &slot in &fresh {
             let node = live(tree, self.nodes.get(slot).id);
@@ -302,6 +300,8 @@ impl Renderer {
             match self.nodes.get(slot).content {
                 Content::Paragraph(_) => self.queue_paragraph(slot, &mut pending),
                 Content::Root | Content::View => self.queue_resync(slot, &mut pending),
+                // A leaf: its look was read by `refresh_props` and it has no children.
+                Content::Input(_) => {}
             }
         }
         pending.fresh = fresh;
@@ -343,6 +343,8 @@ impl Renderer {
                 || change.hidden
                 || change.scroll
                 || change.list
+                // An input's placeholder is part of its look.
+                || change.input
             {
                 self.refresh_props(
                     slot,
@@ -380,6 +382,30 @@ impl Renderer {
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
         self.validate_focus(tree);
+    }
+
+    /// Creates and retires derived state for this commit's live nodes, after sizing
+    /// storage once for everything it creates.
+    fn derive(
+        &mut self,
+        live_changes: &[(&tansy_core::NodeChange, NodeRef<'_>)],
+        pending: &mut Pending,
+    ) {
+        let derivations = self.derivations(live_changes);
+        self.reserve_created(&derivations);
+        for (&(_, node), derivation) in live_changes.iter().zip(derivations) {
+            match derivation {
+                Derivation::Create(role) => {
+                    let slot = self.create(node, role);
+                    pending.fresh.push(slot);
+                }
+                Derivation::Retire(slot) => {
+                    self.nodes.get_mut(slot).marks.retire = true;
+                    pending.retire.push(slot);
+                }
+                Derivation::Keep => {}
+            }
+        }
     }
 
     /// Decides every live node's derived-state change before any is made. Creating one
@@ -471,6 +497,15 @@ impl Renderer {
                     .nodes
                     .insert(NodeState::new(node.id(), paragraph, container));
                 self.layout.bind(leaf, slot);
+                slot
+            }
+            Role::Input => {
+                let input = Content::Input(Box::new(input::InputState::new()));
+                let slot = self
+                    .nodes
+                    .insert(NodeState::new(node.id(), input, container));
+                // The input's own box is its measured leaf: it has no children.
+                self.layout.bind(container, slot);
                 slot
             }
             Role::Root => unreachable!("native roots are registered, never created by commits"),
@@ -566,6 +601,9 @@ impl Renderer {
         // Overflow on a paragraph has no effect.
         state.clips =
             matches!(state.content, Content::View) && view_clips(&style, scroll_axes(props));
+        if matches!(state.content, Content::Input(_)) {
+            self.refresh_input(slot, node);
+        }
     }
 
     fn queue_owner(&mut self, node: NodeRef<'_>, pending: &mut Pending) {
@@ -689,12 +727,12 @@ impl Renderer {
                         crate::style::bounded_percentages(&style, incoming).1
                     }
                     (Content::View, None) => unreachable!("views have props"),
-                    // The root passes growth through; paragraphs have no laid-out children.
-                    (Content::Root | Content::Paragraph(_), _) => incoming,
+                    // The root passes growth through; text leaves have no laid-out children.
+                    (Content::Root | Content::Paragraph(_) | Content::Input(_), _) => incoming,
                 };
                 let changed_in = state.growth.to_bits() != incoming.to_bits();
                 let changed_out = state.child_growth.to_bits() != outgoing.to_bits();
-                let container = !matches!(state.content, Content::Paragraph(_));
+                let container = matches!(state.content, Content::Root | Content::View);
                 let state = self.nodes.get_mut(slot);
                 state.growth = incoming;
                 state.child_growth = outgoing;
@@ -767,10 +805,9 @@ impl Renderer {
             f32::from(bounds.size.width) * scale,
             f32::from(bounds.size.height) * scale,
             |TextLeaf(slot), known, available| {
-                let Some(paragraph) = nodes.get_mut(slot).paragraph_mut() else {
-                    unreachable!("text leaves belong to paragraphs");
-                };
-                paragraph.measure(known, available, scale, text, counters)
+                nodes
+                    .get_mut(slot)
+                    .measure(known, available, scale, text, counters)
             },
         );
         self.layout_lists(tree, scale, window);
@@ -825,13 +862,15 @@ impl Renderer {
                     state.growth,
                     scale,
                 ),
-                (Content::Paragraph(_), Some(props)) => layout::container_style(
-                    &overlay::effective(props, activity),
-                    layout::overflow(false, Scroll::None),
-                    state.growth,
-                    scale,
-                ),
-                (Content::View | Content::Paragraph(_), None) => {
+                (Content::Paragraph(_) | Content::Input(_), Some(props)) => {
+                    layout::container_style(
+                        &overlay::effective(props, activity),
+                        layout::overflow(false, Scroll::None),
+                        state.growth,
+                        scale,
+                    )
+                }
+                (Content::View | Content::Paragraph(_) | Content::Input(_), None) => {
                     unreachable!("views and paragraphs have props")
                 }
             };
@@ -885,10 +924,15 @@ impl Renderer {
         let slots: Vec<Slot> = self.nodes.slots().collect();
         for slot in slots {
             self.queue_restyle(slot);
-            if let Some(paragraph) = self.nodes.get_mut(slot).paragraph_mut() {
+            let state = self.nodes.get_mut(slot);
+            let layout = state.layout;
+            if let Some(paragraph) = state.paragraph_mut() {
                 paragraph.forget_shapes();
                 let leaf = paragraph.leaf;
                 self.layout.mark_dirty(leaf);
+            } else if let Some(input) = state.input_mut() {
+                input.forget_shapes();
+                self.layout.mark_dirty(layout);
             }
         }
     }

@@ -1,0 +1,603 @@
+//! Single-line `TextInput` drawing and geometry: one shaped line per input, painted,
+//! hit-tested and measured from exactly the same placement.
+//!
+//! The live text comes from core's `EditState`, never from props. A shaping is reused
+//! while the edit revision is unchanged, and also when a newer revision kept the text
+//! (a selection-only change): only a text or look change shapes again. The horizontal
+//! scroll offset is recomputed only when the revision, content width or shaping
+//! changes, so an unchanged frame does no text work and allocates nothing here.
+//!
+//! Recording a frame stores the line's placement (content box, clip, scrolled line
+//! origin). Paint and every coordinate conversion read that placement, so a click maps
+//! to the same glyphs the user sees. GPUI line APIs take UTF-8 byte indices; UTF-16
+//! offsets, which platform text input uses, are converted at this boundary.
+use super::{Counters, Renderer, layout, text::Metrics};
+use crate::{
+    overlay::{self, Activity},
+    style,
+};
+use gpui::{
+    App, Bounds, ContentMask, Font, FontWeight, Hsla, Pixels, Point, ShapedLine, SharedString,
+    TextAlign, TextRun, Window, WindowTextSystem, fill, px,
+};
+use std::ops::Range;
+use tansy_core::{
+    NodeId, Props, Tree,
+    editing::{self, ByteOffset, EditState, Selection, Utf16Offset},
+};
+
+/// Logical width of the caret bar.
+const CARET_WIDTH: f32 = 1.0;
+
+/// Alpha of placeholder text relative to the text colour: the muted placeholder look.
+const PLACEHOLDER_ALPHA: f32 = 0.5;
+
+/// Translucent selection fill, drawn behind the glyphs.
+fn selection_color() -> Hsla {
+    gpui::hsla(0.58, 0.9, 0.55, 0.35)
+}
+
+/// Everything that decides glyph shapes and colours, apart from text and opacity.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    metrics: Metrics,
+    color: Hsla,
+    weight: FontWeight,
+    placeholder: SharedString,
+}
+
+impl Look {
+    fn of(props: &Props, activity: Activity, placeholder: &str) -> Self {
+        let style = overlay::effective(props, activity);
+        Self {
+            metrics: Metrics::of(&style),
+            color: style.color.map_or_else(gpui::black, style::color),
+            weight: style::weight(style.font_weight),
+            placeholder: SharedString::from(placeholder.to_owned()),
+        }
+    }
+}
+
+/// One shaping of the live text, or of the placeholder while the text is empty.
+struct Shaped {
+    /// Latest edit revision known to show exactly this text.
+    revision: u64,
+    placeholder: bool,
+    /// Ancestor opacity baked into the run colour.
+    opacity: f32,
+    /// Run colour before opacity: the text colour, or its muted placeholder form.
+    #[cfg(test)]
+    color: Hsla,
+    /// Distinguishes shapings for the scroll key: a reshape can move the head.
+    generation: u64,
+    line: ShapedLine,
+}
+
+impl Shaped {
+    /// Whether this shaping shows `edit`'s current text. A revision match is O(1); a
+    /// selection-only change compares the text once, without allocating.
+    fn shows(&self, edit: &EditState) -> bool {
+        self.revision == edit.revision()
+            || if self.placeholder {
+                edit.text().is_empty()
+            } else {
+                self.line.text.as_ref() == edit.text()
+            }
+    }
+}
+
+/// What the horizontal offset was computed from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScrollKey {
+    revision: u64,
+    width: u32,
+    generation: u64,
+}
+
+/// Where the latest recorded frame placed the line, in logical window coordinates.
+#[derive(Clone, Debug)]
+struct Placement {
+    frame: u64,
+    /// The content box (border box minus border and padding) intersected with every clip around the input.
+    clip: Bounds<Pixels>,
+    /// Device-snapped origin of the line's top-left, scroll offset applied.
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    scale: f32,
+    /// Byte selection (ordered) and head to draw; `None` while the input lacks focus.
+    focus: Option<(Range<usize>, usize)>,
+}
+
+/// What one frame recorded for an input: its boxes, ancestor opacity and focus.
+pub(super) struct Frame {
+    pub(super) number: u64,
+    pub(super) content: Bounds<Pixels>,
+    pub(super) clip: Bounds<Pixels>,
+    pub(super) opacity: f32,
+    pub(super) focused: bool,
+    pub(super) scale: f32,
+}
+
+/// What the last paint drew, for tests.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct PaintedInput {
+    pub(crate) text: SharedString,
+    pub(crate) placeholder: bool,
+    pub(crate) color: Hsla,
+    pub(crate) clip: Bounds<Pixels>,
+    pub(crate) origin: Point<Pixels>,
+    pub(crate) selection: Option<Bounds<Pixels>>,
+    pub(crate) caret: Option<Bounds<Pixels>>,
+    pub(crate) scroll: Pixels,
+    pub(crate) line: std::sync::Arc<gpui::LineLayout>,
+}
+
+pub(super) struct InputState {
+    look: Look,
+    shaped: Option<Shaped>,
+    generations: u64,
+    /// Logical horizontal offset of the line inside the content box, never negative.
+    scroll: Pixels,
+    scroll_key: Option<ScrollKey>,
+    placement: Option<Placement>,
+    #[cfg(test)]
+    pub(super) painted: Option<PaintedInput>,
+}
+
+impl InputState {
+    pub(super) fn new() -> Self {
+        Self {
+            look: Look::of(&Props::default(), Activity::IDLE, ""),
+            shaped: None,
+            generations: 0,
+            scroll: Pixels::ZERO,
+            scroll_key: None,
+            placement: None,
+            #[cfg(test)]
+            painted: None,
+        }
+    }
+
+    /// Re-reads the effective text style and placeholder. Drops the shaping when they
+    /// changed; returns whether the line height changed, which changes the measure.
+    pub(super) fn refresh(&mut self, props: &Props, activity: Activity, placeholder: &str) -> bool {
+        let look = Look::of(props, activity, placeholder);
+        if look == self.look {
+            return false;
+        }
+        let remeasure = look.metrics != self.look.metrics;
+        self.look = look;
+        self.shaped = None;
+        remeasure
+    }
+
+    /// Drops the shaping, for a change of display scale.
+    pub(super) fn forget_shapes(&mut self) {
+        self.shaped = None;
+    }
+
+    /// The content height of one line in device pixels; the width is zero, so an input
+    /// is sized by its style and typing never changes layout.
+    pub(super) fn measure(&self, scale: f32, counters: &mut Counters) -> taffy::Size<f32> {
+        counters.measures += 1;
+        taffy::Size {
+            width: 0.0,
+            height: (f32::from(self.look.metrics.snapped_line_height(scale)) * scale).ceil(),
+        }
+    }
+
+    /// Shapes if needed, updates the scroll offset if its inputs changed, and stores
+    /// the placement this frame paints and hit-tests with.
+    pub(super) fn record(
+        &mut self,
+        edit: &EditState,
+        frame: &Frame,
+        text: &WindowTextSystem,
+        counters: &mut Counters,
+    ) {
+        self.ensure_shaped(edit, frame.opacity, text, counters);
+        let Some(shaped) = &self.shaped else {
+            unreachable!("ensure_shaped stores a shaping");
+        };
+        let width = frame.content.size.width;
+        let key = ScrollKey {
+            revision: edit.revision(),
+            width: f32::from(width).to_bits(),
+            generation: shaped.generation,
+        };
+        if self.scroll_key != Some(key) {
+            counters.input_reveals += 1;
+            self.scroll_key = Some(key);
+            self.scroll = if shaped.placeholder {
+                Pixels::ZERO
+            } else {
+                reveal(
+                    self.scroll,
+                    shaped.line.x_for_index(edit.selection().head.0),
+                    shaped.line.width(),
+                    width,
+                )
+            };
+        }
+        let line_height = self.look.metrics.snapped_line_height(frame.scale);
+        let top = frame.content.origin.y + (frame.content.size.height - line_height) / 2.0;
+        let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
+        let focus = frame.focused.then(|| {
+            if shaped.placeholder {
+                (0..0, 0)
+            } else {
+                let selection = edit.selection();
+                let ordered = selection.anchor.0.min(selection.head.0)
+                    ..selection.anchor.0.max(selection.head.0);
+                (ordered, selection.head.0)
+            }
+        });
+        self.placement = Some(Placement {
+            frame: frame.number,
+            clip: frame.clip,
+            origin: gpui::point(snap(frame.content.origin.x - self.scroll), snap(top)),
+            line_height,
+            scale: frame.scale,
+            focus,
+        });
+    }
+
+    fn ensure_shaped(
+        &mut self,
+        edit: &EditState,
+        opacity: f32,
+        text: &WindowTextSystem,
+        counters: &mut Counters,
+    ) {
+        if let Some(shaped) = &mut self.shaped
+            && shaped.opacity.to_bits() == opacity.to_bits()
+            && shaped.shows(edit)
+        {
+            shaped.revision = edit.revision();
+            return;
+        }
+        counters.shapes += 1;
+        let placeholder = edit.text().is_empty();
+        let (content, color) = if placeholder {
+            let mut muted = self.look.color;
+            muted.a *= PLACEHOLDER_ALPHA;
+            (self.look.placeholder.clone(), muted)
+        } else {
+            (SharedString::from(edit.text().to_owned()), self.look.color)
+        };
+        let run = TextRun {
+            len: content.len(),
+            font: Font {
+                weight: self.look.weight,
+                ..Font::default()
+            },
+            color: color.opacity(opacity),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        // Core normalises every line separator out of input text and placeholders, so
+        // GPUI's single-line shaper never sees a newline.
+        let line = text.shape_line(content, self.look.metrics.font_size, &[run], None);
+        self.generations += 1;
+        self.shaped = Some(Shaped {
+            revision: edit.revision(),
+            placeholder,
+            opacity,
+            #[cfg(test)]
+            color,
+            generation: self.generations,
+            line,
+        });
+    }
+
+    /// The placement and line of the latest frame, if that frame painted this input
+    /// and its shaping still shows `edit`'s text.
+    fn current(&self, edit: &EditState, frame: u64) -> Option<(&Placement, &Shaped)> {
+        let placement = self
+            .placement
+            .as_ref()
+            .filter(|placed| placed.frame == frame)?;
+        let shaped = self.shaped.as_ref().filter(|shaped| shaped.shows(edit))?;
+        Some((placement, shaped))
+    }
+
+    /// Window x of the caret position before byte `offset` (clamped to the line).
+    fn x_for_byte(placement: &Placement, shaped: &Shaped, offset: usize) -> Pixels {
+        if shaped.placeholder {
+            return placement.origin.x;
+        }
+        placement.origin.x + shaped.line.x_for_index(offset)
+    }
+
+    /// The caret bar before byte `offset`, device-snapped, in window coordinates.
+    fn caret_rect(placement: &Placement, shaped: &Shaped, offset: usize) -> Bounds<Pixels> {
+        let x = Self::x_for_byte(placement, shaped, offset);
+        let snapped = px(layout::device(f32::from(x), placement.scale) / placement.scale);
+        Bounds {
+            origin: gpui::point(snapped, placement.origin.y),
+            size: gpui::size(px(CARET_WIDTH), placement.line_height),
+        }
+    }
+
+    /// The grapheme boundary closest to window x `x`, as a byte offset. Positions
+    /// outside the line clamp to its ends; a hit inside a grapheme cluster snaps to
+    /// whichever edge of the cluster is nearer, so it never lands inside one.
+    fn byte_for_x(placement: &Placement, shaped: &Shaped, edit: &EditState, x: Pixels) -> usize {
+        if shaped.placeholder {
+            return 0;
+        }
+        let text = edit.text();
+        let local = x - placement.origin.x;
+        // GPUI's estimate is a glyph start, which can be inside a cluster, and is the
+        // line end for any x past the last glyph's start; the true nearest boundary is
+        // an edge of its cluster or one of their neighbours.
+        let hit = text.floor_char_boundary(shaped.line.closest_index_for_x(local));
+        let cluster = editing::grapheme_range(text, ByteOffset(hit));
+        let previous = cluster.start.0.checked_sub(1).map_or(0, |before| {
+            editing::grapheme_range(text, ByteOffset(text.floor_char_boundary(before)))
+                .start
+                .0
+        });
+        let next = text
+            .get(cluster.end.0..)
+            .and_then(|rest| rest.chars().next())
+            .map_or(text.len(), |scalar| {
+                editing::grapheme_range(text, ByteOffset(cluster.end.0 + scalar.len_utf8()))
+                    .end
+                    .0
+            });
+        let distance = |offset: usize| f32::from((shaped.line.x_for_index(offset) - local).abs());
+        // Ties keep the earliest candidate.
+        [cluster.end.0, previous, next]
+            .into_iter()
+            .fold(cluster.start.0, |best, candidate| {
+                if distance(candidate) < distance(best) {
+                    candidate
+                } else {
+                    best
+                }
+            })
+    }
+
+    /// Window x of the caret before UTF-16 offset `offset`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "stage 2b's input handler"))]
+    pub(super) fn x_for_utf16(
+        &self,
+        edit: &EditState,
+        frame: u64,
+        offset: Utf16Offset,
+    ) -> Option<Pixels> {
+        let (placement, shaped) = self.current(edit, frame)?;
+        let bytes = editing::utf16_to_utf8(edit.text(), offset);
+        Some(Self::x_for_byte(placement, shaped, bytes.0))
+    }
+
+    /// The UTF-16 offset of the grapheme boundary closest to window x `x`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "stage 2b's input handler"))]
+    pub(super) fn utf16_for_x(
+        &self,
+        edit: &EditState,
+        frame: u64,
+        x: Pixels,
+    ) -> Option<Utf16Offset> {
+        let (placement, shaped) = self.current(edit, frame)?;
+        let bytes = Self::byte_for_x(placement, shaped, edit, x);
+        Some(editing::utf8_to_utf16(edit.text(), ByteOffset(bytes)))
+    }
+
+    /// The caret bar at the selection head in window coordinates, for IME candidate
+    /// placement. `None` when the latest frame did not paint the current text.
+    #[cfg_attr(not(test), expect(dead_code, reason = "stage 2b's input handler"))]
+    pub(super) fn caret_bounds(&self, edit: &EditState, frame: u64) -> Option<Bounds<Pixels>> {
+        let (placement, shaped) = self.current(edit, frame)?;
+        Some(Self::caret_rect(placement, shaped, edit.selection().head.0))
+    }
+
+    /// Paints the selection behind the line, the line, then the caret, all inside the
+    /// clipped content box recorded this frame.
+    pub(super) fn paint(&mut self, window: &mut Window, cx: &mut App) {
+        let (Some(placement), Some(shaped)) = (&self.placement, &self.shaped) else {
+            unreachable!("inputs are painted only after they are recorded");
+        };
+        let selection = placement.focus.as_ref().and_then(|(range, _)| {
+            (!range.is_empty()).then(|| {
+                // GPUI snaps quad edges to device pixels; snapping here keeps the
+                // recorded rectangle identical to the drawn one.
+                let snap = |offset: usize| {
+                    let x = Self::x_for_byte(placement, shaped, offset);
+                    px(layout::device(f32::from(x), placement.scale) / placement.scale)
+                };
+                let left = snap(range.start);
+                let right = snap(range.end);
+                Bounds {
+                    origin: gpui::point(left, placement.origin.y),
+                    size: gpui::size(right - left, placement.line_height),
+                }
+            })
+        });
+        let caret = placement
+            .focus
+            .as_ref()
+            .map(|&(_, head)| Self::caret_rect(placement, shaped, head));
+        let caret_color = self.look.color;
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: placement.clip,
+            }),
+            |window| {
+                if let Some(bounds) = selection {
+                    window.paint_quad(fill(bounds, selection_color()));
+                }
+                // GPUI's text element logs and skips lines whose glyphs cannot be rasterized.
+                let _ = shaped.line.paint(
+                    placement.origin,
+                    placement.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+                if let Some(bounds) = caret {
+                    window.paint_quad(fill(bounds, caret_color.opacity(shaped.opacity)));
+                }
+            },
+        );
+        #[cfg(test)]
+        {
+            self.painted = Some(PaintedInput {
+                text: shaped.line.text.clone(),
+                placeholder: shaped.placeholder,
+                color: shaped.color,
+                clip: placement.clip,
+                origin: placement.origin,
+                selection,
+                caret,
+                scroll: self.scroll,
+                line: std::sync::Arc::clone(&*shaped.line),
+            });
+        }
+    }
+}
+
+/// The smallest change to `scroll` that shows a caret at line x `head` in a content box
+/// `width` wide, clamped so no space opens past the line's end (plus the caret).
+fn reveal(scroll: Pixels, head: Pixels, line_width: Pixels, width: Pixels) -> Pixels {
+    let caret = px(CARET_WIDTH);
+    let mut scroll = scroll;
+    if head < scroll {
+        scroll = head;
+    } else if head + caret > scroll + width {
+        scroll = head + caret - width;
+    }
+    scroll.min(line_width + caret - width).max(Pixels::ZERO)
+}
+
+impl Renderer {
+    /// Ensures input `id`'s derived state shows its current look; queues a remeasure
+    /// when its line height changed.
+    pub(super) fn refresh_input(&mut self, slot: super::Slot, node: tansy_core::NodeRef<'_>) {
+        let tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) = node.kind() else {
+            unreachable!("input state belongs to a TextInput");
+        };
+        let activity = self.activity(node.id(), &input.props);
+        let state = self.nodes.get_mut(slot);
+        let layout = state.layout;
+        let Some(input_state) = state.input_mut() else {
+            unreachable!("TextInput nodes own input state");
+        };
+        if input_state.refresh(&input.props, activity, &input.placeholder)
+            && self.layout.mark_dirty(layout)
+        {
+            self.counters.layout_writes += 1;
+        }
+    }
+
+    /// The grapheme boundary of input `id` under window x `x` in the latest frame.
+    fn input_offset(&self, tree: &Tree, id: NodeId, x: Pixels) -> Option<(usize, Selection)> {
+        let edit = tree.edit_state(id)?;
+        let state = self.nodes.get(self.nodes.slot(id)?);
+        let (placement, shaped) = state.input_ref()?.current(edit, self.frame)?;
+        Some((
+            InputState::byte_for_x(placement, shaped, edit, x),
+            edit.selection(),
+        ))
+    }
+
+    /// A primary press at `position`, after focus moved: when it focused the input
+    /// under it, places the caret at the closest grapheme boundary, or extends the
+    /// selection there when `extend` (Shift) is held, and starts a drag. Returns
+    /// whether the selection changed.
+    pub(crate) fn press_input(
+        &mut self,
+        tree: &mut Tree,
+        position: Point<Pixels>,
+        extend: bool,
+    ) -> bool {
+        self.input_drag = None;
+        let Some(id) = self
+            .focus
+            .target
+            .filter(|&id| self.hits.hover_target(position) == Some(id))
+        else {
+            return false;
+        };
+        let Some((offset, current)) = self.input_offset(tree, id, position.x) else {
+            return false;
+        };
+        self.input_drag = Some(id);
+        let anchor = if extend {
+            current.anchor
+        } else {
+            ByteOffset(offset)
+        };
+        select(tree, id, anchor, ByteOffset(offset))
+    }
+
+    /// A pointer move with the primary button held: a drag that began on the focused
+    /// input moves the head to the closest boundary, keeping the anchor. Positions
+    /// beyond either end clamp to it. Returns whether the selection changed.
+    pub(crate) fn drag_input(&mut self, tree: &mut Tree, position: Point<Pixels>) -> bool {
+        let Some(id) = self.input_drag else {
+            return false;
+        };
+        if self.focus.target != Some(id) {
+            self.input_drag = None;
+            return false;
+        }
+        let Some((offset, current)) = self.input_offset(tree, id, position.x) else {
+            return false;
+        };
+        select(tree, id, current.anchor, ByteOffset(offset))
+    }
+
+    /// What input `id` drew in the latest frame it painted.
+    #[cfg(test)]
+    pub(crate) fn painted_input(&self, id: NodeId) -> Option<PaintedInput> {
+        self.nodes
+            .get(self.nodes.slot(id)?)
+            .input_ref()?
+            .painted
+            .clone()
+    }
+
+    /// `InputState::x_for_utf16` against the latest frame.
+    #[cfg(test)]
+    pub(crate) fn input_x_for_utf16(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        offset: usize,
+    ) -> Option<Pixels> {
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        state.x_for_utf16(tree.edit_state(id)?, self.frame, Utf16Offset(offset))
+    }
+
+    /// `InputState::utf16_for_x` against the latest frame.
+    #[cfg(test)]
+    pub(crate) fn input_utf16_for_x(&self, tree: &Tree, id: NodeId, x: Pixels) -> Option<usize> {
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        Some(state.utf16_for_x(tree.edit_state(id)?, self.frame, x)?.0)
+    }
+
+    /// `InputState::caret_bounds` against the latest frame.
+    #[cfg(test)]
+    pub(crate) fn input_caret_bounds(&self, tree: &Tree, id: NodeId) -> Option<Bounds<Pixels>> {
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        state.caret_bounds(tree.edit_state(id)?, self.frame)
+    }
+}
+
+/// Applies a pointer selection. Endpoints come from grapheme snapping within the
+/// current text, so only revision exhaustion can refuse it, and then the selection
+/// stays as it was.
+fn select(tree: &mut Tree, id: NodeId, anchor: ByteOffset, head: ByteOffset) -> bool {
+    match tree.set_selection(id, Selection { anchor, head }) {
+        Ok(effect) => effect != editing::EditEffect::Unchanged,
+        Err(error) => {
+            debug_assert_eq!(error, editing::SelectionError::RevisionExhausted);
+            false
+        }
+    }
+}

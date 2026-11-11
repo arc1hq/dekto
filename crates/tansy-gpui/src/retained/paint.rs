@@ -123,6 +123,8 @@ enum PaintOp {
         opacity: f32,
         clip: Option<ClipId>,
     },
+    /// A text input's line, selection and caret, placed when it was recorded.
+    Input { slot: Slot },
 }
 
 /// Per-frame buffers kept between frames so steady-state painting does not allocate.
@@ -141,7 +143,9 @@ impl Scratch {
         self.quads.push(quad);
         match self.ops.last_mut() {
             Some(PaintOp::Quads { count }) => *count += 1,
-            Some(PaintOp::Text { .. }) | None => self.ops.push(PaintOp::Quads { count: 1 }),
+            Some(PaintOp::Text { .. } | PaintOp::Input { .. }) | None => {
+                self.ops.push(PaintOp::Quads { count: 1 });
+            }
         }
     }
 
@@ -269,13 +273,13 @@ impl Renderer {
     ) {
         self.frame += 1;
         let text = window.text_system().clone();
-        self.record_frame(fill, bounds, window, &text);
+        self.record_frame(tree, fill, bounds, window, &text);
         let effect = self.rehover(tree);
         if effect.relayout {
             self.layout(tree, bounds, window);
         }
         if effect.repaint || effect.relayout {
-            self.record_frame(fill, bounds, window, &text);
+            self.record_frame(tree, fill, bounds, window, &text);
         }
         let Self {
             nodes,
@@ -289,20 +293,22 @@ impl Renderer {
     /// Records the frame's primitives and regions without emitting anything.
     fn record_frame(
         &mut self,
+        tree: &Tree,
         fill: Hsla,
         bounds: Bounds<Pixels>,
         window: &Window,
         text: &WindowTextSystem,
     ) {
         if self.layout.has_row_bounds() {
-            self.record_tree::<true>(fill, bounds, window, text);
+            self.record_tree::<true>(tree, fill, bounds, window, text);
         } else {
-            self.record_tree::<false>(fill, bounds, window, text);
+            self.record_tree::<false>(tree, fill, bounds, window, text);
         }
     }
 
     fn record_tree<const OVERRIDES: bool>(
         &mut self,
+        tree: &Tree,
         fill: Hsla,
         bounds: Bounds<Pixels>,
         window: &Window,
@@ -317,6 +323,7 @@ impl Renderer {
             hits,
             paint,
             counters,
+            focus,
             ..
         } = self;
         hits.begin(window.content_mask().bounds);
@@ -338,6 +345,8 @@ impl Renderer {
                 hits,
                 counters,
                 text,
+                tree,
+                focused: focus.target.filter(|_| !focus.inactive),
                 frame: *frame,
                 scale,
             },
@@ -358,6 +367,10 @@ struct Traversal<'a, const OVERRIDES: bool> {
     counters: &'a mut Counters,
     /// Shapes paragraphs whose hit geometry is recorded before the frame is emitted.
     text: &'a WindowTextSystem,
+    /// Live edit text of inputs, read while recording; never mutated by a frame.
+    tree: &'a Tree,
+    /// The input that draws a caret: the focus target of an active window.
+    focused: Option<tansy_core::NodeId>,
     frame: u64,
     scale: f32,
 }
@@ -533,7 +546,9 @@ fn record<const OVERRIDES: bool>(
         });
         let opacity = match state.content {
             Content::Root => context.opacity,
-            Content::View | Content::Paragraph(_) => context.opacity * state.decoration.opacity,
+            Content::View | Content::Paragraph(_) | Content::Input(_) => {
+                context.opacity * state.decoration.opacity
+            }
         };
         if let Some(background) = background(&state.decoration, bounds, opacity) {
             scratch.quad(ClippedQuad {
@@ -592,6 +607,7 @@ fn record<const OVERRIDES: bool>(
                 }
             }
             Content::Paragraph(_) => record_paragraph(traversal, scratch, &visited, viewport),
+            Content::Input(_) => record_input(traversal, scratch, &visited, viewport),
         }
     }
     scratch.stack = stack;
@@ -646,6 +662,60 @@ fn record_paragraph<const OVERRIDES: bool>(
         opacity: visited.opacity,
         clip,
     });
+}
+
+/// Records an input's hit region, places its line inside the content box and queues
+/// its paint op.
+fn record_input<const OVERRIDES: bool>(
+    traversal: &mut Traversal<'_, OVERRIDES>,
+    scratch: &mut Scratch,
+    visited: &Visited,
+    viewport: Bounds<Pixels>,
+) {
+    let scale = traversal.scale;
+    let state = traversal.nodes.get_mut(visited.slot);
+    let id = state.id;
+    let outer = scratch.clips.bounds(visited.context.clip);
+    if state.interest.any() {
+        traversal.hits.push(
+            id,
+            visited.bounds,
+            outer.unwrap_or(viewport),
+            RegionKind::View,
+            state.interest.press,
+        );
+    }
+    let border = traversal.layout.border(state.layout);
+    let padding = traversal.layout.padding(state.layout);
+    let inset = taffy::Rect {
+        left: border.left + padding.left,
+        right: border.right + padding.right,
+        top: border.top + padding.top,
+        bottom: border.bottom + padding.bottom,
+    };
+    let content = padding_box(visited.bounds, inset, scale);
+    let clip = outer.map_or(content, |outer| content.intersect(&outer));
+    let edit = traversal
+        .tree
+        .edit_state(id)
+        .unwrap_or_else(|| unreachable!("a TextInput owns edit state"));
+    let Some(input) = state.input_mut() else {
+        unreachable!("only inputs are recorded as inputs");
+    };
+    input.record(
+        edit,
+        &super::input::Frame {
+            number: traversal.frame,
+            content,
+            clip,
+            opacity: visited.opacity,
+            focused: traversal.focused == Some(id),
+            scale,
+        },
+        traversal.text,
+        traversal.counters,
+    );
+    scratch.ops.push(PaintOp::Input { slot: visited.slot });
 }
 
 /// A container whose box was just painted, with what its children inherit.
@@ -783,6 +853,12 @@ fn emit(
                 window.with_content_mask(mask, |window| {
                     paragraph.paint(*bounds, *wrap_width, *opacity, scale, window, cx, counters);
                 });
+            }
+            PaintOp::Input { slot } => {
+                let Some(input) = nodes.get_mut(*slot).input_mut() else {
+                    unreachable!("input ops are recorded for inputs");
+                };
+                input.paint(window, cx);
             }
         }
     }
