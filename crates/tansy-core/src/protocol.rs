@@ -1814,16 +1814,19 @@ pub struct ActivityIndicatorProps {
 }
 
 impl ActivityIndicatorProps {
+    /// Arc colour when neither the style nor an active overlay declares one.
+    pub const DEFAULT_COLOR: crate::Color = crate::Color {
+        r: 153,
+        g: 153,
+        b: 153,
+        a: 255,
+    };
+
     /// Base arc colour, with the native gray default; ancestor text colour is ignored.
     /// Renderers resolve state overlays before applying this same fallback.
     #[must_use]
     pub fn color(&self) -> crate::Color {
-        self.props.style.color.unwrap_or(crate::Color {
-            r: 153,
-            g: 153,
-            b: 153,
-            a: 255,
-        })
+        self.props.style.color.unwrap_or(Self::DEFAULT_COLOR)
     }
 }
 

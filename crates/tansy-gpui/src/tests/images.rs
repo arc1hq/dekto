@@ -462,8 +462,38 @@ fn failed_bitmap_paints_only_box_until_replaced() -> TestResult {
     Ok(())
 }
 
+fn indicator_box_scene(window: &gpui::Window) -> String {
+    let mut quads = window.rendered_scene().quads.clone();
+    // Inserting the arc splits the box's quad run and changes scene orders.
+    for quad in &mut quads {
+        quad.order = gpui::DrawOrder::default();
+    }
+    format!("{quads:?}")
+}
+
+fn assert_indicator_order(window: &gpui::Window) {
+    let scene = window.rendered_scene();
+    let path = scene
+        .paths
+        .first()
+        .unwrap_or_else(|| unreachable!("indicator arc"));
+    assert!(
+        scene
+            .quads
+            .get(1)
+            .is_some_and(|quad| quad.order < path.order)
+    );
+    assert!(
+        scene
+            .quads
+            .iter()
+            .skip(2)
+            .all(|quad| quad.order > path.order)
+    );
+}
+
 #[test]
-fn activity_indicator_paints_only_its_styled_leaf_box() -> TestResult {
+fn activity_indicator_retains_its_styled_leaf_box() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(
@@ -474,7 +504,7 @@ fn activity_indicator_paints_only_its_styled_leaf_box() -> TestResult {
             append(0, 65536),
         ],
     )?;
-    let expected = cx.update(|window, _| format!("{:?}", window.rendered_scene().quads));
+    let expected = cx.update(|window, _| indicator_box_scene(window));
     commit(
         cx,
         &view,
@@ -503,9 +533,10 @@ fn activity_indicator_paints_only_its_styled_leaf_box() -> TestResult {
     cx.update(|window, _| {
         let scene = window.rendered_scene();
         // GPUI may split borders into strips; compare with the identical View box.
-        assert_eq!(format!("{:?}", scene.quads), expected);
+        assert_eq!(indicator_box_scene(window), expected);
+        assert_indicator_order(window);
         assert!(scene.polychrome_sprites.is_empty());
-        assert!(scene.paths.is_empty());
+        assert_eq!(scene.paths.len(), 1);
         let background = scene
             .quads
             .get(1)
@@ -526,7 +557,7 @@ fn activity_indicator_paints_only_its_styled_leaf_box() -> TestResult {
             },
         }],
     )?;
-    cx.update(|window, _| assert_eq!(format!("{:?}", window.rendered_scene().quads), expected));
+    cx.update(|window, _| assert_eq!(indicator_box_scene(window), expected));
     commit(
         cx,
         &view,

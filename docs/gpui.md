@@ -309,20 +309,39 @@ and candidate-coordinate invalidation lifecycle.
 ### 7. Animation scheduling: one coalesced next-frame request
 
 GPUI exposes next-frame invalidation through `request_animation_frame`
-(crates/gpui/src/window.rs:2942). Tansy calls it in exactly one place: at the end of
-`Renderer::layout` when measured-list work remains for the next frame
-(crates/tansy-gpui/src/retained/mod.rs:945). It is requested at most once per layout,
-never once per row. Everything else redraws through `cx.notify`, pointer/scroll events
-and explicit test refresh (crates/tansy-gpui/src/application.rs:237;
-crates/tansy-gpui/src/retained/element.rs:154; crates/tansy-gpui/src/headless.rs:487).
-We rely on the request scheduling exactly one more frame of the same window and on it
-being safe to call during prepaint. A pin upgrade that changes either would stall or
-spin measured lists: run
-`measured_rehover_defers_a_second_compute_to_the_next_native_frame`
-(crates/tansy-gpui/src/tests/list.rs:3326) and the incremental, hover, focus and scroll
-tests (crates/tansy-gpui/src/tests/incremental.rs:35;
-crates/tansy-gpui/src/tests/focus.rs:570). Upstream ask: documented
-scheduling/coalescing behaviour, including inactive windows.
+(crates/gpui/src/window.rs:2942): it queues `on_next_frame`, which notifies the
+current view (window.rs:2922). Tansy has two call sites: measured-list continuation
+at the end of `Renderer::layout`, and native animation demand at the end of
+`Renderer::paint`. Each requests at most once per drawn frame, regardless of the
+number of rows, spinners or rehover recordings. Measured-list continuation remains
+independent of reduce motion because it completes layout rather than decorative motion.
+
+`retained/animation.rs` stores running loops by core identity, outside NodeState.
+Immediately before layout, prepaint reads `BackgroundExecutor::now()` once
+(crates/gpui/src/executor.rs:192). Rehover's second layout/record uses that same time.
+The epoch begins with the surface's first active animation frame and survives stopping,
+detaching and list-window eviction. Every spinner uses its elapsed phase modulo one
+second. Empty animation storage skips the clock and all per-node animation lookups;
+prepaint tests emptiness once and recording reuses the frame’s active flag. Color is cached from the effective
+style, with gray fallback; accumulated opacity applies at recording time.
+
+Only a positive visible arc sets the frame's painted flag; each recording resets it,
+so only the final recording determines demand. Hidden, clipped, scrolled-out,
+unrealized, detached and destroyed indicators request no further frames.
+`App::reduce_motion()` (app.rs:1405) freezes loops at angle zero and suppresses requests;
+`set_reduce_motion` refreshes windows (app.rs:1411). This stage uses only that GPUI flag,
+which is not connected to a platform preference at this pin.
+
+Arc geometry uses `PathBuilder::stroke`, `arc_to` and `build`
+(path_builder.rs:88,155,244), then `Window::paint_path` (window.rs:5005), which applies
+the recorded content mask and scales the vertices. The arc is clipped to its content
+box and ancestors. Tests in `src/tests/animation.rs` advance the fake executor clock
+(executor.rs:215), inspect scene vertices and run `simulate_next_frame`
+(window.rs:2952). They cover paint-phase requests, culling, phase continuity, reduce
+motion and zero style/layout writes on a JS-free surface. Pin upgrades must also run
+`measured_rehover_defers_a_second_compute_to_the_next_native_frame` and the
+incremental, hover, focus and scroll suites. Delivery while occluded or minimized and
+the on-screen appearance remain unverified.
 
 ### 8. Atlas retirement through `App::drop_image`, deferred past the frame
 
@@ -346,7 +365,8 @@ documented explicit retirement contract.
 Scene layers share an order; primitives are sorted/batched by kind and order
 (crates/gpui/src/scene.rs:98; crates/gpui/src/scene.rs:151).
 Tansy groups maximal consecutive quad runs into a layer bounded by their visible
-union, never combining sprites with that run
+union, never combining sprites or paths with that run. `PaintOp::Path` ends a quad
+run just as text and images do, preserving the arc between its background and border
 (crates/tansy-gpui/src/retained/paint.rs:874). Changing overlap/order calculation or
 primitive tie ordering can move borders/backgrounds across text/images. Catch with
 scene oracle and image order cases (crates/tansy-gpui/src/tests/oracle.rs:85;

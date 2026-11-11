@@ -125,6 +125,11 @@ enum PaintOp {
     },
     /// A text input's line, selection and caret, placed when it was recorded.
     Input { slot: Slot },
+    Path {
+        path: gpui::Path<Pixels>,
+        color: Hsla,
+        clip: Bounds<Pixels>,
+    },
     Image {
         slot: Slot,
         content: Bounds<Pixels>,
@@ -152,7 +157,13 @@ impl Scratch {
         self.quads.push(quad);
         match self.ops.last_mut() {
             Some(PaintOp::Quads { count }) => *count += 1,
-            Some(PaintOp::Text { .. } | PaintOp::Input { .. } | PaintOp::Image { .. }) | None => {
+            Some(
+                PaintOp::Text { .. }
+                | PaintOp::Input { .. }
+                | PaintOp::Image { .. }
+                | PaintOp::Path { .. },
+            )
+            | None => {
                 self.ops.push(PaintOp::Quads { count: 1 });
             }
         }
@@ -299,6 +310,7 @@ impl Renderer {
             ..
         } = self;
         emit(nodes, counters, paint, window.scale_factor(), window, cx);
+        self.animation.request_frame(window, cx);
     }
 
     /// Tests recorded order before GPUI splits disjoint border strips into scene quads.
@@ -332,8 +344,10 @@ impl Renderer {
             paint,
             counters,
             focus,
+            animation,
             ..
         } = self;
+        animation.clear_painted();
         hits.begin(window.content_mask().bounds);
         paint.ops.clear();
         paint.quads.clear();
@@ -349,6 +363,7 @@ impl Renderer {
         record(
             &mut Traversal {
                 nodes,
+                animation,
                 layout,
                 hits,
                 counters,
@@ -369,6 +384,7 @@ impl Renderer {
 }
 
 struct Traversal<'a> {
+    animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
     hits: &'a mut HitIndex,
@@ -539,6 +555,7 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
     });
     let scale = traversal.scale;
     let viewport = traversal.hits.viewport();
+    let animating = traversal.animation.has_frame();
     while let Some(visit) = stack.pop() {
         let (slot, context) = match visit {
             Visit::Quad(deferred) => {
@@ -576,9 +593,7 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
             opacity,
             context,
         };
-        if matches!(state.content, Content::Image(_)) {
-            record_image(traversal, scratch, &visited);
-        }
+        record_native_leaf(traversal, scratch, &visited, animating);
         let state = traversal.nodes.get_mut(slot);
         match &state.content {
             Content::Root | Content::View | Content::Image(_) => {
@@ -647,6 +662,20 @@ fn record_decoration(
     }
     if let Some(border) = border(decoration, bounds, opacity) {
         stack.push(scratch.defer(ClippedQuad { quad: border, clip }));
+    }
+}
+
+fn record_native_leaf(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    visited: &Visited,
+    animating: bool,
+) {
+    if matches!(traversal.nodes.get(visited.slot).content, Content::Image(_)) {
+        record_image(traversal, scratch, visited);
+    }
+    if animating {
+        record_indicator(traversal, scratch, visited);
     }
 }
 
@@ -870,6 +899,32 @@ fn push_children(
     }
 }
 
+/// Animation demand follows emitted geometry, including the window and node's own clip.
+fn record_indicator(traversal: &mut Traversal<'_>, scratch: &mut Scratch, visited: &Visited) {
+    let state = traversal.nodes.get(visited.slot);
+    let border = traversal.layout.border(state.layout);
+    let padding = traversal.layout.padding(state.layout);
+    let inset = taffy::Rect {
+        left: border.left + padding.left,
+        right: border.right + padding.right,
+        top: border.top + padding.top,
+        bottom: border.bottom + padding.bottom,
+    };
+    let content = padding_box(visited.bounds, inset, traversal.scale);
+    let clip = scratch
+        .clips
+        .bounds(visited.context.clip)
+        .unwrap_or_else(|| traversal.hits.viewport())
+        .intersect(&traversal.hits.viewport())
+        .intersect(&content);
+    if clip.size.width <= Pixels::ZERO || clip.size.height <= Pixels::ZERO {
+        return;
+    }
+    if let Some((path, color)) = traversal.animation.path(state.id, content, visited.opacity) {
+        scratch.ops.push(PaintOp::Path { path, color, clip });
+    }
+}
+
 /// Emits recorded primitives, wrapping each run of two or more consecutive quads in one
 /// layer (see the module documentation for why that preserves GPUI's draw order).
 fn emit(
@@ -956,6 +1011,11 @@ fn emit(
                             cx,
                         )
                     })
+                });
+            }
+            PaintOp::Path { path, color, clip } => {
+                window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
+                    window.paint_path(path.clone(), *color);
                 });
             }
             PaintOp::Input { slot } => {

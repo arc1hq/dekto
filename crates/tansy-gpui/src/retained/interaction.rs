@@ -385,7 +385,15 @@ impl Renderer {
             }
             return;
         };
-        if reach.paint || reach.layout {
+        if reach.paint
+            || reach.layout
+            // Indicator color is paint data, although text owns color for other kinds.
+            || (overlay.color.is_some()
+                && matches!(
+                    node.kind(),
+                    tansy_core::NodeKind::Element(tansy_core::Kind::ActivityIndicator(_))
+                ))
+        {
             self.refresh_style(slot, node);
             effect.repaint = true;
         }

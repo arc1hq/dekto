@@ -73,8 +73,9 @@ impl Element for SurfaceElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.surface.update(cx, |surface, _| {
+        self.surface.update(cx, |surface, cx| {
             let Surface { tree, renderer, .. } = surface;
+            renderer.animation.begin_frame(cx);
             renderer.layout(tree, bounds, window);
             if window.is_a11y_active()
                 && let Some(snapshot) = &self.snapshot

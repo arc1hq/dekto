@@ -19,6 +19,7 @@
 //! A pointer move costs one grid query, plus the nodes entering and leaving hover and a
 //! frame only when hover changes.
 pub(crate) mod a11y;
+mod animation;
 mod element;
 mod focus;
 mod hit;
@@ -291,6 +292,7 @@ pub(crate) struct Renderer {
     frame: u64,
     hits: hit::HitIndex,
     paint: paint::Scratch,
+    animation: animation::Animations,
     /// Every node with scroll state, clamped after each layout.
     scrollers: HashSet<Slot>,
     /// Every live node whose props declare `list`, realized or not. Empty means no list
@@ -351,6 +353,7 @@ impl Renderer {
             frame: 0,
             hits: hit::HitIndex::default(),
             paint: paint::Scratch::default(),
+            animation: animation::Animations::default(),
             scrollers: HashSet::new(),
             lists: HashSet::new(),
             list_indices: HashMap::new(),
@@ -385,13 +388,26 @@ impl Renderer {
         renderer
     }
 
-    /// Brings derived state in step with one successful commit of `tree`.
-    pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
-        self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
-        for id in &changes.destroyed {
+    fn retire_resources(&mut self, destroyed: &[NodeId]) {
+        for id in destroyed {
+            self.animation.remove(*id);
             self.ready_images.remove(id);
             self.resized_images.remove(id);
         }
+    }
+
+    fn refresh_animations(&mut self, changes: &[(&tansy_core::NodeChange, NodeRef<'_>)]) {
+        for &(change, node) in changes {
+            if change.created || change.indicator {
+                self.animation.refresh(node);
+            }
+        }
+    }
+
+    /// Brings derived state in step with one successful commit of `tree`.
+    pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
+        self.retire_resources(&changes.destroyed);
         let mut pending = Pending::default();
         // List discovery needs these core lookups; reuse them in both ordinary commit
         // passes instead of paying an extra identity lookup for every mounted node.
@@ -400,6 +416,7 @@ impl Renderer {
             .iter()
             .map(|change| (change, live(tree, change.id)))
             .collect();
+        self.refresh_animations(&live_changes);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         self.invalidate_measurements(&live_changes);
         for id in &changes.destroyed {
@@ -464,6 +481,7 @@ impl Renderer {
                 // An input's placeholder is part of its look.
                 || change.input
                 || change.image
+                || change.indicator
             {
                 self.refresh_props(
                     slot,
@@ -603,6 +621,7 @@ impl Renderer {
     }
 
     fn create(&mut self, node: NodeRef<'_>, role: Role) -> Slot {
+        self.animation.refresh(node);
         let container = self.layout.container();
         let slot = match role {
             Role::View => self
@@ -729,6 +748,12 @@ impl Renderer {
             unreachable!("only views and paragraphs have paint style");
         };
         let style = overlay::effective(props, self.activity(node.id(), props));
+        self.animation.set_color(
+            node.id(),
+            style
+                .color
+                .unwrap_or(tansy_core::ActivityIndicatorProps::DEFAULT_COLOR),
+        );
         let state = self.nodes.get_mut(slot);
         state.decoration = decoration(&style);
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
