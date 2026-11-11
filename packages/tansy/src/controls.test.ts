@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host } from "./host.js";
 import { type Batch, type Event, PROTOCOL_VERSION } from "./protocol.js";
+import { snapSlider } from "./shadow-tree.js";
 import { batchSchema } from "./protocol.schema.js";
 
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
@@ -14,11 +15,18 @@ import {createRoot, ActivityIndicator, Checkbox, Slider, Switch, Text, View} fro
 const root = createRoot(0);
 const h = React.createElement;
 const label = (text) => text === undefined ? undefined : h(Text, null, text);
+function ControlledSliderState({record}) {
+  const [value, setValue] = useState(0);
+  return h(Slider, {value, maximumValue: 100,
+    onValueChange: value => {record(value); setValue(Math.min(value, 50))},
+    onSlidingComplete: value => record(['end', value])});
+}
 function SliderState({record}) {
   const [value, setValue] = useState(0);
   return h(View, null, h(Slider, {onValueChange: setValue, onSlidingStart: () => record('start'), onSlidingComplete: value => {record(value); setValue(value + 1)}}), h(Text, null, String(value)));
 }
 globalThis.api = {
+  controlledSliderState(props) {root.render(h(ControlledSliderState, props))},
   sliderState(props) {root.render(h(SliderState, props))},
   slider(props, mode) { root.render(mode === "unmount" ? null : h(View, {hidden: mode === "hidden"}, h(Activity, {mode: mode === "activity" ? "hidden" : "visible"}, h(Slider, props)))) },
   indicator(props) { root.render(h(ActivityIndicator, props)) },
@@ -45,6 +53,7 @@ type Props = Record<string, unknown>;
 interface Api {
   slider(props: Props, mode?: string): void;
   sliderState(props: Props): void;
+  controlledSliderState(props: Props): void;
   indicator(props: Props): void;
   checkbox(props: Props, text?: string): void;
   switch(props: Props, text?: string): void;
@@ -53,6 +62,7 @@ interface Api {
 function realm() {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
@@ -81,7 +91,9 @@ function realm() {
     console: {
       log() {},
       info() {},
-      warn() {},
+      warn(...args: unknown[]) {
+        warnings.push(args);
+      },
       debug() {},
       error(...args: unknown[]) {
         errors.push(args);
@@ -112,6 +124,7 @@ function realm() {
   return {
     batches,
     errors,
+    warnings,
     render(kind: keyof Api, props: Props, text?: string) {
       api[kind](props, text);
       drain();
@@ -610,13 +623,14 @@ function valueChange(
   runtime: ReturnType<typeof realm>,
   value: number,
   revision = 1,
+  sync = false,
 ) {
   runtime.event({
     node: sliderId(runtime),
     kind: "value_change",
     value,
     revision,
-    sync: false,
+    sync,
     priority: "discrete",
   });
 }
@@ -817,6 +831,10 @@ test("Slider validates unsafe numbers, ranges and colours before sending", () =>
     { minimumValue: NaN },
     { maximumValue: Infinity },
     { defaultValue: 1e20 },
+    { value: NaN },
+    { value: Infinity },
+    { value: "0.5" },
+    { value: 1e20 },
     { step: -1 },
     { minimumValue: 2 },
     { disabled: "yes" },
@@ -939,5 +957,282 @@ test("hide completion permits React updates after the hiding commit", () => {
       },
     },
   ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("shared native snapping fixture also governs initialization and controlled comparisons", () => {
+  const fixture: {
+    cases: {
+      min: number;
+      max: number;
+      step: number;
+      value: number;
+      expected: number;
+    }[];
+  } = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../fixtures/protocol/slider-snapping.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const testCase of fixture.cases) {
+    expect(snapSlider(testCase, testCase.value)).toBe(testCase.expected);
+    const runtime = realm();
+    const props = {
+      minimumValue: testCase.min,
+      maximumValue: testCase.max,
+      step: testCase.step,
+      value: testCase.value,
+      onSlidingStart: (value: number) => observed.push(value),
+    };
+    const observed: number[] = [];
+    runtime.render("slider", props);
+    slide(runtime, "slide_start");
+    expect(observed).toEqual([testCase.expected]);
+    valueChange(runtime, testCase.expected, 1);
+    runtime.render("slider", props);
+    expect(runtime.batches).toHaveLength(1);
+    expect(runtime.errors).toEqual([]);
+  }
+});
+
+test("controlled Slider creates with value alone and reasserts rejected changes once per revision", () => {
+  const runtime = realm();
+  // No callback subscription: controlled native snapshots must still reconcile.
+  const props = { value: 0.25 };
+  runtime.render("slider", props);
+  expect(created(runtime.batches[0]).get(sliderId(runtime))).toMatchObject({
+    value: 0.25,
+    value_change: false,
+  });
+  expect(created(runtime.batches[0]).get(sliderId(runtime))).not.toHaveProperty(
+    "default_value",
+  );
+  valueChange(runtime, 0.75, 4);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 4,
+      value: 0.25,
+    },
+  ]);
+  runtime.render("slider", { value: 0.5 });
+  valueChange(runtime, 0.75, 4, true);
+  expect(runtime.batches).toHaveLength(2);
+  // Ack for the first request reveals the revision needed to honour the newer prop.
+  valueChange(runtime, 0.25, 5, true);
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 5,
+      value: 0.5,
+    },
+  ]);
+  valueChange(runtime, 0.5, 6, true);
+  runtime.render("slider", { value: 0.5 });
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("controlled transforms use resync revisions during drag and honour the final value after slide end", () => {
+  const runtime = realm();
+  const calls: unknown[] = [];
+  runtime.render("controlledSliderState", {
+    record: (value: unknown) => calls.push(value),
+  });
+  slide(runtime, "slide_start");
+  valueChange(runtime, 80, 1);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 1,
+      value: 50,
+    },
+  ]);
+  // Native already moved to 90/revision 2 before that request applied: stale,
+  // no yank. Its resync triggers a request against the newly observed revision.
+  valueChange(runtime, 90, 2, true);
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 2,
+      value: 50,
+    },
+  ]);
+  valueChange(runtime, 95, 3);
+  expect(runtime.batches[3]?.ops).toEqual([
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 3,
+      value: 50,
+    },
+  ]);
+  slide(runtime, "slide_end");
+  valueChange(runtime, 50, 4, true);
+  expect(calls).toEqual([80, 95, ["end", 95]]);
+  expect(runtime.batches).toHaveLength(4);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("sync snapshots never call callbacks in either mode; controlled snapped echoes send nothing", () => {
+  for (const controlled of [false, true]) {
+    const runtime = realm();
+    const calls: number[] = [];
+    const props = {
+      maximumValue: 10,
+      step: 3,
+      ...(controlled ? { value: 10 } : { defaultValue: 10 }),
+      onValueChange: (value: number) => calls.push(value),
+    };
+    runtime.render("slider", props);
+    valueChange(runtime, 9, 1, true);
+    runtime.render("slider", props);
+    expect(calls).toEqual([]);
+    expect(runtime.batches).toHaveLength(1);
+    valueChange(runtime, 9, 2);
+    expect(calls).toEqual([9]);
+    expect(runtime.batches).toHaveLength(1);
+  }
+});
+
+test("mode switches warn once and never patch value or control an uncontrolled slider", () => {
+  for (const controlled of [false, true]) {
+    const runtime = realm();
+    runtime.render(
+      "slider",
+      controlled ? { value: 0.2 } : { defaultValue: 0.2 },
+    );
+    runtime.render(
+      "slider",
+      controlled ? { defaultValue: 0.3 } : { value: 0.3 },
+    );
+    runtime.render(
+      "slider",
+      controlled ? { defaultValue: 0.4 } : { value: 0.4 },
+    );
+    valueChange(runtime, 0.7, 1);
+    expect(runtime.warnings).toHaveLength(1);
+    expect(
+      runtime.batches
+        .flatMap((batch) => batch.ops)
+        .filter((op) => op.op === "set_slider_value"),
+    ).toEqual([]);
+    for (const op of runtime.batches.flatMap((batch) => batch.ops))
+      if (op.op === "patch") expect(op.props).not.toHaveProperty("value");
+    expect(runtime.errors).toEqual([]);
+  }
+});
+
+test("conflicting untyped values warn once, prefer value, and never send a conflicting declaration", () => {
+  const runtime = realm();
+  runtime.render("slider", { value: 0.4, defaultValue: 0 });
+  runtime.render("slider", { value: 0.4, defaultValue: 0 });
+  expect(runtime.warnings).toHaveLength(1);
+  expect(created(runtime.batches[0]).get(sliderId(runtime))).not.toHaveProperty(
+    "default_value",
+  );
+  expect(runtime.batches).toHaveLength(1);
+});
+
+test("unmount discards controlled snapshots and pending reconciliation", () => {
+  const runtime = realm();
+  const calls: number[] = [];
+  runtime.render("slider", {
+    value: 0.2,
+    onValueChange: (value: number) => calls.push(value),
+  });
+  valueChange(runtime, 0.6, 1);
+  runtime.render("slider", {}, "unmount");
+  const count = runtime.batches.length;
+  valueChange(runtime, 0.2, 2, true);
+  valueChange(runtime, 0.9, 3);
+  expect(runtime.batches).toHaveLength(count);
+  expect(calls).toEqual([0.6]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a pinned value is restored by the reply and subsequent slides observe it", () => {
+  const runtime = realm();
+  const starts: number[] = [];
+  const props = {
+    value: 0.2,
+    onSlidingStart: (value: number) => starts.push(value),
+    onValueChange() {},
+  };
+  runtime.render("slider", props);
+  valueChange(runtime, 0.8, 1);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 1,
+      value: 0.2,
+    },
+  ]);
+  valueChange(runtime, 0.2, 2, true);
+  slide(runtime, "slide_start");
+  slide(runtime, "slide_end");
+  expect(starts).toEqual([0.2]);
+  expect(runtime.batches).toHaveLength(2);
+});
+
+test("controlled prop and style changes share one commit batch using the observed revision", () => {
+  const runtime = realm();
+  runtime.render("slider", { value: 0.2 });
+  runtime.render("slider", { value: 0.6, style: { width: 220 } });
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: sliderId(runtime),
+      props: {
+        style: { set: { height: { points: 20 }, width: { points: 220 } } },
+      },
+    },
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 0,
+      value: 0.6,
+    },
+  ]);
+  runtime.render("slider", { value: 0.9, style: { width: 220 } });
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("range changes compare with new snapping and reconcile through a native range resync", () => {
+  const runtime = realm();
+  const calls: number[] = [];
+  runtime.render("slider", {
+    value: 0.9,
+    onValueChange: (value: number) => calls.push(value),
+  });
+  runtime.render("slider", {
+    value: 0.9,
+    maximumValue: 0.5,
+    onValueChange: (value: number) => calls.push(value),
+  });
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "patch", id: sliderId(runtime), props: { max: { set: 0.5 } } },
+    {
+      op: "set_slider_value",
+      id: sliderId(runtime),
+      expected_revision: 0,
+      value: 0.9,
+    },
+  ]);
+  // The range patch advanced native to revision 1 before the request applied.
+  valueChange(runtime, 0.5, 1, true);
+  valueChange(runtime, 0.5, 1);
+  expect(calls).toEqual([0.5]);
+  expect(runtime.batches).toHaveLength(2);
   expect(runtime.errors).toEqual([]);
 });

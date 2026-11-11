@@ -23,6 +23,8 @@ import {
   type ParentNode,
   type RawNode,
   type TextInputNode,
+  type SliderNode,
+  snapSlider,
   unlink,
   validateImageProps,
 } from "./shadow-tree.js";
@@ -30,11 +32,23 @@ import { normalizeOverlay, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
 
 /**
- * Whether a controlled input owes a `set_input_state`: its committed `value` differs
- * from the native text JS last observed, no composition is in progress (native would
- * defer the request and resync), and no request against that revision is in flight.
+ * Whether a controlled input or slider differs from the latest native snapshot
+ * and has not requested that revision. Text composition defers reconciliation;
+ * slider comparison uses native snapping so rounded echoes send nothing.
  */
-export function owesInputRequest(instance: TextInputNode): boolean {
+export function owesInputRequest(
+  instance: TextInputNode | SliderNode,
+): boolean {
+  if (instance.type === "Slider") {
+    const value = instance.props.slider?.value;
+    return (
+      instance.controlled &&
+      value !== undefined &&
+      snapSlider(instance.props.slider ?? {}, value) !==
+        instance.native.value &&
+      instance.requested !== instance.native.revision
+    );
+  }
   const value = instance.props.value;
   return (
     instance.controlled &&
@@ -118,6 +132,48 @@ function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
     ),
   };
 }
+/** Requests use observed revisions and share the input commit mechanism. */
+function sliderRequest(
+  instance: SliderNode,
+): Extract<Op, { op: "set_slider_value" }> | undefined {
+  const value = instance.props.slider?.value;
+  if (
+    instance.id === null ||
+    value === undefined ||
+    !owesInputRequest(instance)
+  )
+    return undefined;
+  instance.requested = instance.native.revision;
+  return {
+    op: "set_slider_value",
+    id: nativeId(instance),
+    expected_revision: instance.native.revision,
+    value,
+  };
+}
+
+/** Warn once without ever emitting a mounted value patch. */
+function warnSlider(instance: SliderNode, props: HostProps): void {
+  if (process.env.NODE_ENV === "production") return;
+  if (
+    !instance.modeWarned &&
+    (props.slider?.value !== undefined) !== instance.controlled
+  ) {
+    instance.modeWarned = true;
+    console.warn(
+      "Slider: switching between value and defaultValue needs a remount (change its key)",
+    );
+  }
+  if (
+    !instance.conflictWarned &&
+    props.slider?.value !== undefined &&
+    props.slider.default_value !== undefined
+  ) {
+    instance.conflictWarned = true;
+    console.warn("Slider: defaultValue is ignored when value is set");
+  }
+}
+
 function validateIndicator(props: HostProps): void {
   if (props.children !== undefined && props.children !== null)
     throw new TypeError("ActivityIndicator cannot contain children");
@@ -232,16 +288,28 @@ export function createEmitter(
         default_value: _inputDefault,
         ...common
       } = props;
+      if (current.type === "Slider") warnSlider(current, current.props);
+      const { default_value: _sliderDefault, ...sliderControlled } =
+        current.type === "Slider" ? (current.props.slider ?? {}) : {};
       const kind: Kind =
         current.type === "Slider"
           ? {
               slider: {
                 ...common,
-                ...current.props.slider,
-                default_value:
-                  current.props.slider?.default_value ??
-                  current.props.slider?.min ??
-                  0,
+                ...(current.controlled
+                  ? sliderControlled
+                  : current.props.slider),
+                ...(current.controlled
+                  ? {
+                      value:
+                        current.props.slider?.value ?? current.native.value,
+                    }
+                  : {
+                      default_value:
+                        current.props.slider?.default_value ??
+                        current.props.slider?.min ??
+                        0,
+                    }),
                 focusable: current.props.focusable ?? true,
               },
             }
@@ -466,6 +534,7 @@ export function createEmitter(
         inputPatch.submit = { set: Boolean(props.onSubmit) };
     }
     if (instance.type === "Slider") {
+      warnSlider(instance, props);
       const previous = instance.props.slider ?? {};
       const next = props.slider ?? {};
       for (const key of ["min", "max", "step", "default_value"] as const)
@@ -515,7 +584,11 @@ export function createEmitter(
     }
     instance.props = props;
     const request =
-      instance.type === "TextInput" ? inputRequest(instance) : undefined;
+      instance.type === "TextInput"
+        ? inputRequest(instance)
+        : instance.type === "Slider"
+          ? sliderRequest(instance)
+          : undefined;
     if (request && requestFirst) ops.push(request);
     instance.style = style;
     instance.hoverStyle = hoverStyle;

@@ -42,8 +42,8 @@ export interface HostProps
   /** Controlled text; its presence on mount fixes the input's mode. */
   value?: string;
   /**
-   * Set by the `TextInput` component: re-renders it, so a commit runs for the input
-   * even when no application state changed and can carry its `set_input_state`.
+   * Set by TextInput and Slider: re-renders the control so a commit can carry its
+   * conditional request even when no application state changed.
    */
   reconcileInput?: () => void;
   placeholder?: string;
@@ -151,15 +151,23 @@ export interface SliderNode extends ChildLinks, Children, Styles, Semantics {
   type: "Slider";
   props: HostProps;
   native: { value: number; revision: number };
+  /** Mode fixed at creation, and the last requested reported revision. */
+  controlled: boolean;
+  requested: number | null;
+  modeWarned: boolean;
+  conflictWarned: boolean;
 }
 
-/** Mirrors native initialization until the first value snapshot arrives. */
-function initialSlider(props: import("./protocol.js").SliderNodeProps) {
+/** Clamps and snaps exactly as native SliderProps.snap for validated declarations. */
+export function snapSlider(
+  props: import("./protocol.js").SliderNodeProps,
+  requested: number,
+): number {
   const minimum = props.min ?? 0;
   const maximum = props.max ?? 1;
   const step = props.step ?? 0;
   const clamp = (value: number) => Math.min(maximum, Math.max(minimum, value));
-  let value = clamp(props.default_value ?? minimum);
+  let value = clamp(requested);
   const quotient = (value - minimum) / step;
   if (step > 0 && minimum < maximum && Number.isFinite(quotient)) {
     const maximumCount = (maximum - minimum) / step;
@@ -171,7 +179,7 @@ function initialSlider(props: import("./protocol.js").SliderNodeProps) {
         : Math.floor(maximumCount);
     value = clamp(minimum + Math.min(Math.round(quotient), lastStep) * step);
   }
-  return { value, revision: 0 };
+  return value;
 }
 
 export type ElementNode =
@@ -226,7 +234,24 @@ export function makeElement(
     hidden: false,
   };
   if (type === "Slider")
-    return { ...fields, type, native: initialSlider(props.slider ?? {}) };
+    return {
+      ...fields,
+      type,
+      native: {
+        value: snapSlider(
+          props.slider ?? {},
+          props.slider?.value ??
+            props.slider?.default_value ??
+            props.slider?.min ??
+            0,
+        ),
+        revision: 0,
+      },
+      controlled: props.slider?.value !== undefined,
+      requested: null,
+      modeWarned: false,
+      conflictWarned: false,
+    };
   if (type === "Image") {
     const source = validateImageProps(props, fields);
     return { ...fields, type, request: 1, source };

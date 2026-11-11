@@ -865,9 +865,9 @@ function ControlsSection(): ReactNode {
       <Switch value={wifi} onValueChange={setWifi}>
         <Text style={{ fontSize: 13 }}>{`Wi-Fi ${wifi ? "on" : "off"}`}</Text>
       </Switch>
-      <Text style={styles.caption}>{`Native Slider: ${volume}`}</Text>
+      <Text style={styles.caption}>{`Controlled Slider: ${volume}`}</Text>
       <Slider
-        defaultValue={50}
+        value={volume}
         maximumValue={100}
         step={1}
         onValueChange={setVolume}

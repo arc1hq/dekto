@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import type { FocusProps } from "./focus-props.js";
 import type { AccessibilityRole } from "./protocol.js";
@@ -238,10 +238,8 @@ export function ActivityIndicator(props: ActivityIndicatorProps): ReactNode {
   });
 }
 
-/** Uncontrolled native range control, with React Native colour and callback names. */
-export interface SliderProps extends FocusProps<ViewStyle>, AccessibilityProps {
-  /** Initial value only; defaults to minimumValue. Later changes are ignored. */
-  defaultValue?: number;
+/** Shared native range control options. */
+interface SliderOptions extends FocusProps<ViewStyle>, AccessibilityProps {
   /** Lower bound, default 0. */
   minimumValue?: number;
   /** Upper bound, default 1. */
@@ -262,14 +260,37 @@ export interface SliderProps extends FocusProps<ViewStyle>, AccessibilityProps {
 }
 
 /**
- * Native uncontrolled slider: dragging and painting continue while JS is busy.
+ * Mode is fixed at mount; remount with a new key to change it. Controlled sliders
+ * reconcile native changes to `value`; accept edits by updating it in onValueChange.
+ */
+export type SliderProps = SliderOptions &
+  (
+    | {
+        /** Controlled value, clamped and snapped to the declared range. */
+        value: number;
+        defaultValue?: never;
+      }
+    | {
+        value?: never;
+        /** Initial value only; later changes are ignored. */
+        defaultValue?: number;
+      }
+  );
+
+/** A fresh object ensures ignored native changes still cause a React commit. */
+const renewSlider = (_: object) => ({});
+
+/**
+ * Native slider: dragging and painting continue while JS is busy.
  * Every delivered onSlidingStart is paired with one onSlidingComplete, including
  * when hidden mid-slide, unless unmounted. Completion uses the last native value
  * observed by JS, using the current completion callback or the callback present
  * at slide start if it was removed. The default height is 20 points; user style wins.
  */
 export function Slider(props: SliderProps): ReactNode {
+  const [, reconcileInput] = useReducer(renewSlider, {});
   const {
+    value: controlledValue,
     defaultValue,
     minimumValue = 0,
     maximumValue = 1,
@@ -286,6 +307,7 @@ export function Slider(props: SliderProps): ReactNode {
     maximumValue,
     step,
     defaultValue === undefined ? minimumValue : defaultValue,
+    controlledValue === undefined ? minimumValue : controlledValue,
   ])
     if (
       typeof value !== "number" ||
@@ -303,13 +325,21 @@ export function Slider(props: SliderProps): ReactNode {
     throw new TypeError("Slider disabled must be boolean");
   return createElement("Slider", {
     ...common,
+    reconcileInput,
     focusable: !disabled && (props.focusable ?? true),
     style: [{ height: 20 }, style],
     slider: {
       min: minimumValue,
       max: maximumValue,
       step,
-      default_value: defaultValue ?? minimumValue,
+      ...(controlledValue === undefined
+        ? { default_value: defaultValue ?? minimumValue }
+        : {
+            value: controlledValue,
+            ...(defaultValue === undefined
+              ? {}
+              : { default_value: defaultValue }),
+          }),
       disabled,
       value_change: Boolean(
         props.onValueChange || props.onSlidingStart || props.onSlidingComplete,

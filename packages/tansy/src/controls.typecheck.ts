@@ -80,8 +80,9 @@ const slider: SliderProps = {
   focusable: true,
   "aria-label": "Volume",
 };
-// @ts-expect-error: controlled sliders require a later protocol version.
 const controlledSlider: SliderProps = { value: 0.5 };
+// @ts-expect-error: controlled value and defaultValue are mutually exclusive.
+const conflictingSlider: SliderProps = { value: 0.5, defaultValue: 0 };
 // @ts-expect-error: numeric range values only.
 const badSliderRange: SliderProps = { minimumValue: "0" };
 const badSliderCallback: SliderProps = {
@@ -95,6 +96,7 @@ const badSliderDisabled: SliderProps = { disabled: 1 };
 export const sliderTypeChecks = [
   slider,
   controlledSlider,
+  conflictingSlider,
   badSliderRange,
   badSliderCallback,
   badSliderColor,

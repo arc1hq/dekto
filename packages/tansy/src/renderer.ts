@@ -298,8 +298,18 @@ function session(host: Host) {
         case "value_change": {
           if (instance.type !== "Slider") break;
           instance.native = { value: event.value, revision: event.revision };
-          const callback = props.onValueChange;
-          if (callback) handler = () => callback(event.value);
+          const callback = event.sync ? undefined : props.onValueChange;
+          const reconcile = owesInputRequest(instance)
+            ? props.reconcileInput
+            : undefined;
+          if (callback || reconcile)
+            handler = () => {
+              try {
+                callback?.(event.value);
+              } finally {
+                reconcile?.();
+              }
+            };
           break;
         }
         case "slide_start": {
