@@ -50,6 +50,7 @@ function realm() {
   const host: Host = {
     startup: { version: PROTOCOL_VERSION, roots: [0] },
     acknowledge() {},
+    caught() {},
     commit(batch) {
       batchSchema.parse(batch);
       batches.push(JSON.parse(JSON.stringify(batch)));

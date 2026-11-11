@@ -113,6 +113,59 @@ fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult 
 }
 
 #[test]
+fn heap_exhaustion_marks_failure_and_preserves_frame() -> TestResult {
+    let mut renderer = Headless::new()?;
+    let native = renderer.handle();
+    let root = renderer.root();
+    let text = tansy_core::NodeId::new(65536)?;
+    native.submit(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![
+            tansy_core::Op::Create {
+                id: text,
+                kind: tansy_core::Kind::Text(tansy_core::Props::default()),
+            },
+            tansy_core::Op::Append {
+                parent: root,
+                child: text,
+            },
+        ],
+    })?;
+    renderer.apply_pending()?;
+    let before = renderer.inspect(|tree| (tree.revision(), tree.nodes().count()));
+    let failed = Arc::new(AtomicBool::new(false));
+    let failure = failed.clone();
+    let (sender, outputs) = mpsc::channel();
+    let mut config = options("setTimeout(() => { const hog = []; for (;;) hog.push({}); })");
+    config.limits.memory_bytes = 8 * 1024 * 1024;
+    let runtime = tansy_js::spawn(config, move |output| {
+        let stopped = match &output {
+            Output::Stopped(reason) => Some(reason.clone()),
+            _ => None,
+        };
+        output_received(output, &native, &failure, None);
+        if let Some(reason) = stopped {
+            let _ = sender.send(reason);
+        }
+    })?;
+    assert_eq!(
+        outputs.recv_timeout(std::time::Duration::from_secs(60))?,
+        StopReason::OutOfMemory {
+            limit_bytes: 8 * 1024 * 1024
+        }
+    );
+    assert!(failed.load(Ordering::Acquire));
+    renderer.apply_pending()?;
+    assert_eq!(
+        renderer.inspect(|tree| (tree.revision(), tree.nodes().count())),
+        before
+    );
+    renderer.handle().close_submissions();
+    runtime.join()?;
+    Ok(())
+}
+
+#[test]
 fn apply_failure_reaches_runtime_and_stops_it() -> TestResult {
     let (sender, outputs) = mpsc::channel();
     let runtime = tansy_js::spawn(
@@ -288,6 +341,10 @@ fn output_labels_are_stable_lowercase() {
     }
     assert_eq!(stop_reason(&StopReason::Decode), "invalid batch");
     assert_eq!(stop_reason(&StopReason::Apply), "batch rejected");
+    assert_eq!(
+        stop_reason(&StopReason::OutOfMemory { limit_bytes: 1 }),
+        "JS heap exhausted"
+    );
 }
 
 #[test]

@@ -1,6 +1,46 @@
-use super::{AtomicBool, Context, Ctx, Ordering, Output, Persistent, Rc, RefCell, Runtime, Value};
+use super::{
+    AtomicBool, Context, Ctx, Ordering, Output, Persistent, Rc, RefCell, Runtime, Session, Value,
+};
 
-pub(super) fn report(ctx: &Ctx<'_>, value: &Value<'_>, sink: &dyn Fn(Output), rejection: bool) {
+/// Recognises the two values `QuickJS` throws when an allocation fails.
+///
+/// `JS_ThrowOutOfMemory` (quickjs.c) throws `InternalError: out of memory`; when even
+/// that error cannot be allocated, `JS_ThrowError2` throws `null` instead. A bundle can
+/// throw either value itself, so a deliberate `throw null` is also treated as heap
+/// exhaustion; `docs/host.md` states that contract. Reading an ASCII message needs no
+/// engine allocation (`JS_ToCStringLen2` returns the string's own bytes).
+pub(super) fn out_of_memory<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    if !value.is_error() {
+        return false;
+    }
+    let read = |key: &str| {
+        let text = value
+            .as_object()
+            .and_then(|object| object.get::<_, rquickjs::String<'_>>(key).ok())
+            .and_then(|text| text.to_string().ok());
+        // A hostile getter must not leave a pending exception behind.
+        let _ = ctx.catch();
+        text
+    };
+    read("message").as_deref() == Some("out of memory")
+        && read("name").as_deref() == Some("InternalError")
+}
+
+pub(super) fn report<'js>(
+    ctx: &Ctx<'js>,
+    value: &Value<'js>,
+    sink: &dyn Fn(Output),
+    session: &Session,
+    rejection: bool,
+) {
+    // After exhaustion every exception is the interrupt or a consequence of it.
+    if session.exhausted() || (out_of_memory(ctx, value) && session.exhaust()) {
+        let _ = ctx.catch();
+        return;
+    }
     let message = value
         .as_string()
         .and_then(|value| value.to_string().ok())
@@ -26,23 +66,12 @@ pub(super) fn checked<T>(
     ctx: &Ctx<'_>,
     result: rquickjs::Result<T>,
     sink: &dyn Fn(Output),
+    session: &Session,
 ) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(error) => {
-            let value = ctx.catch();
-            if value.is_null() {
-                sink(Output::Exception {
-                    message: error.to_string(),
-                    stack: String::new(),
-                    rejection: false,
-                });
-            } else {
-                report(ctx, &value, sink, false);
-            }
-            None
-        }
+    if result.is_err() {
+        report(ctx, &ctx.catch(), sink, session, false);
     }
+    result.ok()
 }
 
 struct Rejection {
@@ -76,12 +105,12 @@ impl Rejections {
         Self { pending }
     }
 
-    pub(super) fn report(&self, context: &Context, sink: &dyn Fn(Output)) {
+    pub(super) fn report(&self, context: &Context, sink: &dyn Fn(Output), session: &Session) {
         let pending = std::mem::take(&mut *self.pending.borrow_mut());
         for rejection in pending {
             context.with(|ctx| {
-                if let Some(reason) = checked(&ctx, rejection.reason.restore(&ctx), sink) {
-                    report(&ctx, &reason, sink, true);
+                if let Some(reason) = checked(&ctx, rejection.reason.restore(&ctx), sink, session) {
+                    report(&ctx, &reason, sink, session, true);
                 }
             });
         }
@@ -97,14 +126,19 @@ impl Drop for RejectionGuard<'_> {
     }
 }
 
-pub(super) fn drain(runtime: &Runtime, sink: &dyn Fn(Output), shutdown: &AtomicBool) {
+pub(super) fn drain(
+    runtime: &Runtime,
+    sink: &dyn Fn(Output),
+    session: &Session,
+    shutdown: &AtomicBool,
+) {
     while !shutdown.load(Ordering::Acquire) {
         match runtime.execute_pending_job() {
             Ok(false) => break,
             Ok(true) => {}
             Err(error) => error.0.with(|ctx| {
                 let value = ctx.catch();
-                report(&ctx, &value, sink, false);
+                report(&ctx, &value, sink, session, false);
             }),
         }
     }

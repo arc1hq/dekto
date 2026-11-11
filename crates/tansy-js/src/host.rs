@@ -1,6 +1,6 @@
 use super::{
     Clock, ConsoleLevel, Context, Ctx, Exception, Function, Object, Options, Output, Persistent,
-    Rc, RefCell, Scheduler, Session, Value, checked, decode, encode,
+    Rc, RefCell, Scheduler, Session, Value, checked, decode, diagnostics::out_of_memory, encode,
 };
 
 pub(super) fn install(
@@ -27,6 +27,15 @@ pub(super) fn install(
         let commit = Function::new(ctx.clone(), move |ctx: Ctx<'_>, value: Value<'_>| {
             let keys = commit_keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
             commit_state.commit(&ctx, value, commit_sink.as_ref(), &keys)
+        })?;
+        // React catches render failures, including the engine's out-of-memory values,
+        // and keeps its old tree; the renderer hands each caught value to native here.
+        // Classification reads at most two ASCII properties and allocates nothing.
+        let caught_state = state.clone();
+        let caught = Function::new(ctx.clone(), move |value: Value<'_>| {
+            if out_of_memory(value.ctx(), &value) {
+                caught_state.exhaust();
+            }
         })?;
         let output = console_output(&ctx, sink.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
@@ -71,8 +80,11 @@ pub(super) fn install(
         let timers = Object::new(ctx.clone())?;
         timers.set("schedule", schedule)?;
         timers.set("clear", clear)?;
-        let control: Object =
-            bootstrap.call((startup, acknowledge, commit, output, now, microtask, timers))?;
+        let session = Object::new(ctx.clone())?;
+        session.set("acknowledge", acknowledge)?;
+        session.set("commit", commit)?;
+        session.set("caught", caught)?;
+        let control: Object = bootstrap.call((startup, session, output, now, microtask, timers))?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
         eval.strict = false;
@@ -80,6 +92,7 @@ pub(super) fn install(
             &ctx,
             ctx.eval_with_options::<Value, _>(options.source, eval),
             sink.as_ref(),
+            state,
         );
         Ok(Persistent::save(&ctx, control))
     })

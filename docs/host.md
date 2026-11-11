@@ -23,6 +23,7 @@ A non-writable, non-configurable property. Its own members are non-writable.
 | `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots }`. Roots are already registered.                                                                                                                                                                                                                                                    |
 | `acknowledge` | `(ack: Acknowledgement) => void`                                       | Call exactly once before the first commit, with the protocol version the JS side implements. Throws `Error` if the version differs from `startup.version` or if called twice. A version mismatch stops the session.                                                                                                                |
 | `commit`      | `(batch: Batch) => void`                                               | Decodes the batch synchronously and queues it for the main thread. Returns before it is applied. Throws `TypeError` (message names the path and reason) if decoding fails; throws `Error` if called before `acknowledge`, re-entrantly from inside a decode, or after the session has stopped. A decode failure stops the session. |
+| `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught and will not rethrow; the renderer passes every error React reports. The engine's out-of-memory values stop the session (see Heap exhaustion); any other value is ignored. Never throws.                                                                                                    |
 | `listen`      | `(handlers: { event(e: Event): void; fatal(e: Fatal): void }) => void` | Registers the receivers for native messages, replacing any previous registration. Events that arrive with no listener are dropped.                                                                                                                                                                                                 |
 
 `Fatal` is one of:
@@ -36,6 +37,29 @@ A non-writable, non-configurable property. Its own members are non-writable.
 Once the session has stopped, `commit` always throws and no further events are
 delivered. `fatal` is called at most once. Recovery is a fresh runtime.
 
+### Heap exhaustion
+
+When the engine heap reaches `Limits::memory_bytes`, the session stops with
+`StopReason::OutOfMemory { limit_bytes }` and no further JS runs. `fatal` is not
+called: running it would need the heap that just ran out. The last applied native
+tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted`.
+
+- QuickJS signals a refused allocation by throwing `InternalError: out of memory`, or
+  `null` when it cannot even allocate that error. Native treats either value as heap
+  exhaustion wherever it sees one: an exception that escapes a task or a microtask, an
+  unhandled rejection, a getter that fails while `commit` decodes, and every value
+  passed to `caught`.
+- A bundle must therefore not throw or reject with `null`: an uncaught `null` is
+  indistinguishable from the engine's signal and stops the session. Errors of any other
+  kind, including an `Error` whose message is "out of memory", keep their ordinary
+  reporting.
+- React catches render failures itself, so the renderer passes each error React reports
+  to `caught` before logging it. Exhaustion interrupts the engine: a bundle that
+  swallowed the failure runs only until QuickJS next checks for interrupts, and the
+  resulting interrupt is not reported as an exception.
+- An allocation failure that the bundle catches and never hands to `caught` is not
+  detected, nor is one QuickJS absorbs internally without throwing.
+
 - Empty batches are accepted and advance the revision.
 - Malformed acknowledgement throws without acknowledging; nested acknowledgement is rejected; duplicate acknowledgement throws without stopping the session. A version mismatch stops it.
 - `listen` requires both functions. An invalid replacement throws and preserves the previous handlers.
@@ -46,7 +70,7 @@ delivered. `fatal` is called at most once. Recovery is a fresh runtime.
 - Timer IDs share one numeric space; numeric clears coerce, and no timer nesting clamp applies.
 - Intervals schedule from callback start and skip missed ticks, preventing backlog bursts.
 - Console inspection has depth three and at most 32 object keys; cycles and uninspectable values use markers.
-- Default runtime budgets are 128 MiB heap, 512 KiB engine stack, 1,024 queued ordered events plus latest-value state bounded as below, and 4 MiB native stack; configured engine stack may not exceed 1 MiB. Engine and installation failures are asynchronous.
+- Default runtime budgets are 128 MiB heap (exhaustion is fatal; see Heap exhaustion), 512 KiB engine stack, 1,024 queued ordered events plus latest-value state bounded as below, and 4 MiB native stack; configured engine stack may not exceed 1 MiB. Engine and installation failures are asynchronous.
 - `Handle::event` routes each event by `EventKind::delivery()` into one log that upholds the ordering rules in `docs/protocol.md`, Event delivery. Ordered and latest posts wake an idle JS thread the same way, and JS pops one entry per native turn.
   - **Ordered** events (press, focus, blur, key_down, key_up) are FIFO. A post returns `QueueFull { reason: Capacity }` and drops that event when `Limits::message_capacity` ordered events are queued, or `QueueFull { reason: StateBudget }` when queuing it would hold more than `SEALED_STATE_BYTES` (8 MiB) of latest values in front of ordered events. Callers choose whether to retry; repeat key-down is droppable.
   - **Latest** events (`change_text`, image lifecycle) are keyed by (node, channel). The three image kinds share one `image` channel per node; `change_text` uses `text`. A post replaces the key's pending value in place unless an ordered event was posted after that value; then it queues a new value behind that event, so the event is delivered after the value it followed. Latest posts are never refused for capacity or the sealed budget. Each value is charged its payload bytes plus 128 (`ENTRY_OVERHEAD_BYTES`).

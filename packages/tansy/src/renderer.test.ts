@@ -134,6 +134,7 @@ function realm(
 ) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
+  const caught: unknown[] = [];
   const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
@@ -153,6 +154,9 @@ function realm(
       const snapshot = batchSchema.parse(batch) as Batch;
       if (options.failCommit) throw new Error("decode failure");
       batches.push(snapshot);
+    },
+    caught(value) {
+      caught.push(value);
     },
     listen(handlers) {
       receivers = handlers;
@@ -214,6 +218,7 @@ function realm(
     api,
     batches,
     errors,
+    caught,
     warnings,
     missing,
     drain,
@@ -663,6 +668,13 @@ scenario("error-boundary", (runtime) => {
   runtime.api.error();
   runtime.drain();
   expect(runtime.errors.length).toBeGreaterThan(0);
+  // Every value React reports reaches native, which recognises heap exhaustion,
+  // before it is logged; ordinary errors are still logged as before.
+  expect(runtime.caught.length).toBeGreaterThan(0);
+  expect(
+    runtime.caught.every((value) => String(value) === "Error: render failure"),
+  ).toBe(true);
+  expect(runtime.errors.map((error) => error[1])).toEqual(runtime.caught);
 });
 scenario("abandoned-suspense", (runtime) => {
   runtime.api.suspense();

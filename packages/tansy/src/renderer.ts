@@ -342,8 +342,11 @@ function session(host: Host) {
       first: null,
       last: null,
     };
-    const report = (error: unknown, info: unknown) =>
+    const report = (error: unknown, info: unknown) => {
+      // Before logging: under heap exhaustion the log itself may fail to allocate.
+      host.caught(error);
       console.error("Tansy React error", error, info);
+    };
     const root = reconciler.createContainer(
       container,
       ConcurrentRoot,

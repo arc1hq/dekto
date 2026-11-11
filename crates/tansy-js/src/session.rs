@@ -1,4 +1,7 @@
-use super::{Ctx, Exception, Output, RefCell, StopReason, Value, decode, encode};
+use super::{
+    Arc, AtomicBool, Ctx, Exception, Ordering, Output, RefCell, StopReason, Value, decode,
+    diagnostics::out_of_memory, encode,
+};
 
 pub(super) enum Phase {
     Awaiting,
@@ -11,9 +14,19 @@ pub(super) enum Phase {
     },
 }
 pub(super) struct Session {
-    pub(super) phase: RefCell<Phase>,
+    phase: RefCell<Phase>,
+    memory_bytes: usize,
+    // The engine interrupt handler and the event loop both read this flag.
+    interrupt: Arc<AtomicBool>,
 }
 impl Session {
+    pub(super) fn new(memory_bytes: usize, interrupt: Arc<AtomicBool>) -> Self {
+        Self {
+            phase: RefCell::new(Phase::Awaiting),
+            memory_bytes,
+            interrupt,
+        }
+    }
     pub(super) fn stopped(&self) -> bool {
         matches!(*self.phase.borrow(), Phase::Stopped { .. })
     }
@@ -22,6 +35,34 @@ impl Session {
             Phase::Stopped { fatal, .. } => fatal.take(),
             _ => None,
         }
+    }
+    /// True once heap exhaustion stopped the session; nothing more is reported then,
+    /// because every later exception is a consequence of the interrupt.
+    pub(super) fn exhausted(&self) -> bool {
+        matches!(
+            *self.phase.borrow(),
+            Phase::Stopped {
+                reason: StopReason::OutOfMemory { .. },
+                ..
+            }
+        )
+    }
+    /// Stops a running session for heap exhaustion and interrupts the engine, so a
+    /// bundle that swallowed the failure cannot keep running. JS is not told: running
+    /// its fatal handler would need the heap that just ran out. Returns false, changing
+    /// nothing, when the session had already stopped for another reason.
+    pub(super) fn exhaust(&self) -> bool {
+        if self.stopped() {
+            return false;
+        }
+        *self.phase.borrow_mut() = Phase::Stopped {
+            reason: StopReason::OutOfMemory {
+                limit_bytes: self.memory_bytes,
+            },
+            fatal: None,
+        };
+        self.interrupt.store(true, Ordering::Release);
+        true
     }
     pub(super) fn reason(&self) -> StopReason {
         match &*self.phase.borrow() {
@@ -87,7 +128,11 @@ impl Session {
                 Ok(())
             }
             Err(error) => {
-                let _ = ctx.catch();
+                // A getter that ran out of memory is heap exhaustion, not a bad batch.
+                let pending = ctx.catch();
+                if out_of_memory(ctx, &pending) && self.exhaust() {
+                    return Err(ctx.throw(pending));
+                }
                 let message = error.to_string();
                 self.stop(StopReason::Decode, encode::Fatal::Decode(message.clone()));
                 Err(Exception::throw_type(ctx, &message))

@@ -133,11 +133,46 @@ fn console_text(outputs: &[Output]) -> Vec<&str> {
         .collect()
 }
 
+/// Bundles an app entry (resolved from `packages/tansy`) with the production bundler
+/// and the pinned real reconciler, not a simulated host config.
+fn bundle_app(entry: &[u8]) -> Result<String, Box<dyn StdError>> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut builder = Command::new("node")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/tansy"))
+        .args([
+            "--input-type=module",
+            "--eval",
+            r"
+            import {build} from 'esbuild';
+            import {hostDefines,hostPlugins} from '../../scripts/bundle.mjs';
+            let source=''; for await(const chunk of process.stdin) source+=chunk;
+            const result=await build({stdin:{contents:source,resolveDir:process.cwd()},bundle:true,write:false,format:'iife',platform:'neutral',define:hostDefines(true),plugins:hostPlugins()});
+            process.stdout.write(result.outputFiles[0].text);
+            ",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()?;
+    builder
+        .stdin
+        .take()
+        .ok_or("missing bundler stdin")?
+        .write_all(entry)?;
+    let bundle = builder.wait_with_output()?;
+    if !bundle.status.success() {
+        return Err(format!("bundler failed: {}", bundle.status).into());
+    }
+    Ok(String::from_utf8(bundle.stdout)?)
+}
+
 mod decode;
 mod delivery;
 mod host;
 mod list;
 mod log;
 mod log_fuzz;
+mod memory;
 mod regression;
 mod tasks;

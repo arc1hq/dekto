@@ -125,19 +125,28 @@ fn apply_fatal_is_delivered_once_and_stops_events() -> TestResult {
 
 #[test]
 fn memory_and_stack_failures_are_reported() -> TestResult {
-    for source in [
-        "function recurse(){return recurse()+1}recurse()",
-        "let values=[];for(;;) values.push(new Array(10000).fill('memory'))",
+    let limit = 8 * 1024 * 1024;
+    for (source, exhausts) in [
+        ("function recurse(){return recurse()+1}recurse()", false),
+        (
+            "let values=[];for(;;) values.push(new Array(10000).fill('memory'))",
+            true,
+        ),
     ] {
         let mut config = options(source);
-        config.limits.memory_bytes = 8 * 1024 * 1024;
+        config.limits.memory_bytes = limit;
         let outputs = evaluate_options(config)?;
-        assert!(
-            outputs
-                .iter()
-                .any(|output| matches!(output, Output::Exception { .. })),
-            "{outputs:?}"
-        );
+        // Stack overflow stays an ordinary exception; heap exhaustion stops the session.
+        let reported = outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. }));
+        let stopped = outputs.iter().any(|output| {
+            matches!(
+                output,
+                Output::Stopped(StopReason::OutOfMemory { limit_bytes }) if *limit_bytes == limit
+            )
+        });
+        assert_eq!((reported, stopped), (!exhausts, exhausts), "{outputs:?}");
     }
     Ok(())
 }

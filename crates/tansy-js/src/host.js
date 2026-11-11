@@ -1,4 +1,5 @@
-(startup, acknowledge, commit, output, now, microtask, timers) => {
+(startup, session, output, now, microtask, timers) => {
+  const { acknowledge, commit, caught } = session;
   const nativeSchedule = timers.schedule,
     nativeClear = timers.clear;
   const define = Object.defineProperty,
@@ -105,6 +106,7 @@
     startup,
     acknowledge,
     commit,
+    caught,
     listen(handlers) {
       const event = handlers.event,
         fatal = handlers.fatal;

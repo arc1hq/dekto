@@ -1,36 +1,9 @@
 use super::*;
-use std::io::Write;
-use std::process::{Command, Stdio};
 use tansy_core::{EventKind, Kind, NodeId, Op, Patch, Tree};
 
 #[test]
 fn list_row_removal_and_navigation_fit_the_default_heap() -> TestResult {
-    // Use the production bundler and pinned real reconciler, not a simulated host config.
-    let mut builder = Command::new("node")
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/tansy"))
-        .args([
-            "--input-type=module",
-            "--eval",
-            r"
-            import {build} from 'esbuild';
-            import {hostDefines,hostPlugins} from '../../scripts/bundle.mjs';
-            let source=''; for await(const chunk of process.stdin) source+=chunk;
-            const result=await build({stdin:{contents:source,resolveDir:process.cwd()},bundle:true,write:false,format:'iife',platform:'neutral',define:hostDefines(true),plugins:hostPlugins()});
-            process.stdout.write(result.outputFiles[0].text);
-            ",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()?;
-    builder
-        .stdin
-        .take()
-        .ok_or("missing bundler stdin")?
-        .write_all(include_bytes!("list-removal.js"))?;
-    let bundle = builder.wait_with_output()?;
-    assert!(bundle.status.success());
-    let bundle = String::from_utf8(bundle.stdout)?;
+    let bundle = bundle_app(include_bytes!("list-removal.js"))?;
     for count in [10, 1000, 10_000] {
         for (decorated, wrapper_labels) in [(false, false), (true, false), (true, true)] {
             let source = format!(

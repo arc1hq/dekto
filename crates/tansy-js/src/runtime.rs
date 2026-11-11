@@ -1,7 +1,7 @@
 use super::{
-    ApplyError, Arc, AtomicBool, Clock, Context, Message, Options, Ordering, Output, Phase, Rc,
-    Receiver, RefCell, RejectionGuard, Rejections, Runtime, Scheduler, Session, Source, StopReason,
-    checked, decode, deliver, drain, encode, install,
+    ApplyError, Arc, AtomicBool, Clock, Context, Message, Options, Ordering, Output, Rc, Receiver,
+    RefCell, RejectionGuard, Rejections, Runtime, Scheduler, Session, Source, StopReason, checked,
+    decode, deliver, drain, encode, install,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -29,14 +29,13 @@ pub(super) fn run(
     let rejections = Rejections::install(&runtime);
     let _rejection_guard = RejectionGuard(&runtime);
     let context = Context::full(&runtime)?;
-    let state = Rc::new(Session {
-        phase: RefCell::new(Phase::Awaiting),
-    });
+    // Heap exhaustion raises the shutdown flag, so the interrupt handler above stops JS.
+    let state = Rc::new(Session::new(options.limits.memory_bytes, shutdown.clone()));
     let scheduler = Rc::new(RefCell::new(Scheduler::default()));
     let keys = context.with(|ctx| decode::Keys::new(&ctx).map(Rc::new))?;
     let control = install(&context, options, &state, sink, clock, &scheduler, &keys)?;
-    drain(&runtime, sink.as_ref(), shutdown);
-    rejections.report(&context, sink.as_ref());
+    drain(&runtime, sink.as_ref(), &state, shutdown);
+    rejections.report(&context, sink.as_ref(), &state);
     sink(Output::Ready);
     let mut source = Source::Native;
     let mut pending = None;
@@ -51,10 +50,11 @@ pub(super) fn run(
                     &ctx,
                     deliver(&ctx, &control, "fatal", encode::fatal(&ctx, &fatal)),
                     sink.as_ref(),
+                    &state,
                 );
             });
-            drain(&runtime, sink.as_ref(), shutdown);
-            rejections.report(&context, sink.as_ref());
+            drain(&runtime, sink.as_ref(), &state, shutdown);
+            rejections.report(&context, sink.as_ref(), &state);
         }
         if state.stopped() {
             break;
@@ -76,7 +76,12 @@ pub(super) fn run(
                 worked = true;
                 context.with(|ctx| {
                     let data = encode::event(&ctx, &event);
-                    checked(&ctx, deliver(&ctx, &control, "event", data), sink.as_ref());
+                    checked(
+                        &ctx,
+                        deliver(&ctx, &control, "event", data),
+                        sink.as_ref(),
+                        &state,
+                    );
                 });
             }
         } else {
@@ -87,12 +92,12 @@ pub(super) fn run(
                     let result = callback
                         .restore(&ctx)
                         .and_then(|callback| callback.call::<_, ()>(()));
-                    checked(&ctx, result, sink.as_ref());
+                    checked(&ctx, result, sink.as_ref(), &state);
                 });
             }
         }
-        drain(&runtime, sink.as_ref(), shutdown);
-        rejections.report(&context, sink.as_ref());
+        drain(&runtime, sink.as_ref(), &state, shutdown);
+        rejections.report(&context, sink.as_ref(), &state);
         source = source.next();
         if !worked && source == Source::Native && !state.stopped() {
             let timeout = scheduler.borrow().delay(clock.now());

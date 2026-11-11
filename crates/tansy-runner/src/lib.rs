@@ -433,5 +433,6 @@ fn stop_reason(reason: &StopReason) -> &'static str {
         StopReason::Version => "protocol version mismatch",
         StopReason::Apply => "batch rejected",
         StopReason::Engine => "engine failure",
+        StopReason::OutOfMemory { .. } => "JS heap exhausted",
     }
 }

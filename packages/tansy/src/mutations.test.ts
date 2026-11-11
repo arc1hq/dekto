@@ -14,6 +14,7 @@ function harness() {
   const host: Host = {
     startup: { version: 17, roots: [0] },
     acknowledge() {},
+    caught() {},
     listen() {},
     commit(batch) {
       batchSchema.parse(batch);

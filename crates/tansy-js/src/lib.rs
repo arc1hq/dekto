@@ -18,7 +18,7 @@ pub use log::{
 };
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
-use session::{Phase, Session};
+use session::Session;
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -102,6 +102,13 @@ pub enum StopReason {
     Apply,
     /// Engine or host installation failed.
     Engine,
+    /// The engine heap reached its limit. `QuickJS` could not allocate, or could not
+    /// even allocate the error describing the failure, so the bundle's state is
+    /// unknown and no further JS runs. The last applied native tree stays on screen.
+    OutOfMemory {
+        /// The configured [`Limits::memory_bytes`] that was reached.
+        limit_bytes: usize,
+    },
 }
 
 /// Owned output delivered synchronously on the JS thread. The sink must return promptly.
