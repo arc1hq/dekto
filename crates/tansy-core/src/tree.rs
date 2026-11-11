@@ -323,8 +323,13 @@ pub struct NodeChange {
     pub id: NodeId,
     /// Newly created; initialize all fields, regardless of the other flags.
     pub created: bool,
-    /// The complete style changed; classification of style fields is consumer policy.
+    /// The complete style changed. `layout_style` tells whether layout did too.
     pub style: bool,
+    /// Some field `Style::same_layout` classifies as layout changed, net over the
+    /// commit, in `style` or in any of the hover, pressed and focus overlays, whether
+    /// or not that overlay is active. Implies at least one of those four flags; when
+    /// it is false, the style changes are paint-only.
+    pub layout_style: bool,
     /// The hover overlay changed.
     pub hover_style: bool,
     /// Whether focus-visible styling changed.
@@ -367,6 +372,7 @@ impl NodeChange {
             id,
             created: false,
             style: false,
+            layout_style: false,
             hover_style: false,
             focus_style: false,
             pressed_style: false,
@@ -1679,6 +1685,11 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.list = props.list != current.list;
     // Both sides are canonical, so an empty declaration never differs from none.
     change.accessibility = props.accessibility != current.accessibility;
+    // Classified only when a style or overlay changed; other edits pay nothing more.
+    change.layout_style = (change.style && !props.style.same_layout(&current.style))
+        || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
+        || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
+        || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style));
 }
 
 fn common_props(kind: &NodeKind) -> Option<&Props> {
@@ -1862,6 +1873,7 @@ fn owns_latest_channel(kind: &NodeKind) -> bool {
 fn has_changes(change: &NodeChange) -> bool {
     change.created
         || change.style
+        || change.layout_style
         || change.hover_style
         || change.focus_style
         || change.pressed_style
@@ -2132,6 +2144,11 @@ mod tests {
     #[test]
     fn node_record_size_stays_compact() {
         assert_eq!(size_of::<Node>(), 496);
-        println!("Node={}", size_of::<Node>());
+        assert_eq!(size_of::<NodeChange>(), 32);
+        println!(
+            "Node={} NodeChange={}",
+            size_of::<Node>(),
+            size_of::<NodeChange>()
+        );
     }
 }

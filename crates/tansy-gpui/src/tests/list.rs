@@ -3210,6 +3210,178 @@ fn measured_native_hover_invalidates_layout_but_not_colour() -> TestResult {
     Ok(())
 }
 
+const OFF_WINDOW_ROW: u64 = FIRST + 50;
+const OFF_WINDOW_LABEL: u64 = 92_000;
+
+/// A style edit on the off-window row or its label.
+struct StyleEdit {
+    target: u64,
+    props: PropsPatch,
+    /// Whether the edit changes a layout field, so the measured row must go stale.
+    layout: bool,
+}
+
+fn edit(target: u64, props: PropsPatch, layout: bool) -> StyleEdit {
+    StyleEdit {
+        target,
+        props,
+        layout,
+    }
+}
+
+fn overlay(style: Style) -> Patch<tansy_core::Overlay> {
+    Patch::Set(tansy_core::Overlay::new(style))
+}
+
+fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
+    let red = Some(Color::from([255, 0, 0, 255]));
+    let half = Some(tansy_core::Opacity::new(0.5)?);
+    Ok([
+        edit(
+            OFF_WINDOW_ROW,
+            PropsPatch {
+                style: Patch::Set(Style {
+                    min_height: Some(points(40.0)),
+                    background: red,
+                    border_color: red,
+                    border_radius: Some(NonNegative::new(4.0)?),
+                    opacity: half,
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            false,
+        ),
+        edit(
+            OFF_WINDOW_ROW,
+            PropsPatch {
+                hover_style: overlay(Style {
+                    background: red,
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            false,
+        ),
+        edit(
+            OFF_WINDOW_LABEL,
+            PropsPatch {
+                style: Patch::Set(Style {
+                    color: red,
+                    ..Style::default()
+                }),
+                pressed_style: overlay(Style {
+                    opacity: half,
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            false,
+        ),
+    ])
+}
+
+fn off_window_layout_edits() -> Result<[StyleEdit; 4], Box<dyn Error>> {
+    Ok([
+        edit(
+            OFF_WINDOW_ROW,
+            PropsPatch {
+                style: Patch::Set(Style {
+                    min_height: Some(points(60.0)),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            true,
+        ),
+        edit(
+            OFF_WINDOW_LABEL,
+            PropsPatch {
+                style: Patch::Set(Style {
+                    font_size: Some(NonNegative::new(30.0)?),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            true,
+        ),
+        // An inactive overlay's layout edit is conservatively layout: no copy of the
+        // row's activity at measurement time is kept to prove it harmless.
+        edit(
+            OFF_WINDOW_ROW,
+            PropsPatch {
+                hover_style: overlay(Style {
+                    min_height: Some(points(70.0)),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            true,
+        ),
+        edit(
+            OFF_WINDOW_ROW,
+            PropsPatch {
+                focus_style: overlay(Style {
+                    padding: Some(tansy_core::Edges::from([NonNegative::new(4.0)?; 4])),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+            true,
+        ),
+    ])
+}
+
+/// Core's `layout_style` flag, not a remembered copy of each measured node's style,
+/// decides whether a style or overlay edit inside an off-window measured row makes the
+/// row stale, on the row and on its descendants alike.
+#[::core::prelude::v1::test]
+fn off_window_measured_rows_go_stale_only_for_layout_style_edits() -> TestResult {
+    for StyleEdit {
+        target,
+        props,
+        layout,
+    } in off_window_paint_only_edits()?
+        .into_iter()
+        .chain(off_window_layout_edits()?)
+    {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = measured_text_rows()?;
+        ops.extend([
+            text(OFF_WINDOW_LABEL, Props::default()),
+            raw(OFF_WINDOW_LABEL + 1, "label"),
+            append(OFF_WINDOW_LABEL, OFF_WINDOW_LABEL + 1),
+            append(OFF_WINDOW_ROW, OFF_WINDOW_LABEL),
+        ]);
+        estimated_commit(cx, &entity, ops, 40.0)?;
+        let measured = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                entity
+                    .read(cx)
+                    .renderer
+                    .measured_row(id(LIST), id(OFF_WINDOW_ROW))
+            })
+            .1
+        };
+        // Measure the row, then scroll it out of the window and evict its derived state.
+        wheel(cx, 2000.0, false);
+        wheel(cx, -10_000.0, false);
+        assert!(painted(cx, &entity, id(OFF_WINDOW_ROW)).is_none());
+        assert!(measured(cx));
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(target),
+                props,
+            }],
+        )?;
+        assert_eq!(measured(cx), !layout, "target {target}, layout {layout}");
+    }
+    Ok(())
+}
+
 #[::core::prelude::v1::test]
 fn measured_nested_lists_own_independent_invalidations() -> TestResult {
     let mut app = TestAppContext::single();

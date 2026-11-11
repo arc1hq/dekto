@@ -175,18 +175,10 @@ impl Renderer {
         }
         let mut visited = HashSet::new();
         for &(change, node) in changes {
-            let style_changed =
-                (change.style || change.hover_style || change.pressed_style || change.focus_style)
-                    && props(node).is_some_and(|props| {
-                        // A node outside every measured row has no remembered style; its
-                        // change is conservatively treated as layout-affecting.
-                        let effective =
-                            super::overlay::effective(props, self.activity(node.id(), props));
-                        let next = extent_style(&effective);
-                        self.measurement_styles
-                            .get_mut(&node.id())
-                            .is_none_or(|old| std::mem::replace(old, next) != *old)
-                    });
+            // Core classifies the net change of the style and of every overlay, active
+            // or not, so paint-only edits keep off-window measurements without a
+            // remembered copy of each measured node's style. Overlays becoming active
+            // or inactive are native interaction changes, invalidated by `restyle_state`.
             let children_changed = change.children && !self.lists.contains(&node.id());
             let hidden_changed = change.hidden
                 && !node
@@ -197,7 +189,7 @@ impl Renderer {
                 || hidden_changed
                 || change.input
                 || change.image
-                || style_changed
+                || change.layout_style
             {
                 self.invalidate_row_ancestry(node, &mut visited);
             }
@@ -248,21 +240,6 @@ impl Renderer {
         !self.estimated_lists.is_empty()
             && std::iter::successors(live(tree, target).parent(), |node| node.parent())
                 .any(|node| self.estimated_lists.contains(&node.id()))
-    }
-
-    fn remember_measurement_styles(&mut self, node: NodeRef<'_>) {
-        let mut pending = vec![node];
-        while let Some(node) = pending.pop() {
-            if let Some(props) = props(node) {
-                let effective = super::overlay::effective(props, self.activity(node.id(), props));
-                self.measurement_styles
-                    .insert(node.id(), extent_style(&effective));
-                if props.list.is_some() {
-                    continue;
-                }
-            }
-            pending.extend(node.children());
-        }
     }
 
     pub(super) fn initialize_list_indices(&mut self, tree: &Tree) {
@@ -1343,7 +1320,6 @@ impl Renderer {
                     .get_mut(&id)
                     .unwrap_or_else(|| unreachable!("list index"))
                     .attempted(row_id, self.measurement_frame);
-                self.remember_measurement_styles(live(tree, row_id));
                 let measured = self
                     .layout_row(tree, row, RowLayout::Measure, geometry, window)
                     .unwrap_or_else(|| unreachable!("intrinsic extent"));
@@ -2135,19 +2111,6 @@ fn along(axis: ListAxis, points: f64) -> LogicalAxes {
         ListAxis::Horizontal => LogicalAxes { x: points, y: 0.0 },
         ListAxis::Vertical => LogicalAxes { x: 0.0, y: points },
     }
-}
-
-/// Paint and run alignment fields do not change paragraph metrics or Taffy sizes.
-fn extent_style(style: &tansy_core::Style) -> tansy_core::Style {
-    let mut metrics = style.clone();
-    metrics.background = None;
-    metrics.border_color = None;
-    metrics.border_radius = None;
-    metrics.opacity = None;
-    metrics.color = None;
-    metrics.text_align = None;
-    metrics.cursor = None;
-    metrics
 }
 
 fn inherited_metrics(style: &tansy_core::Style) -> tansy_core::Style {

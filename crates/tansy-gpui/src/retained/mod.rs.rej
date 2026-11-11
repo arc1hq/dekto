@@ -1,0 +1,11 @@
+diff a/crates/tansy-gpui/src/retained/mod.rs b/crates/tansy-gpui/src/retained/mod.rs	(rejected hunks)
+@@ -402,9 +401,6 @@ impl Renderer {
+             .collect();
+         self.prepare_lists(tree, changes, &live_changes, &mut pending);
+         self.invalidate_measurements(&live_changes);
+-        for id in &changes.destroyed {
+-            self.measurement_styles.remove(id);
+-        }
+         // Created nodes and changed parents can gain or lose derived state. Allocate
+         // first, so child lists re-read below find every child they name.
+         self.derive(&live_changes, &mut pending);

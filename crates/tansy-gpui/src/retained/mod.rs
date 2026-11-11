@@ -67,6 +67,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         accessibility,
         created,
         style,
+        layout_style,
         hover_style,
         focus_style,
         pressed_style,
@@ -87,6 +88,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         && input_reply.is_none()
         && !(created
             || style
+            || layout_style
             || hover_style
             || focus_style
             || pressed_style
@@ -319,8 +321,6 @@ pub(crate) struct Renderer {
     ready_images: HashMap<NodeId, image::ReadyImage>,
     // Lists in estimated mode; empty means no measurement bookkeeping runs at all.
     estimated_lists: HashSet<NodeId>,
-    // Only measured subtrees need old styles for off-window paint-only comparisons.
-    measurement_styles: HashMap<NodeId, Style>,
     // Images whose natural size changed since the last layout; their owning estimated
     // rows become stale there. Filled only while some list is estimated.
     resized_images: HashSet<NodeId>,
@@ -366,7 +366,6 @@ impl Renderer {
             input_drag: None,
             ready_images: HashMap::new(),
             estimated_lists: HashSet::new(),
-            measurement_styles: HashMap::new(),
             resized_images: HashSet::new(),
             measurement_frame: 0,
             measurement_retry: None,
@@ -419,9 +418,6 @@ impl Renderer {
         self.refresh_animations(&live_changes);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         self.invalidate_measurements(&live_changes);
-        for id in &changes.destroyed {
-            self.measurement_styles.remove(id);
-        }
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
         self.derive(&live_changes, &mut pending);

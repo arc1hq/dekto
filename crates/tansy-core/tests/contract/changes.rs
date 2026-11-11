@@ -19,6 +19,37 @@ impl MirrorNode {
 
 pub(super) struct Mirror(BTreeMap<NodeId, MirrorNode>);
 
+/// The mirror holds the pre-commit kind, so this checks the net classification.
+fn assert_layout_style(change: &NodeChange, old: &NodeKind, new: &NodeKind) {
+    let layout_style = match (common(old), common(new)) {
+        (Some(old), Some(new)) => {
+            !(old.style.same_layout(&new.style)
+                && old.hover_style.same_layout(&new.hover_style)
+                && old.pressed_style.same_layout(&new.pressed_style)
+                && old.focus_style.same_layout(&new.focus_style))
+        }
+        _ => false,
+    };
+    assert_eq!(change.layout_style, layout_style, "{change:?}");
+    assert!(
+        !change.layout_style
+            || change.style
+            || change.hover_style
+            || change.pressed_style
+            || change.focus_style
+    );
+}
+
+fn common(kind: &NodeKind) -> Option<&Props> {
+    match kind {
+        NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
+        NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
+        NodeKind::Element(Kind::Image(image)) => Some(&image.props),
+        NodeKind::Element(Kind::ActivityIndicator(indicator)) => Some(&indicator.props),
+        NodeKind::Element(Kind::Raw(_)) | NodeKind::Root => None,
+    }
+}
+
 impl Mirror {
     pub(super) fn new(tree: &Tree) -> Self {
         // Root registration is native state, outside the batch reporting API.
@@ -35,10 +66,12 @@ impl Mirror {
             assert!(seen.insert(change.id), "duplicate live identity");
             let node = tree.get(change.id).unwrap();
             if change.created {
+                assert!(!change.layout_style, "creation reports no style edit");
                 assert!(self.0.insert(change.id, MirrorNode::read(node)).is_none());
                 continue;
             }
             let target = self.0.get_mut(&change.id).unwrap();
+            assert_layout_style(change, &target.kind, node.kind());
             if change.input || change.image || change.indicator {
                 target.kind = node.kind().clone();
             }
@@ -742,4 +775,273 @@ fn list_changes_only_when_retained_configuration_changes() {
         assert_eq!(report.live.iter().any(|change| change.list), changed);
         assert_eq!(report.live.is_empty(), !changed);
     }
+}
+
+fn style_flags(change: &NodeChange) -> [bool; 5] {
+    [
+        change.style,
+        change.hover_style,
+        change.pressed_style,
+        change.focus_style,
+        change.layout_style,
+    ]
+}
+
+fn patch_one(tree: &mut Tree, mirror: &mut Mirror, props: PropsPatch) -> [bool; 5] {
+    let report = apply(
+        tree,
+        mirror,
+        vec![Op::Patch {
+            id: id(FIRST_NODE_ID),
+            props,
+        }],
+    );
+    assert_eq!(report.live.len(), 1);
+    style_flags(report.live.first().unwrap())
+}
+
+fn paint_only_styles() -> Vec<Style> {
+    let red = Some(Color::from([255, 0, 0, 255]));
+    vec![
+        Style {
+            background: red,
+            ..Style::default()
+        },
+        Style {
+            color: red,
+            ..Style::default()
+        },
+        Style {
+            opacity: Some(Opacity::new(0.5).unwrap()),
+            ..Style::default()
+        },
+        Style {
+            border_color: red,
+            ..Style::default()
+        },
+        Style {
+            border_radius: Some(NonNegative::new(4.0).unwrap()),
+            ..Style::default()
+        },
+        Style {
+            text_align: Some(TextAlign::Center),
+            ..Style::default()
+        },
+        Style {
+            cursor: Some(Cursor::Pointer),
+            ..Style::default()
+        },
+    ]
+}
+
+fn layout_styles() -> Vec<Style> {
+    let four = NonNegative::new(4.0).unwrap();
+    vec![
+        Style {
+            width: Some(Length::Points(four)),
+            ..Style::default()
+        },
+        Style {
+            padding: Some(Edges::from([four; 4])),
+            ..Style::default()
+        },
+        Style {
+            font_size: Some(four),
+            ..Style::default()
+        },
+        Style {
+            font_weight: Some(FontWeight::Bold),
+            ..Style::default()
+        },
+        Style {
+            line_height: Some(four),
+            ..Style::default()
+        },
+        Style {
+            border_width: Some(four),
+            ..Style::default()
+        },
+        Style {
+            overflow: Some(Overflow::Hidden),
+            ..Style::default()
+        },
+        Style {
+            justify: Some(Justify::Center),
+            ..Style::default()
+        },
+    ]
+}
+
+#[test]
+fn layout_style_separates_paint_only_from_layout_style_changes() {
+    let (mut tree, mut mirror) = mounted_pair();
+    for (styles, layout) in [(paint_only_styles(), false), (layout_styles(), true)] {
+        for style in styles {
+            for props in [
+                PropsPatch {
+                    style: Patch::Set(style.clone()),
+                    ..PropsPatch::default()
+                },
+                PropsPatch {
+                    style: Patch::Reset,
+                    ..PropsPatch::default()
+                },
+            ] {
+                assert_eq!(
+                    patch_one(&mut tree, &mut mirror, props),
+                    [true, false, false, false, layout],
+                    "{style:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn layout_style_classifies_each_overlay_by_its_fields() {
+    let (mut tree, mut mirror) = mounted_pair();
+    let overlays = |overlay: Patch<Overlay>, flag: usize| {
+        let mut props = PropsPatch::default();
+        match flag {
+            1 => props.hover_style = overlay,
+            2 => props.pressed_style = overlay,
+            _ => props.focus_style = overlay,
+        }
+        props
+    };
+    let red = Some(Color::from([255, 0, 0, 255]));
+    let width = Some(Length::Points(NonNegative::new(4.0).unwrap()));
+    for flag in 1..=3 {
+        let mut expected = [false; 5];
+        expected[flag] = true;
+        let paint = Overlay::new(Style {
+            background: red,
+            ..Style::default()
+        });
+        let wide = Overlay::new(Style {
+            background: red,
+            width,
+            ..Style::default()
+        });
+        let narrow_blue = Overlay::new(Style {
+            background: Some(Color::from([0, 0, 255, 255])),
+            width,
+            ..Style::default()
+        });
+        // Each step: the overlay it sets, then whether layout changed from the last.
+        for (overlay, layout) in [
+            (Patch::Set(paint.clone()), false),
+            (Patch::Set(wide), true),
+            (Patch::Set(narrow_blue), false),
+            (Patch::Set(paint), true),
+            (Patch::Reset, false),
+        ] {
+            expected[4] = layout;
+            assert_eq!(
+                patch_one(&mut tree, &mut mirror, overlays(overlay, flag)),
+                expected,
+                "overlay {flag}"
+            );
+        }
+    }
+}
+
+#[test]
+fn layout_style_is_net_over_the_batch() {
+    let (mut tree, mut mirror) = mounted_pair();
+    let target = id(FIRST_NODE_ID);
+    let wide = Style {
+        width: Some(Length::Points(NonNegative::new(4.0).unwrap())),
+        ..Style::default()
+    };
+    let painted = Style {
+        background: Some(Color::from([255, 0, 0, 255])),
+        ..Style::default()
+    };
+    let patch = |props: PropsPatch| Op::Patch { id: target, props };
+    let style = |style: Patch<Style>| {
+        patch(PropsPatch {
+            style,
+            ..PropsPatch::default()
+        })
+    };
+    let hover = |overlay: Patch<Overlay>| {
+        patch(PropsPatch {
+            hover_style: overlay,
+            ..PropsPatch::default()
+        })
+    };
+    // Set then revert, in the style and in an overlay: no change at all.
+    let report = apply(
+        &mut tree,
+        &mut mirror,
+        vec![
+            style(Patch::Set(wide.clone())),
+            hover(Patch::Set(Overlay::new(wide.clone()))),
+            style(Patch::Reset),
+            hover(Patch::Reset),
+        ],
+    );
+    assert_eq!(report, ChangeSet::default());
+    // A layout edit reverted within the batch leaves a paint-only change.
+    let report = apply(
+        &mut tree,
+        &mut mirror,
+        vec![style(Patch::Set(wide.clone())), style(Patch::Set(painted))],
+    );
+    assert_eq!(
+        style_flags(report.live.first().unwrap()),
+        [true, false, false, false, false]
+    );
+    // A paint-only intermediate value does not hide a net layout change.
+    let report = apply(
+        &mut tree,
+        &mut mirror,
+        vec![style(Patch::Reset), style(Patch::Set(wide))],
+    );
+    assert_eq!(
+        style_flags(report.live.first().unwrap()),
+        [true, false, false, false, true]
+    );
+}
+
+#[test]
+fn a_rolled_back_layout_style_edit_reports_nothing_later() {
+    let (mut tree, mut mirror) = mounted_pair();
+    let target = id(FIRST_NODE_ID);
+    let before = tree.clone();
+    let wide = Style {
+        width: Some(Length::Points(NonNegative::new(4.0).unwrap())),
+        ..Style::default()
+    };
+    assert!(
+        tree.apply(batch(vec![
+            Op::Patch {
+                id: target,
+                props: PropsPatch {
+                    style: Patch::Set(wide.clone()),
+                    focus_style: Patch::Set(Overlay::new(wide)),
+                    ..PropsPatch::default()
+                },
+            },
+            Op::Destroy { id: id(MAX_ID) },
+        ]))
+        .is_err()
+    );
+    assert_eq!(tree, before);
+    assert_eq!(apply(&mut tree, &mut mirror, vec![]), ChangeSet::default());
+    assert_eq!(
+        patch_one(
+            &mut tree,
+            &mut mirror,
+            PropsPatch {
+                style: Patch::Set(Style {
+                    color: Some(Color::from([255, 0, 0, 255])),
+                    ..Style::default()
+                }),
+                ..PropsPatch::default()
+            },
+        ),
+        [true, false, false, false, false]
+    );
 }

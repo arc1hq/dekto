@@ -283,6 +283,86 @@ style! {
     pub cursor: Option<Cursor> => decode_style_cursor => "decode_style_cursor",
 }
 
+impl Style {
+    /// Whether `self` and `other` set the same value, or both leave unset, every field
+    /// that can change a box's size or position or a paragraph's shaping and line
+    /// breaks. When this holds, the two styles differ at most in paint: fills, colours,
+    /// corner radii, opacity, alignment of already broken lines and the cursor.
+    ///
+    /// Fields are compared as declared, so an unset field differs from one set to its
+    /// default. Adding a `Style` field does not compile until it is classified here.
+    #[must_use]
+    pub fn same_layout(&self, other: &Self) -> bool {
+        let Self {
+            // Flex main axis: places and sizes children.
+            direction,
+            // Distributes main-axis free space: moves children.
+            justify,
+            // Cross-axis alignment; `stretch` sizes children.
+            align,
+            // Space between children.
+            gap,
+            // Insets the content box.
+            padding,
+            // Offsets and sizes the margin box.
+            margin,
+            // Box size.
+            width,
+            height,
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+            // Flex distribution sizes items.
+            grow,
+            shrink,
+            basis,
+            // Paint only: fill.
+            background: _,
+            // Insets the content box like padding.
+            border_width,
+            // Paint only: stroke colour.
+            border_color: _,
+            // Paint only: GPUI corner radii change neither boxes nor clips.
+            border_radius: _,
+            // Paint only: alpha.
+            opacity: _,
+            // Paint only: text colour, which never changes glyph advances.
+            color: _,
+            // Text metrics: shaping and line breaks.
+            font_size,
+            font_weight,
+            line_height,
+            // Paint only: positions glyphs within lines already broken.
+            text_align: _,
+            // Hidden overflow drops the automatic minimum size to zero.
+            overflow,
+            // Paint only: the pointer image.
+            cursor: _,
+        } = self;
+        *direction == other.direction
+            && *justify == other.justify
+            && *align == other.align
+            && *gap == other.gap
+            && *padding == other.padding
+            && *margin == other.margin
+            && *width == other.width
+            && *height == other.height
+            && *min_width == other.min_width
+            && *min_height == other.min_height
+            && *max_width == other.max_width
+            && *max_height == other.max_height
+            && *grow == other.grow
+            && *shrink == other.shrink
+            && *basis == other.basis
+            && *border_width == other.border_width
+            && *font_size == other.font_size
+            && *font_weight == other.font_weight
+            && *line_height == other.line_height
+            && *overflow == other.overflow
+    }
+}
+
 /// A partial `Style` applied over `Props::style` while a node is hovered or pressed.
 /// Fields it sets override the base style's; fields it leaves unset keep them.
 ///
@@ -315,6 +395,17 @@ impl Overlay {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
+    }
+
+    /// Whether the two overlays set the same layout fields to the same values, as
+    /// `Style::same_layout` defines them. An empty overlay sets no field.
+    #[must_use]
+    pub fn same_layout(&self, other: &Self) -> bool {
+        match (self.style(), other.style()) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.same_layout(right),
+            (Some(set), None) | (None, Some(set)) => set.same_layout(&Style::default()),
+        }
     }
 }
 
