@@ -24,6 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             retired: Box::new(|_| {}),
             event: Box::new(move |_| increment(&events, &count, raw)),
             error: Box::new(|error| eprintln!("fatal commit: {error}")),
+            diagnostic: Box::new(|diagnostic| eprintln!("render warning: {diagnostic}")),
         },
         move |root, sender| {
             let batch = Batch {

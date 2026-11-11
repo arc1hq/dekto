@@ -268,6 +268,12 @@ fn forward_event(
     }
 }
 
+/// Formats a nonfatal rendering diagnostic as a warning line. The renderer has
+/// already recovered, so this neither latches failure nor stops the session.
+fn render_diagnostic(diagnostic: tansy_gpui::RenderDiagnostic, mut report: impl FnMut(&str)) {
+    report(&format!("[warn] render: {diagnostic}"));
+}
+
 fn bundle_image_roots(
     bundle: &std::path::Path,
 ) -> Result<Arc<tansy_assets::Roots>, tansy_assets::LoadError> {
@@ -326,6 +332,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
             event: Box::new(move |event| events.borrow_mut().event(event)),
             retired: Box::new(move |nodes| retired.borrow_mut().retired(nodes)),
             error: Box::new(move |error| errors.borrow_mut().apply_error(error)),
+            // Never touches the session: a diagnostic is not a failure.
+            diagnostic: Box::new(|diagnostic| {
+                render_diagnostic(diagnostic, |line| eprintln!("{line}"));
+            }),
         },
         move |root, renderer| {
             let mut session = ready.borrow_mut();

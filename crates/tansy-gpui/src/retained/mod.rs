@@ -1134,6 +1134,28 @@ impl Renderer {
         self.hits.region_count()
     }
 
+    /// Takes every diagnostic layout queued since the last call, tagged with its list
+    /// and ordered by list id, then queue order. Only measured lists queue any, so a
+    /// renderer without them does no work here.
+    pub(crate) fn take_diagnostics(&mut self) -> Vec<crate::RenderDiagnostic> {
+        if self.estimated_lists.is_empty() {
+            return Vec::new();
+        }
+        let mut diagnostics: Vec<_> = self
+            .list_indices
+            .iter_mut()
+            .flat_map(|(&list, index)| {
+                index.drain_diagnostics().map(move |diagnostic| {
+                    let list_index::ExtentDiagnostic::InvalidExtent { row } = diagnostic;
+                    crate::RenderDiagnostic::InvalidExtent { list, row }
+                })
+            })
+            .collect();
+        // Stable, so each list keeps its queue order; map iteration order is arbitrary.
+        diagnostics.sort_by_key(|crate::RenderDiagnostic::InvalidExtent { list, .. }| *list);
+        diagnostics
+    }
+
     #[cfg(test)]
     pub(crate) fn has_paragraph(&self, id: NodeId) -> bool {
         self.nodes

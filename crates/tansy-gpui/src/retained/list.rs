@@ -1284,6 +1284,12 @@ impl Renderer {
                     self.measurement_work.list_measurements += 1;
                 }
                 if !index.accept_measurement(row_id, measured) {
+                    // A row realized by an earlier pass is still linked in the window;
+                    // releasing its slot there would leave a dangling child.
+                    self.nodes
+                        .get_mut(slot)
+                        .children
+                        .retain(|&child| child != row);
                     self.release_row(tree, row);
                     continue;
                 }

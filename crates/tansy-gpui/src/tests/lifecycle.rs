@@ -12,6 +12,7 @@ fn invalid_window_geometry_returns_typed_error_before_startup() {
                 retired: Box::new(|_| unreachable!("startup must not run")),
                 event: Box::new(|_| unreachable!("startup must not run")),
                 error: Box::new(|_| unreachable!("startup must not run")),
+                diagnostic: Box::new(|_| unreachable!("startup must not run")),
             },
             |_, _| unreachable!("startup must not run"),
             RunHooks::default(),

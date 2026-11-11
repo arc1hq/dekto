@@ -119,7 +119,11 @@ impl Element for SurfaceElement {
                     renderer.input_content_bounds(id).unwrap_or(bounds),
                 )
             });
-            (renderer.cursor(), input)
+            let cursor = renderer.cursor();
+            // Paint ends the frame and its rehover pass can lay out again, so this one
+            // drain sees everything prepaint and paint measured.
+            surface.deliver_diagnostics(cx);
+            (cursor, input)
         });
         window.set_cursor_style(cursor_style(cursor), hitbox);
         if let Some((focus_handle, content)) = input {

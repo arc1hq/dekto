@@ -129,3 +129,5 @@ mod images;
 mod image_loading;
 
 mod image_layout;
+
+mod diagnostics;

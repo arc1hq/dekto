@@ -12,6 +12,8 @@ use tansy_core::{
 
 pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 
+pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
+
 pub(crate) struct Surface {
     #[cfg(test)]
     pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
@@ -26,6 +28,7 @@ pub(crate) struct Surface {
     pub(crate) failed: bool,
     pub(crate) event: EventCallback,
     pub(crate) retired: crate::transport::Retired,
+    pub(crate) diagnostic: DiagnosticCallback,
     /// The window this surface draws in, for resets that run outside its updates.
     window: gpui::AnyWindowHandle,
     pub(crate) session: crate::input_method::Session,
@@ -65,6 +68,7 @@ impl Surface {
             failed: false,
             event,
             retired: Box::new(|_| {}),
+            diagnostic: Rc::new(|_| {}),
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
         }
@@ -401,6 +405,23 @@ impl Surface {
             crate::retained::KeyAction::Traverse => {}
         }
         true
+    }
+
+    /// Queues the diagnostics the renderer found while drawing for delivery after the
+    /// current entity lease and the frame end. GPUI draws inside `App::update`, whose
+    /// final `flush_effects` runs deferred effects once the window is restored
+    /// (gpui `app.rs` `update_window_erased`, `finish_update`, `apply_defer_effect`), so
+    /// the callback never runs inside layout or paint and may re-enter handles.
+    pub(crate) fn deliver_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let diagnostics = self.renderer.take_diagnostics();
+        if !diagnostics.is_empty() {
+            let callback = self.diagnostic.clone();
+            cx.defer(move |_| {
+                for diagnostic in diagnostics {
+                    callback(diagnostic);
+                }
+            });
+        }
     }
 
     /// Queues the renderer's pending events for delivery after the current entity
@@ -884,6 +905,7 @@ pub fn run(
                     let mut surface =
                         Surface::new(tree, root, options.background, event, window, cx);
                     surface.retired = callbacks.retired;
+                    surface.diagnostic = Rc::from(callbacks.diagnostic);
                     surface.image_roots = options.image_roots;
                     surface
                 })

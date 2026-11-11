@@ -251,6 +251,31 @@ fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
 }
 
 #[test]
+fn render_diagnostics_are_warnings_that_leave_the_session_running() -> TestResult {
+    let renderer = Headless::new()?;
+    let mut session = Session::new(None);
+    session.start(options("while(true){}"), renderer.handle());
+    let mut lines = Vec::new();
+    render_diagnostic(
+        tansy_gpui::RenderDiagnostic::InvalidExtent {
+            list: tansy_core::NodeId::new(65_536)?,
+            row: tansy_core::NodeId::new(65_537)?,
+        },
+        |line| lines.push(line.to_owned()),
+    );
+    assert_eq!(
+        lines,
+        [
+            "[warn] render: list 65536 row 65537 measured an invalid extent; keeping its previous extent"
+        ]
+    );
+    assert!(matches!(session.phase, Phase::Running(_)));
+    assert!(!session.failed.load(Ordering::Acquire));
+    assert_eq!(session.finish(Ok(())), Outcome::Success);
+    Ok(())
+}
+
+#[test]
 fn output_labels_are_stable_lowercase() {
     for (level, label) in [
         (ConsoleLevel::Log, "log"),

@@ -55,6 +55,7 @@ fn pair_with(
             event: Box::new(move |event| emitted.borrow_mut().push(event)),
             retired: Box::new(|_| {}),
             error: Box::new(|error| unreachable!("valid composition fixture: {error}")),
+            diagnostic: Box::new(|diagnostic| unreachable!("fixed fixture: {diagnostic}")),
         };
         let mut surface = surface(Rc::from(callbacks.event), window, cx);
         surface

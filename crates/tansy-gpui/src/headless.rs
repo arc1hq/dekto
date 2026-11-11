@@ -69,6 +69,7 @@ pub struct Headless {
     root: NodeId,
     hooks: super::RunHooks,
     error: Box<dyn Fn(tansy_core::ApplyError)>,
+    diagnostics: Rc<std::cell::RefCell<Vec<super::RenderDiagnostic>>>,
 }
 
 impl Headless {
@@ -126,17 +127,23 @@ impl Headless {
         let root = NodeId::new(0)?;
         let mut tree = Tree::default();
         tree.add_root(root)?;
+        let diagnostics = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = diagnostics.clone();
         let window = context.open_window(
             gpui::size(gpui::px(640.0), gpui::px(480.0)),
             move |window, cx| {
-                Surface::new(
+                let mut surface = Surface::new(
                     tree,
                     root,
                     super::Options::default().background,
                     Rc::new(event),
                     window,
                     cx,
-                )
+                );
+                surface.diagnostic = Rc::new(move |diagnostic| {
+                    captured.borrow_mut().push(diagnostic);
+                });
+                surface
             },
         );
         let view = window
@@ -153,7 +160,25 @@ impl Headless {
             root,
             hooks,
             error: Box::new(error),
+            diagnostics,
         })
+    }
+
+    /// Takes the rendering diagnostics delivered since the last call, in delivery
+    /// order. They arrive through the production deferred path after each frame.
+    pub fn take_render_diagnostics(&mut self) -> Vec<super::RenderDiagnostic> {
+        std::mem::take(&mut *self.diagnostics.borrow_mut())
+    }
+
+    /// Selects native estimated extents for `list` until the protocol exposes them.
+    #[cfg(test)]
+    pub(crate) fn estimate_list(&mut self, list: NodeId, estimate: f64) {
+        self.context.update(|_, cx| {
+            self.view.update(cx, |surface, cx| {
+                surface.renderer.estimate_list(list, estimate);
+                cx.notify();
+            });
+        });
     }
 
     /// Returns the already registered native root.

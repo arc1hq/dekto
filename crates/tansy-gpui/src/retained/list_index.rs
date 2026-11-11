@@ -16,10 +16,51 @@ pub(super) enum ExtentMode {
 /// Bound on queued extent diagnostics per list; the oldest is dropped beyond it.
 const MAX_EXTENT_DIAGNOSTICS: usize = 256;
 
-/// Invalid native geometry is retained for task 8a to dispatch outside layout.
+/// Invalid native geometry queued during layout; the renderer drains it after each
+/// pass and attaches the owning list's identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ExtentDiagnostic {
     InvalidExtent { row: NodeId },
+}
+
+/// Rejected-extent bookkeeping, allocated only once a list rejects a measurement, so
+/// lists with valid geometry pay one pointer for it.
+#[derive(Clone, Default)]
+struct ExtentDiagnostics {
+    queue: VecDeque<ExtentDiagnostic>,
+    // Last signature reported per row, so a row reports once per signature. Keys are
+    // live rows of the owning index (rebuilds keep only survivors), so it never
+    // outgrows the list.
+    reported: HashMap<NodeId, Signature>,
+}
+
+impl ExtentDiagnostics {
+    fn reject(&mut self, row: NodeId, signature: Signature) {
+        if self.reported.insert(row, signature) != Some(signature) {
+            if self.queue.len() == MAX_EXTENT_DIAGNOSTICS {
+                self.queue.pop_front();
+            }
+            self.queue
+                .push_back(ExtentDiagnostic::InvalidExtent { row });
+        }
+    }
+
+    /// The state that still names a row of `positions`, or nothing when none does.
+    fn surviving(&self, positions: &HashMap<NodeId, RowPosition>) -> Option<Box<Self>> {
+        let queue: VecDeque<_> = self
+            .queue
+            .iter()
+            .copied()
+            .filter(|&ExtentDiagnostic::InvalidExtent { row }| positions.contains_key(&row))
+            .collect();
+        let reported: HashMap<_, _> = self
+            .reported
+            .iter()
+            .filter(|(row, _)| positions.contains_key(row))
+            .map(|(&row, &signature)| (row, signature))
+            .collect();
+        (!queue.is_empty() || !reported.is_empty()).then(|| Box::new(Self { queue, reported }))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -104,7 +145,7 @@ pub(super) struct RowIndex {
     nodes: Vec<TreeNode>,
     capacity: usize,
     pub(super) mode: ExtentMode,
-    diagnostics: VecDeque<ExtentDiagnostic>,
+    diagnostics: Option<Box<ExtentDiagnostics>>,
     constraints: Constraints,
     generation: u64,
     pub(super) intrinsic_layouts: usize,
@@ -159,7 +200,7 @@ impl RowIndex {
         let mode = ExtentMode::Fixed(rows.first().map_or(0.0, |row| row.extent));
         Self {
             mode,
-            diagnostics: VecDeque::new(),
+            diagnostics: None,
             intrinsic_layouts: 0,
             constraints: Constraints::default(),
             generation: 0,
@@ -440,11 +481,10 @@ impl RowIndex {
                 row.attempted_frame = old.attempted_frame;
             }
         }
-        self.diagnostics
-            .extend(previous.diagnostics.iter().copied().filter(|diagnostic| {
-                let ExtentDiagnostic::InvalidExtent { row } = diagnostic;
-                self.positions.contains_key(row)
-            }));
+        self.diagnostics = previous
+            .diagnostics
+            .as_ref()
+            .and_then(|diagnostics| diagnostics.surviving(&self.positions));
     }
 
     /// Changes list-wide validity in constant row work, retaining all extent hints.
@@ -486,8 +526,9 @@ impl RowIndex {
     }
 
     /// Rejects hostile geometry before it can reach prefix or placement arithmetic.
-    /// A bounded queue keeps at most one diagnostic per attempted row, up to
-    /// [`MAX_EXTENT_DIAGNOSTICS`].
+    /// A row queues at most one diagnostic per measurement signature, so remeasuring
+    /// under an unchanged signature stays silent and a changed signature reports
+    /// again. The queue holds at most [`MAX_EXTENT_DIAGNOSTICS`], dropping the oldest.
     pub(super) fn accept_measurement(&mut self, id: NodeId, extent: f64) -> bool {
         let signature = Signature {
             generation: self.generation,
@@ -497,13 +538,20 @@ impl RowIndex {
         if self.set_extent(id, extent) {
             true
         } else {
-            if self.diagnostics.len() == MAX_EXTENT_DIAGNOSTICS {
-                self.diagnostics.pop_front();
-            }
             self.diagnostics
-                .push_back(ExtentDiagnostic::InvalidExtent { row: id });
+                .get_or_insert_default()
+                .reject(id, signature);
             false
         }
+    }
+
+    /// Removes every queued diagnostic, oldest first, for dispatch outside layout.
+    /// Deduplication state stays, so draining never makes a row report twice.
+    pub(super) fn drain_diagnostics(&mut self) -> impl Iterator<Item = ExtentDiagnostic> + '_ {
+        self.diagnostics
+            .as_deref_mut()
+            .into_iter()
+            .flat_map(|diagnostics| diagnostics.queue.drain(..))
     }
 
     /// Narrow test-only selector until protocol tasks 1/2 expose estimated lists.
@@ -520,8 +568,18 @@ impl RowIndex {
     }
 
     #[cfg(test)]
-    pub(super) fn diagnostics(&self) -> &VecDeque<ExtentDiagnostic> {
-        &self.diagnostics
+    pub(super) fn diagnostics(&self) -> VecDeque<ExtentDiagnostic> {
+        self.diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.queue.clone())
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(super) fn reported_rows(&self) -> usize {
+        self.diagnostics
+            .as_ref()
+            .map_or(0, |diagnostics| diagnostics.reported.len())
     }
 
     /// Uncapped logical start of an indexed row.

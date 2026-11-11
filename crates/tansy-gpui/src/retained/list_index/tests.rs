@@ -446,3 +446,58 @@ fn structural_rebuild_prunes_removed_measurements_and_diagnostics() {
     assert!(rebuilt.row_info(id(1)).is_none());
     assert!(rebuilt.diagnostics().is_empty());
 }
+
+#[test]
+fn invalid_extents_queue_once_per_row_and_signature() {
+    let invalid = |row| ExtentDiagnostic::InvalidExtent { row: id(row) };
+    let mut index = RowIndex::build_extents((0..2).map(|rank| (id(rank), true, 20.0)));
+    index.estimate(20.0);
+    assert!(!index.accept_measurement(id(0), f64::NAN));
+    index.invalidate(id(0));
+    assert!(!index.accept_measurement(id(0), f64::INFINITY));
+    assert!(index.accept_measurement(id(1), 30.0));
+    assert_eq!(index.drain_diagnostics().collect::<Vec<_>>(), [invalid(0)]);
+    assert!(index.diagnostics().is_empty(), "draining empties the queue");
+    // A cross constraint change is a new signature for that row alone.
+    assert!(index.needs_measurement(id(0), 99.0, 1));
+    assert!(!index.accept_measurement(id(0), f64::NAN));
+    // A list-wide constraint change is a new signature for every row.
+    index.constrain(Constraints {
+        scale: 2.0_f32.to_bits(),
+        ..Constraints::default()
+    });
+    assert!(!index.accept_measurement(id(0), -1.0));
+    assert!(!index.accept_measurement(id(1), -1.0));
+    assert_eq!(
+        index.drain_diagnostics().collect::<Vec<_>>(),
+        [invalid(0), invalid(0), invalid(1)]
+    );
+}
+
+#[test]
+fn rebuilds_keep_reported_signatures_only_for_surviving_rows() {
+    let mut old = RowIndex::build_extents((0..2).map(|rank| (id(rank), true, 20.0)));
+    assert!(!old.accept_measurement(id(0), f64::NAN));
+    assert!(!old.accept_measurement(id(1), f64::NAN));
+    old.drain_diagnostics().for_each(drop);
+    let mut survivor = RowIndex::build_extents([(id(0), true, 20.0)].into_iter());
+    survivor.retain_measurements(&old);
+    assert_eq!(
+        survivor.reported_rows(),
+        1,
+        "removed rows hold no dedup state"
+    );
+    assert!(!survivor.accept_measurement(id(0), f64::NAN));
+    assert!(
+        survivor.diagnostics().is_empty(),
+        "a survivor stays deduplicated"
+    );
+    // A removed identity that returns is a new row and reports again.
+    let mut returned = RowIndex::build_extents((0..2).map(|rank| (id(rank), true, 20.0)));
+    returned.retain_measurements(&survivor);
+    assert!(!returned.accept_measurement(id(1), f64::NAN));
+    assert_eq!(
+        returned.diagnostics().back(),
+        Some(&ExtentDiagnostic::InvalidExtent { row: id(1) })
+    );
+}

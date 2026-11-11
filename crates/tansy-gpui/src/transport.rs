@@ -36,6 +36,33 @@ pub struct Callbacks {
     pub retired: Retired,
     /// Receives the first fatal apply error; later commits are discarded.
     pub error: Box<dyn Fn(ApplyError)>,
+    /// Receives nonfatal rendering diagnostics after the frame that found them, never
+    /// from inside layout or paint. The session keeps running and accepting commits.
+    pub diagnostic: Box<dyn Fn(RenderDiagnostic)>,
+}
+
+/// A nonfatal rendering problem found natively while drawing accepted content.
+///
+/// Diagnostics never reject a commit and never stop the session: the renderer has
+/// already recovered when one is delivered. Each is reported at most once per row and
+/// measurement signature (width, scale and inherited text metrics), so a row reports
+/// again only after one of those changes. Delivery order across lists is by list id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RenderDiagnostic {
+    /// A measured list row produced a non-finite, negative or over-cap main extent.
+    /// The row keeps its previous extent (its estimate or last valid measurement) and
+    /// is not measured again until its signature or content changes.
+    #[error(
+        "list {} row {} measured an invalid extent; keeping its previous extent",
+        .list.get(),
+        .row.get()
+    )]
+    InvalidExtent {
+        /// The list that owns the row.
+        list: tansy_core::NodeId,
+        /// The row whose measurement was rejected.
+        row: tansy_core::NodeId,
+    },
 }
 
 /// Nonblocking submission failure. The rejected batch remains available to retry.
