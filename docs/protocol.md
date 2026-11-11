@@ -330,16 +330,32 @@ source changes; equivalent one-key source objects do not emit a patch.
 
 `resize_mode` defaults to `contain`, and accepts exactly:
 
-| Mode    | Future pixel geometry in the box                                      |
+| Mode    | Pixel geometry in the content box                                     |
 | ------- | --------------------------------------------------------------------- |
 | contain | Uniform minimum scale to fit both axes, centered; may upscale         |
 | cover   | Uniform maximum scale to fill both axes, centered, clipped to the box |
 | stretch | Independent horizontal and vertical scaling to fill the box           |
 | center  | Centered uniform scale-down-only; never upscale                       |
 
-This stage draws only the styled box (background, border and radius). Unknown
-intrinsic dimensions contribute zero; explicit style/min/flex constraints still
-apply. There is no I/O, image decoding, pixel painting, cache or lifecycle event
+A ready native bitmap paints between the background and border, inside the
+border-inset content box (Image padding is forbidden). Supply explicit width and
+height for this stage: there is no intrinsic sizing; unknown intrinsic dimensions
+contribute zero and ordinary style/min/flex constraints still apply. Contain and
+center can leave transparent letterboxing. Zero-size boxes or bitmaps paint no pixels.
+Geometry uses logical points and does not change with the window backing scale.
+
+Image pixels obey the recorded rectangular ancestor clips and accumulated ancestor
+and own opacity. Radius is the box border radius minus the border width, clamped
+to zero and then to half the visible image's smaller dimension. GPUI rounds the
+intersection of the fitted image and content box: contain/center round the visible
+image rectangle, including letterboxed images. This is GPUI behaviour for v1,
+not a general rounded viewport mask. Rounded ancestors still clip rectangularly.
+
+Without a ready bitmap only the styled box paints. An atlas paint failure is retained
+as a typed native error and also paints only the box; that bitmap is not retried on
+later frames. Source or bitmap replacement clears the failure, while resize-mode
+changes preserve it. Paint does not log; test support can inspect the retained error. This stage has a private native
+bitmap seam, with no I/O, decoding, cache, automatic loading or lifecycle event
 production. `tansy-gpui` does not call or depend on `tansy-assets` for Image.
 
 `load_start`, `load`, `error` are independent booleans, default false, patchable and

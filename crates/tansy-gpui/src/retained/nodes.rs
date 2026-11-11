@@ -24,6 +24,7 @@ pub(super) enum Content {
     Paragraph(Box<ParagraphState>),
     /// A `TextInput`: a measured leaf that draws one line of its live edit text.
     Input(Box<InputState>),
+    Image(Box<super::image::ImageState>),
 }
 
 /// Paint-only style of a container, in the units GPUI's `div` painted with.
@@ -152,32 +153,46 @@ impl NodeState {
         }
     }
 
+    pub(super) fn image_ref(&self) -> Option<&super::image::ImageState> {
+        match &self.content {
+            Content::Image(image) => Some(image),
+            Content::Root | Content::View | Content::Paragraph(_) | Content::Input(_) => None,
+        }
+    }
+
+    pub(super) fn image_mut(&mut self) -> Option<&mut super::image::ImageState> {
+        match &mut self.content {
+            Content::Image(image) => Some(image),
+            Content::Root | Content::View | Content::Paragraph(_) | Content::Input(_) => None,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn paragraph_ref(&self) -> Option<&ParagraphState> {
         match &self.content {
             Content::Paragraph(paragraph) => Some(paragraph),
-            Content::Root | Content::View | Content::Input(_) => None,
+            Content::Root | Content::View | Content::Image(_) | Content::Input(_) => None,
         }
     }
 
     pub(super) fn input_ref(&self) -> Option<&InputState> {
         match &self.content {
             Content::Input(input) => Some(input),
-            Content::Root | Content::View | Content::Paragraph(_) => None,
+            Content::Root | Content::View | Content::Image(_) | Content::Paragraph(_) => None,
         }
     }
 
     pub(super) fn input_mut(&mut self) -> Option<&mut InputState> {
         match &mut self.content {
             Content::Input(input) => Some(input),
-            Content::Root | Content::View | Content::Paragraph(_) => None,
+            Content::Root | Content::View | Content::Image(_) | Content::Paragraph(_) => None,
         }
     }
 
     pub(super) fn paragraph_mut(&mut self) -> Option<&mut ParagraphState> {
         match &mut self.content {
             Content::Paragraph(paragraph) => Some(paragraph),
-            Content::Root | Content::View | Content::Input(_) => None,
+            Content::Root | Content::View | Content::Image(_) | Content::Input(_) => None,
         }
     }
 
@@ -195,7 +210,9 @@ impl NodeState {
                 paragraph.measure(known, available, scale, text, counters)
             }
             Content::Input(input) => input.measure(scale, counters),
-            Content::Root | Content::View => unreachable!("only text owners have leaves"),
+            Content::Root | Content::View | Content::Image(_) => {
+                unreachable!("only text owners have leaves")
+            }
         }
     }
 }

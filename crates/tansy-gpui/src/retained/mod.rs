@@ -22,6 +22,7 @@ pub(crate) mod a11y;
 mod element;
 mod focus;
 mod hit;
+pub(crate) mod image;
 mod input;
 mod interaction;
 mod layout;
@@ -303,7 +304,9 @@ impl Renderer {
             self.queue_growth(slot, &mut pending);
             match self.nodes.get(slot).content {
                 Content::Paragraph(_) => self.queue_paragraph(slot, &mut pending),
-                Content::Root | Content::View => self.queue_resync(slot, &mut pending),
+                Content::Root | Content::View | Content::Image(_) => {
+                    self.queue_resync(slot, &mut pending);
+                }
                 // A leaf: its look was read by `refresh_props` and it has no children.
                 Content::Input(_) => {}
             }
@@ -349,6 +352,7 @@ impl Renderer {
                 || change.list
                 // An input's placeholder is part of its look.
                 || change.input
+                || change.image
             {
                 self.refresh_props(
                     slot,
@@ -514,6 +518,10 @@ impl Renderer {
             }
             Role::Root => unreachable!("native roots are registered, never created by commits"),
         };
+        if let NodeKind::Element(Kind::Image(props)) = node.kind() {
+            self.nodes.get_mut(slot).content =
+                Content::Image(Box::new(image::ImageState::new(props)));
+        }
         self.nodes.get_mut(slot).marks.fresh = true;
         self.nodes.get_mut(slot).hidden = props(node).is_some_and(|props| props.hidden);
         self.queue_restyle(slot);
@@ -566,7 +574,10 @@ impl Renderer {
         let hidden_changed = state.hidden != props.hidden;
         state.hidden = props.hidden;
         // Core keeps `scroll` at none on Text.
-        debug_assert!(matches!(state.content, Content::View) || props.scroll == Scroll::None);
+        debug_assert!(
+            matches!(state.content, Content::View | Content::Image(_))
+                || props.scroll == Scroll::None
+        );
         match (
             state.scroll.as_mut(),
             ScrollState::new(scroll_axes(props), props.list.is_some()),
@@ -607,9 +618,15 @@ impl Renderer {
         let style = overlay::effective(props, self.activity(node.id(), props));
         let state = self.nodes.get_mut(slot);
         state.decoration = decoration(&style);
+        if let NodeKind::Element(Kind::Image(props)) = node.kind() {
+            let image = state
+                .image_mut()
+                .unwrap_or_else(|| unreachable!("Image nodes own image state"));
+            image.refresh(props);
+        }
         // Overflow on a paragraph has no effect.
-        state.clips =
-            matches!(state.content, Content::View) && view_clips(&style, scroll_axes(props));
+        state.clips = matches!(state.content, Content::View | Content::Image(_))
+            && view_clips(&style, scroll_axes(props));
         if matches!(state.content, Content::Input(_)) {
             self.refresh_input(slot, node);
         }
@@ -725,23 +742,26 @@ impl Renderer {
                     .map_or(1.0, |parent| self.nodes.get(parent).child_growth);
                 let node = live(tree, state.id);
                 let outgoing = match (&state.content, props(node)) {
-                    (Content::View, Some(_))
+                    (Content::View | Content::Image(_), Some(_))
                         if !self.lists.is_empty()
                             && state.parent.is_some_and(|parent| self.is_list(parent)) =>
                     {
                         incoming
                     }
-                    (Content::View, Some(props)) => {
+                    (Content::View | Content::Image(_), Some(props)) => {
                         let style = overlay::effective(props, self.activity(state.id, props));
                         crate::style::bounded_percentages(&style, incoming).1
                     }
-                    (Content::View, None) => unreachable!("views have props"),
+                    (Content::View | Content::Image(_), None) => unreachable!("views have props"),
                     // The root passes growth through; text leaves have no laid-out children.
                     (Content::Root | Content::Paragraph(_) | Content::Input(_), _) => incoming,
                 };
                 let changed_in = state.growth.to_bits() != incoming.to_bits();
                 let changed_out = state.child_growth.to_bits() != outgoing.to_bits();
-                let container = matches!(state.content, Content::Root | Content::View);
+                let container = matches!(
+                    state.content,
+                    Content::Root | Content::View | Content::Image(_)
+                );
                 let state = self.nodes.get_mut(slot);
                 state.growth = incoming;
                 state.child_growth = outgoing;
@@ -866,7 +886,7 @@ impl Renderer {
             state.marks.style = false;
             let style = match (&state.content, props(node)) {
                 (Content::Root, _) => continue,
-                (Content::View, Some(props)) => layout::container_style(
+                (Content::View | Content::Image(_), Some(props)) => layout::container_style(
                     &overlay::effective(props, activity),
                     layout::overflow(state.clips, scroll_axes(props)),
                     state.growth,
@@ -880,7 +900,10 @@ impl Renderer {
                         scale,
                     )
                 }
-                (Content::View | Content::Paragraph(_) | Content::Input(_), None) => {
+                (
+                    Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_),
+                    None,
+                ) => {
                     unreachable!("views and paragraphs have props")
                 }
             };

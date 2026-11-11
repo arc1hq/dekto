@@ -1,13 +1,13 @@
 //! One paint pass over the visible tree, reproducing what GPUI's `div` painted: the
-//! background quad before children, text, then the border quad after children, with
+//! background quad before children, text or image pixels, then the border quad, with
 //! opacity multiplied down the ancestor chain.
 //!
 //! Draw order follows GPUI's scene rules. A scene gives each primitive an order one
 //! above every earlier primitive or layer it overlaps; `Window::paint_layer` gives every
 //! primitive inside it the layer's single order instead. Quads that share an order are
-//! drawn in insertion order, but text sprites are a different primitive kind and draw
+//! drawn in insertion order, but sprites are a different primitive kind and draw
 //! after all quads of the same order. So a layer is exact only around primitives of one
-//! kind: the pass groups each maximal run of consecutive quads, with no text between
+//! kind: the pass groups each maximal run of consecutive quads, with no sprites between
 //! them, into one layer over the run's union bounds. Everything a quad overlapped before
 //! the run is also overlapped by the union, and everything painted later that overlaps a
 //! quad also overlaps the union, so every visible order relation is preserved.
@@ -125,12 +125,21 @@ enum PaintOp {
     },
     /// A text input's line, selection and caret, placed when it was recorded.
     Input { slot: Slot },
+    Image {
+        slot: Slot,
+        content: Bounds<Pixels>,
+        fitted: Bounds<Pixels>,
+        opacity: f32,
+        radius: Pixels,
+        clip: Option<ClipId>,
+    },
 }
 
 /// Per-frame buffers kept between frames so steady-state painting does not allocate.
 #[derive(Default)]
 pub(super) struct Scratch {
     ops: Vec<PaintOp>,
+    adapter: gpui::Interactivity,
     quads: Vec<ClippedQuad>,
     /// Borders and indicators queued on the stack by index, keeping stack entries small.
     deferred: Vec<ClippedQuad>,
@@ -143,7 +152,7 @@ impl Scratch {
         self.quads.push(quad);
         match self.ops.last_mut() {
             Some(PaintOp::Quads { count }) => *count += 1,
-            Some(PaintOp::Text { .. } | PaintOp::Input { .. }) | None => {
+            Some(PaintOp::Text { .. } | PaintOp::Input { .. } | PaintOp::Image { .. }) | None => {
                 self.ops.push(PaintOp::Quads { count: 1 });
             }
         }
@@ -290,6 +299,18 @@ impl Renderer {
             ..
         } = self;
         emit(nodes, counters, paint, window.scale_factor(), window, cx);
+    }
+
+    /// Tests recorded order before GPUI splits disjoint border strips into scene quads.
+    #[cfg(test)]
+    pub(crate) fn image_between_quad_runs(&self, id: tansy_core::NodeId) -> bool {
+        self.paint.ops.windows(3).any(|ops| {
+            matches!(
+                ops,
+                [PaintOp::Quads { .. }, PaintOp::Image { slot, .. }, PaintOp::Quads { .. }]
+                    if self.nodes.get(*slot).id == id
+            )
+        })
     }
 
     /// Records the frame's primitives and regions without emitting anything.
@@ -536,22 +557,18 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         });
         let opacity = match state.content {
             Content::Root => context.opacity,
-            Content::View | Content::Paragraph(_) | Content::Input(_) => {
+            Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_) => {
                 context.opacity * state.decoration.opacity
             }
         };
-        if let Some(background) = background(&state.decoration, bounds, opacity) {
-            scratch.quad(ClippedQuad {
-                quad: background,
-                clip: context.clip,
-            });
-        }
-        if let Some(border) = border(&state.decoration, bounds, opacity) {
-            stack.push(scratch.defer(ClippedQuad {
-                quad: border,
-                clip: context.clip,
-            }));
-        }
+        record_decoration(
+            scratch,
+            &mut stack,
+            &state.decoration,
+            bounds,
+            opacity,
+            context.clip,
+        );
         let visited = Visited {
             slot,
             bounds,
@@ -559,9 +576,15 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
             opacity,
             context,
         };
+        if matches!(state.content, Content::Image(_)) {
+            record_image(traversal, scratch, &visited);
+        }
+        let state = traversal.nodes.get_mut(slot);
         match &state.content {
-            Content::Root | Content::View => {
-                if state.interest.any() && matches!(state.content, Content::View) {
+            Content::Root | Content::View | Content::Image(_) => {
+                if state.interest.any()
+                    && matches!(state.content, Content::View | Content::Image(_))
+                {
                     let clip = scratch.clips.bounds(context.clip).unwrap_or(viewport);
                     traversal.hits.push(
                         state.id,
@@ -603,6 +626,54 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         }
     }
     scratch.stack = stack;
+}
+
+/// Queues a node's background now and its border after its content, so an image or
+/// children paint between them.
+#[inline]
+fn record_decoration(
+    scratch: &mut Scratch,
+    stack: &mut Vec<Visit>,
+    decoration: &Decoration,
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    if let Some(background) = background(decoration, bounds, opacity) {
+        scratch.quad(ClippedQuad {
+            quad: background,
+            clip,
+        });
+    }
+    if let Some(border) = border(decoration, bounds, opacity) {
+        stack.push(scratch.defer(ClippedQuad { quad: border, clip }));
+    }
+}
+
+/// Records only positive ready images reached by the visible traversal.
+fn record_image(traversal: &Traversal<'_>, scratch: &mut Scratch, visited: &Visited) {
+    let state = traversal.nodes.get(visited.slot);
+    if let Some(image) = state.image_ref()
+        && image.error.is_none()
+        && let Some(ready) = &image.ready
+    {
+        let content = padding_box(
+            visited.bounds,
+            traversal.layout.border(state.layout),
+            traversal.scale,
+        );
+        if let Some(fitted) = super::image::geometry(content, ready.pixels, image.mode) {
+            scratch.ops.push(PaintOp::Image {
+                slot: visited.slot,
+                content,
+                fitted,
+                opacity: visited.opacity,
+                radius: (state.decoration.corner_radius - state.decoration.border_width)
+                    .max(Pixels::ZERO),
+                clip: visited.context.clip,
+            });
+        }
+    }
 }
 
 /// Records a paragraph's text op and, when it takes presses or hover, its region.
@@ -804,7 +875,7 @@ fn push_children(
 fn emit(
     nodes: &mut Nodes,
     counters: &mut Counters,
-    scratch: &Scratch,
+    scratch: &mut Scratch,
     scale: f32,
     window: &mut Window,
     cx: &mut App,
@@ -852,6 +923,39 @@ fn emit(
                     .map(|bounds| ContentMask { bounds });
                 window.with_content_mask(mask, |window| {
                     paragraph.paint(*bounds, *wrap_width, *opacity, scale, window, cx, counters);
+                });
+            }
+            PaintOp::Image {
+                slot,
+                content,
+                fitted,
+                opacity,
+                radius,
+                clip,
+            } => {
+                let image = nodes
+                    .get_mut(*slot)
+                    .image_mut()
+                    .unwrap_or_else(|| unreachable!("image ops name Image state"));
+                let mask = scratch
+                    .clips
+                    .bounds(*clip)
+                    .map(|bounds| ContentMask { bounds });
+                image.paint_once(|ready| {
+                    window.with_content_mask(mask, |window| {
+                        super::image::paint(
+                            ready,
+                            &mut scratch.adapter,
+                            &super::image::Paint {
+                                content: *content,
+                                fitted: *fitted,
+                                radius: *radius,
+                                opacity: *opacity,
+                            },
+                            window,
+                            cx,
+                        )
+                    })
                 });
             }
             PaintOp::Input { slot } => {

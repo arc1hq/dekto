@@ -141,10 +141,14 @@ impl Snapshot {
                     node.set_value(paragraph.content());
                     Some(node)
                 }
-                Content::View if properties.is_some_and(|props| props.press) => {
+                Content::View | Content::Image(_)
+                    if properties.is_some_and(|props| props.press) =>
+                {
                     Some(Node::new(Role::Button))
                 }
-                Content::View if properties.is_some_and(|props| props.focusable) => {
+                Content::View | Content::Image(_)
+                    if properties.is_some_and(|props| props.focusable) =>
+                {
                     Some(Node::new(Role::Group))
                 }
                 Content::Input(_) => {
@@ -157,8 +161,8 @@ impl Snapshot {
                 }
                 // common_filter skips GenericContainer parents, so even a purely
                 // structural clip needs a Group to retain its clipping boundary.
-                Content::View if state.clips => Some(Node::new(Role::Group)),
-                Content::Root | Content::View => None,
+                Content::View | Content::Image(_) if state.clips => Some(Node::new(Role::Group)),
+                Content::Root | Content::View | Content::Image(_) => None,
             };
             let parent = if let Some(mut node) = semantic {
                 node.set_bounds(physical_bounds(bounds, scale));

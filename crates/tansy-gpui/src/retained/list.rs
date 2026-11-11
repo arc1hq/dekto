@@ -203,7 +203,7 @@ impl Renderer {
                 // A View's hidden and newly moved-in children own derived state that
                 // its stored children omit. A list's rows have derived state only in
                 // its stored window, and paragraph children never have any.
-                if matches!(state.content, Content::View)
+                if matches!(state.content, Content::View | Content::Image(_))
                     && !self.is_list(slot)
                     && let Some(node) = tree.get(id)
                 {
@@ -257,7 +257,7 @@ impl Renderer {
             self.queue_growth(slot, pending);
             match self.nodes.get(slot).content {
                 Content::Paragraph(_) => self.queue_paragraph(slot, pending),
-                Content::View => {
+                Content::View | Content::Image(_) => {
                     if props(node).is_none_or(|props| props.list.is_none()) {
                         for child in node.children() {
                             let child_slot = if let Some(existing) = self.nodes.slot(child.id()) {

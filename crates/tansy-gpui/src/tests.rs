@@ -119,3 +119,5 @@ mod input;
 mod typing;
 
 mod composition;
+
+mod images;

@@ -12,6 +12,8 @@ workspace = true
 test-support = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+# Constructs a single GPUI frame from already validated BGRA; no decoding or I/O.
+image.workspace = true
 tansy-core = { path = "../tansy-core" }
 thiserror.workspace = true
 async-channel.workspace = true
@@ -34,7 +36,8 @@ gpui_platform.workspace = true
 
 [dev-dependencies]
 accesskit_consumer.workspace = true
-gpui = { workspace = true, features = ["test-support", "stacker"] }
+# The pinned GPUI exposes its sprite scene only behind bench-support.
+gpui = { workspace = true, features = ["test-support", "bench-support", "stacker"] }
 proptest.workspace = true
 stats_alloc.workspace = true
 
