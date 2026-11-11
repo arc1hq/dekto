@@ -163,6 +163,67 @@ fn platform_motion_is_read_at_startup_and_activation_and_stops_frames() -> TestR
 }
 
 #[test]
+fn activation_motion_preference_snaps_in_flight_and_later_transitions() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let setting = Rc::new(std::cell::Cell::new(false));
+    let captured_setting = setting.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |surface, cx| {
+            surface.follow_motion(
+                crate::motion::Preference::new(move || Some(captured_setting.get())),
+                cx,
+            );
+        });
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    let target = |left, color| Style {
+        background: Some(Color::from(color)),
+        ..moving([0.0, 0.0, 0.0, left])
+    };
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(target(0.0, RED))),
+            append(0, 65536),
+        ],
+    )?;
+    commit(cx, &view, vec![restyle(65536, target(40.0, BLUE))])?;
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+
+    cx.deactivate_window();
+    setting.set(true);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    next(cx); // Drain the callback queued before activation changed the preference.
+    assert_eq!(origin(cx, &view, 65536), (40.0, 0.0));
+    assert_rgba(background(cx, &view, 65536), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(next(cx), 0);
+
+    commit(cx, &view, vec![restyle(65536, target(0.0, RED))])?;
+    assert_eq!(origin(cx, &view, 65536), (0.0, 0.0));
+    assert_rgba(background(cx, &view, 65536), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(next(cx), 0);
+
+    cx.deactivate_window();
+    setting.set(false);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    commit(cx, &view, vec![restyle(65536, target(40.0, BLUE))])?;
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+    assert_rgba(background(cx, &view, 65536), [0.5, 0.0, 0.5, 1.0]);
+    assert_eq!(next(cx), 1);
+    Ok(())
+}
+
+#[test]
 fn stopped_hidden_detached_and_destroyed_indicators_go_idle() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));

@@ -635,6 +635,12 @@ objc2-foundation 0.3.2 requires unsafe calls (generated/NSNotification.rs:145,21
 so Tansy uses activation refresh: changing the setting while Tansy stays active is
 observed on its next activation. Non-macOS readers leave GPUI's default flag alone.
 
+The fake-clock activation tests exercise a preference change during an in-flight
+background/margin transition, snapping both to their targets, then starting another
+transition while reduced motion is enabled. Disabling the preference on a later
+activation restores interpolation and frame requests. These tests validate the
+activation-to-renderer path; they do not validate delivery of macOS setting changes.
+
 ## Slider paint and pointer drag
 
 A Slider draws three ordinary quads (track, fill, thumb) between its background and
