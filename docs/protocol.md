@@ -120,8 +120,20 @@
 - A real retained change sets `NodeChange::accessibility`. It invalidates neither
   layout nor paint: the GPUI renderer does no derived-state work for an
   accessibility-only change (not even the paragraph re-read other inline-span changes
-  cause). This stage only stores the declaration; mapping roles, labels, hints and
-  state into the AccessKit snapshot is the next stage.
+  cause); only the accessibility snapshot is rebuilt.
+- Native semantics (AccessKit snapshot, published only while a platform adapter is
+  active): a declared `role` always wins over the implicit one. `none` publishes no
+  node (its semantic descendants attach to the nearest published ancestor), except
+  that a clipping View keeps a bare Group so scrolled-out content stays clipped.
+  Without a role: Text → Label, TextInput → TextInput, a pressable View or Image →
+  Button, a labelled Image → Image, a focusable View or Image → Group, a View with a
+  declared `label` or `hint` → Group, a clipping View → Group; anything else is
+  transparent. `label` is the name, except on Label-role nodes where it replaces the
+  visible text as the value; `hint` is the description; `disabled`, `busy`, `selected`,
+  `expanded` and `checked` (`true`/`false`/`"mixed"`) are published only when declared.
+  Buttons without a label are named from their descendants. `hidden: true` removes the
+  whole subtree, including a focused node inside it (focus then falls back to the
+  surface). List roles and positions, and actions, are later stages.
 - JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
   TextInput and Image: `accessibilityRole`, `accessibilityLabel` or `aria-label`,
   `accessibilityHint`, `accessibilityState`, `accessibilityElementsHidden` or

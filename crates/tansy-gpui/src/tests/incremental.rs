@@ -48,6 +48,17 @@ impl Mounted5k {
         difference(before, self.counters())
     }
 
+    /// The node an active frame's snapshot would publish for `node`.
+    fn published(&mut self, node: NodeId) -> Option<gpui::accesskit::Node> {
+        let view = &self.view;
+        self.cx.update(|_, cx| {
+            let surface = view.read(cx);
+            surface
+                .renderer
+                .accessibility_node(&surface.tree, node, gpui::Bounds::default(), 1.0)
+        })
+    }
+
     fn visible(&mut self) -> u64 {
         let view = &self.view;
         self.cx.update(|_, cx| {
@@ -218,7 +229,9 @@ fn accessibility_only_patches_skip_layout_text_and_paint_invalidation() -> TestR
                 label: AccessibilityText::new(format!("node {}", node.get()))?,
                 ..Accessibility::default()
             };
+            let label = declaration.label.clone();
             for update in [Patch::Set(declaration), Patch::Reset] {
+                let set = matches!(update, Patch::Set(_));
                 let work = tree.work(vec![Op::Patch {
                     id: node,
                     props: PropsPatch {
@@ -227,6 +240,17 @@ fn accessibility_only_patches_skip_layout_text_and_paint_invalidation() -> TestR
                     },
                 }])?;
                 assert_eq!(work, idle, "{} {node:?}", shape.name());
+                // The next active frame's snapshot still sees the declaration without
+                // derived-state work. Spans store it without effect.
+                let published = tree.published(node);
+                let published = published.as_ref().map(|node| (node.role(), node.label()));
+                let expected = label.as_ref().map(AccessibilityText::as_str);
+                if set && node != span {
+                    let button = Some((gpui::accesskit::Role::Button, expected));
+                    assert_eq!(published, button, "{} {node:?}", shape.name());
+                } else {
+                    assert_eq!(published.and_then(|(_, label)| label), None);
+                }
             }
         }
     }

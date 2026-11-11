@@ -1,0 +1,876 @@
+//! Declared semantics in the snapshot: roles, names, hints, states, transparency and
+//! accessibility-hidden subtrees, checked through the consumer AccessKit runs.
+use super::tests::{create, id, tree, update};
+use super::*;
+use accesskit::{Toggled, TreeId};
+use tansy_core::{
+    AccessibilityState, Batch, ImageProps, ImageRequest, ImageRequestId, ImageSource, Kind, Length,
+    NonNegative, Op, Overflow, PROTOCOL_VERSION, Patch, PropsPatch, ResizeMode, Style,
+    TextInputProps,
+};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn text(value: &str) -> Option<AccessibilityText> {
+    AccessibilityText::new(value.into()).unwrap_or_else(|error| unreachable!("test text: {error}"))
+}
+
+fn declared(role: Option<AccessibilityRole>, label: Option<&str>) -> Accessibility {
+    Accessibility {
+        role,
+        label: label.and_then(text),
+        ..Accessibility::default()
+    }
+}
+
+fn with(declaration: Accessibility) -> Props {
+    Props {
+        accessibility: Some(Box::new(declaration)),
+        ..Props::default()
+    }
+}
+
+fn view(props: Props) -> Kind {
+    Kind::View(props)
+}
+
+fn image(props: Props) -> Kind {
+    Kind::Image(Box::new(ImageProps {
+        props,
+        source: ImageRequest {
+            request: ImageRequestId::new(1)
+                .unwrap_or_else(|error| unreachable!("test request: {error}")),
+            value: ImageSource::Bundle("a.png".into()),
+        }
+        .into(),
+        resize_mode: ResizeMode::Contain,
+        load_start: false,
+        load: false,
+        error: false,
+    }))
+}
+
+/// A paragraph with one raw string, under `parent`.
+fn paragraph(paragraph: u64, raw: u64, props: Props, content: &str, parent: u64) -> Vec<Op> {
+    let mut ops = create(paragraph, Kind::Text(props), parent);
+    ops.extend(create(raw, Kind::Raw(content.into()), paragraph));
+    ops
+}
+
+fn load(tree: &Tree, renderer: &Renderer) -> accesskit_consumer::Tree {
+    accesskit_consumer::Tree::new(
+        update(Snapshot::build(tree, renderer, Bounds::default(), 1.0)),
+        true,
+    )
+}
+
+fn published(
+    consumer: &accesskit_consumer::Tree,
+    node: u64,
+) -> Option<accesskit_consumer::Node<'_>> {
+    consumer
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(node), TreeId::ROOT)
+}
+
+fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
+    published(consumer, node).unwrap_or_else(|| unreachable!("node {node} is published"))
+}
+
+fn children(consumer: &accesskit_consumer::Tree, parent: u64) -> Vec<u64> {
+    node(consumer, parent)
+        .children()
+        .map(|child| child.locate().0.0)
+        .collect()
+}
+
+/// The tree-local id of the consumer's focus.
+fn focus(consumer: &accesskit_consumer::Tree) -> Option<u64> {
+    consumer.state().focus().map(|node| node.locate().0.0)
+}
+
+#[test]
+fn every_declared_role_publishes_its_catalogue_role() {
+    use AccessibilityRole as Declared;
+    // The research table (§4.3); `None` is transparent.
+    let table = [
+        (Declared::None, None),
+        (Declared::Button, Some(Role::Button)),
+        (Declared::Link, Some(Role::Link)),
+        (Declared::Text, Some(Role::Label)),
+        (Declared::Header, Some(Role::Heading)),
+        (Declared::Image, Some(Role::Image)),
+        (Declared::CheckBox, Some(Role::CheckBox)),
+        (Declared::Switch, Some(Role::Switch)),
+        (Declared::Radio, Some(Role::RadioButton)),
+        (Declared::RadioGroup, Some(Role::RadioGroup)),
+        (Declared::Tab, Some(Role::Tab)),
+        (Declared::TabList, Some(Role::TabList)),
+        (Declared::List, Some(Role::List)),
+        (Declared::Menu, Some(Role::Menu)),
+        (Declared::MenuItem, Some(Role::MenuItem)),
+        (Declared::Toolbar, Some(Role::Toolbar)),
+        (Declared::Alert, Some(Role::Alert)),
+        (Declared::TextBox, Some(Role::TextInput)),
+    ];
+    let mut ops = Vec::new();
+    for (offset, (role, _)) in (0..).zip(table) {
+        // Pressable and focusable, so an ignored declaration would publish a Button.
+        let mut props = with(declared(Some(role), Some("name")));
+        props.press = true;
+        props.focusable = true;
+        ops.extend(create(65_536 + offset, view(props), 0));
+    }
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    for (offset, (role, expected)) in (0..).zip(table) {
+        let published = published(&consumer, 65_536 + offset);
+        assert_eq!(
+            published.as_ref().map(accesskit_consumer::Node::role),
+            expected,
+            "{role:?}"
+        );
+        if let Some(published) = published {
+            let name = if expected == Some(Role::Label) {
+                published.value()
+            } else {
+                published.label()
+            };
+            assert_eq!(name.as_deref(), Some("name"), "{role:?}");
+            assert_eq!(
+                published.level(),
+                (expected == Some(Role::Heading)).then_some(1),
+                "{role:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn none_is_transparent_and_nested_none_reparents_to_the_nearest_published_ancestor() {
+    let none = || declared(Some(AccessibilityRole::None), Some("dropped"));
+    let pressable = |declaration: Option<Accessibility>| Props {
+        press: true,
+        focusable: true,
+        accessibility: declaration.map(Box::new),
+        ..Props::default()
+    };
+    let mut ops = create(65_536, view(pressable(None)), 0);
+    ops.extend(create(65_537, view(pressable(Some(none()))), 65_536));
+    ops.extend(create(65_538, view(pressable(Some(none()))), 65_537));
+    ops.extend(paragraph(65_539, 65_540, Props::default(), "Leaf", 65_538));
+    ops.extend(paragraph(65_541, 65_542, with(none()), "Gone", 65_538));
+    ops.extend(create(65_543, view(pressable(None)), 65_538));
+    // A clipping container keeps its boundary but none of its declared semantics.
+    let clip = Props {
+        style: Style {
+            overflow: Some(Overflow::Hidden),
+            ..Style::default()
+        },
+        ..with(Accessibility {
+            hint: text("dropped"),
+            state: AccessibilityState {
+                disabled: true,
+                ..AccessibilityState::default()
+            },
+            ..none()
+        })
+    };
+    ops.extend(create(65_544, view(clip), 0));
+    ops.extend(create(65_545, view(with(none())), 65_544));
+    ops.extend(create(65_546, view(pressable(None)), 65_545));
+    let tree = tree(ops);
+    let mut renderer = Renderer::new(&tree, id(0));
+    renderer.focus.target = Some(id(65_538));
+    let consumer = load(&tree, &renderer);
+    for transparent in [65_537, 65_538, 65_541, 65_545] {
+        assert!(published(&consumer, transparent).is_none(), "{transparent}");
+    }
+    assert_eq!(children(&consumer, 65_536), [65_539, 65_543]);
+    assert_eq!(node(&consumer, 65_539).value().as_deref(), Some("Leaf"));
+    // The outer button is still named from its descendants, through both levels.
+    assert_eq!(node(&consumer, 65_536).label().as_deref(), Some("Leaf"));
+    let clip = node(&consumer, 65_544);
+    assert_eq!(clip.role(), Role::Group);
+    assert!(clip.clips_children());
+    assert_eq!(clip.label(), None);
+    assert_eq!(clip.description(), None);
+    assert!(!clip.is_disabled());
+    assert_eq!(children(&consumer, 65_544), [65_546]);
+    // A focused transparent node is not published; focus falls back to the host.
+    assert_eq!(focus(&consumer), Some(1));
+}
+
+#[test]
+fn accessibility_hidden_subtrees_and_their_focused_nodes_are_not_published() {
+    let hidden = Accessibility {
+        hidden: true,
+        ..declared(Some(AccessibilityRole::Button), Some("hidden"))
+    };
+    let mut ops = create(
+        65_536,
+        view(Props {
+            press: true,
+            ..with(hidden.clone())
+        }),
+        0,
+    );
+    ops.extend(create(
+        65_537,
+        view(Props {
+            focusable: true,
+            ..Props::default()
+        }),
+        65_536,
+    ));
+    ops.extend(paragraph(65_538, 65_539, Props::default(), "Inner", 65_537));
+    // Hidden from assistive technology only: a hidden Text leaf and input too.
+    ops.extend(paragraph(65_540, 65_541, with(hidden.clone()), "Muted", 0));
+    ops.extend(create(
+        65_542,
+        Kind::TextInput(Box::new(TextInputProps {
+            props: with(hidden),
+            ..TextInputProps::default()
+        })),
+        0,
+    ));
+    ops.extend(paragraph(65_543, 65_544, Props::default(), "Shown", 0));
+    let tree = tree(ops);
+    let mut renderer = Renderer::new(&tree, id(0));
+    for target in [65_537, 65_542] {
+        renderer.focus.target = Some(id(target));
+        let consumer = load(&tree, &renderer);
+        for omitted in [65_536, 65_537, 65_538, 65_540, 65_542] {
+            assert!(published(&consumer, omitted).is_none(), "{omitted}");
+        }
+        assert_eq!(children(&consumer, 1), [65_543]);
+        assert_eq!(focus(&consumer), Some(1));
+    }
+}
+
+#[test]
+fn labels_hints_and_states_map_only_where_declared() {
+    let checkbox = |checked, selected| Accessibility {
+        hint: text("Toggles it"),
+        state: AccessibilityState {
+            disabled: true,
+            busy: true,
+            selected,
+            checked,
+            expanded: Some(false),
+        },
+        ..declared(Some(AccessibilityRole::CheckBox), Some("Option"))
+    };
+    let mut ops = create(
+        65_536,
+        view(with(checkbox(Some(Checked::Mixed), Some(false)))),
+        0,
+    );
+    ops.extend(create(
+        65_537,
+        view(with(checkbox(Some(Checked::True), Some(true)))),
+        0,
+    ));
+    ops.extend(create(
+        65_538,
+        view(with(checkbox(Some(Checked::False), None))),
+        0,
+    ));
+    ops.extend(create(
+        65_539,
+        view(with(declared(Some(AccessibilityRole::CheckBox), None))),
+        0,
+    ));
+    // State on an implicit role applies too.
+    ops.extend(paragraph(
+        65_540,
+        65_541,
+        with(Accessibility {
+            hint: text("More"),
+            state: AccessibilityState {
+                expanded: Some(true),
+                ..AccessibilityState::default()
+            },
+            ..Accessibility::default()
+        }),
+        "Details",
+        0,
+    ));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    for (node_id, toggled, selected) in [
+        (65_536, Toggled::Mixed, Some(false)),
+        (65_537, Toggled::True, Some(true)),
+        (65_538, Toggled::False, None),
+    ] {
+        let published = node(&consumer, node_id);
+        assert_eq!(published.role(), Role::CheckBox);
+        assert_eq!(published.label().as_deref(), Some("Option"));
+        assert_eq!(published.description().as_deref(), Some("Toggles it"));
+        assert_eq!(published.toggled(), Some(toggled));
+        assert_eq!(published.is_selected(), selected);
+        assert!(published.is_disabled());
+        assert!(published.is_busy());
+        assert_eq!(published.data().is_expanded(), Some(false));
+    }
+    let bare = node(&consumer, 65_539);
+    assert_eq!(bare.label(), None);
+    assert_eq!(bare.description(), None);
+    assert_eq!(bare.toggled(), None);
+    assert_eq!(bare.is_selected(), None);
+    assert_eq!(bare.data().is_expanded(), None);
+    assert!(!bare.is_disabled());
+    assert!(!bare.is_busy());
+    let details = node(&consumer, 65_540);
+    assert_eq!(details.role(), Role::Label);
+    assert_eq!(details.value().as_deref(), Some("Details"));
+    assert_eq!(details.description().as_deref(), Some("More"));
+    assert_eq!(details.data().is_expanded(), Some(true));
+    assert_eq!(details.toggled(), None);
+}
+
+#[test]
+fn buttons_are_named_from_descendants_unless_a_label_is_declared() {
+    let button = |declaration: Option<Accessibility>| Props {
+        press: true,
+        accessibility: declaration.map(Box::new),
+        ..Props::default()
+    };
+    let mut ops = create(65_536, view(button(None)), 0);
+    ops.extend(paragraph(65_537, 65_538, Props::default(), "Save", 65_536));
+    ops.extend(create(
+        65_539,
+        view(button(Some(declared(None, Some("Store"))))),
+        0,
+    ));
+    ops.extend(paragraph(65_540, 65_541, Props::default(), "Save", 65_539));
+    // A labelled Text replaces its visible text, for itself and for the button.
+    ops.extend(create(65_542, view(button(None)), 0));
+    ops.extend(paragraph(
+        65_543,
+        65_544,
+        with(declared(None, Some("Disk"))),
+        "Save",
+        65_542,
+    ));
+    // Labelled images name buttons alongside text.
+    ops.extend(create(65_545, view(button(None)), 0));
+    ops.extend(create(
+        65_546,
+        image(with(declared(None, Some("Icon")))),
+        65_545,
+    ));
+    ops.extend(paragraph(65_547, 65_548, Props::default(), "Open", 65_545));
+    // A non-Label role on a paragraph carries the text as its name.
+    ops.extend(paragraph(
+        65_549,
+        65_550,
+        with(declared(Some(AccessibilityRole::Header), None)),
+        "Title",
+        0,
+    ));
+    ops.extend(paragraph(
+        65_551,
+        65_552,
+        with(declared(Some(AccessibilityRole::Header), Some("Chapter"))),
+        "Title",
+        0,
+    ));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    let name = |node_id| node(&consumer, node_id).label();
+    assert_eq!(name(65_536).as_deref(), Some("Save"));
+    assert_eq!(name(65_539).as_deref(), Some("Store"));
+    assert_eq!(name(65_542).as_deref(), Some("Disk"));
+    assert_eq!(node(&consumer, 65_543).value().as_deref(), Some("Disk"));
+    assert_eq!(name(65_545).as_deref(), Some("Icon Open"));
+    for (heading, expected) in [(65_549, "Title"), (65_551, "Chapter")] {
+        let heading = node(&consumer, heading);
+        assert_eq!(heading.role(), Role::Heading);
+        assert_eq!(heading.label().as_deref(), Some(expected));
+        assert_eq!(heading.value(), None);
+    }
+}
+
+#[test]
+fn images_and_text_inputs_publish_their_roles() {
+    let input = |declaration: Option<Accessibility>| {
+        Kind::TextInput(Box::new(TextInputProps {
+            props: Props {
+                accessibility: declaration.map(Box::new),
+                ..Props::default()
+            },
+            default_value: "draft".into(),
+            ..TextInputProps::default()
+        }))
+    };
+    let mut ops = create(65_536, image(Props::default()), 0);
+    ops.extend(create(65_537, image(with(declared(None, Some("Logo")))), 0));
+    ops.extend(create(
+        65_538,
+        image(with(declared(Some(AccessibilityRole::Image), None))),
+        0,
+    ));
+    ops.extend(create(
+        65_539,
+        image(Props {
+            press: true,
+            ..with(declared(None, Some("Play")))
+        }),
+        0,
+    ));
+    ops.extend(create(65_540, input(None), 0));
+    ops.extend(create(
+        65_541,
+        input(Some(declared(
+            Some(AccessibilityRole::TextBox),
+            Some("Name"),
+        ))),
+        0,
+    ));
+    ops.extend(create(
+        65_542,
+        view(with(declared(Some(AccessibilityRole::TextBox), None))),
+        0,
+    ));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    assert!(published(&consumer, 65_536).is_none());
+    let role_and_name = |node_id| {
+        let published = node(&consumer, node_id);
+        (published.role(), published.label())
+    };
+    assert_eq!(role_and_name(65_537), (Role::Image, Some("Logo".into())));
+    assert_eq!(role_and_name(65_538), (Role::Image, None));
+    assert_eq!(role_and_name(65_539), (Role::Button, Some("Play".into())));
+    assert_eq!(role_and_name(65_540), (Role::TextInput, None));
+    assert_eq!(
+        role_and_name(65_541),
+        (Role::TextInput, Some("Name".into()))
+    );
+    for field in [65_540, 65_541] {
+        assert_eq!(node(&consumer, field).value().as_deref(), Some("draft"));
+    }
+    assert_eq!(role_and_name(65_542), (Role::TextInput, None));
+    assert_eq!(node(&consumer, 65_542).value(), None);
+}
+
+fn apply(tree: &mut Tree, renderer: &mut Renderer, ops: Vec<Op>) -> super::super::Counters {
+    let before = renderer.counters();
+    let changes = tree
+        .apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        })
+        .unwrap_or_else(|error| unreachable!("test batch: {error}"));
+    renderer.apply(tree, &changes);
+    renderer.counters() - before
+}
+
+#[test]
+fn a_labelled_or_hinted_view_without_a_role_publishes_as_a_group() {
+    let mut ops = create(65_536, view(with(declared(None, Some("Summary")))), 0);
+    ops.extend(create(
+        65_537,
+        view(with(Accessibility {
+            hint: text("Totals for this month"),
+            ..Accessibility::default()
+        })),
+        0,
+    ));
+    ops.extend(create(65_538, view(Props::default()), 0));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    let summary = node(&consumer, 65_536);
+    assert_eq!(
+        (summary.role(), summary.label()),
+        (Role::Group, Some("Summary".into()))
+    );
+    assert_eq!(node(&consumer, 65_537).role(), Role::Group);
+    assert!(published(&consumer, 65_538).is_none());
+}
+
+#[test]
+fn paragraph_text_is_published_from_its_cache_and_reread_only_on_text_change() {
+    let mut tree = tree(paragraph(65_536, 65_537, Props::default(), "one", 0));
+    let renderer = Renderer::new(&tree, id(0));
+    let value = |tree: &Tree, renderer: &Renderer| node(&load(tree, renderer), 65_536).value();
+    let before = renderer.counters();
+    for _ in 0..3 {
+        assert_eq!(value(&tree, &renderer).as_deref(), Some("one"));
+    }
+    assert_eq!(
+        renderer.counters() - before,
+        super::super::Counters::default()
+    );
+    // Changed in core but not yet in derived state: the snapshot does not walk the
+    // inline subtree, so it still publishes the cached text.
+    tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![Op::Text {
+            id: id(65_537),
+            text: "two".into(),
+        }],
+    })
+    .unwrap_or_else(|error| unreachable!("test batch: {error}"));
+    assert_eq!(value(&tree, &renderer).as_deref(), Some("one"));
+    let mut renderer = Renderer::new(&tree, id(0));
+    assert_eq!(value(&tree, &renderer).as_deref(), Some("two"));
+    let work = apply(
+        &mut tree,
+        &mut renderer,
+        vec![Op::Text {
+            id: id(65_537),
+            text: "three".into(),
+        }],
+    );
+    assert_eq!(work.paragraphs, 1);
+    assert_eq!(value(&tree, &renderer).as_deref(), Some("three"));
+    let work = apply(
+        &mut tree,
+        &mut renderer,
+        vec![Op::Patch {
+            id: id(65_536),
+            props: PropsPatch {
+                accessibility: Some(Box::new(Patch::Set(declared(None, Some("label"))))),
+                ..PropsPatch::default()
+            },
+        }],
+    );
+    assert_eq!(work, super::super::Counters::default());
+    assert_eq!(value(&tree, &renderer).as_deref(), Some("label"));
+}
+
+mod random {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::HashMap;
+    use tansy_core::{NodeKind, NodeRef};
+
+    const FIRST: u64 = 65_536;
+
+    #[derive(Clone, Debug)]
+    struct Step {
+        action: u8,
+        node: u16,
+        other: u16,
+        bits: u16,
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        (0u8..8, any::<u16>(), any::<u16>(), any::<u16>()).prop_map(
+            |(action, node, other, bits)| Step {
+                action,
+                node,
+                other,
+                bits,
+            },
+        )
+    }
+
+    fn declaration(bits: u16) -> Accessibility {
+        let roles = [
+            None,
+            Some(AccessibilityRole::None),
+            Some(AccessibilityRole::Button),
+            Some(AccessibilityRole::Text),
+            Some(AccessibilityRole::Header),
+            Some(AccessibilityRole::CheckBox),
+            Some(AccessibilityRole::List),
+            Some(AccessibilityRole::TextBox),
+        ];
+        let checked = [
+            None,
+            Some(Checked::False),
+            Some(Checked::True),
+            Some(Checked::Mixed),
+        ];
+        let pick = |shift: u16, mask: u16| usize::from((bits >> shift) & mask);
+        Accessibility {
+            role: roles.get(pick(0, 7)).copied().flatten(),
+            label: (bits & 8 != 0).then(|| text("label")).flatten(),
+            hint: (bits & 16 != 0).then(|| text("hint")).flatten(),
+            // Rarer than the rest so most subtrees stay published.
+            hidden: bits & 0xE0 == 0xE0,
+            state: AccessibilityState {
+                disabled: bits & 0x100 != 0,
+                busy: false,
+                selected: (bits & 0x200 != 0).then_some(bits & 0x400 != 0),
+                checked: checked.get(pick(11, 3)).copied().flatten(),
+                expanded: (bits & 0x2000 != 0).then_some(bits & 0x4000 != 0),
+            },
+        }
+    }
+
+    fn random_props(bits: u16, other: u16) -> Props {
+        Props {
+            press: other & 1 != 0,
+            focusable: other & 2 != 0,
+            hidden: other & 0x1C == 0x1C,
+            style: Style {
+                overflow: (other & 0x20 != 0).then_some(Overflow::Hidden),
+                width: Some(Length::Points(
+                    NonNegative::new(10.0).unwrap_or_else(|error| unreachable!("{error}")),
+                )),
+                ..Style::default()
+            },
+            accessibility: (other & 0x40 != 0).then(|| Box::new(declaration(bits))),
+            ..Props::default()
+        }
+    }
+
+    fn kind(step: &Step) -> Kind {
+        let props = random_props(step.bits, step.other);
+        match step.other >> 8 & 7 {
+            0..=2 => Kind::View(props),
+            3 | 4 => Kind::Text(props),
+            5 => Kind::Raw("raw".into()),
+            6 => image(props),
+            _ => Kind::TextInput(Box::new(TextInputProps {
+                props,
+                ..TextInputProps::default()
+            })),
+        }
+    }
+
+    struct Model {
+        tree: Tree,
+        renderer: Renderer,
+        consumer: Option<accesskit_consumer::Tree>,
+        next: u64,
+    }
+
+    impl Model {
+        fn live(&self) -> Vec<NodeId> {
+            (FIRST..self.next)
+                .map(id)
+                .filter(|&node| self.tree.get(node).is_some())
+                .collect()
+        }
+
+        fn pick(&self, choice: u16, include_root: bool) -> Option<NodeId> {
+            let mut live = self.live();
+            if include_root {
+                live.push(id(0));
+            }
+            let len = live.len();
+            (len > 0).then(|| live.swap_remove(usize::from(choice) % len))
+        }
+
+        fn ops(&mut self, step: &Step) -> Vec<Op> {
+            match step.action {
+                0 | 1 => {
+                    let node = id(self.next);
+                    self.next += 1;
+                    let mut ops = vec![Op::Create {
+                        id: node,
+                        kind: kind(step),
+                    }];
+                    ops.extend(self.pick(step.node, true).map(|parent| Op::Append {
+                        parent,
+                        child: node,
+                    }));
+                    ops
+                }
+                2 | 3 => self
+                    .pick(step.node, false)
+                    .map(|node| Op::Patch {
+                        id: node,
+                        props: PropsPatch {
+                            accessibility: Some(Box::new(if step.other.is_multiple_of(4) {
+                                Patch::Reset
+                            } else {
+                                Patch::Set(declaration(step.bits))
+                            })),
+                            ..PropsPatch::default()
+                        },
+                    })
+                    .into_iter()
+                    .collect(),
+                4 => self
+                    .pick(step.node, false)
+                    .map(|node| Op::Patch {
+                        id: node,
+                        props: PropsPatch {
+                            hidden: Patch::Set(step.bits & 1 != 0),
+                            press: Patch::Set(step.bits & 2 != 0),
+                            focusable: Patch::Set(step.bits & 4 != 0),
+                            ..PropsPatch::default()
+                        },
+                    })
+                    .into_iter()
+                    .collect(),
+                5 => {
+                    // Detach then move under another node; invalid moves are rejected.
+                    let Some(node) = self.pick(step.node, false) else {
+                        return Vec::new();
+                    };
+                    let parent = self
+                        .tree
+                        .get(node)
+                        .and_then(NodeRef::parent)
+                        .map(NodeRef::id);
+                    let mut ops: Vec<_> = parent
+                        .map(|parent| Op::Remove {
+                            parent,
+                            child: node,
+                        })
+                        .into_iter()
+                        .collect();
+                    if step.bits & 1 == 0 {
+                        ops.extend(self.pick(step.other, true).map(|parent| Op::Append {
+                            parent,
+                            child: node,
+                        }));
+                    }
+                    ops
+                }
+                6 => self
+                    .pick(step.node, false)
+                    .filter(|&node| {
+                        self.tree
+                            .get(node)
+                            .is_some_and(|node| node.parent().is_none())
+                    })
+                    .map(|node| Op::Destroy { id: node })
+                    .into_iter()
+                    .collect(),
+                _ => {
+                    self.renderer.focus.target = self.pick(step.node, false);
+                    Vec::new()
+                }
+            }
+        }
+
+        /// The snapshot is a valid AccessKit tree and publishes only what it may.
+        fn check(&mut self) -> Result<(), TestCaseError> {
+            let snapshot = Snapshot::build(&self.tree, &self.renderer, Bounds::default(), 1.0);
+            let focus = snapshot.focus.map(|index| {
+                snapshot
+                    .entries
+                    .get(index.0)
+                    .unwrap_or_else(|| unreachable!("focus index"))
+                    .id
+            });
+            let update = update(snapshot);
+            let mut parents: HashMap<accesskit::NodeId, usize> = HashMap::new();
+            for (_, node) in &update.nodes {
+                for &child in node.children() {
+                    *parents.entry(child).or_default() += 1;
+                }
+            }
+            let ids: HashMap<_, _> = update.nodes.iter().map(|(id, node)| (*id, node)).collect();
+            prop_assert_eq!(ids.len(), update.nodes.len(), "unique node ids");
+            for (&child, &count) in &parents {
+                prop_assert_eq!(count, 1, "single parent for {:?}", child);
+                prop_assert!(ids.contains_key(&child), "no dangling child {:?}", child);
+            }
+            for (&node_id, node) in &ids {
+                prop_assert!(
+                    node_id == accesskit::NodeId(0) || parents.contains_key(&node_id),
+                    "no orphan {:?}",
+                    node_id
+                );
+                if node_id.0 >= FIRST {
+                    self.check_publishable(id(node_id.0), node)?;
+                }
+            }
+            prop_assert_eq!(
+                focus,
+                self.renderer
+                    .focus
+                    .target
+                    .filter(|target| { ids.contains_key(&accesskit::NodeId(target.get())) })
+            );
+            // Successive frames go through the same diff the platform adapter runs.
+            match &mut self.consumer {
+                Some(consumer) => {
+                    consumer.update_and_process_changes(
+                        update,
+                        &mut super::super::tests::Changes::default(),
+                    );
+                }
+                None => self.consumer = Some(accesskit_consumer::Tree::new(update, true)),
+            }
+            Ok(())
+        }
+
+        fn check_publishable(&self, node: NodeId, published: &Node) -> Result<(), TestCaseError> {
+            let core = self
+                .tree
+                .get(node)
+                .unwrap_or_else(|| unreachable!("published nodes are live"));
+            prop_assert!(
+                !matches!(core.kind(), NodeKind::Element(Kind::Raw(_)))
+                    && !matches!(
+                        core.parent().map(NodeRef::kind),
+                        Some(NodeKind::Element(Kind::Text(_)))
+                    ),
+                "{:?} owns no derived state",
+                node
+            );
+            let mut cursor = Some(core);
+            while let Some(ancestor) = cursor {
+                let declaration = props(ancestor).and_then(|props| props.accessibility.as_deref());
+                prop_assert!(
+                    !props(ancestor).is_some_and(|props| props.hidden)
+                        && !declaration.is_some_and(|declaration| declaration.hidden),
+                    "{:?} is inside hidden {:?}",
+                    node,
+                    ancestor.id()
+                );
+                if ancestor.parent().is_none() {
+                    prop_assert_eq!(ancestor.id(), id(0), "{:?} is attached", node);
+                }
+                cursor = ancestor.parent();
+            }
+            let declaration = props(core).and_then(|props| props.accessibility.as_deref());
+            if declaration.and_then(|declaration| declaration.role) == Some(AccessibilityRole::None)
+            {
+                // Only a clip boundary survives `none`, and it carries no semantics.
+                prop_assert!(published.clips_children());
+                prop_assert_eq!(published.role(), Role::Group);
+                prop_assert_eq!(published.label(), None);
+                prop_assert_eq!(published.description(), None);
+            }
+            Ok(())
+        }
+    }
+
+    fn run(steps: &[Step]) -> Result<(), TestCaseError> {
+        let tree = tree(Vec::new());
+        let renderer = Renderer::new(&tree, id(0));
+        let mut model = Model {
+            tree,
+            renderer,
+            consumer: None,
+            next: FIRST,
+        };
+        model.check()?;
+        for step in steps {
+            let ops = model.ops(step);
+            if let Ok(changes) = model.tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops,
+            }) {
+                model.renderer.apply(&model.tree, &changes);
+            }
+            model.check()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn random_patch_sequences_keep_the_published_tree_valid() -> TestResult {
+        let config = ProptestConfig {
+            cases: 128,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x6131_3179_6331),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        };
+        proptest::test_runner::TestRunner::new(config)
+            .run(&prop::collection::vec(step(), 1..120), |steps| run(&steps))
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}

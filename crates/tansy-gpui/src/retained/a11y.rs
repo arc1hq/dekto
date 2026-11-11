@@ -8,7 +8,9 @@ use gpui::{
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
 use std::{cell::RefCell, rc::Rc};
-use tansy_core::{NodeId, Tree};
+use tansy_core::{
+    Accessibility, AccessibilityRole, AccessibilityText, Checked, NodeId, Props, Tree,
+};
 
 /// A frame-local handoff: the host drains what its child built in prepaint.
 /// Constructed only while accessibility is active, so inactive frames allocate nothing.
@@ -51,11 +53,23 @@ impl Renderer {
         viewport: Bounds<Pixels>,
         scale: f32,
     ) -> Option<accesskit::Rect> {
+        self.accessibility_node(tree, node, viewport, scale)
+            .and_then(|node| node.bounds())
+    }
+
+    /// The node a fresh snapshot publishes for `node`, if it publishes one.
+    pub(crate) fn accessibility_node(
+        &self,
+        tree: &Tree,
+        node: NodeId,
+        viewport: Bounds<Pixels>,
+        scale: f32,
+    ) -> Option<Node> {
         Snapshot::build(tree, self, viewport, scale)
             .entries
             .into_iter()
             .find(|entry| entry.id == node)
-            .and_then(|entry| entry.node.bounds())
+            .map(|entry| entry.node)
     }
 }
 
@@ -135,35 +149,22 @@ impl Snapshot {
                 }
             });
             let properties = props(node);
-            let semantic = match &state.content {
-                Content::Paragraph(paragraph) => {
-                    let mut node = Node::new(Role::Label);
-                    node.set_value(paragraph.content());
-                    Some(node)
-                }
-                Content::View | Content::Image(_)
-                    if properties.is_some_and(|props| props.press) =>
-                {
-                    Some(Node::new(Role::Button))
-                }
-                Content::View | Content::Image(_)
-                    if properties.is_some_and(|props| props.focusable) =>
-                {
-                    Some(Node::new(Role::Group))
-                }
-                Content::Input(_) => {
-                    let mut node = Node::new(Role::TextInput);
-                    let edit = tree
-                        .edit_state(state.id)
-                        .unwrap_or_else(|| unreachable!("a TextInput owns edit state"));
-                    node.set_value(edit.text());
-                    Some(node)
-                }
-                // common_filter skips GenericContainer parents, so even a purely
-                // structural clip needs a Group to retain its clipping boundary.
-                Content::View | Content::Image(_) if state.clips => Some(Node::new(Role::Group)),
-                Content::Root | Content::View | Content::Image(_) => None,
-            };
+            let declaration = properties.and_then(|props| props.accessibility.as_deref());
+            // A hidden subtree, the focused node included, is skipped whole, so no
+            // descendant can re-parent out of it.
+            if declaration.is_some_and(|declaration| declaration.hidden) {
+                continue;
+            }
+            let semantic = match declaration.and_then(|declaration| declaration.role) {
+                Some(declared) => declared_role(declared),
+                None => implicit_role(&state.content, properties, declaration, state.clips),
+            }
+            .map_or_else(
+                // A declared `none` drops the node's semantics but not its clip: without
+                // the boundary, scrolled-out descendants would pass common_filter.
+                || state.clips.then(|| Node::new(Role::Group)),
+                |role| Some(describe(role, &state.content, tree, state.id, declaration)),
+            );
             let parent = if let Some(mut node) = semantic {
                 node.set_bounds(physical_bounds(bounds, scale));
                 if state.clips {
@@ -190,6 +191,16 @@ impl Snapshot {
     }
 
     fn publish(self, mut map: impl FnMut(NodeId) -> accesskit::NodeId) -> Publication {
+        debug_assert_eq!(
+            self.roots.len()
+                + self
+                    .entries
+                    .iter()
+                    .map(|entry| entry.children.len())
+                    .sum::<usize>(),
+            self.entries.len(),
+            "every entry has exactly one incoming edge"
+        );
         let ids: Vec<_> = self.entries.iter().map(|entry| map(entry.id)).collect();
         // The index space is created exclusively by append, in lockstep with ids.
         #[allow(clippy::indexing_slicing)]
@@ -213,6 +224,135 @@ impl Snapshot {
             focus,
         }
     }
+}
+
+/// The published role of a declared role; `None` (the `none` role) is transparent.
+fn declared_role(role: AccessibilityRole) -> Option<Role> {
+    Some(match role {
+        AccessibilityRole::None => return None,
+        AccessibilityRole::Button => Role::Button,
+        AccessibilityRole::Link => Role::Link,
+        AccessibilityRole::Text => Role::Label,
+        AccessibilityRole::Header => Role::Heading,
+        AccessibilityRole::Image => Role::Image,
+        AccessibilityRole::CheckBox => Role::CheckBox,
+        AccessibilityRole::Switch => Role::Switch,
+        AccessibilityRole::Radio => Role::RadioButton,
+        AccessibilityRole::RadioGroup => Role::RadioGroup,
+        AccessibilityRole::Tab => Role::Tab,
+        AccessibilityRole::TabList => Role::TabList,
+        AccessibilityRole::List => Role::List,
+        AccessibilityRole::Menu => Role::Menu,
+        AccessibilityRole::MenuItem => Role::MenuItem,
+        AccessibilityRole::Toolbar => Role::Toolbar,
+        AccessibilityRole::Alert => Role::Alert,
+        AccessibilityRole::TextBox => Role::TextInput,
+    })
+}
+
+/// The role a node gets without a declared one; `None` leaves it transparent.
+fn implicit_role(
+    content: &Content,
+    properties: Option<&Props>,
+    declaration: Option<&Accessibility>,
+    clips: bool,
+) -> Option<Role> {
+    let press = properties.is_some_and(|props| props.press);
+    let focusable = properties.is_some_and(|props| props.focusable);
+    let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
+    let hinted = declaration.is_some_and(|declaration| declaration.hint.is_some());
+    match content {
+        Content::Paragraph(_) => Some(Role::Label),
+        Content::Input(_) => Some(Role::TextInput),
+        Content::View | Content::Image(_) if press => Some(Role::Button),
+        // A labelled picture is content even when nothing interacts with it.
+        Content::Image(_) if labelled => Some(Role::Image),
+        Content::View | Content::Image(_) if focusable => Some(Role::Group),
+        // An author who names or describes a container means it to be read; a silent
+        // drop would waste the declaration.
+        Content::View if labelled || hinted => Some(Role::Group),
+        // common_filter skips GenericContainer parents, so even a purely structural
+        // clip needs a Group to retain its clipping boundary.
+        Content::View | Content::Image(_) if clips => Some(Role::Group),
+        Content::Root | Content::View | Content::Image(_) => None,
+    }
+}
+
+/// A published node of `role` carrying the node's text and declared semantics.
+fn describe(
+    role: Role,
+    content: &Content,
+    tree: &Tree,
+    id: NodeId,
+    declaration: Option<&Accessibility>,
+) -> Node {
+    let mut node = Node::new(role);
+    let label = declaration.and_then(|declaration| declaration.label.as_ref());
+    // The paragraph's text is cached by its derived state and re-read only when
+    // its inline content changes, so publishing it costs one copy and no walk.
+    let text = match content {
+        Content::Paragraph(paragraph) => Some(paragraph.content()),
+        Content::Input(_) => Some(
+            tree.edit_state(id)
+                .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
+                .text(),
+        ),
+        Content::Root | Content::View | Content::Image(_) => None,
+    };
+    if role == Role::Label {
+        // Consumers name a Label, and ancestors named from descendants, by its value,
+        // so a declared label replaces the visible text rather than prefixing it.
+        if let Some(value) = label.map(AccessibilityText::as_str).or(text) {
+            node.set_value(value);
+        }
+    } else {
+        if matches!(content, Content::Input(_))
+            && let Some(text) = text
+        {
+            node.set_value(text);
+        }
+        // Only a Label carries a paragraph's name in its value; any other role
+        // carries it as the name itself, as a paragraph publishes no children.
+        let paragraph = matches!(content, Content::Paragraph(_))
+            .then_some(text)
+            .flatten()
+            .filter(|text| !text.is_empty());
+        if let Some(name) = label.map(AccessibilityText::as_str).or(paragraph) {
+            node.set_label(name);
+        }
+    }
+    if role == Role::Heading {
+        // The catalogue has one undifferentiated header role.
+        node.set_level(1);
+    }
+    let Some(declaration) = declaration else {
+        return node;
+    };
+    if let Some(hint) = &declaration.hint {
+        node.set_description(hint.as_str());
+    }
+    let state = declaration.state;
+    if state.disabled {
+        node.set_disabled();
+    }
+    if state.busy {
+        node.set_busy();
+    }
+    // Tri-state fields: absent means not applicable, which differs from `false`.
+    if let Some(selected) = state.selected {
+        node.set_selected(selected);
+    }
+    if let Some(expanded) = state.expanded {
+        node.set_expanded(expanded);
+    }
+    if let Some(checked) = state.checked {
+        node.set_toggled(match checked {
+            Checked::False => accesskit::Toggled::False,
+            Checked::True => accesskit::Toggled::True,
+            Checked::Mixed => accesskit::Toggled::Mixed,
+        });
+    }
+    node
 }
 
 // GPUI synthetic nodes pass through unchanged. Bounds do not translate children;
@@ -277,7 +417,7 @@ mod tests {
         ]
     }
 
-    fn update(snapshot: Snapshot) -> accesskit::TreeUpdate {
+    pub(super) fn update(snapshot: Snapshot) -> accesskit::TreeUpdate {
         let publication = snapshot.publish(|id| accesskit::NodeId(id.get()));
         let mut host = Node::new(Role::Group);
         host.set_active_descendant(accesskit::NodeId(u64::MAX));
@@ -427,7 +567,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Changes {
+    pub(super) struct Changes {
         updated: usize,
         removed: usize,
     }
@@ -585,6 +725,7 @@ mod frame_tests {
                     id: row,
                     kind: Kind::View(Props {
                         press: true,
+                        accessibility: Some(Box::new(row_declaration(offset)?)),
                         ..Props::default()
                     }),
                 },
@@ -609,6 +750,9 @@ mod frame_tests {
         for _ in 0..3 {
             cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
         }
+        // An accessibility-only commit is no reason to build either.
+        relabel_first_row(cx, &entity)?;
+        cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
         cx.update(|_, cx| {
             let surface = entity.read(cx);
             assert!(surface.renderer.frames() > 0);
@@ -617,6 +761,13 @@ mod frame_tests {
             assert_eq!(realised.len(), 5);
             let snapshot =
                 Snapshot::build(&surface.tree, &surface.renderer, Bounds::default(), 2.0);
+            let first = snapshot
+                .entries
+                .iter()
+                .find(|entry| entry.id.get() == 65_537)
+                .unwrap_or_else(|| unreachable!("first row is realised"));
+            assert_eq!(first.node.label(), Some("Row 1"));
+            assert_eq!(first.node.description(), Some("Opens it"));
             assert_eq!(
                 snapshot
                     .entries
@@ -629,6 +780,41 @@ mod frame_tests {
             let _consumer = accesskit_consumer::Tree::new(tests_update(snapshot), true);
         });
         Ok(())
+    }
+
+    fn relabel_first_row(
+        cx: &mut gpui::VisualTestContext,
+        entity: &gpui::Entity<Surface>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let patch = Op::Patch {
+            id: NodeId::new(65_537)?,
+            props: tansy_core::PropsPatch {
+                accessibility: Some(Box::new(tansy_core::Patch::Set(row_declaration(1)?))),
+                ..tansy_core::PropsPatch::default()
+            },
+        };
+        cx.update(|_, cx| {
+            entity.update(cx, |surface, cx| {
+                surface.apply(
+                    Batch {
+                        version: PROTOCOL_VERSION,
+                        ops: vec![patch],
+                    },
+                    cx,
+                )
+            })
+        })?;
+        Ok(())
+    }
+
+    fn row_declaration(
+        offset: u64,
+    ) -> Result<tansy_core::Accessibility, Box<dyn std::error::Error>> {
+        Ok(tansy_core::Accessibility {
+            label: tansy_core::AccessibilityText::new(format!("Row {offset}"))?,
+            hint: tansy_core::AccessibilityText::new("Opens it".into())?,
+            ..tansy_core::Accessibility::default()
+        })
     }
 
     fn geometry_tree() -> Result<Tree, Box<dyn std::error::Error>> {
@@ -903,3 +1089,6 @@ mod frame_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod semantics;
