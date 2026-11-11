@@ -2745,7 +2745,12 @@ fn estimated_commit(
 ) -> TestResult {
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| -> TestResult {
-            surface.apply(batch(ops), cx)?;
+            let mut remaining = ops;
+            while !remaining.is_empty() {
+                let tail = remaining.split_off(remaining.len().min(90_000));
+                surface.apply(batch(remaining), cx)?;
+                remaining = tail;
+            }
             surface.renderer.estimate_list(id(LIST), estimate);
             cx.notify();
             Ok(())
@@ -2899,6 +2904,7 @@ fn fixed_mode_never_calls_intrinsic_layout() -> TestResult {
     let work = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
     assert_eq!(work.list_measurements, 0);
     assert_eq!(work.measurement_ancestors, 0);
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.is_empty()));
     Ok(())
 }
 
@@ -2929,7 +2935,8 @@ fn measuring_overscan_above_the_viewport_keeps_the_original_anchor_fixed() -> Te
             cx.notify();
         });
     });
-    assert_offset(cx, &entity, 1050.0);
+    // Viewport-first measurement makes the farther leading overscan row leave the window.
+    assert_offset(cx, &entity, 1030.0);
     assert_eq!(top(cx, &entity, FIRST + 50), Some(-10.0));
     assert_eq!(top(cx, &entity, FIRST + 51), Some(30.0));
     let count = cx.update(|_, cx| {
@@ -3353,5 +3360,290 @@ fn measured_rehover_defers_a_second_compute_to_the_next_native_frame() -> TestRe
     let next = cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(FIRST)));
     assert!(next.1);
     assert!((next.0 - 70.0).abs() < 1e-6);
+    Ok(())
+}
+
+fn tiny_measured_rows(count: u64, extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = rows(count, ListAxis::Vertical, Some(0.0))?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.height = Some(points(extent));
+        }
+    }
+    Ok(ops)
+}
+
+#[::core::prelude::v1::test]
+fn dense_measured_window_admits_512_and_continues_only_until_ready() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = tiny_measured_rows(50_000, 1.0)?;
+    if let Some(Op::Create {
+        kind: Kind::View(props),
+        ..
+    }) = ops.first_mut()
+    {
+        props.list = Some(config(ListAxis::Vertical, 1.0, Some(1000.0))?);
+    }
+    estimated_commit(cx, &entity, ops, 1.0)?;
+    for frame in 0..16 {
+        let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+        assert_eq!(computations.len(), 32, "frame {frame}");
+        assert_eq!(admitted, 512);
+        assert!(painted(cx, &entity, id(FIRST + 512)).is_none());
+        assert_eq!(
+            cx.update(gpui::Window::simulate_next_frame),
+            usize::from(frame < 15)
+        );
+        cx.run_until_parked();
+    }
+    assert!(cx.update(|_, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .measured_row(id(LIST), id(FIRST + 511))
+            .1
+    }));
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.counters().list_rows) < 20_000);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn huge_measured_jump_and_evicted_reconstruction_share_the_frame_limit() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, tiny_measured_rows(50_000, 1.0)?, 1.0)?;
+    wheel(cx, 25_000.0, false);
+    let (computations, _) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    assert_eq!(computations.len(), 32);
+    assert_eq!(computations.first(), Some(&id(FIRST + 25_000)));
+    assert!(computations.iter().all(|row| row.get() >= FIRST + 25_000));
+    assert_offset(cx, &entity, 25_000.0);
+    for _ in 0..4 {
+        cx.update(gpui::Window::simulate_next_frame);
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()) <= 32);
+        assert_offset(cx, &entity, 25_000.0);
+    }
+    wheel(cx, -25_000.0, false);
+    let (computations, _) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    assert_eq!(computations.len(), 32, "definite re-entry costs tokens too");
+    assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn two_measured_lists_and_a_nested_list_share_tokens_and_rotate() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = tiny_measured_rows(1000, 1.0)?;
+    for list in [100_000, 200_000] {
+        ops.extend([
+            view(
+                list,
+                Props {
+                    list: Some(config(ListAxis::Vertical, 1.0, Some(0.0))?),
+                    style: Style {
+                        shrink: Some(NonNegative::new(0.0)?),
+                        ..sized(100.0, 100.0)
+                    },
+                    ..Props::default()
+                },
+            ),
+            append(if list == 200_000 { FIRST } else { 0 }, list),
+        ]);
+        for row in 0..1000 {
+            let row_id = list + 1 + row;
+            ops.extend([
+                view(
+                    row_id,
+                    Props {
+                        style: sized(100.0, 1.0),
+                        ..Props::default()
+                    },
+                ),
+                append(list, row_id),
+            ]);
+        }
+    }
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| -> TestResult {
+            surface.apply(batch(ops), cx)?;
+            for list in [LIST, 100_000, 200_000] {
+                surface.renderer.estimate_list(id(list), 1.0);
+            }
+            cx.notify();
+            Ok(())
+        })
+    })?;
+    cx.run_until_parked();
+    let first = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    assert_eq!(first.len(), 32);
+    assert!(first.contains(&id(FIRST)));
+    assert!(first.contains(&id(100_001)));
+    assert!(
+        first.contains(&id(200_001)),
+        "nested anchor gets priority over outer visible work"
+    );
+    cx.update(gpui::Window::simulate_next_frame);
+    cx.run_until_parked();
+    let second = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    assert_eq!(second.len(), 32);
+
+    assert_ne!(
+        first.get(3).map(|row| row.get() / 1000),
+        second.first().map(|row| row.get() / 1000)
+    );
+    // Rotation eventually gives the nested viewport the bulk of the visible work.
+    let mut nested_progress = false;
+    for _ in 0..4 {
+        cx.update(gpui::Window::simulate_next_frame);
+        cx.run_until_parked();
+        let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+        assert!(computations.len() <= 32);
+        nested_progress |= computations
+            .iter()
+            .any(|row| (200_002..201_001).contains(&row.get()));
+    }
+    assert!(nested_progress);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn focus_destination_precedes_anchor_and_other_visible_rows() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| -> TestResult {
+            surface.apply(batch(tiny_measured_rows(1000, 1.0)?), cx)?;
+            surface.renderer.estimate_list(id(LIST), 1.0);
+            surface.renderer.budget_focus(&surface.tree, id(FIRST + 90));
+            cx.notify();
+            Ok(())
+        })
+    })?;
+    cx.run_until_parked();
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    assert_eq!(computations.len(), 32);
+    assert_eq!(computations.first(), Some(&id(FIRST + 90)));
+    assert_eq!(computations.get(1), Some(&id(FIRST)));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn microscopic_placeholders_have_no_press_targets_and_zero_runs_seek_to_the_end() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, tiny_measured_rows(50_000, 0.001)?, 0.001)?;
+    let (computations, admitted) = cx.update(|_, cx| entity.read(cx).renderer.row_work());
+    assert_eq!(computations.len(), 32);
+    assert_eq!(admitted, 512);
+    assert!(painted(cx, &entity, id(FIRST + 1000)).is_none());
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, _| {
+            let position = point(px(50.0), px(10.0));
+            surface.renderer.press(&surface.tree, position);
+            assert!(surface.renderer.pressed().is_empty());
+            assert!(
+                surface
+                    .renderer
+                    .release(&surface.tree, position, true)
+                    .target
+                    .is_none()
+            );
+        });
+    });
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface
+                .renderer
+                .zero_row_hints(id(LIST), (0..49_999).map(|row| id(FIRST + row)));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    assert_eq!(computations, vec![id(FIRST + 49_999)]);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn hidden_and_zero_cross_viewports_stop_measurement_continuations() -> TestResult {
+    for hidden in [true, false] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        estimated_commit(cx, &entity, tiny_measured_rows(1000, 1.0)?, 1.0)?;
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(LIST),
+                props: if hidden {
+                    PropsPatch {
+                        hidden: Patch::Set(true),
+                        ..PropsPatch::default()
+                    }
+                } else {
+                    PropsPatch {
+                        style: Patch::Set(sized(0.0, 100.0)),
+                        ..PropsPatch::default()
+                    }
+                },
+            }],
+        )?;
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.is_empty()));
+        // A callback already queued by the preceding visible frame can still arrive.
+        assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
+        cx.run_until_parked();
+        assert_eq!(cx.update(gpui::Window::simulate_next_frame), 0);
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn stale_children_become_placeholders_until_the_new_signature_is_ready() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, tiny_measured_rows(100, 1.0)?, 1.0)?;
+    for _ in 0..3 {
+        cx.update(gpui::Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+    assert!(painted(cx, &entity, id(FIRST + 90)).is_some());
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                style: Patch::Set(sized(150.0, 100.0)),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()),
+        32
+    );
+    assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, _| {
+            let position = point(px(50.0), px(90.5));
+            surface.renderer.press(&surface.tree, position);
+            assert!(surface.renderer.pressed().is_empty());
+            assert!(
+                surface
+                    .renderer
+                    .release(&surface.tree, position, true)
+                    .target
+                    .is_none()
+            );
+        });
+    });
     Ok(())
 }

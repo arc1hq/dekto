@@ -7,7 +7,7 @@ use super::nodes::{Content, Slot};
 use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
 use gpui::Window;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeRef, Tree};
 
 pub(super) use super::list_index::RowIndex;
@@ -24,7 +24,84 @@ pub(crate) struct MeasurementCounters {
     pub(crate) child_reads: u64,
 }
 
+/// Row island computations shared by every estimated list in one surface frame.
+const ROW_COMPUTATIONS_PER_FRAME: usize = 32;
+
+/// Candidate rows one estimated list may visit, and ready islands it may retain, per
+/// frame; skipped spans become placeholders.
+const MAX_ADMITTED_ROWS: usize = 512;
+
+/// Surface-wide tokens and per-list admission survive focus and rehover retries.
+pub(super) struct RowWorkBudget {
+    remaining: usize,
+    admitted: HashMap<NodeId, HashSet<NodeId>>,
+    #[cfg(test)]
+    computations: Vec<NodeId>,
+}
+
+impl Default for RowWorkBudget {
+    fn default() -> Self {
+        Self {
+            remaining: ROW_COMPUTATIONS_PER_FRAME,
+            admitted: HashMap::new(),
+            #[cfg(test)]
+            computations: Vec::new(),
+        }
+    }
+}
+
+impl RowWorkBudget {
+    fn admit(&mut self, list: NodeId, row: NodeId) -> bool {
+        let admitted = self.admitted.entry(list).or_default();
+        if admitted.contains(&row) {
+            return true;
+        }
+        admitted.len() < MAX_ADMITTED_ROWS && admitted.insert(row)
+    }
+
+    fn take(&mut self) -> bool {
+        if self.remaining == 0 {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+}
+
 impl Renderer {
+    /// Seeds a retained zero run without realizing its rows for cursor tests.
+    #[cfg(test)]
+    pub(crate) fn zero_row_hints(&mut self, list: NodeId, rows: impl Iterator<Item = NodeId>) {
+        let index = self
+            .list_indices
+            .get_mut(&list)
+            .unwrap_or_else(|| unreachable!("test list exists"));
+        for row in rows {
+            assert!(index.set_extent(row, 0.0));
+        }
+    }
+
+    /// Queues an explicit destination before the test frame starts.
+    #[cfg(test)]
+    pub(crate) fn budget_focus(&mut self, tree: &Tree, target: NodeId) {
+        self.change_focus(tree, Some(target), true);
+        self.focus.reveal = Some(target);
+    }
+
+    /// Current frame island computations and per-list admission, including retries.
+    #[cfg(test)]
+    pub(crate) fn row_work(&self) -> (Vec<NodeId>, usize) {
+        (
+            self.row_work.computations.clone(),
+            self.row_work
+                .admitted
+                .values()
+                .map(HashSet::len)
+                .max()
+                .unwrap_or(0),
+        )
+    }
+
     /// Returns cumulative measurement work without changing native state.
     #[cfg(test)]
     pub(crate) fn measurement_counters(&self) -> MeasurementCounters {
@@ -678,6 +755,8 @@ impl Renderer {
     }
 
     /// Lays out `lists` as `layout_lists` does, plus any list realized inside their rows.
+    // Rotation slices are bounded by the current vector length and peer count.
+    #[allow(clippy::indexing_slicing)]
     pub(super) fn layout_list_set(
         &mut self,
         tree: &Tree,
@@ -685,44 +764,96 @@ impl Renderer {
         scale: f32,
         window: &Window,
     ) {
-        let mut visited = HashSet::new();
-        while !lists.is_empty() {
-            // Outer lists must realize and lay out rows before nested viewports are known.
-            lists.sort_by_cached_key(|&slot| {
-                std::iter::successors(Some(live(tree, self.nodes.get(slot).id)), |node| {
-                    node.parent()
-                })
-                .count()
-            });
-            let tickets: Vec<_> = lists
-                .drain(..)
-                .map(|slot| self.nodes.ticket(slot))
+        let initial: Vec<_> = lists.iter().map(|&slot| self.nodes.ticket(slot)).collect();
+        let phases = if self.estimated_lists.is_empty() {
+            1
+        } else {
+            4
+        };
+        let mut fixed_visited = HashSet::new();
+        for phase in 0..phases {
+            self.row_phase = phase;
+            lists = initial
+                .iter()
+                .filter_map(|&ticket| self.nodes.redeem(ticket))
                 .collect();
-            for ticket in tickets {
-                // An outer list laid out earlier in this pass may have released it.
-                let Some(slot) = self.nodes.redeem(ticket) else {
-                    continue;
-                };
-                if !visited.insert(self.nodes.get(slot).id) {
-                    continue;
+            let mut visited = HashSet::new();
+            while !lists.is_empty() {
+                // Outer lists must realize and lay out rows before nested viewports are known.
+                lists.sort_by_cached_key(|&slot| {
+                    let identity = self.nodes.get(slot).id;
+                    let depth =
+                        std::iter::successors(Some(live(tree, self.nodes.get(slot).id)), |node| {
+                            node.parent()
+                        })
+                        .count();
+                    (depth, identity)
+                });
+                if phase >= 2 {
+                    // Discovery already ran outer-first; rotate all known viewports now,
+                    // including nested ones, so depth cannot starve visible row work.
+                    lists.sort_by_key(|&slot| self.nodes.get(slot).id);
+                    let rotation =
+                        usize::try_from(self.measurement_frame).unwrap_or(0) % lists.len();
+                    lists.rotate_left(rotation);
                 }
-                if self.shown(tree, self.nodes.get(slot).id) {
-                    self.layout_list(tree, slot, scale, window);
-                } else {
-                    // Explicit overscan must not realize rows of a hidden or detached list.
-                    for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
-                        self.release_row(tree, row);
+                // Rotate peers at each depth without allowing children ahead of discovery.
+                let mut start = 0;
+                while phase < 2 && !self.estimated_lists.is_empty() && start < lists.len() {
+                    let depth = self.list_depth(tree, lists[start]);
+                    let end = start
+                        + lists[start..]
+                            .iter()
+                            .take_while(|&&slot| self.list_depth(tree, slot) == depth)
+                            .count();
+                    let peers = &mut lists[start..end];
+                    let rotation =
+                        usize::try_from(self.measurement_frame).unwrap_or(0) % peers.len();
+                    peers.rotate_left(rotation);
+                    start = end;
+                }
+                let tickets: Vec<_> = lists
+                    .drain(..)
+                    .map(|slot| self.nodes.ticket(slot))
+                    .collect();
+                for ticket in tickets {
+                    // An outer list laid out earlier in this pass may have released it.
+                    let Some(slot) = self.nodes.redeem(ticket) else {
+                        continue;
+                    };
+                    if !visited.insert(self.nodes.get(slot).id) {
+                        continue;
+                    }
+                    if self.shown(tree, self.nodes.get(slot).id) {
+                        let id = self.nodes.get(slot).id;
+                        if self.estimated_lists.contains(&id) || fixed_visited.insert(id) {
+                            self.layout_list(tree, slot, scale, window);
+                        }
+                    } else {
+                        // Explicit overscan must not realize rows of a hidden or detached list.
+                        for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
+                            self.release_row(tree, row);
+                        }
                     }
                 }
+                // Only rows realized above can hold lists not yet laid out in this call.
+                lists = self
+                    .scrollers
+                    .iter()
+                    .copied()
+                    .filter(|&slot| {
+                        self.is_list(slot) && !visited.contains(&self.nodes.get(slot).id)
+                    })
+                    .collect();
             }
-            // Only rows realized above can hold lists not yet laid out in this call.
-            lists = self
-                .scrollers
-                .iter()
-                .copied()
-                .filter(|&slot| self.is_list(slot) && !visited.contains(&self.nodes.get(slot).id))
-                .collect();
         }
+    }
+
+    fn list_depth(&self, tree: &Tree, slot: Slot) -> usize {
+        std::iter::successors(Some(live(tree, self.nodes.get(slot).id)), |node| {
+            node.parent()
+        })
+        .count()
     }
 
     /// Main-axis geometry of list `slot` from its laid-out box and current index, in
@@ -1063,8 +1194,9 @@ impl Renderer {
         });
     }
 
-    /// Corrects only current candidates. Each rank is scheduled at most once;
-    /// changed bounds enqueue only the newly exposed intervals, not all siblings.
+    /// Measures admitted rows in surface priority order, preserving the keyed anchor.
+    // Keep token acquisition, measurement, anchoring and publication in one ordered transaction.
+    #[allow(clippy::too_many_lines)]
     fn layout_measured_list(
         &mut self,
         tree: &Tree,
@@ -1086,26 +1218,30 @@ impl Renderer {
             .list_indices
             .get_mut(&id)
             .unwrap_or_else(|| unreachable!("list index"));
-        index.intrinsic_layouts = 0;
+        if self.row_phase == 0 {
+            index.intrinsic_layouts = 0;
+        }
         let position = Position::capture(index, anchor_geometry, offset);
         let old_extent = anchor_row(position)
             .and_then(|row| index.row_info(row))
             .map_or(0.0, |(_, extent)| extent);
-        let mut bounds = measured_bounds(index, geometry, offset);
-        let mut candidates = CandidateWork::default();
-        candidates.enqueue(bounds.clone());
-        let mut realized = std::mem::take(&mut self.nodes.get_mut(slot).children);
-        while let Some(rank) = candidates.pending.pop_first() {
-            if !bounds.contains(&rank) {
+        let mut processed = HashSet::new();
+        let mut candidates: VecDeque<_> =
+            self.measured_candidates(tree, id, geometry, offset).into();
+        while let Some((row_id, priority)) = candidates.pop_front() {
+            if priority != self.row_phase || !processed.insert(row_id) {
                 continue;
             }
-            let index = self
+            let previous_extent = self
                 .list_indices
                 .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
-            let row_id = index
-                .select(rank)
-                .unwrap_or_else(|| unreachable!("candidate ranks exist"));
+                .unwrap_or_else(|| unreachable!("list index"))
+                .row_info(row_id)
+                .unwrap_or_else(|| unreachable!("indexed row"))
+                .1;
+            if !self.row_work.admit(id, row_id) {
+                break;
+            }
             let row_props = props(live(tree, row_id)).unwrap_or_else(|| unreachable!("row props"));
             let effective = super::overlay::effective(row_props, self.activity(row_id, row_props));
             let cross = row_cross(geometry, &effective, window.scale_factor());
@@ -1113,61 +1249,208 @@ impl Renderer {
                 .list_indices
                 .get_mut(&id)
                 .unwrap_or_else(|| unreachable!("list index"));
-            if !index.needs_measurement(row_id, cross, self.measurement_frame) {
-                self.measurement_pending |= !index.measured(row_id);
+            let needs_measurement = index.needs_measurement(row_id, cross, self.measurement_frame);
+            let valid = index.measured(row_id);
+            let existing = self.nodes.slot(row_id);
+            let dirty = existing.is_none_or(|row| self.layout.dirty(self.nodes.get(row).layout));
+            if !needs_measurement && (!valid || !dirty) {
                 continue;
             }
-            index.attempted(row_id, self.measurement_frame);
-            self.remember_measurement_styles(live(tree, row_id));
-            let existing = self.nodes.slot(row_id).is_some();
-            let row = self.realize_row(tree, row_id, slot);
-            if !existing {
-                realized.push(row);
+            if !self.row_work.take() {
+                continue;
             }
-            self.convert_styles(tree, window.scale_factor());
-            let measured = self
-                .layout_row(tree, row, RowLayout::Measure, geometry, window)
-                .unwrap_or_else(|| unreachable!("intrinsic layout returns an extent"));
-            let index = self
-                .list_indices
-                .get_mut(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
-            index.intrinsic_layouts += 1;
             #[cfg(test)]
             {
-                self.measurement_work.list_measurements += 1;
+                self.row_work.computations.push(row_id);
             }
-            if !index.accept_measurement(row_id, measured) {
-                continue;
-            }
-            // Keep the original keyed position until all corrections finish. At
-            // the origin retain the existing no-anchor rule.
-            let corrected = if offset == 0.0 {
-                0.0
+            let row = self.realize_row(tree, row_id, slot);
+            self.convert_styles(tree, window.scale_factor());
+            if needs_measurement {
+                self.list_indices
+                    .get_mut(&id)
+                    .unwrap_or_else(|| unreachable!("list index"))
+                    .attempted(row_id, self.measurement_frame);
+                self.remember_measurement_styles(live(tree, row_id));
+                let measured = self
+                    .layout_row(tree, row, RowLayout::Measure, geometry, window)
+                    .unwrap_or_else(|| unreachable!("intrinsic extent"));
+                let index = self
+                    .list_indices
+                    .get_mut(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                index.intrinsic_layouts += 1;
+                #[cfg(test)]
+                {
+                    self.measurement_work.list_measurements += 1;
+                }
+                if !index.accept_measurement(row_id, measured) {
+                    self.release_row(tree, row);
+                    continue;
+                }
+                let corrected = if offset == 0.0 {
+                    0.0
+                } else {
+                    position.measured_offset(index, anchor_geometry, old_extent)
+                };
+                let length = index.total(
+                    geometry.gap,
+                    f64::from(geometry.start),
+                    f64::from(geometry.end),
+                );
+                let scroll = self
+                    .nodes
+                    .get_mut(slot)
+                    .scroll
+                    .as_mut()
+                    .unwrap_or_else(|| unreachable!("lists scroll"));
+                scroll.clamp_logical(along(
+                    axis,
+                    (length - f64::from(geometry.viewport)).max(0.0),
+                ));
+                scroll.place_logical(along(axis, corrected));
+                if previous_extent.to_bits() != measured.to_bits() {
+                    candidates = self
+                        .measured_candidates(tree, id, geometry, corrected)
+                        .into();
+                }
             } else {
-                position.measured_offset(index, anchor_geometry, old_extent)
-            };
-            let length = index.total(
-                geometry.gap,
-                f64::from(geometry.start),
-                f64::from(geometry.end),
-            );
-            let scroll = self
-                .nodes
-                .get_mut(slot)
-                .scroll
-                .as_mut()
-                .unwrap_or_else(|| unreachable!("lists scroll"));
-            scroll.clamp_logical(along(
-                axis,
-                (length - f64::from(geometry.viewport)).max(0.0),
-            ));
-            scroll.place_logical(along(axis, corrected));
-            let next = measured_bounds(index, geometry, corrected);
-            candidates.enqueue(next.clone());
-            bounds = next;
+                let extent = self
+                    .list_indices
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("list index"))
+                    .row_info(row_id)
+                    .unwrap_or_else(|| unreachable!("indexed row"))
+                    .1;
+                self.layout_row(
+                    tree,
+                    row,
+                    RowLayout::Place(0.0),
+                    ListGeometry { extent, ..geometry },
+                    window,
+                );
+            }
+            // Publish readiness immediately; subsequent phases can discover nested lists.
+            if !self.nodes.get(slot).children.contains(&row) {
+                self.nodes.get_mut(slot).children.push(row);
+            }
         }
-        self.place_measured_window(tree, slot, geometry, bounds, realized, window);
+        self.place_measured_window(tree, slot, geometry, window);
+    }
+
+    /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work.
+    fn measured_candidates(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+    ) -> Vec<(NodeId, u8)> {
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let bounds = measured_bounds(index, geometry, offset);
+        if bounds.is_empty() {
+            return Vec::new();
+        }
+        let mut candidates = Vec::new();
+        let mut selected = HashSet::new();
+        let focus_row = self.pending_list_row(tree, id);
+        let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
+        let center = anchor.or_else(|| index.select(bounds.start));
+        let mut append = |row, priority| {
+            if bounds.contains(&index.rank(row)) && selected.insert(row) {
+                candidates.push((row, priority));
+            }
+        };
+        if let Some(row) = focus_row {
+            append(row, 0);
+        }
+        if let Some(row) = anchor {
+            append(row, 1);
+        }
+        let distance = |row| {
+            let start = row_start(index, row, geometry);
+            let end = start + row_extent(index, row, geometry);
+            (offset - end)
+                .max(start - offset - f64::from(geometry.viewport))
+                .max(0.0)
+        };
+        if let Some(admitted) = self
+            .row_work
+            .admitted
+            .get(&id)
+            .filter(|rows| rows.len() == MAX_ADMITTED_ROWS)
+        {
+            let mut bounded: Vec<_> = admitted
+                .iter()
+                .copied()
+                .filter(|&row| {
+                    index
+                        .row_info(row)
+                        .is_some_and(|(visible, extent)| visible && extent > 0.0)
+                        && bounds.contains(&index.rank(row))
+                })
+                .map(|row| {
+                    (
+                        row,
+                        if Some(row) == focus_row {
+                            0
+                        } else if Some(row) == anchor {
+                            1
+                        } else if distance(row) == 0.0 {
+                            2
+                        } else {
+                            3
+                        },
+                    )
+                })
+                .collect();
+            bounded.sort_by(|&(left, left_priority), &(right, right_priority)| {
+                left_priority
+                    .cmp(&right_priority)
+                    .then_with(|| distance(left).total_cmp(&distance(right)))
+                    .then_with(|| index.rank(left).cmp(&index.rank(right)))
+            });
+            return bounded;
+        }
+        let mut right = center;
+        let mut left = center.and_then(|row| index.positive_neighbor(row, false));
+        while candidates.len() < MAX_ADMITTED_ROWS {
+            right = right.filter(|&row| bounds.contains(&index.rank(row)));
+            left = left.filter(|&row| bounds.contains(&index.rank(row)));
+            let row = match (left, right) {
+                (None, None) => break,
+                (Some(before), Some(after)) if distance(before) < distance(after) => {
+                    left = index.positive_neighbor(before, false);
+                    before
+                }
+                (_, Some(after)) => {
+                    right = index.positive_neighbor(after, true);
+                    after
+                }
+                (Some(before), None) => {
+                    left = index.positive_neighbor(before, false);
+                    before
+                }
+            };
+            let priority = if distance(row) == 0.0 { 2 } else { 3 };
+            if selected.insert(row) {
+                candidates.push((row, priority));
+            }
+        }
+        candidates
+    }
+
+    fn pending_list_row(&self, tree: &Tree, list: NodeId) -> Option<NodeId> {
+        let mut child = live(tree, self.focus.reveal?);
+        while let Some(parent) = child.parent() {
+            if parent.id() == list {
+                return Some(child.id());
+            }
+            child = parent;
+        }
+        None
     }
 
     fn place_measured_window(
@@ -1175,51 +1458,64 @@ impl Renderer {
         tree: &Tree,
         slot: Slot,
         geometry: ListGeometry,
-        bounds: std::ops::Range<usize>,
-        realized: Vec<Slot>,
         window: &Window,
     ) {
         let id = self.nodes.get(slot).id;
-        let axis = geometry.axis;
-        let offset = main_axis(self.list_offset(id), axis);
-        let index = self
-            .list_indices
-            .get(&id)
-            .unwrap_or_else(|| unreachable!("list index"));
-        let desired: Vec<_> = index
-            .range(bounds.start, bounds.len())
-            .map(|row| MeasuredPlacement {
-                row,
-                start: index.start(row, geometry.gap, f64::from(geometry.start)),
-                extent: index
-                    .row_info(row)
-                    .unwrap_or_else(|| unreachable!("indexed row"))
-                    .1,
-            })
-            .collect();
-        let wanted: HashSet<_> = desired.iter().map(|placement| placement.row).collect();
-        for row in realized {
-            if !wanted.contains(&self.nodes.get(row).id) {
-                self.release_row(tree, row);
+        let offset = main_axis(self.list_offset(id), geometry.axis);
+        let candidates = self.measured_candidates(tree, id, geometry, offset);
+        let mut ready = Vec::new();
+        for (row_id, _) in candidates {
+            if !self.row_work.admit(id, row_id) {
+                continue;
+            }
+            let index = self
+                .list_indices
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("list index"));
+            let row = self.nodes.slot(row_id);
+            if index.measured(row_id)
+                && row.is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout))
+            {
+                ready.push(MeasuredPlacement {
+                    row: row_id,
+                    start: index.start(row_id, geometry.gap, f64::from(geometry.start)),
+                    extent: row_extent(index, row_id, geometry),
+                });
+            } else if self.row_phase == 3 {
+                self.measurement_pending = true;
             }
         }
-        for MeasuredPlacement {
-            row: row_id,
-            start,
-            extent,
-        } in desired
-        {
-            let row = self.realize_row(tree, row_id, slot);
-            self.convert_styles(tree, window.scale_factor());
-            self.layout_row(
-                tree,
-                row,
-                RowLayout::Place(crate::style::number(
-                    (start - offset) * f64::from(window.scale_factor()),
-                )),
-                ListGeometry { extent, ..geometry },
-                window,
+        let wanted: HashSet<_> = ready.iter().map(|placement| placement.row).collect();
+        for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
+            if !wanted.contains(&self.nodes.get(row).id) {
+                if self.row_phase == 3 {
+                    self.release_row(tree, row);
+                } else {
+                    self.nodes.get_mut(slot).children.push(row);
+                }
+            }
+        }
+        ready.sort_by(|left, right| left.start.total_cmp(&right.start));
+        for placement in ready {
+            let row = self
+                .nodes
+                .slot(placement.row)
+                .unwrap_or_else(|| unreachable!("ready island exists"));
+            let row_props =
+                props(live(tree, placement.row)).unwrap_or_else(|| unreachable!("row props"));
+            let effective =
+                super::overlay::effective(row_props, self.activity(placement.row, row_props));
+            let local = ListGeometry {
+                extent: placement.extent,
+                ..geometry
+            }
+            .row_placement(
+                &effective,
+                device_position(placement.start, offset, window.scale_factor()),
+                window.scale_factor(),
             );
+            self.layout
+                .force_row_bounds(self.nodes.get(row).layout, local);
             self.nodes.get_mut(slot).children.push(row);
         }
     }
@@ -1289,10 +1585,15 @@ impl Renderer {
             if position >= geometry.length {
                 return;
             }
-            if let Some(&row) = rank
-                .checked_sub(window_start)
-                .and_then(|place| window.get(place))
-            {
+            let realized = if geometry.estimated {
+                // Admission leaves holes; a rank offset no longer identifies an island.
+                self.nodes.slot(id)
+            } else {
+                rank.checked_sub(window_start)
+                    .and_then(|place| window.get(place))
+                    .copied()
+            };
+            if let Some(row) = realized {
                 debug_assert_eq!(id, self.nodes.get(row).id);
                 rows.push(AccessibleRow {
                     id,
@@ -1486,55 +1787,6 @@ struct MeasuredPlacement {
     extent: f64,
 }
 
-/// Covered intervals let a changing window skip ranks already scheduled as a
-/// whole span. Repeated expansion/contraction must not rescan an old large window.
-#[derive(Default)]
-struct CandidateWork {
-    pending: BTreeSet<usize>,
-    scheduled: BTreeMap<usize, usize>,
-}
-
-impl CandidateWork {
-    fn enqueue(&mut self, range: std::ops::Range<usize>) {
-        if range.is_empty() {
-            return;
-        }
-        let mut cursor = range.start;
-        while cursor < range.end {
-            if let Some((_, &end)) = self.scheduled.range(..=cursor).next_back()
-                && end > cursor
-            {
-                cursor = end;
-                continue;
-            }
-            let next = self
-                .scheduled
-                .range(cursor..)
-                .next()
-                .map_or(range.end, |(&start, _)| start.min(range.end));
-            self.pending.extend(cursor..next);
-            cursor = next;
-        }
-        let start = self
-            .scheduled
-            .range(..=range.start)
-            .next_back()
-            .filter(|&(_, &end)| end >= range.start)
-            .map_or(range.start, |(&start, _)| start);
-        let overlaps: Vec<_> = self
-            .scheduled
-            .range(start..=range.end)
-            .map(|(&start, &end)| start..end)
-            .collect();
-        let mut end = range.end;
-        for covered in overlaps {
-            self.scheduled.remove(&covered.start);
-            end = end.max(covered.end);
-        }
-        self.scheduled.insert(start, end);
-    }
-}
-
 #[derive(Clone, Copy)]
 enum RowLayout {
     Place(f32),
@@ -1584,7 +1836,7 @@ fn measured_bounds(
     geometry: ListGeometry,
     offset: f64,
 ) -> std::ops::Range<usize> {
-    if geometry.viewport <= 0.0 {
+    if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
         return 0..0;
     }
     let lower = (offset - geometry.overscan).max(0.0);
@@ -1865,32 +2117,18 @@ mod measurement_tests {
     use super::*;
 
     #[test]
-    fn changing_windows_schedule_each_rank_once_and_skip_covered_spans() {
-        let mut work = CandidateWork::default();
-        work.enqueue(100..200);
-        assert_eq!(work.pending.len(), 100);
-        work.pending.clear();
-        work.enqueue(125..175);
-        work.enqueue(50..125);
-        work.enqueue(175..250);
-        assert_eq!(work.pending.len(), 100);
-        assert_eq!(
-            work.scheduled
-                .iter()
-                .map(|(&start, &end)| start..end)
-                .collect::<Vec<_>>(),
-            vec![50..250]
-        );
-        work.pending.clear();
-        work.enqueue(75..225);
-        assert!(work.pending.is_empty());
-        work.enqueue(500..510);
-        work.pending.clear();
-        work.enqueue(240..505);
-        assert_eq!(work.pending.len(), 250);
-        assert_eq!(work.scheduled.len(), 1);
-        work.pending.clear();
-        work.enqueue(50..510);
-        assert!(work.pending.is_empty());
+    fn surface_tokens_are_shared_and_admission_is_per_list() -> Result<(), tansy_core::ValueError> {
+        let mut budget = RowWorkBudget::default();
+        for index in 0..512 {
+            assert!(budget.admit(NodeId::new(1)?, NodeId::new(index + 10)?));
+        }
+        assert!(!budget.admit(NodeId::new(1)?, NodeId::new(999)?));
+        assert!(budget.admit(NodeId::new(2)?, NodeId::new(999)?));
+        for _ in 0..32 {
+            assert!(budget.take());
+        }
+        assert!(!budget.take());
+        assert!(!budget.take());
+        Ok(())
     }
 }

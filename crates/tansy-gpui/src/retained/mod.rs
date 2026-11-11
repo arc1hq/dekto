@@ -310,6 +310,9 @@ pub(crate) struct Renderer {
     measurement_frame: u64,
     measurement_retry: Option<u64>,
     measurement_pending: bool,
+    row_work: list::RowWorkBudget,
+    row_phase: u8,
+    continuation_frame: Option<u64>,
     #[cfg(test)]
     measurement_work: list::MeasurementCounters,
 }
@@ -346,6 +349,9 @@ impl Renderer {
             measurement_frame: 0,
             measurement_retry: None,
             measurement_pending: false,
+            row_work: list::RowWorkBudget::default(),
+            row_phase: 0,
+            continuation_frame: None,
             #[cfg(test)]
             measurement_work: list::MeasurementCounters::default(),
         };
@@ -907,7 +913,11 @@ impl Renderer {
     /// Converts queued styles at the frame's scale and lays out the visible tree.
     /// Visits: queued nodes, then Taffy's dirtied paths and their direct children.
     pub(crate) fn layout(&mut self, tree: &Tree, bounds: Bounds<Pixels>, window: &Window) {
-        self.measurement_frame = self.measurement_retry.take().unwrap_or(self.frame);
+        let retry = self.measurement_retry.take();
+        self.measurement_frame = retry.unwrap_or(self.frame);
+        if retry.is_none() {
+            self.row_work = list::RowWorkBudget::default();
+        }
         self.measurement_pending = false;
         let scale = window.scale_factor();
         if self.scale.map(f32::to_bits) != Some(scale.to_bits()) {
@@ -944,8 +954,8 @@ impl Renderer {
                 self.clamp_scrollers(scale);
             }
         }
-        if self.measurement_pending {
-            // One continuation for a row dirtied by rehover after its compute this frame.
+        if self.measurement_pending && self.continuation_frame != Some(self.measurement_frame) {
+            self.continuation_frame = Some(self.measurement_frame);
             window.request_animation_frame();
         }
     }
