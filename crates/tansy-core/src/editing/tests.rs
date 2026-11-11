@@ -551,7 +551,6 @@ fn word_commands_follow_unicode_segments_and_snap_graphemes() -> Result<(), Edit
         "hello, 世界 ",
         "hello, 世",
         "hello, ",
-        "hello",
         "",
     ] {
         state.apply(EditCommand::MoveWordLeft { extend: false }, MAX_TEXT_BYTES)?;
@@ -859,5 +858,49 @@ fn history_oversized_single_unit_is_dropped_whole() -> Result<(), EditError> {
         EditEffect::Unchanged
     );
     assert_eq!(state, before);
+    Ok(())
+}
+
+#[test]
+fn word_commands_preserve_uax_cjk_and_emoji_stops() -> Result<(), EditError> {
+    for (text, stops) in [
+        ("中文世界", &[0, 1, 2, 3, 4][..]),
+        ("かなカナ", &[0, 1, 2, 4][..]),
+        ("hi😀there", &[0, 2, 4, 9][..]),
+    ] {
+        for (&start, &end) in stops.iter().zip(stops.iter().skip(1)) {
+            for forward in [false, true] {
+                let (position, target) = if forward { (start, end) } else { (end, start) };
+                for delete in [false, true] {
+                    let mut state = EditState::new(text, None)?;
+                    command(
+                        &mut state,
+                        EditCommand::Select {
+                            anchor: Utf16Offset(position),
+                            head: Utf16Offset(position),
+                        },
+                    )?;
+                    let edit = match (forward, delete) {
+                        (true, false) => EditCommand::MoveWordRight { extend: false },
+                        (false, false) => EditCommand::MoveWordLeft { extend: false },
+                        (true, true) => EditCommand::DeleteWord,
+                        (false, true) => EditCommand::BackspaceWord,
+                    };
+                    command(&mut state, edit)?;
+                    let start = utf16_to_utf8(text, Utf16Offset(start)).0;
+                    let end = utf16_to_utf8(text, Utf16Offset(end)).0;
+                    if delete {
+                        assert_eq!(state.text(), format!("{}{}", &text[..start], &text[end..]));
+                        assert_eq!(state.selection(), Selection::caret(start));
+                    } else {
+                        assert_eq!(
+                            state.selection().head,
+                            utf16_to_utf8(text, Utf16Offset(target))
+                        );
+                    }
+                }
+            }
+        }
+    }
     Ok(())
 }

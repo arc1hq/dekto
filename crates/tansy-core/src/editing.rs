@@ -1,12 +1,20 @@
 //! Bounded, single-line native editing with scalar-safe IME ranges and grapheme moves.
+//!
+//! Word commands skip ASCII punctuation separators using `AppKit`'s Latin boundaries.
+//! CJK and emoji retain UAX #29 segmentation and grapheme snapping: `AppKit` instead
+//! uses dictionary CJK boundaries, skips emoji during moves, and treats emoji word
+//! deletion separately from movement. Those native differences remain unsupported.
 
 use std::ops::Range;
 
 mod history;
+#[cfg(test)]
+mod word_tests;
+mod words;
 use history::{History, Origin};
 
 use thiserror::Error;
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
 use crate::MAX_TEXT_BYTES;
 
@@ -144,12 +152,12 @@ pub enum EditCommand<'a> {
         /// Keep the anchor (Shift).
         extend: bool,
     },
-    /// Moves to the preceding Unicode word segment, skipping whitespace.
+    /// Moves to the preceding word start, skipping whitespace and ASCII separators.
     MoveWordLeft {
         /// Keep the anchor (Shift).
         extend: bool,
     },
-    /// Moves to the following Unicode word segment, skipping whitespace.
+    /// Moves to the following word end, skipping whitespace and ASCII separators.
     MoveWordRight {
         /// Keep the anchor (Shift).
         extend: bool,
@@ -658,10 +666,10 @@ impl EditState {
             EditCommand::Home { extend } => self.home(extend),
             EditCommand::End { extend } => self.end(extend),
             EditCommand::SelectAll => self.select_all(),
-            EditCommand::MoveWordLeft { extend } => self.move_to(self.word_left(), extend),
-            EditCommand::MoveWordRight { extend } => self.move_to(self.word_right(), extend),
-            EditCommand::BackspaceWord => self.delete_to(self.word_left(), false),
-            EditCommand::DeleteWord => self.delete_to(self.word_right(), true),
+            EditCommand::MoveWordLeft { extend } => self.move_to(self.word_left(false), extend),
+            EditCommand::MoveWordRight { extend } => self.move_to(self.word_right(false), extend),
+            EditCommand::BackspaceWord => self.delete_to(self.word_left(true), false),
+            EditCommand::DeleteWord => self.delete_to(self.word_right(true), true),
             EditCommand::BackspaceToStart => self.delete_to(0, false),
             // Deletion only shrinks the text, so no byte budget can refuse it.
             EditCommand::Backspace => self.backspace(),
@@ -719,28 +727,28 @@ impl EditState {
         self.delete_range(range)
     }
 
-    // UAX #29 segments retain punctuation, ideographs and emoji as navigation stops.
-    // Only whitespace is skipped; grapheme snapping also covers platform scalar carets.
-    fn word_left(&self) -> usize {
-        let target = self
-            .text
-            .split_word_bound_indices()
-            .take_while(|(offset, _)| *offset < self.selection.head.0)
-            .filter(|(_, segment)| !segment.chars().all(char::is_whitespace))
+    fn word_left(&self, deleting: bool) -> usize {
+        // AppKit backward word deletion treats a decimal point before a digit as
+        // its own unit, even though movement traverses the entire numeric word.
+        if deleting && words::decimal_point_before(&self.text, self.selection.head.0) {
+            return self.previous_boundary(self.selection.head.0);
+        }
+        let target = words::ranges(&self.text, deleting)
+            .take_while(|range| range.start < self.selection.head.0)
             .last()
-            .map_or(0, |(offset, _)| offset);
+            .map_or(0, |range| range.start);
+        let target = if deleting && words::decimal_point_before(&self.text, target) {
+            self.previous_boundary(target)
+        } else {
+            target
+        };
         self.floor_boundary(target)
     }
 
-    fn word_right(&self) -> usize {
-        let target = self
-            .text
-            .split_word_bound_indices()
-            .find(|(offset, segment)| {
-                offset + segment.len() > self.selection.head.0
-                    && !segment.chars().all(char::is_whitespace)
-            })
-            .map_or(self.text.len(), |(offset, segment)| offset + segment.len());
+    fn word_right(&self, deleting: bool) -> usize {
+        let target = words::ranges(&self.text, deleting)
+            .find(|range| range.end > self.selection.head.0)
+            .map_or(self.text.len(), |range| range.end);
         self.ceil_boundary(target)
     }
 
