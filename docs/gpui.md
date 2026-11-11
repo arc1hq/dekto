@@ -420,6 +420,64 @@ and BGRA preservation tests (crates/tansy-gpui/src/retained/image.rs:491), then 
 red/blue/translucent image on screen. Upstream ask: typed BGRA frame constructor and
 fallible frame validation at the public paint boundary.
 
+### 13. macOS adapter focus state, platform filter and AXFocused=false
+
+Tansy's update is correct at the source: the focus-host div is GPUI's focus
+(crates/gpui/src/elements/div.rs:2427; crates/gpui/src/window/a11y.rs:564), its
+active descendant is the Tansy node (crates/tansy-gpui/src/retained/a11y.rs:708), and
+the consumer resolves that to the focus (accesskit_consumer-0.38.0/src/tree.rs:544).
+The macOS adapter still reports nothing focused. GPUI makes the window key inside
+`open_window` (crates/gpui_macos/src/window.rs:1314; crates/gpui/src/window.rs:1677)
+and only then calls `a11y_init` (crates/gpui/src/window.rs:1755), which creates the
+adapter with the view marked unfocused (accesskit_macos-0.26.3/src/subclass.rs:157).
+Only a later become/resign-key updates that state
+(crates/gpui_macos/src/window.rs:3251). Until then the consumer has no focus
+(accesskit_consumer-0.38.0/src/tree.rs:540): every AXFocused is false, the view's
+focused element is null (accesskit_macos-0.26.3/src/adapter.rs:248), and no
+AXFocusedUIElementChanged is raised. Measured on 2026-11-11 with a packaged app at
+the same pin: AXFocused=true on a field moved Tansy focus but kept reading false; after
+another app was made frontmost and the window back, it read true and the notification
+arrived. The application's AXFocusedUIElement was the AXWindow throughout, even after
+that cycle. The adapter subclasses the content view
+(accesskit_macos-0.26.3/src/subclass.rs:229), while GPUI's first responder is a subview
+(crates/gpui_macos/src/window.rs:1224). That probably explains it, but it is not
+verified. Tansy cannot reach the adapter: it is private to gpui_macos and the
+workspace forbids unsafe code. Upstream ask: seed the adapter with
+`isKeyWindow` right after it is created, and expose focus from the first responder.
+
+The adapter exposes only children that pass `common_filter`
+(accesskit_macos-0.26.3/src/node.rs:1332). A child outside a clipping parent survives
+only if it is focused, or if its nearest sibling on one side intersects the parent
+(accesskit_consumer-0.38.0/src/filters.rs:18;
+accesskit_consumer-0.38.0/src/filters.rs:66). A list row that holds focus beyond the
+neighbour row fails both tests, so the adapter destroys the row's subtree, focused
+node included (accesskit_macos-0.26.3/src/event.rs:253). That happens even while the
+host is focused, and it also drops a focused row while the view is unfocused. A list
+therefore waives `clips_children`, which only this filter reads, while one of its
+published rows holds focus (crates/tansy-gpui/src/retained/a11y.rs:330;
+crates/tansy-gpui/src/retained/a11y/lists.rs:90). A list
+declared `none` keeps its bare Group either way, so its rows never move.
+
+AXFocused=false sends Focus to the root only when the root is focusable
+(accesskit_macos-0.26.3/src/node.rs:639). GPUI's root Window has no Focus action and
+is never the tree focus, so nothing reaches GPUI. AppKit documents that false cannot
+unfocus, so Tansy keeps Blur for platforms that send it. These are adapter mappings,
+not gaps in what Tansy publishes (crates/tansy-gpui/src/retained/a11y.rs:665;
+crates/tansy-gpui/src/retained/a11y.rs:675):
+
+- A checkbox maps to `toggled != False`, so mixed reads true
+  (accesskit_macos-0.26.3/src/node.rs:325).
+- A Tab without a selection reads false (accesskit_macos-0.26.3/src/node.rs:330).
+- 0.26.3 has no expanded or busy accessor.
+- The adapter raises focus, value, title, selection, destroyed and announcement
+  notifications, but never AXLayoutChanged (accesskit_macos-0.26.3/src/event.rs:60;
+  accesskit_macos-0.26.3/src/event.rs:295).
+
+Catch: `an_off_window_focused_row_is_published_and_is_the_consumer_focus` walks the
+filtered hierarchy with the host both focused and unfocused
+(crates/tansy-gpui/src/tests/accessibility.rs:1147). Then repeat the key-window probe
+on macOS: launch, set AXFocused before any activation change, and read it back.
+
 ## Ordered pin-upgrade checklist
 
 1. Record the old revision and current test baseline. Update both workspace pins and
@@ -429,7 +487,7 @@ fallible frame validation at the public paint boundary.
    Re-run the searches against Tansy, classify newly introduced methods and update
    this map. Follow re-exports, deref methods and generated styled/refinement APIs;
    grep alone does not infer Rust receiver types.
-3. Review the twelve dependencies above before mechanical compilation fixes. In
+3. Review the thirteen dependencies above before mechanical compilation fixes. In
    particular check view topology, candidate bounds, synthetic callback phase, opacity,
    scene ordering, rounding, text-cache lifetimes and atlas retirement.
 4. Run `pnpm install --offline`, then

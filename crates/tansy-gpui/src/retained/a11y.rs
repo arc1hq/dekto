@@ -323,10 +323,14 @@ impl Snapshot {
         if declaration.is_some_and(|declaration| declaration.hidden) {
             return;
         }
-        let rows = list.then(|| {
-            let focused = lists::focused_row(focused_rows, state.id);
-            renderer.accessible_rows(tree, slot, focused)
-        });
+        let focused_row = list
+            .then(|| lists::focused_row(focused_rows, state.id))
+            .flatten();
+        let rows = list.then(|| renderer.accessible_rows(tree, slot, focused_row));
+        let clips = state.clips
+            && !rows
+                .as_ref()
+                .is_some_and(|rows| lists::publishes_focus(rows, focused_row));
         let semantic = match declaration.and_then(|declaration| declaration.role) {
             Some(declared) => declared_role(declared),
             None if list => Some(Role::List),
@@ -340,7 +344,9 @@ impl Snapshot {
         }
         .map_or_else(
             // A declared `none` drops the node's semantics but not its clip: without
-            // the boundary, scrolled-out descendants would pass common_filter.
+            // the boundary, scrolled-out descendants would pass common_filter. Keyed
+            // on the node's own clip, not the focus waiver, so focus never re-parents
+            // a list's rows.
             || state.clips.then(|| Node::new(Role::Group)),
             |role| {
                 let text = realized_text(tree, state);
@@ -354,7 +360,7 @@ impl Snapshot {
         );
         let parent = if let Some(mut node) = semantic {
             node.set_bounds(physical_bounds(bounds, scale));
-            if state.clips {
+            if clips {
                 node.set_clips_children();
             }
             if let Some(rows) = &rows {

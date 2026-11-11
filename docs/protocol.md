@@ -145,7 +145,8 @@
   plus one, so positions skip hidden rows and follow insert, remove and reorder. A list
   publishes the rows intersecting its viewport, one neighbour row on each side, and the
   row holding focus wherever it is, never its other overscan rows: the consumer filter
-  drops all but the first row outside a clipping list on each side. A row without
+  drops all but the first row outside a clipping list on each side, so while a
+  published row holds focus the list does not mark itself as clipping. A row without
   layout is a childless node at the box `item_extent` arithmetic gives it, named by its
   declared `label`, else by the text of its subtree in tree order (paragraphs and
   labelled descendants separated by one space, a labelled descendant read by its label,

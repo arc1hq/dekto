@@ -81,6 +81,16 @@ pub(super) fn focused_rows(tree: &Tree, renderer: &Renderer) -> Vec<(NodeId, Nod
     rows
 }
 
+/// Whether `rows` include the row holding focus, which waives the list's clip.
+/// `common_filter` keeps a child outside a clipping parent only when it is focused or
+/// the first such sibling on its side, so a clip would drop a row holding focus beyond
+/// the neighbour, the focused node inside it, and even a focused row while the adapter
+/// reports the view unfocused. A list publishes only rows it means to expose, and
+/// `clips_children` is read by nothing but that filter.
+pub(super) fn publishes_focus(rows: &AccessibleRows, focused_row: Option<NodeId>) -> bool {
+    focused_row.is_some_and(|focused| rows.rows.iter().any(|row| row.id == focused))
+}
+
 /// The row of `list` that holds focus, from `focused_rows`.
 pub(super) fn focused_row(rows: &[(NodeId, NodeId)], list: NodeId) -> Option<NodeId> {
     rows.iter()

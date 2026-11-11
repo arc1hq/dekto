@@ -828,6 +828,17 @@ fn consumer(
     cx: &mut gpui::VisualTestContext,
     entity: &gpui::Entity<Surface>,
 ) -> accesskit_consumer::Tree {
+    consumer_with_host_focus(cx, entity, true)
+}
+
+/// As `consumer`, with the adapter's view focus state given: macOS reports the view
+/// unfocused while the window is not key, and GPUI can leave it unfocused (docs/gpui.md
+/// workaround 13).
+fn consumer_with_host_focus(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    host_focused: bool,
+) -> accesskit_consumer::Tree {
     let update = cx.update(|window, cx| {
         let surface = entity.read(cx);
         surface.renderer.accessibility_update(
@@ -836,7 +847,39 @@ fn consumer(
             window.scale_factor(),
         )
     });
-    accesskit_consumer::Tree::new(update, true)
+    accesskit_consumer::Tree::new(update, host_focused)
+}
+
+/// Whether `node` is in the hierarchy a platform adapter exposes: reachable from the
+/// root through children that survive the common filter, as `accesskit_macos` walks
+/// `AXChildren`.
+fn reachable_through_filter(consumer: &accesskit_consumer::Tree, node: u64) -> bool {
+    let mut pending = vec![consumer.state().root()];
+    while let Some(current) = pending.pop() {
+        if current.locate().0.0 == node {
+            return true;
+        }
+        pending.extend(current.filtered_children(accesskit_consumer::common_filter));
+    }
+    false
+}
+
+/// Both host focus states: the focused node and the row holding it stay in the
+/// adapter's hierarchy, wherever the row is.
+fn assert_focus_survives_the_filter(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    nodes: &[u64],
+) {
+    for host_focused in [true, false] {
+        let tree = consumer_with_host_focus(cx, entity, host_focused);
+        for &node in nodes {
+            assert!(
+                reachable_through_filter(&tree, node),
+                "{node} is filtered out (host focused: {host_focused})"
+            );
+        }
+    }
 }
 
 fn ak(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
@@ -1128,6 +1171,15 @@ fn an_off_window_focused_row_is_published_and_is_the_consumer_focus() -> TestRes
         assert!(focused.data().supports_action(action));
     }
     assert_eq!(common_filter(&focused), FilterResult::Include);
+    // The row's box is outside the clipping list and so is its preceding sibling, the
+    // after-window neighbour: only an unclipped list keeps the row and the focus in it.
+    assert_focus_survives_the_filter(cx, &entity, &[ROW + 150, ROW_CHILD + 150]);
+    assert!(!ak(&tree, LIST).clips_children());
+    // Focus leaving the list restores the clip.
+    act(cx, &entity, ROW_CHILD + 150, Blur);
+    assert!(ak(&consumer(cx, &entity), LIST).clips_children());
+    act(cx, &entity, ROW_CHILD + 150, Focus);
+    act(cx, &entity, ROW, ScrollIntoView);
 
     // A focused row itself, after the window and then before it.
     commit(
@@ -1152,6 +1204,7 @@ fn an_off_window_focused_row_is_published_and_is_the_consumer_focus() -> TestRes
         tree.state().focus().map(|node| node.locate().0.0),
         Some(ROW + 100)
     );
+    assert_focus_survives_the_filter(cx, &entity, &[ROW + 100]);
     act(cx, &entity, ROW + 199, ScrollIntoView);
     let tree = consumer(cx, &entity);
     let mut expected = vec![ROW + 100];
@@ -1161,6 +1214,33 @@ fn an_off_window_focused_row_is_published_and_is_the_consumer_focus() -> TestRes
         tree.state().focus().map(|node| node.locate().0.0),
         Some(ROW + 100)
     );
+    assert_focus_survives_the_filter(cx, &entity, &[ROW + 100]);
+
+    // A list declared `none` keeps its bare Group, so focus never re-parents its rows;
+    // only the clip is waived.
+    commit(
+        cx,
+        &entity,
+        vec![patch(
+            LIST,
+            PropsPatch {
+                accessibility: Some(Box::new(Patch::Set(Accessibility {
+                    role: Some(tansy_core::AccessibilityRole::None),
+                    ..Accessibility::default()
+                }))),
+                ..PropsPatch::default()
+            },
+        )],
+    )?;
+    let tree = consumer(cx, &entity);
+    assert_eq!(ak(&tree, LIST).role(), Role::Group);
+    assert!(!ak(&tree, LIST).clips_children());
+    assert_eq!(child_ids(&tree, LIST), expected);
+    assert_focus_survives_the_filter(cx, &entity, &[ROW + 100]);
+    act(cx, &entity, ROW + 100, Blur);
+    let tree = consumer(cx, &entity);
+    assert_eq!(ak(&tree, LIST).role(), Role::Group);
+    assert!(ak(&tree, LIST).clips_children());
     Ok(())
 }
 
