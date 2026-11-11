@@ -5,6 +5,14 @@ use crate::overlay::State;
 use std::collections::HashMap;
 use tansy_core::{Event, EventKind, Key, Modifiers, NodeId, NodeRef, Tree};
 
+/// One Tab waiting for JS to mount a logical row; never a queue of keystrokes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingTraversal {
+    pub(super) list: NodeId,
+    pub(super) index: super::list_logical::LogicalRow,
+    pub(super) reverse: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Focus {
     pub(super) target: Option<NodeId>,
@@ -19,6 +27,7 @@ pub(super) struct Focus {
     pub(super) revealed: Option<NodeId>,
     pub(super) space: Option<NodeId>,
     pub(super) pointer_press: Option<NodeId>,
+    pub(super) traversal: Option<PendingTraversal>,
     keys: HashMap<String, NodeId>,
     events: Vec<Event>,
     pub(super) visits: u64,
@@ -100,9 +109,11 @@ impl Renderer {
         {
             self.focus.revealed = None;
         }
+        self.finish_traversal(tree);
     }
 
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
+        self.focus.traversal = None;
         self.focus.cancel_reveal();
         let mut cursor = hit.and_then(|id| tree.get(id));
         let mut target = None;
@@ -124,6 +135,7 @@ impl Renderer {
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         if previous != target {
+            self.focus.traversal = None;
             self.focus.cancel_reveal();
             self.focus.space = None;
             self.set_pressed(tree, self.focus.pointer_press, &mut pending, &mut effect);
@@ -151,23 +163,33 @@ impl Renderer {
     }
 
     fn tab(&mut self, tree: &Tree, reverse: bool) {
+        if self.focus.traversal.is_some() {
+            return;
+        }
+        self.tab_from(tree, reverse, self.focus.target);
+    }
+
+    fn tab_from(&mut self, tree: &Tree, reverse: bool, start: Option<NodeId>) {
         let root_id = self.nodes.get(self.root).id;
         let Some(root) = tree.get(root_id) else {
             unreachable!("surface root remains registered");
         };
-        let start = self
-            .focus
-            .target
-            .and_then(|id| tree.get(id))
-            .unwrap_or(root);
+        let start = start.and_then(|id| tree.get(id)).unwrap_or(root);
         let mut cursor = start;
         loop {
             self.focus.visits += 1;
-            cursor = if reverse {
+            let following = if reverse {
                 previous(cursor, root)
             } else {
                 next(cursor, root)
             };
+            if let Some(traversal) = self.traversal_at_edge(tree, cursor, following, reverse) {
+                self.focus.cancel_reveal();
+                self.focus.traversal = Some(traversal);
+                self.reveal_traversal(tree, traversal);
+                return;
+            }
+            cursor = following;
             if can_focus(cursor) {
                 self.change_focus(tree, Some(cursor.id()), true);
                 self.focus.reveal = Some(cursor.id());
@@ -176,6 +198,46 @@ impl Renderer {
             if cursor.id() == start.id() {
                 return;
             }
+        }
+    }
+
+    fn finish_traversal(&mut self, tree: &Tree) {
+        let Some(traversal) = self.focus.traversal else {
+            return;
+        };
+        if !self.shown(tree, traversal.list) || !self.traversal_valid(traversal) {
+            self.focus.traversal = None;
+            return;
+        }
+        let Some(row) = self.traversal_row(traversal) else {
+            return;
+        };
+        let row = tree
+            .get(row)
+            .unwrap_or_else(|| unreachable!("committed bindings name live children"));
+        self.focus.traversal = None;
+        // Search only this row, then resume from its boundary without revisiting the
+        // old focused row. Hidden subtrees obey the ordinary Tab rules.
+        let mut cursor = row;
+        let mut target = None;
+        loop {
+            if can_focus(cursor) {
+                target = Some(cursor.id());
+                break;
+            }
+            let following = next(cursor, row);
+            if following.id() == row.id() || !descendant_of(following, row.id()) {
+                break;
+            }
+            cursor = following;
+        }
+        if let Some(target) = target {
+            self.change_focus(tree, Some(target), true);
+            self.focus.reveal = Some(target);
+        } else if traversal.reverse {
+            self.tab_from(tree, true, Some(row.id()));
+        } else {
+            self.tab_from(tree, false, Some(cursor.id()));
         }
     }
 
@@ -401,4 +463,17 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree>
 
 pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
     role(node).is_some() && props(node).is_some_and(|props| props.focusable && !props.hidden)
+}
+
+/// Includes the ancestor itself, so reverse traversal stops before focusing the list.
+pub(super) fn descendant_of(mut node: NodeRef<'_>, ancestor: NodeId) -> bool {
+    loop {
+        if node.id() == ancestor {
+            return true;
+        }
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        node = parent;
+    }
 }

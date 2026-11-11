@@ -215,6 +215,7 @@ impl Windowed {
         offset: f64,
         focus: Option<LogicalRow>,
         declaration: &tansy_core::ListRowsState,
+        destination: Option<LogicalRow>,
     ) -> Option<tansy_core::ListRange> {
         let viewport = f64::from(geometry.viewport);
         let ahead = (3.0 * viewport).max(geometry.overscan + viewport);
@@ -239,6 +240,9 @@ impl Windowed {
                 .saturating_sub(tansy_core::MAX_REQUEST_ROWS - (end - start))
                 .max(target.start);
         }
+        let requested = include_destination(start..end, destination, visible.start);
+        let start = requested.start;
+        let end = requested.end;
         let focus = focus
             .map(|row| row.0)
             .filter(|&row| row < start || row >= end);
@@ -320,14 +324,137 @@ impl Windowed {
     }
 }
 
+/// Preserve the mounted focus as an independent pin by putting the placeholder in
+/// the range, even when tiny rows exhaust the viewport-first row cap.
+fn include_destination(
+    mut range: std::ops::Range<u32>,
+    destination: Option<LogicalRow>,
+    visible_start: u32,
+) -> std::ops::Range<u32> {
+    if let Some(destination) = destination {
+        range.start = range.start.min(destination.0);
+        range.end = range.end.max(destination.0 + 1);
+        if range.end - range.start > tansy_core::MAX_REQUEST_ROWS {
+            if destination.0 < visible_start {
+                range.end = range.start + tansy_core::MAX_REQUEST_ROWS;
+            } else {
+                range.start = range.end - tansy_core::MAX_REQUEST_ROWS;
+            }
+        }
+    }
+    range
+}
+
 fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|error| unreachable!("core validates logical rows at batch end: {error}"))
 }
 
 impl Renderer {
+    /// Intercepts only traversal out of a mounted edge, never gaps between runs.
+    pub(super) fn traversal_at_edge(
+        &self,
+        tree: &Tree,
+        mut cursor: NodeRef<'_>,
+        following: NodeRef<'_>,
+        reverse: bool,
+    ) -> Option<super::focus::PendingTraversal> {
+        // Tab visits many nodes per keystroke; without windowed lists skip the walk up.
+        if self.windowed_lists.is_empty() {
+            return None;
+        }
+        while let Some(parent) = cursor.parent() {
+            if let Some(state) = self.windowed_lists.get(&parent.id())
+                && list_row_of(tree, parent.id(), self.focus.target).is_some()
+                && (following.id() == parent.id()
+                    || !super::focus::descendant_of(following, parent.id()))
+                && let Some(declaration) = tree.list_rows(parent.id())
+            {
+                let index = if reverse {
+                    declaration.mounted().first()?.start.checked_sub(1)?
+                } else {
+                    let run = declaration.mounted().last()?;
+                    run.start + run.count
+                };
+                let traversal = super::focus::PendingTraversal {
+                    list: parent.id(),
+                    index: LogicalRow(index),
+                    reverse,
+                };
+                return (index < state.rows.count() && self.traversal_valid(traversal))
+                    .then_some(traversal);
+            }
+            cursor = parent;
+        }
+        None
+    }
+
+    /// A pending destination must still exist and be reachable below the content cap.
+    pub(super) fn traversal_valid(&self, traversal: super::focus::PendingTraversal) -> bool {
+        self.windowed_lists
+            .get(&traversal.list)
+            .is_some_and(|state| {
+                traversal.index.0 < state.rows.count()
+                    && state.geometry.is_some_and(|geometry| {
+                        core_invariant(state.rows.start(
+                            traversal.index,
+                            geometry.gap,
+                            geometry.padding_start,
+                        )) < MAX_MAGNITUDE
+                    })
+            })
+    }
+
+    /// Resolve only mounted identities; an absent destination keeps waiting.
+    pub(super) fn traversal_row(
+        &self,
+        traversal: super::focus::PendingTraversal,
+    ) -> Option<NodeId> {
+        let state = self.windowed_lists.get(&traversal.list)?;
+        let slot = state.binding.slot(traversal.index)?;
+        Some(
+            state
+                .binding
+                .node(slot)
+                .unwrap_or_else(|| unreachable!("bound slots name mounted children")),
+        )
+    }
+
+    /// Reveal placeholder geometry without manufacturing a host node or focus event.
+    pub(super) fn reveal_traversal(
+        &mut self,
+        tree: &Tree,
+        traversal: super::focus::PendingTraversal,
+    ) {
+        let Some(slot) = self.nodes.slot(traversal.list) else {
+            return;
+        };
+        let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+        self.windowed_lists
+            .get_mut(&traversal.list)
+            .unwrap_or_else(|| unreachable!("pending traversal belongs to a windowed list"))
+            .last_posted = None;
+        let state = self
+            .windowed_lists
+            .get(&traversal.list)
+            .unwrap_or_else(|| unreachable!("pending traversal belongs to a windowed list"));
+        let start = row_start(&state.rows, traversal.index, geometry);
+        let end = start + row_extent(&state.rows, traversal.index, geometry);
+        let offset = main_axis(self.list_offset(traversal.list), geometry.axis);
+        let viewport = f64::from(geometry.viewport);
+        let desired = if start < offset || end - start > viewport {
+            start
+        } else {
+            offset.max(end - viewport)
+        };
+        if let Some(scroll) = self.nodes.get_mut(slot).scroll.as_deref_mut() {
+            scroll.place_logical(along(geometry.axis, desired));
+        }
+    }
+
     /// Captures only user scroll input, including deltas at a clamped edge;
     /// anchoring, layout and focus reveals never change the preferred direction.
     pub(super) fn windowed_scrolled(&mut self, id: NodeId, delta: LogicalAxes) {
+        self.focus.traversal = None;
         if let Some(state) = self.windowed_lists.get_mut(&id) {
             let delta = main_axis(delta, state.axis);
             if delta != 0.0 {
@@ -378,7 +505,12 @@ impl Renderer {
             let declaration = tree
                 .list_rows(id)
                 .unwrap_or_else(|| unreachable!("windowed declaration"));
-            if let Some(range) = state.request(geometry, offset, focus, declaration) {
+            let destination = self
+                .focus
+                .traversal
+                .filter(|traversal| traversal.list == id)
+                .map(|traversal| traversal.index);
+            if let Some(range) = state.request(geometry, offset, focus, declaration, destination) {
                 events.push(tansy_core::Event {
                     node: id,
                     kind: tansy_core::EventKind::ListRange(range),
