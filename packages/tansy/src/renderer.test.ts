@@ -1,4 +1,3 @@
-import { PROTOCOL_VERSION } from "./protocol.js";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
@@ -7,10 +6,26 @@ import { expect, test } from "vitest";
 import { bundle, hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host } from "./host.js";
 import type { Batch } from "./protocol.js";
+import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
 import {createRoot, View, Text, ScrollView, Pressable, List, TextInput, Image} from './src/index.ts';
+import Reconciler from 'react-reconciler';
+import {ConcurrentRoot} from 'react-reconciler/constants.js';
+import {createHostConfig} from './src/host-config.ts';
+import {createEmitter} from './src/op-emitter.ts';
+let windowRuntime;
+function windowRenderer(){
+ if(windowRuntime) return windowRuntime;
+ const emitter=createEmitter(globalThis.__tansy,error=>{throw error},()=>false);
+ const reconciler=Reconciler(createHostConfig(emitter,{current:0}));
+ const container={type:'Root',id:0,first:null,last:null};
+ const fail=error=>{throw error};
+ const root=reconciler.createContainer(container,ConcurrentRoot,null,false,null,'',fail,fail,fail,null);
+ return windowRuntime={emitter,reconciler,root};
+}
+function StatefulRow({item,index}) { const [count,setCount]=useState(0); if(item.label === "blocked") throw pending; return h(View,{onPress:()=>setCount(count+1)},h(Text,null,item.label ?? item,':'+count+':'+index)); }
 const root = createRoot(0);
 const h = React.createElement;
 class Boundary extends React.Component { state = {failed:false}; static getDerivedStateFromError(){return {failed:true}} render(){return this.state.failed ? h(Text,null,'error') : this.props.children} }
@@ -32,6 +47,9 @@ function Controlled({policy,initial,extra,record}){
 }
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ windowList(values,options={}){const {reconciler,root}=windowRenderer(); reconciler.updateContainer(h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}),root,null,null)},
+ listRange(request){for(const node of windowRenderer().emitter.live.values()) if(node.type==='View' && node.props.onListRange) node.props.onListRange(request)},
+ rowPress(){for(const node of windowRenderer().emitter.live.values()) if(node.type==='View' && node.props.onPress) {node.props.onPress();break}},
  scrollAccessibility(props){root.render(h(ScrollView,props,h(Text,null,"content")))},
  rowAccessibility(label){root.render(h(List,{data:["a","b"],keyExtractor:String,itemExtent:40,getItemAccessibility:(item,index)=>({accessibilityRole:"button",accessibilityLabel:label+item,accessibilityState:{selected:index===0}}),renderItem:({item})=>h(Text,null,item)}))},
  image(props){root.render(h(Image,props))},
@@ -81,6 +99,12 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  windowList(
+    values: (string | { id: string; label: string })[],
+    options?: { windowed?: boolean; initialNumToRender?: number },
+  ): void;
+  listRange(request: import("./shadow-tree.js").ListRangeRequest): void;
+  rowPress(): void;
   scrollAccessibility(props: Record<string, unknown>): void;
   rowAccessibility(label: string): void;
   image(props: Record<string, unknown>): void;
@@ -1190,7 +1214,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(22);
+  ).toHaveLength(27);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -1946,4 +1970,246 @@ test("List fixed and estimated mode switches emit exactly one list patch each", 
     runtime.drain();
     expect(runtime.batches).toHaveLength(index + 2);
   }
+});
+
+function rowsOps(runtime: ReturnType<typeof realm>, batch: number) {
+  return runtime.batches[batch]?.ops.filter((op) => op.op === "list_rows");
+}
+
+scenario("list-windowed-mount", (runtime) => {
+  const data = Array.from({ length: 20 }, (_, index) => String(index));
+  runtime.api.windowList(data);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  expect(rowsOps(runtime, 0)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 1,
+      count: 20,
+      mounted: [{ start: 0, count: 10 }],
+      splices: [{ at: 0, remove: 0, insert: 20 }],
+    },
+  ]);
+  runtime.api.windowList(data);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.errors).toEqual([]);
+});
+
+scenario("list-windowed-prepend", (runtime) => {
+  runtime.api.windowList(["a", "b", "c"], { initialNumToRender: 2 });
+  runtime.drain();
+  runtime.api.rowPress();
+  runtime.drain();
+  const before = runtime.batches.length;
+  runtime.api.windowList(["z", "a", "b", "c"], { initialNumToRender: 2 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(before + 1);
+  const operations = runtime.batches.at(-1)?.ops ?? [];
+  expect(
+    operations.some((op) => op.op === "create" || op.op === "destroy"),
+  ).toBe(false);
+  expect(
+    operations.filter((op) => op.op === "text").map((op) => op.text),
+  ).toContain(":1:1");
+  expect(rowsOps(runtime, before)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 2,
+      count: 4,
+      mounted: [{ start: 1, count: 2 }],
+      splices: [{ at: 0, remove: 0, insert: 1 }],
+    },
+  ]);
+  runtime.api.windowList(["z", "a", "b", "c"], { initialNumToRender: 2 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(before + 1);
+});
+
+scenario("list-windowed-remove-all", (runtime) => {
+  runtime.api.windowList(["a", "b", "c"], { initialNumToRender: 2 });
+  runtime.drain();
+  runtime.api.windowList([]);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 2,
+      count: 0,
+      mounted: [],
+      splices: [{ at: 0, remove: 3, insert: 0 }],
+    },
+  ]);
+});
+
+scenario("list-windowed-range", (runtime) => {
+  runtime.api.windowList(["a", "b", "c", "d"], { initialNumToRender: 1 });
+  runtime.drain();
+  runtime.api.listRange({ revision: 0, start: 2, end: 4, focus: null });
+  runtime.drain();
+  runtime.api.listRange({ revision: 1, start: 0, end: 1, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.listRange({ revision: 1, start: 2, end: 4, focus: 0 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 1,
+      count: 4,
+      mounted: [
+        { start: 0, count: 1 },
+        { start: 2, count: 2 },
+      ],
+    },
+  ]);
+  runtime.api.listRange({ revision: 1, start: 2, end: 4, focus: 0 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+});
+
+scenario("list-windowed-toggle", (runtime) => {
+  const data = ["a", "b", "c"];
+  runtime.api.windowList(data, { windowed: false, initialNumToRender: 1 });
+  runtime.drain();
+  expect(rowsOps(runtime, 0)).toEqual([]);
+  runtime.api.windowList(data, { initialNumToRender: 1 });
+  runtime.drain();
+  expect(rowsOps(runtime, 1)?.[0]).toMatchObject({
+    revision: 1,
+    count: 3,
+    splices: [{ at: 0, remove: 0, insert: 3 }],
+  });
+  runtime.api.windowList(data, { windowed: false, initialNumToRender: 1 });
+  runtime.drain();
+  expect(rowsOps(runtime, 2)).toEqual([]);
+  runtime.api.windowList(data, { initialNumToRender: 1 });
+  runtime.drain();
+  expect(rowsOps(runtime, 3)?.[0]).toMatchObject({ revision: 1, count: 3 });
+  expect(runtime.batches).toHaveLength(4);
+});
+
+test("windowed data edits without a key-order change send text only", () => {
+  const runtime = realm(script);
+  runtime.api.windowList([{ id: "a", label: "before" }]);
+  runtime.drain();
+  runtime.api.windowList([{ id: "a", label: "after" }]);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "text", id: 65540, text: "after" },
+  ]);
+});
+
+test("non-windowed output ignores initialNumToRender", () => {
+  const ordinary = realm(script);
+  const configured = realm(script);
+  ordinary.api.windowList(["a", "b"], { windowed: false });
+  configured.api.windowList(["a", "b"], {
+    windowed: false,
+    initialNumToRender: 0,
+  });
+  ordinary.drain();
+  configured.drain();
+  expect(configured.batches).toEqual(ordinary.batches);
+});
+
+test("windowed zero initial reservoir and empty data emit canonical declarations", () => {
+  for (const data of [[], ["a"]]) {
+    const runtime = realm(script);
+    runtime.api.windowList(data, { initialNumToRender: 0 });
+    runtime.drain();
+    expect(rowsOps(runtime, 0)?.[0]).toMatchObject({
+      count: data.length,
+      revision: data.length === 0 ? 0 : 1,
+      mounted: [],
+    });
+  }
+});
+
+test("data that arrives after an empty windowed mount mounts the initial reservoir", () => {
+  const runtime = realm(script);
+  runtime.api.windowList([], { initialNumToRender: 2 });
+  runtime.drain();
+  runtime.api.windowList(["a", "b", "c"], { initialNumToRender: 2 });
+  runtime.drain();
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 1,
+      count: 3,
+      mounted: [{ start: 0, count: 2 }],
+      splices: [{ at: 0, remove: 0, insert: 3 }],
+    },
+  ]);
+});
+
+test("a discarded windowed render diffs against the last committed data", () => {
+  const runtime = realm(script);
+  runtime.api.windowList(["a", "b"], { initialNumToRender: 2 });
+  runtime.drain();
+  runtime.api.windowList([{ id: "a", label: "blocked" }, "b", "extra"], {
+    initialNumToRender: 2,
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.windowList(["z", "a", "b"], { initialNumToRender: 2 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 2,
+      count: 3,
+      mounted: [{ start: 1, count: 2 }],
+      splices: [{ at: 0, remove: 0, insert: 1 }],
+    },
+  ]);
+});
+
+test("successive edits and a later request use the latest mapped window", () => {
+  const runtime = realm(script);
+  runtime.api.windowList(["a", "b", "c"], { initialNumToRender: 1 });
+  runtime.drain();
+  runtime.api.windowList(["x", "a", "b", "c"], { initialNumToRender: 1 });
+  runtime.drain();
+  runtime.api.windowList(["y", "x", "a", "b", "c"], { initialNumToRender: 1 });
+  runtime.drain();
+  expect(rowsOps(runtime, 2)?.[0]).toMatchObject({
+    revision: 3,
+    mounted: [{ start: 2, count: 1 }],
+  });
+  runtime.api.listRange({ revision: 2, start: 0, end: 2, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  runtime.api.listRange({ revision: 3, start: 3, end: 5, focus: null });
+  runtime.drain();
+  expect(rowsOps(runtime, 3)?.[0]).toEqual({
+    op: "list_rows",
+    id: 65536,
+    revision: 3,
+    count: 5,
+    mounted: [{ start: 3, count: 2 }],
+  });
+  runtime.api.windowList(["y", "x", "a", "b", "c"], { initialNumToRender: 1 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(4);
+});
+
+test("the latest queued range can cancel a pending change before commit", () => {
+  const runtime = realm(script);
+  runtime.api.windowList(["a", "b", "c"], { initialNumToRender: 1 });
+  runtime.drain();
+  runtime.api.listRange({ revision: 1, start: 1, end: 3, focus: null });
+  runtime.api.listRange({ revision: 1, start: 0, end: 1, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
 });

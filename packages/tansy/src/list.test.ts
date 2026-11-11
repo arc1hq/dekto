@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { Children, isValidElement, type ReactNode } from "react";
 import { expect, test } from "vitest";
-import { List } from "./list.js";
+import { List, listWindowRuns, requestedListWindow } from "./list.js";
 
 const props = {
   data: ["a", "b"],
@@ -158,4 +158,64 @@ test("getItemAccessibility declares each wrapper row, outside renderItem, and ke
     ["a", 0],
     ["b", 1],
   ]);
+});
+
+for (const value of [-1, 1.5, NaN, Infinity, "2", null]) {
+  test(`initialNumToRender rejects ${value}`, () => {
+    expect(() =>
+      Reflect.apply(List, undefined, [{ ...props, initialNumToRender: value }]),
+    ).toThrow(/initialNumToRender/);
+  });
+}
+
+test("range requests reject stale revisions and identical windows", () => {
+  const committed = {
+    revision: 3,
+    window: { start: 10, end: 20, focus: null },
+  };
+  expect(
+    requestedListWindow(
+      { revision: 2, start: 30, end: 40, focus: null },
+      committed,
+    ),
+  ).toBeUndefined();
+  expect(
+    requestedListWindow({ revision: 3, ...committed.window }, committed),
+  ).toBeUndefined();
+  expect(
+    requestedListWindow(
+      { revision: 3, start: 30, end: 40, focus: 15 },
+      committed,
+    ),
+  ).toEqual({ start: 30, end: 40, focus: 15 });
+});
+
+test("runs include a pin before or after the reservoir exactly once", () => {
+  expect(listWindowRuns({ start: 10, end: 20, focus: 2 })).toEqual([
+    { start: 2, count: 1 },
+    { start: 10, count: 10 },
+  ]);
+  expect(listWindowRuns({ start: 10, end: 20, focus: 25 })).toEqual([
+    { start: 10, count: 10 },
+    { start: 25, count: 1 },
+  ]);
+  expect(listWindowRuns({ start: 10, end: 20, focus: 15 })).toEqual([
+    { start: 10, count: 10 },
+  ]);
+  expect(listWindowRuns({ start: 10, end: 10, focus: 15 })).toEqual([
+    { start: 15, count: 1 },
+  ]);
+});
+
+test("windowed Lists reject a logical count above the wire cap before rendering", () => {
+  const oversized = new Proxy<string[]>([], {
+    get(target, property, receiver) {
+      return property === "length"
+        ? 16777217
+        : Reflect.get(target, property, receiver);
+    },
+  });
+  expect(() => List({ ...props, data: oversized, windowed: true })).toThrow(
+    /at most 16777216 rows/,
+  );
 });

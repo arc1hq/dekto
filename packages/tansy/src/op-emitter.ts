@@ -13,7 +13,7 @@ import {
   type TextInputNodeProps,
   type TextSelection,
 } from "./protocol.js";
-import type { HostProps } from "./shadow-tree.js";
+import type { HostProps, ListRows } from "./shadow-tree.js";
 import {
   type ChildNode,
   type ElementNode,
@@ -22,9 +22,9 @@ import {
   nativeId,
   type ParentNode,
   type RawNode,
-  type TextInputNode,
   type SliderNode,
   snapSlider,
+  type TextInputNode,
   unlink,
   validateImageProps,
 } from "./shadow-tree.js";
@@ -197,6 +197,41 @@ export function createEmitter(
     (value: number) => void
   >();
   const live = new Map<number, ChildNode>();
+  const pendingRows = new Set<ElementNode>();
+  const committedRows = new Map<ElementNode, ListRows>();
+  // Defer declarations until every child mutation and list-mode patch is queued.
+  // Core validates run totals only after applying the complete atomic batch.
+  function emitRows(): void {
+    for (const instance of pendingRows) {
+      const rows = instance.props.rows;
+      if (!instance.props.list?.windowed || !rows) continue;
+      const previous = committedRows.get(instance);
+      if (
+        previous &&
+        previous.revision === rows.revision &&
+        previous.count === rows.count &&
+        previous.runs.length === rows.runs.length &&
+        previous.runs.every((run, index) => {
+          const next = rows.runs[index];
+          return next?.start === run.start && next.count === run.count;
+        })
+      )
+        continue;
+      ops.push({
+        op: "list_rows",
+        id: nativeId(instance),
+        revision: rows.revision,
+        count: rows.count,
+        mounted: rows.runs,
+        ...((previous?.revision ?? 0) !== rows.revision &&
+        rows.splices.length > 0
+          ? { splices: [...rows.splices] }
+          : {}),
+      });
+      committedRows.set(instance, rows);
+    }
+    pendingRows.clear();
+  }
   function detach(child: ChildNode): void {
     if (child.attached) {
       if (!child.parent)
@@ -347,6 +382,8 @@ export function createEmitter(
         id: nativeId(current),
         kind,
       });
+      if (current.type === "View" && current.props.rows)
+        pendingRows.add(current);
       // An explicit stack keeps deep declarative trees off the interpreter stack.
       if (current.type === "Raw") continue;
       for (let child = current.last; child; child = child.previous) {
@@ -390,6 +427,10 @@ export function createEmitter(
       if (!current)
         throw new Error("Tansy internal invariant: empty traversal");
       if (current.id !== null) live.delete(current.id);
+      if (current.type !== "Raw") {
+        pendingRows.delete(current);
+        committedRows.delete(current);
+      }
       if (current.type === "Slider") sliding.delete(current);
       if (current.type === "Raw") continue;
       for (
@@ -483,7 +524,12 @@ export function createEmitter(
       list?.axis !== previousList?.axis ||
       list?.item_extent !== previousList?.item_extent ||
       list?.estimated_item_extent !== previousList?.estimated_item_extent ||
-      list?.overscan !== previousList?.overscan;
+      list?.overscan !== previousList?.overscan ||
+      list?.windowed !== previousList?.windowed;
+    if (list?.windowed !== previousList?.windowed)
+      committedRows.delete(instance);
+    if (instance.type === "View" && instance.id !== null && props.rows)
+      pendingRows.add(instance);
     const scrollChanged = scroll !== (instance.props.scroll ?? "none");
     const accessibility = accessibilityDeclaration(props);
     const accessibilityChanged = !accessibilityEqual(
@@ -638,6 +684,7 @@ export function createEmitter(
     if (request && !requestFirst) ops.push(request);
   }
   function flush(): void {
+    emitRows();
     const batch = ops;
     ops = [];
     if (!isStopped() && batch.length) {

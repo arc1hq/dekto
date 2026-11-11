@@ -1,4 +1,3 @@
-import { PROTOCOL_VERSION } from "./protocol.js";
 import { expect, test } from "vitest";
 import { dispatchAtPriority } from "./events.js";
 import { fatalMessage } from "./fatal.js";
@@ -6,6 +5,7 @@ import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
 import type { Batch } from "./protocol.js";
+import { PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema, reasonSchema } from "./protocol.schema.js";
 import { link, makeElement, makeRaw, type RootNode } from "./shadow-tree.js";
 import { normalizeStyle, StyleSheet } from "./style.js";
@@ -306,4 +306,71 @@ test("indicator host context accepts Root/View parents and rejects children", ()
   expect(() =>
     config.createTextInstance("bad", root, "ActivityIndicator"),
   ).toThrow("cannot contain raw text");
+});
+
+test("list rows coalesce per commit, ignore unchanged declarations, and reset on mode patches", () => {
+  const { emitter, root, batches } = harness();
+  const list = { axis: "vertical", item_extent: 40 } as const;
+  const rows = {
+    count: 1,
+    revision: 1,
+    runs: [{ start: 0, count: 1 }],
+    splices: [{ at: 0, remove: 0, insert: 1 }],
+  };
+  const parent = makeElement("View", { list });
+  link(parent, makeElement("View", {}));
+  emitter.place(root, parent);
+  emitter.flush();
+  const windowedProps = { list: { ...list, windowed: true as const }, rows };
+  emitter.update(parent, "View", parent.props, windowedProps);
+  emitter.update(parent, "View", parent.props, {
+    ...windowedProps,
+    rows: { ...rows, runs: [...rows.runs] },
+  });
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { list: { set: { ...list, windowed: true } } },
+    },
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 1,
+      count: 1,
+      mounted: rows.runs,
+      splices: rows.splices,
+    },
+  ]);
+  emitter.update(parent, "View", parent.props, windowedProps);
+  emitter.flush();
+  expect(batches).toHaveLength(2);
+  emitter.update(parent, "View", parent.props, { list });
+  emitter.flush();
+  expect(batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { list: { set: list } } },
+  ]);
+  emitter.update(parent, "View", parent.props, windowedProps);
+  emitter.flush();
+  expect(batches[3]?.ops.at(-1)).toEqual({
+    op: "list_rows",
+    id: 65536,
+    revision: 1,
+    count: 1,
+    mounted: rows.runs,
+    splices: rows.splices,
+  });
+});
+
+test("a destroyed windowed list cannot leave a pending rows declaration", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("View", {
+    list: { axis: "vertical", item_extent: 40, windowed: true },
+    rows: { count: 0, revision: 0, runs: [], splices: [] },
+  });
+  emitter.place(root, parent);
+  emitter.remove(root, parent);
+  emitter.flush();
+  expect(batches[0]?.ops.some((op) => op.op === "list_rows")).toBe(false);
 });

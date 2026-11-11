@@ -4,15 +4,31 @@ import {
   accessibilityDeclaration,
 } from "./accessibility.js";
 import type { FocusProps } from "./focus-props.js";
+import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
   Accessibility,
   ChangeTextEvent,
   ListConfig,
+  ListRun,
   Scroll,
   Style,
   TextSelection,
 } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
+
+/** Committed logical order and the mounted child-to-index declaration. */
+export interface ListRows {
+  count: number;
+  revision: number;
+  runs: ListRun[];
+  splices: readonly ListSplice[];
+}
+
+/** A native range request: a window over the order named by `revision`. */
+export interface ListRangeRequest extends ListWindow {
+  readonly revision: number;
+}
+
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
@@ -38,6 +54,9 @@ export interface HostProps
   /** Set by ScrollView on its viewport View; a Text with it is rejected. */
   scroll?: Scroll;
   list?: ListConfig;
+  rows?: ListRows;
+  /** Internal setter path; event dispatch is installed by LC-8b. */
+  onListRange?: (request: ListRangeRequest) => void;
   defaultValue?: string;
   /** Controlled text; its presence on mount fixes the input's mode. */
   value?: string;
