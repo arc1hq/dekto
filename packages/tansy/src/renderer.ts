@@ -125,7 +125,7 @@ export interface PressableProps
   pressedStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
 }
-export interface ScrollViewProps {
+export interface ScrollViewProps extends AccessibilityProps {
   children?: ReactNode;
   /** Scrolls along the horizontal axis instead of the vertical one. */
   horizontal?: boolean;
@@ -150,12 +150,20 @@ const scrollStyles = StyleSheet.create({
 });
 /** A View whose content scrolls natively; the offset never round-trips through JS. */
 export function ScrollView(props: ScrollViewProps): ReactNode {
-  const horizontal = props.horizontal === true;
+  const {
+    children,
+    horizontal: horizontalProp,
+    style,
+    contentContainerStyle,
+    ...accessibility
+  } = props;
+  const horizontal = horizontalProp === true;
   return createElement(
     "View",
     {
+      ...accessibility,
       style: [
-        props.style,
+        style,
         horizontal ? scrollStyles.horizontal : scrollStyles.vertical,
       ],
       scroll: horizontal ? "horizontal" : "vertical",
@@ -167,10 +175,10 @@ export function ScrollView(props: ScrollViewProps): ReactNode {
           horizontal
             ? scrollStyles.horizontalContent
             : scrollStyles.verticalContent,
-          props.contentContainerStyle,
+          contentContainerStyle,
         ],
       },
-      props.children,
+      children,
     ),
   );
 }

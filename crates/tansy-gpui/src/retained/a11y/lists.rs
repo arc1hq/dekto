@@ -201,7 +201,9 @@ fn unrealized(
             .edit_state(node.id())
             .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
             .text();
-        return describe(role, Some(NodeText::Value(value)), declared);
+        let mut described = describe(role, Some(NodeText::Value(value)), declared);
+        super::input_placeholder(&mut described, node);
+        return described;
     }
     let labelled = declared.is_some_and(|declaration| declaration.label.is_some());
     let summary = (!labelled).then(|| summary(tree, node));

@@ -1,4 +1,5 @@
 import { createElement, type ReactNode } from "react";
+import type { AccessibilityProps } from "./accessibility.js";
 import type { ListConfig } from "./protocol.js";
 import { MAX_LAYOUT_POINTS, type StyleInput, type ViewStyle } from "./style.js";
 
@@ -10,6 +11,8 @@ export interface ListProps<T> {
   renderItem: (info: { item: T; index: number }) => ReactNode;
   /** Returns a stable, unique key for each item. */
   keyExtractor: (item: T, index: number) => string;
+  /** Accessibility declaration applied to each wrapper row, outside renderItem content. */
+  getItemAccessibility?: (item: T, index: number) => AccessibilityProps;
   /** Exact row size along the scrolling axis, in points. */
   itemExtent: number;
   /** Scrolls horizontally when true; defaults to vertical. */
@@ -52,7 +55,11 @@ export function List<T>(props: ListProps<T>): ReactNode {
         throw new Error(`List keyExtractor returned duplicate key: ${key}`);
       keys.add(key);
     }
-    return createElement("View", { key }, props.renderItem({ item, index }));
+    return createElement(
+      "View",
+      { ...props.getItemAccessibility?.(item, index), key },
+      props.renderItem({ item, index }),
+    );
   });
   return createElement(
     "View",

@@ -5,9 +5,9 @@ import type {
 } from "./protocol.js";
 
 /**
- * React Native-shaped accessibility props shared by View, Text, Pressable, TextInput
- * and Image. They merge into one wire `accessibility` declaration that affects neither
- * layout nor paint.
+ * React Native-shaped accessibility props shared by View, Text, Pressable, TextInput,
+ * Image, ScrollView and List wrapper rows. They merge into one wire `accessibility`
+ * declaration that affects neither layout nor paint.
  *
  * Where an alias pair is set, the ARIA name wins: `aria-label` over
  * `accessibilityLabel`, `aria-hidden` over `accessibilityElementsHidden`. A pair member

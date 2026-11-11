@@ -1392,3 +1392,154 @@ fn nested_lists_keep_independent_positions_and_set_sizes() -> TestResult {
     check(cx, 1);
     Ok(())
 }
+
+#[test]
+fn off_screen_scroll_subtrees_keep_focus_through_the_platform_filter() -> TestResult {
+    const TARGET: u64 = 71_000;
+    const OUTSIDE: u64 = 72_000;
+    let mut app = TestAppContext::single();
+    let mut ops = scroller()?;
+    ops.extend([
+        view(TARGET, focusable_pressable()),
+        append(SCROLLED + 8, TARGET),
+        view(OUTSIDE, focusable_pressable()),
+        append(0, OUTSIDE),
+    ]);
+    let (entity, cx, _) = mounted(&mut app, ops)?;
+    assert!(ak(&consumer(cx, &entity), SCROLLER).clips_children());
+    act(cx, &entity, TARGET, Focus);
+    act(cx, &entity, SCROLLED, ScrollIntoView);
+    assert_eq!(focus_target(cx, &entity), Some(id(TARGET)));
+    assert!(offset_y(cx, &entity, SCROLLER).abs() < 1e-9);
+    let tree = consumer(cx, &entity);
+    assert!(
+        ak(&tree, TARGET)
+            .bounding_box()
+            .unwrap_or_else(|| unreachable!("target bounds"))
+            .y0
+            > ak(&tree, SCROLLER)
+                .bounding_box()
+                .unwrap_or_else(|| unreachable!("scroll bounds"))
+                .y1
+    );
+    assert_focus_survives_the_filter(cx, &entity, &[SCROLLED + 8, TARGET]);
+    assert!(!ak(&tree, SCROLLER).clips_children());
+    commit(
+        cx,
+        &entity,
+        vec![patch(
+            SCROLLER,
+            PropsPatch {
+                accessibility: Some(Box::new(Patch::Set(Accessibility {
+                    role: Some(tansy_core::AccessibilityRole::None),
+                    ..Accessibility::default()
+                }))),
+                ..PropsPatch::default()
+            },
+        )],
+    )?;
+    let tree = consumer(cx, &entity);
+    assert_eq!(ak(&tree, SCROLLER).role(), Role::Group);
+    assert!(!ak(&tree, SCROLLER).clips_children());
+    assert_focus_survives_the_filter(cx, &entity, &[SCROLLED + 8, TARGET]);
+    act(cx, &entity, OUTSIDE, Focus);
+    assert!(ak(&consumer(cx, &entity), SCROLLER).clips_children());
+    act(cx, &entity, TARGET, Focus);
+    assert!(!ak(&consumer(cx, &entity), SCROLLER).clips_children());
+    // Accessibility-hidden focus is not published, so it must not waive a clip.
+    commit(
+        cx,
+        &entity,
+        vec![patch(
+            TARGET,
+            PropsPatch {
+                accessibility: Some(Box::new(Patch::Set(Accessibility {
+                    hidden: true,
+                    ..Accessibility::default()
+                }))),
+                ..PropsPatch::default()
+            },
+        )],
+    )?;
+    assert!(!is_published(&consumer(cx, &entity), TARGET));
+    assert!(ak(&consumer(cx, &entity), SCROLLER).clips_children());
+    act(cx, &entity, OUTSIDE, Focus);
+    assert!(ak(&consumer(cx, &entity), SCROLLER).clips_children());
+    Ok(())
+}
+
+#[test]
+fn input_placeholders_are_separate_from_values_and_update_and_reset() -> TestResult {
+    const INPUT: u64 = 73_000;
+    let mut app = TestAppContext::single();
+    let input = TextInputProps {
+        default_value: "draft".into(),
+        placeholder: "Enter name".into(),
+        ..TextInputProps::default()
+    };
+    let (entity, cx, _) = mounted(
+        &mut app,
+        vec![
+            Op::Create {
+                id: id(INPUT),
+                kind: Kind::TextInput(Box::new(input)),
+            },
+            append(0, INPUT),
+        ],
+    )?;
+    for (placeholder, expected) in [
+        (Patch::Keep, Some("Enter name")),
+        (Patch::Set("Search".into()), Some("Search")),
+        (Patch::Reset, None),
+    ] {
+        commit(
+            cx,
+            &entity,
+            vec![patch(
+                INPUT,
+                PropsPatch {
+                    input: Some(Box::new(tansy_core::TextInputPatch {
+                        placeholder,
+                        ..tansy_core::TextInputPatch::default()
+                    })),
+                    ..PropsPatch::default()
+                },
+            )],
+        )?;
+        let tree = consumer(cx, &entity);
+        let field = ak(&tree, INPUT);
+        assert_eq!(field.placeholder(), expected);
+        assert_eq!(field.value().as_deref(), Some("draft"));
+        assert_eq!(field.data().label(), None);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unrealized_focused_input_keeps_its_placeholder() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut ops = list(20.0)?;
+    let target = ROW_CHILD + 150;
+    for op in &mut ops {
+        if let Op::Create { id: node, kind } = op
+            && *node == id(target)
+        {
+            *kind = Kind::TextInput(Box::new(TextInputProps {
+                props: focusable_pressable(),
+                default_value: "draft".into(),
+                placeholder: "Off-screen field".into(),
+                ..TextInputProps::default()
+            }));
+        }
+    }
+    let (entity, cx, _) = mounted(&mut app, ops)?;
+    act(cx, &entity, target, Focus);
+    act(cx, &entity, ROW, ScrollIntoView);
+    let tree = consumer(cx, &entity);
+    assert_eq!(child_ids(&tree, ROW + 150), [target]);
+    let input = ak(&tree, target);
+    assert_eq!(input.placeholder(), Some("Off-screen field"));
+    assert_eq!(input.value().as_deref(), Some("draft"));
+    assert_focus_survives_the_filter(cx, &entity, &[ROW + 150, target]);
+    Ok(())
+}

@@ -8,6 +8,7 @@ import { accessibility as accessibilitySchema } from "./protocol.schema.js";
 import type {
   ImageProps,
   PressableProps,
+  ScrollViewProps,
   TextInputProps,
   TextProps,
   ViewProps,
@@ -29,12 +30,13 @@ const everyField: AccessibilityProps = {
   "aria-hidden": true,
 };
 // Every host component takes the same props.
+const scroll: ScrollViewProps = everyField;
 const view: ViewProps = everyField;
 const text: TextProps = everyField;
 const pressable: PressableProps = everyField;
 const input: TextInputProps = everyField;
 const image: ImageProps = { source: { bundle: "a.png" }, ...everyField };
-void [view, text, pressable, input, image];
+void [scroll, view, text, pressable, input, image];
 
 // @ts-expect-error: roles are a closed catalogue.
 const unknownRole: ViewProps = { accessibilityRole: "slider" };

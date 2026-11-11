@@ -31,6 +31,8 @@ function Controlled({policy,initial,extra,record}){
 }
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ scrollAccessibility(props){root.render(h(ScrollView,props,h(Text,null,"content")))},
+ rowAccessibility(label){root.render(h(List,{data:["a","b"],keyExtractor:String,itemExtent:40,getItemAccessibility:(item,index)=>({accessibilityRole:"button",accessibilityLabel:label+item,accessibilityState:{selected:index===0}}),renderItem:({item})=>h(Text,null,item)}))},
  image(props){root.render(h(Image,props))},
  input(props){root.render(h(TextInput,props))},
  inputTree(props,hidden=false,mode='visible'){root.render(h(View,{hidden},h(Activity,{mode},h(TextInput,props))))},
@@ -78,6 +80,8 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  scrollAccessibility(props: Record<string, unknown>): void;
+  rowAccessibility(label: string): void;
   image(props: Record<string, unknown>): void;
   input(props: Record<string, unknown>): void;
   inputTree(
@@ -1726,3 +1730,70 @@ test.each(
     expect(runtime.batches).toHaveLength(3);
   },
 );
+
+test("ScrollView publishes accessibility on the viewport and patches canonically", () => {
+  const runtime = realm(script);
+  runtime.api.scrollAccessibility({
+    accessibilityLabel: "Viewport",
+    "aria-label": "Contents",
+    accessibilityRole: "list",
+    accessibilityHint: "Scroll",
+    accessibilityState: { busy: true },
+  });
+  runtime.drain();
+  const creates = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && "view" in op.kind ? [op.kind.view] : [],
+  );
+  expect(creates?.[0]?.accessibility).toEqual({
+    label: "Contents",
+    role: "list",
+    hint: "Scroll",
+    state: { busy: true },
+  });
+  expect(creates?.[1]).not.toHaveProperty("accessibility");
+  runtime.api.scrollAccessibility({
+    "aria-label": "Contents",
+    accessibilityRole: "list",
+    accessibilityHint: "Scroll",
+    accessibilityState: { busy: true, disabled: false },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.scrollAccessibility({ "aria-hidden": true });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { accessibility: { set: { hidden: true } } },
+    },
+  ]);
+  runtime.api.scrollAccessibility({});
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { accessibility: "reset" } },
+  ]);
+});
+
+test("List item accessibility labels wrapper rows and equal callback results send nothing", () => {
+  const runtime = realm(script);
+  runtime.api.rowAccessibility("Row ");
+  runtime.drain();
+  const creates = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && "view" in op.kind ? [op.kind.view.accessibility] : [],
+  );
+  expect(creates).toEqual([
+    undefined,
+    { role: "button", label: "Row a", state: { selected: true } },
+    { role: "button", label: "Row b", state: { selected: false } },
+  ]);
+  runtime.api.rowAccessibility("Row ");
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.rowAccessibility("Item ");
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toMatchObject([
+    { op: "patch", props: { accessibility: { set: { label: "Item a" } } } },
+    { op: "patch", props: { accessibility: { set: { label: "Item b" } } } },
+  ]);
+});

@@ -135,6 +135,10 @@
   `label` is the name, except on Label-role nodes where it replaces the
   visible text as the value; `hint` is the description; `disabled`, `busy`, `selected`,
   `expanded` and `checked` (`true`/`false`/`"mixed"`) are published only when declared.
+  TextInput publishes its placeholder as the separate AccessKit `placeholder` property
+  (macOS `AXPlaceholderValue`), never as its live value or name. A ScrollView waives
+  its semantic clip while it contains the published focus, so the platform filter
+  cannot drop an off-screen ancestor of that focus; focus elsewhere restores the clip.
   Buttons and checkboxes without a label are named from their descendants by the
   platform; a `switch` without a label is named natively by a bounded summary of its
   subtree text (as list rows are). `hidden: true` removes the
@@ -159,7 +163,9 @@
   published as its only child, at the row's box, and is the consumer's focus. Rows
   beyond the content cap are never published, focused or not; a row declared `none` or
   accessibility-hidden publishes nothing. On macOS VoiceOver counts the published rows
-  and ignores the set fields; other platforms read them.
+  and ignores the set fields; other platforms read them. JS List accepts optional
+  `getItemAccessibility(item, index) => AccessibilityProps` for the wrapper row outside
+  `renderItem` content; equal canonical results emit no patch.
 - Actions (native only, no wire change): published nodes advertise Click where they
   have `press` or are a TextInput, Focus where they are focusable, and ScrollIntoView
   where an ancestor scrolls (ScrollView or list). Requests are re-validated when they
@@ -174,7 +180,8 @@
   focus from the surface. Events are queued natively and reach JS through the normal
   ordered queue; no action waits on JS.
 - JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
-  TextInput and Image: `accessibilityRole`, `accessibilityLabel` or `aria-label`,
+  TextInput, Image and the ScrollView container (not its inner content View):
+  `accessibilityRole`, `accessibilityLabel` or `aria-label`,
   `accessibilityHint`, `accessibilityState`, `accessibilityElementsHidden` or
   `aria-hidden`. Where both members of an alias pair are set, the ARIA name wins; an
   `undefined` member does not count. `Pressable` defaults `accessibilityRole` to

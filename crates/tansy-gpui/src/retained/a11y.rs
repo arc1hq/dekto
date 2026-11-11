@@ -201,6 +201,7 @@ struct Entry {
     id: NodeId,
     node: Node,
     actions: actions::Actions,
+    parent: Option<Index>,
     children: Vec<Index>,
 }
 
@@ -235,6 +236,7 @@ impl Snapshot {
             id,
             node,
             actions,
+            parent,
             children: Vec::new(),
         });
         if let Some(parent) = parent {
@@ -277,7 +279,27 @@ impl Snapshot {
                 }
             }
         }
+        snapshot.preserve_scroll_focus(tree);
         snapshot
+    }
+
+    /// A clip can filter out an off-screen ancestor of focus, even though focus itself
+    /// survives. Waive only scroll-container clips on the published focus path; hidden
+    /// or transparent focus targets do not waive anything. This costs the focus depth.
+    fn preserve_scroll_focus(&mut self, tree: &Tree) {
+        let mut current = self.focus;
+        while let Some(index) = current {
+            let entry = self.entry_mut(index);
+            let core = tree
+                .get(entry.id)
+                .unwrap_or_else(|| unreachable!("published nodes are live"));
+            if props(core).is_some_and(|props| {
+                props.scroll != tansy_core::Scroll::None && props.list.is_none()
+            }) {
+                entry.node.clear_clips_children();
+            }
+            current = entry.parent;
+        }
     }
 
     /// Publishes `work`'s node unless it is hidden or transparent, and queues its
@@ -323,9 +345,7 @@ impl Snapshot {
         if declaration.is_some_and(|declaration| declaration.hidden) {
             return;
         }
-        let focused_row = list
-            .then(|| lists::focused_row(focused_rows, state.id))
-            .flatten();
+        let focused_row = lists::focused_row(focused_rows, state.id);
         let rows = list.then(|| renderer.accessible_rows(tree, slot, focused_row));
         let clips = state.clips
             && !rows
@@ -358,6 +378,7 @@ impl Snapshot {
             },
         );
         let parent = if let Some(mut node) = semantic {
+            input_placeholder(&mut node, core);
             node.set_bounds(physical_bounds(bounds, scale));
             if clips {
                 node.set_clips_children();
@@ -489,6 +510,15 @@ impl Snapshot {
             })
             .collect();
         publication
+    }
+}
+
+/// Placeholder is a separate semantic property, never a field's live value or name.
+fn input_placeholder(node: &mut Node, core: tansy_core::NodeRef<'_>) {
+    if let tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) = core.kind()
+        && !input.placeholder.is_empty()
+    {
+        node.set_placeholder(input.placeholder.clone());
     }
 }
 
@@ -796,6 +826,7 @@ mod tests {
             );
         assert_eq!(node.role(), Role::TextInput);
         assert_eq!(node.value(), Some("draft"));
+        assert_eq!(node.placeholder(), Some("never the value"));
     }
 
     #[test]
