@@ -1,0 +1,46 @@
+import type { CheckboxProps, SwitchProps } from "./controls.js";
+
+// `pnpm -r typecheck` fails if any rejected shape below starts to type-check.
+const checkbox: CheckboxProps = {
+  value: "mixed",
+  onValueChange: (value: boolean) => void value,
+  color: "#ff0000",
+  disabled: false,
+  "aria-label": "All",
+};
+const toggle: SwitchProps = {
+  value: true,
+  onValueChange: () => {},
+  trackColor: { true: "#00ff00" },
+  thumbColor: "#ffffff",
+};
+
+const wrongCheckboxHandler: CheckboxProps = {
+  value: true,
+  // @ts-expect-error: the handler receives a boolean, never the "mixed" state.
+  onValueChange: (value: "mixed") => void value,
+};
+const stringHandler: SwitchProps = {
+  value: false,
+  // @ts-expect-error: the handler receives a boolean.
+  onValueChange: (value: string) => void value,
+};
+// @ts-expect-error: a Switch has no mixed state.
+const mixedSwitch: SwitchProps = { value: "mixed" };
+// @ts-expect-error: the value is a boolean or "mixed", not a string.
+const stringValue: CheckboxProps = { value: "true" };
+// @ts-expect-error: value is required; the app owns the state.
+const missingValue: SwitchProps = { onValueChange: () => {} };
+// @ts-expect-error: track colours are keyed by state.
+const trackArray: SwitchProps = { value: true, trackColor: ["#000", "#fff"] };
+
+export const controlTypeChecks = [
+  checkbox,
+  toggle,
+  wrongCheckboxHandler,
+  stringHandler,
+  mixedSwitch,
+  stringValue,
+  missingValue,
+  trackArray,
+];

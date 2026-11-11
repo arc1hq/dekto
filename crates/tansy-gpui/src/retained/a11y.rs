@@ -342,7 +342,15 @@ impl Snapshot {
             // A declared `none` drops the node's semantics but not its clip: without
             // the boundary, scrolled-out descendants would pass common_filter.
             || state.clips.then(|| Node::new(Role::Group)),
-            |role| Some(describe(role, realized_text(tree, state), declaration)),
+            |role| {
+                let text = realized_text(tree, state);
+                let summary = text
+                    .is_none()
+                    .then(|| switch_summary(tree, core, role, declaration))
+                    .flatten();
+                let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
+                Some(describe(role, text, declaration))
+            },
         );
         let parent = if let Some(mut node) = semantic {
             node.set_bounds(physical_bounds(bounds, scale));
@@ -590,6 +598,20 @@ fn realized_text<'a>(tree: &'a Tree, state: &'a super::NodeState) -> Option<Node
         )),
         Content::Root | Content::View | Content::Image(_) => None,
     }
+}
+
+/// The bounded subtree summary that names an unlabelled realized Switch, or `None`
+/// for any other node. AccessKit names a button or a checkbox from its descendants
+/// but publishes a Switch with no name unless it carries one itself, so a Switch whose
+/// label is its child text would otherwise be read as an unnamed control.
+fn switch_summary(
+    tree: &Tree,
+    node: tansy_core::NodeRef<'_>,
+    role: Role,
+    declaration: Option<&Accessibility>,
+) -> Option<String> {
+    let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
+    (role == Role::Switch && !labelled).then(|| lists::summary(tree, node))
 }
 
 /// A published node of `role` carrying the node's text and declared semantics.

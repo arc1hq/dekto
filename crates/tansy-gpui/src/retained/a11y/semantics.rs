@@ -393,6 +393,76 @@ fn buttons_are_named_from_descendants_unless_a_label_is_declared() {
 }
 
 #[test]
+fn an_unlabelled_switch_is_named_by_its_subtree_text_and_a_labelled_one_keeps_its_label() {
+    // The Switch component's shape: a pressable switch holding a track, a thumb and
+    // its label text, with a mark that is hidden from assistive technology.
+    let switch = |label: Option<&str>, checked| {
+        let mut props = with(Accessibility {
+            state: AccessibilityState {
+                checked: Some(checked),
+                ..AccessibilityState::default()
+            },
+            ..declared(Some(AccessibilityRole::Switch), label)
+        });
+        props.press = true;
+        props.focusable = true;
+        props
+    };
+    let hidden = with(Accessibility {
+        hidden: true,
+        ..Accessibility::default()
+    });
+    let mut ops = create(65_536, view(switch(None, Checked::True)), 0);
+    ops.extend(create(65_537, view(Props::default()), 65_536));
+    ops.extend(create(65_538, view(Props::default()), 65_537));
+    ops.extend(paragraph(65_539, 65_540, hidden, "I", 65_536));
+    ops.extend(paragraph(65_541, 65_542, Props::default(), "Wi-Fi", 65_536));
+    ops.extend(create(
+        65_543,
+        view(switch(Some("Network"), Checked::False)),
+        0,
+    ));
+    ops.extend(paragraph(65_544, 65_545, Props::default(), "Wi-Fi", 65_543));
+    // Nothing to summarize publishes no name rather than an empty one.
+    ops.extend(create(65_546, view(switch(None, Checked::False)), 0));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    for (switch, name, toggled) in [
+        (65_536, Some("Wi-Fi"), Toggled::True),
+        (65_543, Some("Network"), Toggled::False),
+        (65_546, None, Toggled::False),
+    ] {
+        let published = node(&consumer, switch);
+        assert_eq!(published.role(), Role::Switch);
+        assert_eq!(published.label().as_deref(), name, "{switch}");
+        assert_eq!(published.toggled(), Some(toggled), "{switch}");
+    }
+    // A checkbox is still named by the consumer from its descendants, not by a summary.
+    let mut ops = create(
+        65_536,
+        view(with(declared(Some(AccessibilityRole::CheckBox), None))),
+        0,
+    );
+    ops.extend(paragraph(
+        65_537,
+        65_538,
+        Props::default(),
+        "Remember",
+        65_536,
+    ));
+    let tree = super::tests::tree(ops);
+    let checkbox = Snapshot::build(&tree, &Renderer::new(&tree, id(0)), Bounds::default(), 1.0);
+    let published = checkbox
+        .entries
+        .first()
+        .unwrap_or_else(|| unreachable!("the checkbox is published"));
+    assert_eq!(published.node.role(), Role::CheckBox);
+    assert_eq!(published.node.label(), None);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    assert_eq!(node(&consumer, 65_536).label().as_deref(), Some("Remember"));
+}
+
+#[test]
 fn images_and_text_inputs_publish_their_roles() {
     let input = |declaration: Option<Accessibility>| {
         Kind::TextInput(Box::new(TextInputProps {

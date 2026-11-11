@@ -131,7 +131,9 @@
   transparent. `label` is the name, except on Label-role nodes where it replaces the
   visible text as the value; `hint` is the description; `disabled`, `busy`, `selected`,
   `expanded` and `checked` (`true`/`false`/`"mixed"`) are published only when declared.
-  Buttons without a label are named from their descendants. `hidden: true` removes the
+  Buttons and checkboxes without a label are named from their descendants by the
+  platform; a `switch` without a label is named natively by a bounded summary of its
+  subtree text (as list rows are). `hidden: true` removes the
   whole subtree, including a focused node inside it (focus then falls back to the
   surface).
 - Lists (native only, no wire change): a list View publishes `List` and each published
