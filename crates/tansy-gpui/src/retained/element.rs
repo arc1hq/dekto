@@ -98,10 +98,18 @@ impl Element for SurfaceElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Listeners are cleared only when an active frame starts, so registering while
+        // inactive would accumulate them; the published set was fixed in prepaint.
+        let targets = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.take_targets(window.is_a11y_active()))
+            .unwrap_or_default();
         let (cursor, input) = self.surface.update(cx, |surface, cx| {
             let fill = crate::style::color(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
+            renderer.count_a11y_listeners(&targets);
             // The platform text handler exists only while a TextInput is focused. Its
             // element bounds are the field's content box; a field culled this frame
             // keeps its last box, or the surface's before it was ever recorded.
@@ -122,6 +130,14 @@ impl Element for SurfaceElement {
             );
         }
         let surface = self.surface.downgrade();
+        for (platform, action, node, request) in
+            targets.into_iter().flat_map(super::a11y::Target::listeners)
+        {
+            let surface = surface.clone();
+            window.on_a11y_action(platform, action, move |_, window, cx| {
+                crate::application::accessibility_action(&surface, node, request, window, cx);
+            });
+        }
         // GPUI's scrollable `div` converts line deltas with the painting element's
         // `Window::line_height()`; this element pushes no text style, so it is GPUI's
         // default text line height, exactly what a `div` here would use.

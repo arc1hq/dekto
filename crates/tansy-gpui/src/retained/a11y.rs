@@ -12,10 +12,17 @@ use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityText, Checked, NodeId, Props, Tree,
 };
 
-/// A frame-local handoff: the host drains what its child built in prepaint.
+/// A frame-local handoff: the host drains what its child built in prepaint, and the
+/// child's paint then drains the action targets the host published.
 /// Constructed only while accessibility is active, so inactive frames allocate nothing.
 #[derive(Clone, Default)]
-pub(crate) struct SharedSnapshot(Rc<RefCell<Option<Snapshot>>>);
+pub(crate) struct SharedSnapshot(Rc<RefCell<Shared>>);
+
+#[derive(Default)]
+struct Shared {
+    snapshot: Option<Snapshot>,
+    targets: Vec<actions::Target>,
+}
 
 impl SharedSnapshot {
     pub(crate) fn build(
@@ -26,11 +33,15 @@ impl SharedSnapshot {
         scale: f32,
     ) {
         renderer.counters.a11y_builds += 1;
-        *self.0.borrow_mut() = Some(Snapshot::build(tree, renderer, bounds, scale));
+        let mut shared = self.0.borrow_mut();
+        shared.snapshot = Some(Snapshot::build(tree, renderer, bounds, scale));
+        // A frame whose host never emits must not register the previous frame's nodes.
+        shared.targets.clear();
     }
 
     pub(crate) fn emit(&self, builder: &mut A11ySubtreeBuilder<'_>) {
-        if let Some(snapshot) = self.0.borrow_mut().take() {
+        let mut shared = self.0.borrow_mut();
+        if let Some(snapshot) = shared.snapshot.take() {
             let mut publication = snapshot.publish(|id| builder.synthetic_node_id(id.get()));
             for (id, node) in publication.nodes.drain(..) {
                 let pushed = builder.push_child(id, node);
@@ -39,7 +50,17 @@ impl SharedSnapshot {
             // push_child appends every node to the host. Overwrite that flat list
             // after all pushes, or descendants would have two parents.
             publication.attach(builder.parent_node());
+            shared.targets = publication.targets;
         }
+    }
+
+    /// The nodes this frame published with the actions each advertises, drained so
+    /// that a frame registers each listener once. Empty unless `active`, the adapter
+    /// state at paint, so an inactive window never accumulates listeners that only an
+    /// active frame's start would clear.
+    pub(crate) fn take_targets(&self, active: bool) -> Vec<actions::Target> {
+        let targets = std::mem::take(&mut self.0.borrow_mut().targets);
+        if active { targets } else { Vec::new() }
     }
 }
 
@@ -79,6 +100,7 @@ struct Index(usize);
 struct Entry {
     id: NodeId,
     node: Node,
+    actions: actions::Actions,
     children: Vec<Index>,
 }
 
@@ -96,7 +118,13 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn append(&mut self, id: NodeId, node: Node, parent: Option<Index>) -> Index {
+    fn append(
+        &mut self,
+        id: NodeId,
+        node: Node,
+        actions: actions::Actions,
+        parent: Option<Index>,
+    ) -> Index {
         #[cfg(debug_assertions)]
         {
             let fresh = self.identities.insert(id);
@@ -106,6 +134,7 @@ impl Snapshot {
         self.entries.push(Entry {
             id,
             node,
+            actions,
             children: Vec::new(),
         });
         if let Some(parent) = parent {
@@ -130,13 +159,14 @@ impl Snapshot {
             x: f32::from(bounds.origin.x) * scale,
             y: f32::from(bounds.origin.y) * scale,
         };
-        let mut pending = vec![(renderer.root, None, origin)];
-        while let Some((slot, parent, origin)) = pending.pop() {
+        // The flag says whether some ancestor scrolls, so the node can be revealed.
+        let mut pending = vec![(renderer.root, None, origin, false)];
+        while let Some((slot, parent, origin, scrolled)) = pending.pop() {
             let state = renderer.nodes.get(slot);
             if state.hidden {
                 continue;
             }
-            let node = tree
+            let core = tree
                 .get(state.id)
                 .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
             let placement = renderer.placement(slot);
@@ -148,7 +178,7 @@ impl Snapshot {
                     absolute.scrolled(scroll.drawing_offset(), scale)
                 }
             });
-            let properties = props(node);
+            let properties = props(core);
             let declaration = properties.and_then(|props| props.accessibility.as_deref());
             // A hidden subtree, the focused node included, is skipped whole, so no
             // descendant can re-parent out of it.
@@ -170,7 +200,14 @@ impl Snapshot {
                 if state.clips {
                     node.set_clips_children();
                 }
-                let index = snapshot.append(state.id, node, parent);
+                let actions = actions::Actions::of(
+                    &state.content,
+                    properties,
+                    super::focus::can_focus(core),
+                    scrolled,
+                );
+                actions.advertise(&mut node);
+                let index = snapshot.append(state.id, node, actions, parent);
                 if renderer.focus.target == Some(state.id) {
                     snapshot.focus = Some(index);
                 }
@@ -179,12 +216,13 @@ impl Snapshot {
                 parent
             };
             // Unlike core child lists, these links contain only realised rows.
+            let scrolled = scrolled || state.scroll.is_some();
             pending.extend(
                 state
                     .children
                     .iter()
                     .rev()
-                    .map(|&child| (child, parent, child_origin)),
+                    .map(|&child| (child, parent, child_origin, scrolled)),
             );
         }
         snapshot
@@ -207,6 +245,16 @@ impl Snapshot {
         let resolve = |index: Index| ids[index.0];
         let roots = self.roots.into_iter().map(resolve).collect();
         let focus = self.focus.map(resolve);
+        let targets = self
+            .entries
+            .iter()
+            .zip(&ids)
+            .map(|(entry, &node)| actions::Target {
+                node,
+                id: entry.id,
+                actions: entry.actions,
+            })
+            .collect();
         let nodes = self
             .entries
             .into_iter()
@@ -222,6 +270,7 @@ impl Snapshot {
             nodes,
             roots,
             focus,
+            targets,
         }
     }
 }
@@ -370,6 +419,7 @@ struct Publication {
     nodes: Vec<(accesskit::NodeId, Node)>,
     roots: Vec<accesskit::NodeId>,
     focus: Option<accesskit::NodeId>,
+    targets: Vec<actions::Target>,
 }
 
 impl Publication {
@@ -382,6 +432,10 @@ impl Publication {
         }
     }
 }
+
+mod actions;
+
+pub(crate) use actions::{AccessibilityAction, Target};
 
 #[cfg(test)]
 mod tests {
@@ -598,8 +652,18 @@ mod tests {
     #[test]
     fn successive_frames_replace_the_host_children_and_focus_without_orphans() {
         let mut snapshot = Snapshot::default();
-        let parent = snapshot.append(id(65_536), Node::new(Role::Button), None);
-        let child = snapshot.append(id(65_537), Node::new(Role::Label), Some(parent));
+        let parent = snapshot.append(
+            id(65_536),
+            Node::new(Role::Button),
+            actions::Actions::default(),
+            None,
+        );
+        let child = snapshot.append(
+            id(65_537),
+            Node::new(Role::Label),
+            actions::Actions::default(),
+            Some(parent),
+        );
         snapshot.focus = Some(child);
         let mut consumer = accesskit_consumer::Tree::new(update(snapshot), true);
         let mut changes = Changes::default();
@@ -621,13 +685,28 @@ mod tests {
     #[test]
     fn wide_and_deep_snapshots_load_in_consumer_with_one_parent_per_node() {
         let mut snapshot = Snapshot::default();
-        let parent = snapshot.append(id(65_536), Node::new(Role::Group), None);
+        let parent = snapshot.append(
+            id(65_536),
+            Node::new(Role::Group),
+            actions::Actions::default(),
+            None,
+        );
         for offset in 1..=20_000 {
-            snapshot.append(id(65_536 + offset), Node::new(Role::Button), Some(parent));
+            snapshot.append(
+                id(65_536 + offset),
+                Node::new(Role::Button),
+                actions::Actions::default(),
+                Some(parent),
+            );
         }
         let mut cursor = parent;
         for offset in 20_001..=25_000 {
-            cursor = snapshot.append(id(65_536 + offset), Node::new(Role::Group), Some(cursor));
+            cursor = snapshot.append(
+                id(65_536 + offset),
+                Node::new(Role::Group),
+                actions::Actions::default(),
+                Some(cursor),
+            );
         }
         snapshot.focus = Some(cursor);
         let consumer = accesskit_consumer::Tree::new(update(snapshot), true);
@@ -757,6 +836,7 @@ mod frame_tests {
             let surface = entity.read(cx);
             assert!(surface.renderer.frames() > 0);
             assert_eq!(surface.renderer.counters().a11y_builds, 0);
+            assert_eq!(surface.renderer.counters().a11y_listeners, 0);
             let realised = surface.renderer.list_window(list);
             assert_eq!(realised.len(), 5);
             let snapshot =

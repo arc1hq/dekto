@@ -664,8 +664,8 @@ impl Renderer {
         )
     }
 
-    /// Scrolls list `slot` by index arithmetic so the row holding the pending focus
-    /// reveal target is in view, with the rule `reveal_focus` applies to laid-out
+    /// Scrolls list `slot` by index arithmetic so the row holding the pending
+    /// reveal target is in view, with the rule `reveal` applies to laid-out
     /// boxes: a row that starts before the viewport or is longer than it is aligned
     /// to its start, a row that ends after it to its end. Rows already in view and
     /// targets outside this list leave the offset unchanged.

@@ -499,9 +499,56 @@ impl Render for Surface {
                 snapshot.clone(),
             ));
         if let Some(snapshot) = snapshot {
+            let root = self.root;
+            let blur_surface = cx.entity().downgrade();
             host.a11y_synthetic_children(move |builder| snapshot.emit(builder))
+                // The host is the AccessKit focus while a node is its active
+                // descendant. Without a listener GPUI's fallback blurs the window.
+                .on_a11y_action(gpui::accesskit::Action::Blur, move |_, window, cx| {
+                    accessibility_action(
+                        &blur_surface,
+                        root,
+                        crate::retained::a11y::AccessibilityAction::Blur,
+                        window,
+                        cx,
+                    );
+                })
         } else {
             host
+        }
+    }
+}
+
+/// Runs an assistive-technology request for `node` from a GPUI action listener: the
+/// renderer re-validates the target inside the surface lease, and the events it queued
+/// are delivered after the lease ends, so a callback may re-enter the surface. Never
+/// calls into JS synchronously; the event callback only posts to the JS queue.
+pub(crate) fn accessibility_action(
+    surface: &WeakEntity<Surface>,
+    node: NodeId,
+    action: crate::retained::a11y::AccessibilityAction,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let delivery = surface.update(cx, |surface, cx| {
+        let Surface { tree, renderer, .. } = surface;
+        if renderer.accessibility_action(tree, node, action) {
+            // Tansy focus reaches keys only while the surface holds GPUI focus. Blur
+            // never touches GPUI focus, so keys keep reaching the surface.
+            if action == crate::retained::a11y::AccessibilityAction::Focus
+                && !surface.focus_handle.is_focused(window)
+            {
+                window.focus(&surface.focus_handle, cx);
+            }
+            // Moving focus can end a composition, as Tab does.
+            surface.settle_composition(cx);
+            cx.notify();
+        }
+        (surface.renderer.focus_events(), surface.event.clone())
+    });
+    if let Ok((events, callback)) = delivery {
+        for event in events {
+            callback(event);
         }
     }
 }

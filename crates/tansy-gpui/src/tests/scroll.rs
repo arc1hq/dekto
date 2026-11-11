@@ -584,6 +584,7 @@ fn scroll_frame(rows: usize) -> Result<(Counters, Vec<usize>, u64), Box<dyn Erro
 fn difference(before: Counters, after: Counters) -> Counters {
     Counters {
         a11y_builds: after.a11y_builds - before.a11y_builds,
+        a11y_listeners: after.a11y_listeners - before.a11y_listeners,
         styled: after.styled - before.styled,
         layout_writes: after.layout_writes - before.layout_writes,
         child_reads: after.child_reads - before.child_reads,

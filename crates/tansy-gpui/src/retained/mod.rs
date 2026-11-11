@@ -103,6 +103,8 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
 pub(crate) struct Counters {
     /// Accessibility snapshots built, only while the platform adapter is active.
     pub(crate) a11y_builds: u64,
+    /// Accessibility action listeners registered with GPUI, only while it is active.
+    pub(crate) a11y_listeners: u64,
     /// Nodes whose layout style was converted for Taffy.
     pub(crate) styled: u64,
     /// Taffy writes that dirty layout: changed styles, child lists, text leaves.
@@ -140,6 +142,7 @@ impl std::ops::Sub for Counters {
     fn sub(self, earlier: Self) -> Self {
         Self {
             a11y_builds: self.a11y_builds - earlier.a11y_builds,
+            a11y_listeners: self.a11y_listeners - earlier.a11y_listeners,
             styled: self.styled - earlier.styled,
             layout_writes: self.layout_writes - earlier.layout_writes,
             child_reads: self.child_reads - earlier.child_reads,
@@ -904,7 +907,7 @@ impl Renderer {
         self.clamp_scrollers(scale);
         // Focus overlays can resize the target; reveal its newly laid-out border box.
         if let Some(target) = self.focus.reveal.take() {
-            let moved = self.reveal_focus(tree, target);
+            let moved = self.reveal(tree, target);
             if !moved.is_empty() {
                 // Their windows were computed for the old offsets; rows that the reveal
                 // brought into view must be laid out in this frame, not the next.

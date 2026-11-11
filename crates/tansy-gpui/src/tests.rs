@@ -112,6 +112,8 @@ pub(crate) mod probe;
 
 mod focus;
 
+mod accessibility;
+
 mod list;
 
 mod input;

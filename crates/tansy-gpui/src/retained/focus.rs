@@ -10,6 +10,8 @@ pub(super) struct Focus {
     pub(super) target: Option<NodeId>,
     pub(super) visible: bool,
     pub(super) inactive: bool,
+    /// The node the next layout scrolls into view: the Tab or assistive-technology
+    /// focus target, or a `ScrollIntoView` target that focus does not follow.
     pub(super) reveal: Option<NodeId>,
     pub(super) space: Option<NodeId>,
     pub(super) pointer_press: Option<NodeId>,
@@ -70,6 +72,15 @@ impl Renderer {
         if self.focus.target.is_some_and(|id| !self.eligible(tree, id)) {
             self.change_focus(tree, None, false);
         }
+        // A reveal target that is not the focus target is checked here, because layout
+        // needs a live, shown node with derived state.
+        if self
+            .focus
+            .reveal
+            .is_some_and(|id| !self.revealable(tree, id))
+        {
+            self.focus.reveal = None;
+        }
     }
 
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
@@ -86,7 +97,7 @@ impl Renderer {
         self.change_focus(tree, target, false);
     }
 
-    fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
+    pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
         let previous = self.focus.target;
         let was_visible = self.focus.visible;
         self.focus.target = target;
@@ -149,12 +160,12 @@ impl Renderer {
         }
     }
 
-    /// Scrolls every scroll container around focus target `id`, innermost first, so the
-    /// target's laid-out border box is in view: a box that starts before a viewport or
+    /// Scrolls every scroll container around reveal target `id`, innermost first, so
+    /// the target's laid-out border box is in view: a box that starts before a viewport or
     /// is longer than it is aligned to its start, one that ends after it to its end.
     /// Returns the lists whose offset changed; their windows were computed for the old
     /// offset. A target that no list can lay out is left alone.
-    pub(super) fn reveal_focus(&mut self, tree: &Tree, id: NodeId) -> Vec<Slot> {
+    pub(super) fn reveal(&mut self, tree: &Tree, id: NodeId) -> Vec<Slot> {
         let mut moved_lists = Vec::new();
         let Some(slot) = self.nodes.slot(id) else {
             // A capped or zero-sized viewport (including precision collapse) can
@@ -162,7 +173,7 @@ impl Renderer {
             if self.focus_unreachable(tree, id) {
                 return moved_lists;
             }
-            unreachable!("a reachable focus target owns layout state");
+            unreachable!("a reachable, revealable target owns layout state");
         };
         let scale = self.scale.unwrap_or(1.0);
         let placement = self.placement(slot);
@@ -366,6 +377,6 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree>
     cursor
 }
 
-fn can_focus(node: NodeRef<'_>) -> bool {
+pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
     role(node).is_some() && props(node).is_some_and(|props| props.focusable && !props.hidden)
 }

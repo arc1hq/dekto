@@ -133,7 +133,20 @@
   `expanded` and `checked` (`true`/`false`/`"mixed"`) are published only when declared.
   Buttons without a label are named from their descendants. `hidden: true` removes the
   whole subtree, including a focused node inside it (focus then falls back to the
-  surface). List roles and positions, and actions, are later stages.
+  surface). List roles and positions are a later stage.
+- Actions (native only, no wire change): published nodes advertise Click where they
+  have `press` or are a TextInput, Focus where they are focusable, and ScrollIntoView
+  where an ancestor scrolls (ScrollView or list). Requests are re-validated when they
+  arrive, which can be after later commits: a destroyed, detached, hidden or
+  accessibility-hidden target, inline text, or a list row the list cannot lay out
+  (beyond the content cap, empty viewport) is a no-op. Click posts one ordered `press`
+  for a `press` node (focus stays put, as for Enter); on a TextInput it first focuses
+  the field as keyboard focus would. Focus moves focus exactly as Tab does (blur and
+  focus events, focus-visible, reveal in every scroll ancestor and by index arithmetic
+  in lists). ScrollIntoView reveals by the same rule without moving focus. Blur clears
+  focus when sent to the focus target or the surface host, and never takes window
+  focus from the surface. Events are queued natively and reach JS through the normal
+  ordered queue; no action waits on JS.
 - JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
   TextInput and Image: `accessibilityRole`, `accessibilityLabel` or `aria-label`,
   `accessibilityHint`, `accessibilityState`, `accessibilityElementsHidden` or
