@@ -1,9 +1,9 @@
-//! Surface-local native loops and paint-field transitions. No clock, allocation or
+//! Surface-local native loops and style-field transitions. No clock, allocation or
 //! frame demand while idle.
 //!
-//! A transition runs one animatable paint field (`background`, `border_color`,
-//! `opacity`) of one node from the value displayed when a change was observed to the
-//! node's current decoration, which always holds the target. Its clock starts at the
+//! A transition runs one animatable style field (`background`, `border_color`,
+//! `opacity`, `margin`) from its displayed value towards the effective target. Paint
+//! targets live in the decoration; margins are sampled before layout. Its clock starts at the
 //! first frame that draws it, so commit latency never shortens it. It lives only while
 //! drawn: the end of every painted frame drops each transition its final recording did
 //! not draw (hidden, culled, detached, outside a list window), so its node shows the
@@ -73,6 +73,19 @@ trait Mix: Copy + PartialEq {
 impl Mix for f32 {
     fn mix(self, target: Self, weight: f32) -> Self {
         self + (target - self) * weight
+    }
+}
+
+impl Mix for [f32; 4] {
+    fn mix(self, target: Self, weight: f32) -> Self {
+        let [top, right, bottom, left] = self;
+        let [target_top, target_right, target_bottom, target_left] = target;
+        [
+            top.mix(target_top, weight),
+            right.mix(target_right, weight),
+            bottom.mix(target_bottom, weight),
+            left.mix(target_left, weight),
+        ]
     }
 }
 
@@ -168,13 +181,18 @@ struct Transition {
     background: Option<Tween<Premultiplied>>,
     border_color: Option<Tween<Premultiplied>>,
     opacity: Option<Tween<f32>>,
+    margin: Option<Tween<[f32; 4]>>,
+    margin_target: [f32; 4],
     /// The recording that last drew it.
     drawn: u64,
 }
 
 impl Transition {
     fn is_empty(&self) -> bool {
-        self.background.is_none() && self.border_color.is_none() && self.opacity.is_none()
+        self.background.is_none()
+            && self.border_color.is_none()
+            && self.opacity.is_none()
+            && self.margin.is_none()
     }
 }
 
@@ -189,6 +207,8 @@ pub(super) fn same_paint(previous: &Decoration, next: &Decoration) -> bool {
 pub(super) struct Animations {
     running: HashMap<NodeId, Running>,
     transitions: HashMap<NodeId, Transition>,
+    #[cfg(test)]
+    margin_queries: std::cell::Cell<usize>,
     epoch: Option<Instant>,
     frame_time: Option<Instant>,
     painted: bool,
@@ -271,12 +291,89 @@ impl Animations {
         }
     }
 
+    /// The target of layout motion already in flight, so unrelated restyles do not
+    /// restart it merely because the current layout still shows an intermediate value.
+    pub(super) fn margin_target(&self, id: NodeId) -> Option<[f32; 4]> {
+        #[cfg(test)]
+        self.margin_queries.set(self.margin_queries.get() + 1);
+        if self.transitions.is_empty() {
+            return None;
+        }
+        let transition = self.transitions.get(&id)?;
+        transition.margin.as_ref().map(|_| transition.margin_target)
+    }
+
+    /// Number of margin queries, including queries while the map is empty.
+    #[cfg(test)]
+    pub(crate) fn margin_queries(&self) -> usize {
+        self.margin_queries.get()
+    }
+
+    /// Retargets point margins from the value last laid out and drawn.
+    pub(super) fn start_margin(
+        &mut self,
+        id: NodeId,
+        previous: [f32; 4],
+        target: [f32; 4],
+        timing: Timing,
+    ) {
+        let transition = self.transitions.entry(id).or_default();
+        transition.margin_target = target;
+        retarget(&mut transition.margin, previous, target, timing);
+    }
+
+    /// Samples only margins in flight before style conversion, including the final
+    /// target frame. The caller restyles exactly these nodes, never their siblings.
+    pub(super) fn sample_margins(&mut self) -> Vec<NodeId> {
+        let Some(now) = self.frame_time else {
+            return Vec::new();
+        };
+        let mut changed = Vec::new();
+        for (&id, transition) in &mut self.transitions {
+            if transition.margin.is_some() {
+                step(
+                    &mut transition.margin,
+                    transition.margin_target,
+                    now,
+                    self.reduce_motion,
+                );
+                changed.push(id);
+            }
+        }
+        changed
+    }
+
+    /// Snaps only layout motion when a running node enters measured-row ancestry.
+    pub(super) fn cancel_margin(&mut self, id: NodeId) {
+        if let Some(transition) = self.transitions.get_mut(&id) {
+            transition.margin = None;
+        }
+    }
+
+    /// The sampled point edges, if layout must override the effective target.
+    pub(super) fn margin(&self, id: NodeId) -> Option<[f32; 4]> {
+        #[cfg(test)]
+        self.margin_queries.set(self.margin_queries.get() + 1);
+        if self.transitions.is_empty() {
+            return None;
+        }
+        self.transitions
+            .get(&id)?
+            .margin
+            .as_ref()
+            .map(|tween| tween.shown)
+    }
+
     /// Snaps `id` to its decoration: drops every transition it has.
-    pub(super) fn cancel(&mut self, id: NodeId) {
+    pub(super) fn cancel(&mut self, id: NodeId) -> bool {
         // Restyles of every node pass through here; skip hashing while nothing runs.
         if !self.transitions.is_empty() {
-            self.transitions.remove(&id);
+            return self
+                .transitions
+                .remove(&id)
+                .is_some_and(|transition| transition.margin.is_some());
         }
+        false
     }
 
     /// The decoration to draw `id` with in this recording: `target` with each field in
@@ -361,13 +458,20 @@ impl Animations {
     }
 
     /// Ends the painted frame: drops each transition its final recording did not draw.
-    pub(super) fn end_frame(&mut self) {
+    pub(super) fn end_frame(&mut self) -> Vec<NodeId> {
+        let mut restore = Vec::new();
         self.recorded = false;
         if !self.transitions.is_empty() {
             let latest = self.recording;
-            self.transitions
-                .retain(|_, transition| transition.drawn == latest);
+            self.transitions.retain(|&id, transition| {
+                let drawn = transition.drawn == latest;
+                if !drawn && transition.margin.is_some() {
+                    restore.push(id);
+                }
+                drawn
+            });
         }
+        restore
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {

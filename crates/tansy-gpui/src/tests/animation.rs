@@ -1070,3 +1070,482 @@ fn rehover_starts_transitions_once_per_frame_and_not_for_new_nodes() -> TestResu
     assert_eq!(next(cx), 0);
     Ok(())
 }
+
+fn moving(edges: [f64; 4]) -> Style {
+    Style {
+        margin: Some(
+            edges
+                .map(|value| {
+                    tansy_core::Finite::new(value)
+                        .unwrap_or_else(|_| unreachable!("valid point margin"))
+                })
+                .into(),
+        ),
+        ..fading(RED, 150.0, TransitionEasing::Linear)
+    }
+}
+
+fn origin(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>, node: u64) -> (f32, f32) {
+    let bounds = painted(cx, view, id(node)).unwrap_or_else(|| unreachable!("visible test node"));
+    (bounds.origin.x.into(), bounds.origin.y.into())
+}
+
+#[test]
+fn margins_without_transition_do_no_animation_margin_work() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let instant = |left| Style {
+        transition_duration: None,
+        ..moving([0.0, 0.0, 0.0, left])
+    };
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(instant(20.0))),
+            append(0, 65536),
+        ],
+    )?;
+    for left in [40.0, 10.0, 0.0, 30.0] {
+        commit(cx, &view, vec![restyle(65536, instant(left))])?;
+        assert_eq!(origin(cx, &view, 65536), (crate::style::number(left), 0.0));
+        assert_eq!(next(cx), 0);
+    }
+    cx.update(|_, cx| {
+        let renderer = &view.read(cx).renderer;
+        assert_eq!(renderer.margin_work(), 0);
+    });
+    Ok(())
+}
+
+#[test]
+fn adding_duration_with_margin_change_starts_at_before_change_margin() -> TestResult {
+    for scale in [1.0, 1.25, 2.0] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        cx.update(|window, _| window.set_scale_factor(scale));
+        commit(
+            cx,
+            &view,
+            vec![
+                fixtures::view(
+                    65536,
+                    styled(Style {
+                        transition_duration: None,
+                        ..moving([0.0, 0.0, 0.0, 20.0])
+                    }),
+                ),
+                append(0, 65536),
+            ],
+        )?;
+        commit(
+            cx,
+            &view,
+            vec![restyle(65536, moving([0.0, 0.0, 0.0, 60.0]))],
+        )?;
+        assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+        advance(cx, 75);
+        assert_eq!(next(cx), 1);
+        assert_eq!(origin(cx, &view, 65536), (40.0, 0.0));
+        // A paint-only change must keep the margin's original target and clock.
+        let mut recolored = moving([0.0, 0.0, 0.0, 60.0]);
+        recolored.background = Some(Color::from(BLUE));
+        commit(cx, &view, vec![restyle(65536, recolored)])?;
+        advance(cx, 75);
+        next(cx);
+        assert_eq!(origin(cx, &view, 65536), (60.0, 0.0));
+        advance(cx, 75);
+        next(cx);
+        assert_eq!(next(cx), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn unchanged_fractional_margin_does_not_start_layout_motion_on_recolor() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.update(|window, _| window.set_scale_factor(1.25));
+    let style = moving([0.0, 0.0, 0.0, 20.4]);
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(style.clone())),
+            append(0, 65536),
+        ],
+    )?;
+    let mut recolored = style;
+    recolored.background = Some(Color::from(BLUE));
+    commit(cx, &view, vec![restyle(65536, recolored)])?;
+    let before = counters(cx, &view);
+    advance(cx, 75);
+    next(cx);
+    let work = counters(cx, &view) - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn margin_frames_move_hits_reflow_siblings_and_restyle_only_the_leaf() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut props = styled(moving([0.0; 4]));
+    props.press = true;
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, props),
+            append(0, 65536),
+            fixtures::view(65537, styled(moving([0.0; 4]))),
+            append(0, 65537),
+        ],
+    )?;
+    assert_eq!(next(cx), 0);
+    commit(
+        cx,
+        &view,
+        vec![restyle(65536, moving([20.0, 10.0, 30.0, 40.0]))],
+    )?;
+    assert_eq!(origin(cx, &view, 65536), (0.0, 0.0));
+    assert_eq!(origin(cx, &view, 65537), (0.0, 40.0));
+    for (expected, sibling_y) in [((20.0, 10.0), 65.0), ((40.0, 20.0), 90.0)] {
+        let before = counters(cx, &view);
+        advance(cx, 75);
+        assert_eq!(next(cx), 1);
+        assert_eq!(origin(cx, &view, 65536), expected);
+        assert_eq!(origin(cx, &view, 65537), (0.0, sibling_y));
+        let work = counters(cx, &view) - before;
+        assert_eq!(work.styled, 1);
+        assert_eq!(work.layout_writes, 1);
+        assert_eq!(work.measures, 0);
+        assert_eq!(work.shapes, 0);
+        cx.update(|_, cx| {
+            let renderer = &view.read(cx).renderer;
+            assert!(
+                renderer
+                    .hit_regions_at(point(px(expected.0 + 1.0), px(expected.1 + 1.0)))
+                    .contains(&id(65536))
+            );
+            assert!(
+                !renderer
+                    .hit_regions_at(point(px(1.0), px(1.0)))
+                    .contains(&id(65536))
+            );
+        });
+    }
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn interrupted_margin_continues_from_displayed_edges_and_reduce_motion_snaps() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &view,
+        vec![
+            fixtures::view(65536, styled(moving([0.0; 4]))),
+            append(0, 65536),
+        ],
+    )?;
+    commit(
+        cx,
+        &view,
+        vec![restyle(65536, moving([0.0, 0.0, 0.0, 40.0]))],
+    )?;
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+    commit(cx, &view, vec![restyle(65536, moving([0.0; 4]))])?;
+    assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (10.0, 0.0));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (0.0, 0.0));
+    assert_eq!(next(cx), 0);
+    Ok(())
+}
+
+#[test]
+fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
+    for measured in [false, true] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let list = Props {
+            list: Some(Box::new(tansy_core::ListConfig {
+                axis: tansy_core::ListAxis::Vertical,
+                extent: if measured {
+                    tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(80.0)?)
+                } else {
+                    tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(80.0)?)
+                },
+                overscan: Some(tansy_core::Overscan::new(0.0)?),
+            })),
+            ..styled(Style {
+                width: Some(points(100.0)),
+                height: Some(points(80.0)),
+                ..Default::default()
+            })
+        };
+        commit(
+            cx,
+            &view,
+            vec![
+                fixtures::view(65536, list),
+                append(0, 65536),
+                fixtures::view(65537, Props::default()),
+                append(65536, 65537),
+                fixtures::view(65538, styled(moving([0.0; 4]))),
+                append(65537, 65538),
+            ],
+        )?;
+        commit(
+            cx,
+            &view,
+            vec![restyle(65538, moving([0.0, 0.0, 0.0, 40.0]))],
+        )?;
+        assert_eq!(
+            origin(cx, &view, 65538),
+            (if measured { 40.0 } else { 0.0 }, 0.0)
+        );
+        advance(cx, 75);
+        next(cx);
+        assert_eq!(
+            origin(cx, &view, 65538),
+            (if measured { 40.0 } else { 20.0 }, 0.0)
+        );
+        advance(cx, 75);
+        next(cx);
+        assert_eq!(origin(cx, &view, 65538), (40.0, 0.0));
+        assert_eq!(next(cx), 0);
+        if !measured {
+            commit(cx, &view, vec![restyle(65538, moving([0.0; 4]))])?;
+            advance(cx, 75);
+            next(cx);
+            assert_eq!(origin(cx, &view, 65538), (20.0, 0.0));
+            commit(
+                cx,
+                &view,
+                vec![Op::Patch {
+                    id: id(65536),
+                    props: PropsPatch {
+                        list: Some(Box::new(Patch::Set(tansy_core::ListConfig {
+                            axis: tansy_core::ListAxis::Vertical,
+                            extent: tansy_core::ListExtent::Estimated(
+                                tansy_core::EstimatedItemExtent::new(80.0)?,
+                            ),
+                            overscan: Some(tansy_core::Overscan::new(0.0)?),
+                        }))),
+                        ..Default::default()
+                    },
+                }],
+            )?;
+            assert_eq!(origin(cx, &view, 65538), (0.0, 0.0));
+            next(cx);
+            assert_eq!(
+                next(cx),
+                0,
+                "switching to measured mode cancels in-flight layout motion"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn margin_zero_duration_and_undrawn_nodes_restore_target_layout() -> TestResult {
+    for hide in [false, true] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        commit(
+            cx,
+            &view,
+            vec![
+                fixtures::view(65536, styled(moving([0.0; 4]))),
+                append(0, 65536),
+            ],
+        )?;
+        commit(
+            cx,
+            &view,
+            vec![restyle(65536, moving([0.0, 0.0, 0.0, 40.0]))],
+        )?;
+        advance(cx, 75);
+        next(cx);
+        assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+        if hide {
+            commit(
+                cx,
+                &view,
+                vec![Op::Patch {
+                    id: id(65536),
+                    props: PropsPatch {
+                        hidden: Patch::Set(true),
+                        ..Default::default()
+                    },
+                }],
+            )?;
+            commit(
+                cx,
+                &view,
+                vec![Op::Patch {
+                    id: id(65536),
+                    props: PropsPatch {
+                        hidden: Patch::Reset,
+                        ..Default::default()
+                    },
+                }],
+            )?;
+        } else {
+            commit(
+                cx,
+                &view,
+                vec![restyle(
+                    65536,
+                    Style {
+                        transition_duration: None,
+                        ..moving([0.0, 0.0, 0.0, 40.0])
+                    },
+                )],
+            )?;
+        }
+        assert_eq!(origin(cx, &view, 65536), (40.0, 0.0));
+        next(cx);
+        assert_eq!(next(cx), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResult {
+    let mut fields = include_str!("switch-motion.txt").split_whitespace();
+    let duration: f64 = fields.next().ok_or("missing duration")?.parse()?;
+    assert_eq!(fields.next(), Some("ease_out"));
+    let off: f64 = fields.next().ok_or("missing off margin")?.parse()?;
+    let on: f64 = fields.next().ok_or("missing on margin")?.parse()?;
+    let timing = TransitionDuration::new(duration)?;
+    let padding = NonNegative::new(2.0)?;
+    for reduced in [false, true] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        cx.update(|_, cx| cx.set_reduce_motion(reduced));
+        let thumb = |left| Style {
+            width: Some(points(20.0)),
+            height: Some(points(20.0)),
+            transition_duration: Some(timing),
+            transition_easing: Some(TransitionEasing::EaseOut),
+            ..moving([0.0, 0.0, 0.0, left])
+        };
+        let track = |value| Style {
+            width: Some(points(40.0)),
+            height: Some(points(24.0)),
+            padding: Some([padding; 4].into()),
+            ..fading(
+                if value {
+                    [37, 99, 235, 255]
+                } else {
+                    [201, 204, 209, 255]
+                },
+                duration,
+                TransitionEasing::EaseOut,
+            )
+        };
+        commit(
+            cx,
+            &view,
+            vec![
+                fixtures::view(65536, styled(track(false))),
+                append(0, 65536),
+                fixtures::view(65537, styled(thumb(off))),
+                append(65536, 65537),
+            ],
+        )?;
+        let mut displayed = 2.0;
+        for value in [true, false, true] {
+            let target = if value { 18.0 } else { 2.0 };
+            let before = origin(cx, &view, 65537).0;
+            commit(
+                cx,
+                &view,
+                vec![
+                    restyle(65536, track(value)),
+                    restyle(65537, thumb(if value { on } else { off })),
+                ],
+            )?;
+            assert!(
+                (origin(cx, &view, 65537).0 - if reduced { target } else { before }).abs() < 0.01
+            );
+            advance(cx, 75);
+            next(cx);
+            displayed = if reduced {
+                target
+            } else {
+                displayed + (target - displayed) * 0.96875
+            };
+            // Final raster bounds are rounded to device pixels.
+            assert!((origin(cx, &view, 65537).0 - displayed).abs() <= 0.51);
+        }
+        advance(cx, 150);
+        next(cx);
+        assert!((origin(cx, &view, 65537).0 - 18.0).abs() < 0.01);
+        assert_rgba(
+            background(cx, &view, 65536),
+            [37.0 / 255.0, 99.0 / 255.0, 235.0 / 255.0, 1.0],
+        );
+        assert_eq!(next(cx), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn margin_hover_uses_after_change_timing_and_new_nodes_snap() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut props = styled(moving([0.0; 4]));
+    props.hover_style = Style {
+        margin: moving([0.0, 0.0, 0.0, 20.0]).margin,
+        transition_duration: Some(TransitionDuration::new(100.0)?),
+        ..Default::default()
+    }
+    .into();
+    commit(
+        cx,
+        &view,
+        vec![fixtures::view(65536, props.clone()), append(0, 65536)],
+    )?;
+    cx.simulate_mouse_move(point(px(30.0), px(20.0)), None, Modifiers::default());
+    advance(cx, 50);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (10.0, 0.0));
+    advance(cx, 50);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+    cx.simulate_mouse_move(point(px(300.0), px(300.0)), None, Modifiers::default());
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (10.0, 0.0));
+    advance(cx, 75);
+    next(cx);
+    assert_eq!(origin(cx, &view, 65536), (0.0, 0.0));
+    assert_eq!(next(cx), 0);
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.simulate_mouse_move(point(px(30.0), px(20.0)), None, Modifiers::default());
+    commit(
+        cx,
+        &view,
+        vec![fixtures::view(65536, props), append(0, 65536)],
+    )?;
+    assert_eq!(origin(cx, &view, 65536), (20.0, 0.0));
+    assert_eq!(next(cx), 0);
+    Ok(())
+}

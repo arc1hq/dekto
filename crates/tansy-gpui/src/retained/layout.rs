@@ -104,6 +104,8 @@ pub(super) struct LayoutTree {
     /// Bumped by every `compute` that follows a write or runs at a new size, so caches of
     /// laid-out geometry know when they are stale.
     generation: u64,
+    #[cfg(test)]
+    margin_reads: std::cell::Cell<usize>,
     /// Bit patterns of the available size of the last `compute`.
     computed: Option<taffy::Size<u32>>,
 }
@@ -120,6 +122,8 @@ impl LayoutTree {
             #[cfg(test)]
             row_reads: std::cell::RefCell::default(),
             generation: 0,
+            #[cfg(test)]
+            margin_reads: std::cell::Cell::new(0),
             computed: None,
         }
     }
@@ -249,6 +253,31 @@ impl LayoutTree {
         if let Err(error) = self.taffy.set_children(parent.0, &self.scratch) {
             unreachable!("live layout parent: {error}");
         }
+    }
+
+    /// Reads converted margins back into points. Only transition declarations need
+    /// this: ordinary restyles retain no additional margin state and do no reads.
+    pub(super) fn point_margin(&self, node: LayoutNode, scale: f32) -> [f32; 4] {
+        #[cfg(test)]
+        self.margin_reads.set(self.margin_reads.get() + 1);
+        let style = self
+            .taffy
+            .style(node.0)
+            .unwrap_or_else(|error| unreachable!("live layout node style: {error}"));
+        let margin = style.margin;
+        [margin.top, margin.right, margin.bottom, margin.left].map(|edge| {
+            match edge.expand() {
+                taffy::style::ExpandedLengthPercentageAuto::Length(value) => value / scale,
+                // Protocol margins and container_style defaults are always point lengths.
+                _ => unreachable!("converted margins are point lengths"),
+            }
+        })
+    }
+
+    /// Number of converted-margin reads, including reads on nodes with no timing.
+    #[cfg(test)]
+    pub(crate) fn margin_reads(&self) -> usize {
+        self.margin_reads.get()
     }
 
     /// Stores a style, dirtying the node only when it changed. Returns whether it did.
@@ -817,6 +846,20 @@ pub(super) fn container_style(
         scrollbar_width: 0.0,
         ..taffy::Style::default()
     }
+}
+
+/// Overrides only point margins, using the same scaling and bounds as target conversion.
+pub(super) fn sampled_margin(
+    style: &mut taffy::Style,
+    [top, right, bottom, left]: [f32; 4],
+    scale: f32,
+) {
+    style.margin = taffy::Rect {
+        top: offset(f64::from(top), scale),
+        right: offset(f64::from(right), scale),
+        bottom: offset(f64::from(bottom), scale),
+        left: offset(f64::from(left), scale),
+    };
 }
 
 /// `taffy` configured as every layout tree is, holding only a root styled `root_style`.

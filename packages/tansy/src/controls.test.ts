@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
@@ -352,7 +353,35 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
     focusable: true,
     accessibility: { role: "switch", state: { checked: false } },
   });
-  expect(nodes.get(track)).toMatchObject({ style: { background: GREY } });
+  const motion = readFileSync(
+    new URL(
+      "../../../crates/tansy-gpui/src/tests/switch-motion.txt",
+      import.meta.url,
+    ),
+    "utf8",
+  )
+    .trim()
+    .split(" ");
+  expect(nodes.get(thumb)).toMatchObject({
+    style: {
+      transition_duration: Number(motion[0]),
+      transition_easing: motion[1],
+      margin: [0, 0, 0, Number(motion[2])],
+    },
+  });
+  expect(nodes.get(track)).toMatchObject({
+    style: {
+      transition_duration: Number(motion[0]),
+      transition_easing: motion[1],
+    },
+  });
+  expect(nodes.get(track)).toMatchObject({
+    style: {
+      background: GREY,
+      transition_duration: 150,
+      transition_easing: "ease_out",
+    },
+  });
   expect(nodes.get(thumb)).toMatchObject({
     style: { background: WHITE, margin: [0, 0, 0, 0] },
   });
@@ -389,6 +418,12 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
       },
     },
   ]);
+  const thumbPatch = runtime.batches[1]?.ops.find(
+    (op) => op.op === "patch" && op.id === thumb,
+  );
+  expect(thumbPatch).toMatchObject({
+    props: { style: { set: { margin: [0, 0, 0, Number(motion[3])] } } },
+  });
   runtime.press(row);
   expect(requests).toEqual([true, false]);
   runtime.render("switch", props(false), "Wi-Fi");

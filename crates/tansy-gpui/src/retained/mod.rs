@@ -781,7 +781,7 @@ impl Renderer {
         if matches!(state.content, Content::Input(_)) {
             self.refresh_input(slot, node);
         }
-        self.transition(slot, node.id(), &previous, &next, &style);
+        self.transition(slot, node, &previous, &next, &style);
     }
 
     /// Starts, retargets or cancels `id`'s paint transitions after its decoration went
@@ -793,22 +793,55 @@ impl Renderer {
     fn transition(
         &mut self,
         slot: Slot,
-        id: NodeId,
+        node: NodeRef<'_>,
         previous: &Decoration,
         next: &Decoration,
         style: &Style,
     ) {
+        let id = node.id();
         let Some(timing) = animation::Timing::of(style) else {
-            self.animation.cancel(id);
+            if self.animation.cancel(id) {
+                self.queue_restyle(slot);
+            }
             return;
         };
-        if animation::same_paint(previous, next) {
+        // refresh_props and restyle_state call refresh_style before layout processes
+        // queued conversions in convert_styles. Taffy still holds the
+        // before-change margin, even when this commit first adds transition timing.
+        let scale = self.scale.unwrap_or(1.0);
+        let previous_margin = self
+            .animation
+            .margin_target(id)
+            .unwrap_or_else(|| self.layout.point_margin(self.nodes.get(slot).layout, scale));
+        let target_margin = style.margin.map_or([0.0; 4], |edges| {
+            <[tansy_core::Finite; 4]>::from(edges).map(|edge| crate::style::number(edge.get()))
+        });
+        // Taffy stores rounded device pixels; compare in that same space to avoid
+        // treating an unchanged fractional margin as a new target on a paint restyle.
+        let device_edges =
+            |edges: [f32; 4]| edges.map(|edge| layout::device(edge, scale).to_bits());
+        let margin_changed = device_edges(previous_margin) != device_edges(target_margin);
+        if animation::same_paint(previous, next) && !margin_changed {
             return;
         }
         if self.shown_last_frame(slot) {
             self.animation.start(id, previous, next, timing);
-        } else {
-            self.animation.cancel(id);
+            // Core ancestry already reflects list configuration changes in this commit.
+            let measured_row =
+                std::iter::successors(node.parent(), |node| node.parent()).any(|ancestor| {
+                    props(ancestor).is_some_and(|props| {
+                        props.list.as_ref().is_some_and(|list| {
+                            matches!(list.extent, tansy_core::ListExtent::Estimated(_))
+                        })
+                    })
+                });
+            if margin_changed && !measured_row {
+                self.animation
+                    .start_margin(id, previous_margin, target_margin, timing);
+                self.queue_restyle(slot);
+            }
+        } else if self.animation.cancel(id) {
+            self.queue_restyle(slot);
         }
     }
 
@@ -1019,6 +1052,15 @@ impl Renderer {
         }
         self.a11y_dirty |=
             self.layout.dirty(self.nodes.get(self.root).layout) || self.focus.reveal.is_some();
+        for id in self.animation.sample_margins() {
+            // Reparenting or a list mode change must also snap motion already in flight.
+            if self.in_estimated_list(tree, id) {
+                self.animation.cancel_margin(id);
+            }
+            if let Some(slot) = self.nodes.slot(id) {
+                self.queue_restyle(slot);
+            }
+        }
         self.convert_styles(tree, scale);
         let root = self.nodes.get(self.root).layout;
         let Self {
@@ -1107,17 +1149,23 @@ impl Renderer {
             let activity = props(node).map_or(Activity::IDLE, |props| self.activity(id, props));
             let state = self.nodes.get_mut(slot);
             state.marks.style = false;
-            let style = match (&state.content, props(node)) {
-                (Content::Root, _) => continue,
-                (Content::View | Content::Image(_), Some(props)) => layout::container_style(
-                    &overlay::effective(props, activity),
-                    layout::overflow(state.clips, scroll_axes(props)),
-                    state.growth,
-                    scale,
-                ),
-                (Content::Paragraph(_) | Content::Input(_), Some(props)) => {
+            let effective = props(node).map(|props| overlay::effective(props, activity));
+            let timing = effective
+                .as_ref()
+                .and_then(|style| animation::Timing::of(style));
+            let mut style = match (&state.content, props(node), effective.as_ref()) {
+                (Content::Root, _, _) => continue,
+                (Content::View | Content::Image(_), Some(props), Some(style)) => {
                     layout::container_style(
-                        &overlay::effective(props, activity),
+                        style,
+                        layout::overflow(state.clips, scroll_axes(props)),
+                        state.growth,
+                        scale,
+                    )
+                }
+                (Content::Paragraph(_) | Content::Input(_), Some(_), Some(style)) => {
+                    layout::container_style(
+                        style,
                         layout::overflow(false, Scroll::None),
                         state.growth,
                         scale,
@@ -1125,11 +1173,17 @@ impl Renderer {
                 }
                 (
                     Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_),
-                    None,
+                    _,
+                    _,
                 ) => {
                     unreachable!("views and paragraphs have props")
                 }
             };
+            if timing.is_some()
+                && let Some(margin) = self.animation.margin(id)
+            {
+                layout::sampled_margin(&mut style, margin, scale);
+            }
             self.counters.styled += 1;
             let node = state.layout;
             let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));
@@ -1331,6 +1385,12 @@ impl Renderer {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn frames(&self) -> u64 {
         self.frame
+    }
+
+    /// Queries of existing margin state; stays zero without transitions.
+    #[cfg(test)]
+    pub(crate) fn margin_work(&self) -> usize {
+        self.layout.margin_reads() + self.animation.margin_queries()
     }
 
     #[cfg(test)]

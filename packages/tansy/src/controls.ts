@@ -73,10 +73,22 @@ const styles = StyleSheet.create({
   },
   check: { color: "#ffffff", fontSize: 12, fontWeight: "bold", lineHeight: 14 },
   dash: { width: 8, height: 2, backgroundColor: "#ffffff" },
-  track: { width: 40, height: 24, borderRadius: 12, padding: 2 },
-  // The thumb's left margin is the whole on/off motion, so a later style
-  // transition can animate exactly this field.
-  thumb: { width: 20, height: 20, borderRadius: 10, marginLeft: 0 },
+  track: {
+    width: 40,
+    height: 24,
+    borderRadius: 12,
+    padding: 2,
+    transitionDuration: 150,
+    transitionEasing: "ease_out",
+  },
+  thumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    marginLeft: 0,
+    transitionDuration: 150,
+    transitionEasing: "ease_out",
+  },
   thumbOn: { marginLeft: 16 },
 });
 
@@ -155,8 +167,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
 
 /**
  * An on/off switch built from Pressable and Views; the state lives in JS. Toggling
- * changes only the track fill and the thumb's left margin. The thumb jumps: there is
- * no motion until style transitions exist.
+ * natively animates the track fill and thumb margin; reduce motion snaps both.
  */
 export function Switch(props: SwitchProps): ReactNode {
   const { value } = props;

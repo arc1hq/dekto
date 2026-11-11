@@ -344,7 +344,22 @@ the first frame that draws it. Each painted frame then drops every transition it
 recording did not draw, so hidden, culled, detached and unrealized nodes snap and
 request nothing. Reduce motion snaps without requesting. Because rehover can start a
 transition after prepaint found nothing animating, paint reads the clock again before
-each recording when prepaint did not (`ensure_clock`). Frames do no Taffy work.
+each recording when prepaint did not (`ensure_clock`). Paint-field frames do no Taffy work.
+
+Margin transitions share the same storage, eligibility, after-change timing, interruption
+and cancellation rules. Only styles with a positive transition duration read the old
+margin from the existing converted layout style (or the in-flight tween target); no
+margin cache is retained. NodeState stays 208 bytes. Before `convert_styles`, layout samples active margins at
+`begin_frame` time and queues exactly their nodes for restyle. The sampled point edges
+override the target margins using the same device scaling as `container_style`. Taffy
+recomputes the dirty ancestor path and sibling positions; hit regions and accessibility
+bounds follow layout. Dropping an undrawn margin queues restoration of its target style,
+so a revealed or re-realized node cannot retain a stale sampled layout. Measured
+(estimated-mode) row descendants snap to avoid remeasurement every frame; fixed-extent
+row descendants animate within the unchanged row extent. Edges interpolate linearly
+in points; only point-to-point edges animate. v17 accepts no auto or percentage margin
+edges, so there are no mixed-unit margin transitions. Switch declares 150 ms ease-out
+on its track background and thumb margin; all frames run natively and reduce motion snaps.
 Opacity over text recolours each visible paragraph once per frame through
 `shape_text`, because §2 bakes opacity into run colours. Its glyph layout is a
 `LineLayoutCache` hit (text_system/line_layout.rs:597), and nothing is measured.

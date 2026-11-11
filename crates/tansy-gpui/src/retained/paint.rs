@@ -301,6 +301,7 @@ impl Renderer {
         self.record_frame(tree, fill, bounds, window, &text);
         let effect = self.rehover(tree);
         if effect.relayout {
+            self.animation.ensure_clock(cx);
             self.layout(tree, bounds, window);
         }
         if effect.repaint || effect.relayout {
@@ -315,7 +316,11 @@ impl Renderer {
             ..
         } = self;
         emit(nodes, counters, paint, window.scale_factor(), window, cx);
-        self.animation.end_frame();
+        for id in self.animation.end_frame() {
+            if let Some(slot) = self.nodes.slot(id) {
+                self.queue_restyle(slot);
+            }
+        }
         self.animation.request_frame(window, cx);
     }
 
