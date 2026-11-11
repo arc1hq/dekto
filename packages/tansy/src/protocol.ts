@@ -387,7 +387,21 @@ export interface ChangeTextEvent {
   composing: TextRange | null;
   sync: boolean;
 }
+/** Maximum rows in a native range request, excluding its optional focus pin. */
+export const MAX_REQUEST_ROWS = 512;
+/** Logical row request computed against the committed rows revision. */
+export interface ListRangeEvent {
+  revision: number;
+  start: number;
+  end: number;
+  focus: number | null;
+}
 export type Event =
+  | ({
+      node: NodeId;
+      kind: "list_range";
+      priority: "continuous";
+    } & ListRangeEvent)
   | ({ node: NodeId; priority: "default"; request: number } & (
       | { kind: "image_load_start" }
       | ({ kind: "image_load" } & ImageLoadEvent)

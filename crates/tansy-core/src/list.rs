@@ -276,6 +276,101 @@ fn decode_splices<'de, D: serde::Deserializer<'de>>(
     Ok(Some(values))
 }
 
+/// Maximum rows in one native range request, excluding the optional focus pin.
+pub const MAX_REQUEST_ROWS: u32 = 512;
+
+/// Validated native request: safe revision, ordered bounded range and optional row pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "RangeWire"))]
+pub struct ListRange {
+    revision: u64,
+    start: u32,
+    end: u32,
+    focus: Option<u32>,
+}
+
+impl ListRange {
+    /// Validates a native logical range and its optional independent pin.
+    ///
+    /// # Errors
+    /// Returns `ValueError::ListRange` for unsafe revisions, reversed or oversized
+    /// ranges, endpoints above 2^24, or pins at or above 2^24.
+    pub fn new(
+        revision: u64,
+        start: u32,
+        end: u32,
+        focus: Option<u32>,
+    ) -> Result<Self, ValueError> {
+        if revision > MAX_ID
+            || start > end
+            || end > MAX_LIST_COUNT
+            || end - start > MAX_REQUEST_ROWS
+            || focus.is_some_and(|row| row >= MAX_LIST_COUNT)
+        {
+            return Err(ValueError::ListRange);
+        }
+        Ok(Self {
+            revision,
+            start,
+            end,
+            focus,
+        })
+    }
+
+    /// Returns the rows revision against which native computed this request.
+    #[must_use]
+    pub const fn revision(self) -> u64 {
+        self.revision
+    }
+
+    /// Returns the first requested logical row.
+    #[must_use]
+    pub const fn start(self) -> u32 {
+        self.start
+    }
+
+    /// Returns the exclusive end of the requested range.
+    #[must_use]
+    pub const fn end(self) -> u32 {
+        self.end
+    }
+
+    /// Returns the separately pinned logical row, if any.
+    #[must_use]
+    pub const fn focus(self) -> Option<u32> {
+        self.focus
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RangeWire {
+    revision: u64,
+    start: u32,
+    end: u32,
+    #[serde(deserialize_with = "deserialize_focus")]
+    focus: Option<u32>,
+}
+
+// deserialize_with makes null legal while requiring the field to be present.
+#[cfg(feature = "serde")]
+fn deserialize_focus<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    serde::Deserialize::deserialize(deserializer)
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<RangeWire> for ListRange {
+    type Error = ValueError;
+
+    fn try_from(wire: RangeWire) -> Result<Self, Self::Error> {
+        Self::new(wire.revision, wire.start, wire.end, wire.focus)
+    }
+}
+
 #[cfg(test)]
 // Tests assert construction and application succeed at known valid boundaries.
 #[allow(clippy::unwrap_used)]

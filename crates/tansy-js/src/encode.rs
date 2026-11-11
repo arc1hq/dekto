@@ -24,6 +24,10 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
     object.set(
         "kind",
         match &event.kind {
+            EventKind::ListRange(range) => {
+                list_range(ctx, &object, *range)?;
+                "list_range"
+            }
             EventKind::ImageLoadStart { request } => {
                 object.set("request", request.get())?;
                 "image_load_start"
@@ -249,6 +253,22 @@ pub(crate) fn fatal<'js>(ctx: &Ctx<'js>, fatal: &Fatal) -> rquickjs::Result<Valu
     };
     object.set("kind", kind)?;
     Ok(object.into_value())
+}
+
+fn list_range<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    range: tansy_core::ListRange,
+) -> rquickjs::Result<()> {
+    object.set("revision", range.revision())?;
+    object.set("start", range.start())?;
+    object.set("end", range.end())?;
+    let focus = match range.focus() {
+        Some(row) => row.into_js(ctx)?,
+        None => Value::new_null(ctx.clone()),
+    };
+    object.set("focus", focus)?;
+    Ok(())
 }
 
 fn encode_modifiers<'js>(

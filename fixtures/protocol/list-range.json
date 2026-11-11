@@ -1,0 +1,499 @@
+{
+  "roots": [],
+  "steps": [],
+  "events": [
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 9007199254740991,
+        "start": 16777216,
+        "end": 16777216,
+        "focus": null
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": 16777215
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 7,
+        "end": 7,
+        "focus": 0
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 16776704,
+        "end": 16777216,
+        "focus": null
+      }
+    },
+    {
+      "event": {
+        "node": -1,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 1.5,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": null,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 9007199254740992,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": -1,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 1.5,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": null,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": "1",
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 9007199254740992,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": -1,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 1.5,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": null,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": "0",
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 513,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 16777217,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": -1,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 1.5,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": null,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": "1",
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 513,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 16777217,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": -1
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": 1.5
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": "0"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": 16777216
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": 9007199254740992
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "discrete",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "default",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": null,
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null,
+        "extra": true
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "start": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "end": 512,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "focus": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "priority": "continuous",
+        "revision": 0,
+        "start": 0,
+        "end": 512
+      },
+      "decode_error": true
+    }
+  ]
+}

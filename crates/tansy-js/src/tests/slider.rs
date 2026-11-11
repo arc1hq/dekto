@@ -256,9 +256,9 @@ fn value_snapshots_are_charged_against_the_sealed_and_tail_budgets() -> TestResu
     Ok(())
 }
 
-/// A text, an image and a value key retire together in one lookup per channel.
+/// Every channel retires together in one lookup per channel, even for a hostile producer.
 #[test]
-fn retire_visits_all_three_latest_channels() -> TestResult {
+fn retire_visits_all_four_latest_channels() -> TestResult {
     let mut log = EventLog::new(8);
     let node = NodeId::new(9)?;
     log.post(value(9, 1, false)?)?;
@@ -280,8 +280,12 @@ fn retire_visits_all_three_latest_channels() -> TestResult {
             None,
         )?),
     })?;
-    assert_eq!(log.retire(&[node]).len(), 3);
-    assert_eq!(log.retire_lookups(), 3);
+    log.post(Event {
+        node,
+        kind: EventKind::ListRange(tansy_core::ListRange::new(1, 0, 1, None)?),
+    })?;
+    assert_eq!(log.retire(&[node]).len(), 4);
+    assert_eq!(log.retire_lookups(), 4);
     log.audit()?;
     assert!(log.pop().is_none());
     Ok(())

@@ -1,6 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { PROTOCOL_VERSION, MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
+import {
+  PROTOCOL_VERSION,
+  MAX_KEY_BYTES,
+  MAX_TEXT_BYTES,
+  MAX_LIST_COUNT,
+  MAX_REQUEST_ROWS,
+} from "./protocol.js";
 import {
   acknowledgementSchema,
   applyErrorSchema,
@@ -562,4 +568,20 @@ describe("controlled slider request bounds", () => {
       }
     }
   });
+});
+
+test("list range accepts the named cap and an independent focus pin", () => {
+  const event = {
+    node: 65536,
+    kind: "list_range",
+    priority: "continuous",
+    revision: Number.MAX_SAFE_INTEGER,
+    start: 100,
+    end: 100 + MAX_REQUEST_ROWS,
+    focus: MAX_LIST_COUNT - 1,
+  };
+  expect(eventSchema.parse(event)).toEqual(event);
+  expect(eventSchema.safeParse({ ...event, end: event.end + 1 }).success).toBe(
+    false,
+  );
 });

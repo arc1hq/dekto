@@ -445,6 +445,7 @@ pub enum InputReply {
 struct ReportMark {
     revision: u64,
     retired: Option<NodeId>,
+    channel_retired: bool,
     change: Option<usize>,
 }
 
@@ -895,7 +896,9 @@ impl Tree {
                             changes.retired_channels.push(node.id);
                         }
                     }
-                    self.marks.entry(*slot, self.revision).retired = Some(node.id);
+                    let mark = self.marks.entry(*slot, self.revision);
+                    mark.retired = Some(node.id);
+                    mark.channel_retired = owns_latest_channel(&node.kind);
                 }
                 Undo::Created { slot, .. } => self.created_change(*slot, &mut changes),
                 Undo::InputApplied { slot, .. } => {
@@ -926,11 +929,7 @@ impl Tree {
                     self.input_change(*slot, props, &mut changes, is_created);
                 }
                 Undo::Props { slot, props } => {
-                    self.update_change(*slot, &mut changes, is_created, |change, node| {
-                        let current = common_props(&node.kind)
-                            .unwrap_or_else(|| unreachable!("props journal identity changed kind"));
-                        common_changes(change, props, current);
-                    });
+                    self.props_change(*slot, props, &mut changes, is_created);
                 }
                 Undo::Text { slot, text } => {
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
@@ -1144,6 +1143,30 @@ impl Tree {
         })?;
         limit(Resource::TotalTextBytes, total, MAX_TOTAL_TEXT_BYTES)?;
         Ok(total)
+    }
+
+    fn props_change(
+        &mut self,
+        slot: Slot,
+        props: &Props,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        // A mode patch before destroy must not strand a previously posted range.
+        let mark = self.marks.entry(slot, self.revision);
+        if let Some(id) = mark.retired
+            && !is_created(id)
+            && !mark.channel_retired
+            && props.list.as_ref().is_some_and(|list| list.windowed)
+        {
+            changes.retired_channels.push(id);
+            mark.channel_retired = true;
+        }
+        self.update_change(slot, changes, is_created, |change, node| {
+            let current = common_props(&node.kind)
+                .unwrap_or_else(|| unreachable!("props journal identity changed kind"));
+            common_changes(change, props, current);
+        });
     }
 
     fn input_change(
@@ -2392,12 +2415,15 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     Ok(())
 }
 
-// TextInput and Image are disjoint kinds, each owning exactly one latest channel.
+// Leaf state owners and windowed Views are disjoint; each owns one latest channel.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::Element(Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_))
-    )
+    match kind {
+        NodeKind::Element(Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_)) => true,
+        NodeKind::Element(Kind::View(props)) => {
+            props.list.as_ref().is_some_and(|list| list.windowed)
+        }
+        _ => false,
+    }
 }
 
 fn has_changes(change: &NodeChange) -> bool {

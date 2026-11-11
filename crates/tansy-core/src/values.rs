@@ -6,6 +6,9 @@ pub const MAX_MAGNITUDE: f64 = 16_777_216.0;
 /// Typed construction constraints; decoders add paths at their own boundary.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValueError {
+    /// Invalid native windowed range request.
+    #[error("invalid list range request")]
+    ListRange,
     /// Invalid windowed rows wire shape or bound.
     #[error("invalid list rows declaration")]
     ListRows,

@@ -382,3 +382,43 @@ fn fatal_overtakes_pending_text_and_later_posts_are_stopped() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn list_range_live_encoding_matches_core_including_null_and_pin() -> TestResult {
+    let events = [
+        Event {
+            node: NodeId::new(65_536)?,
+            kind: EventKind::ListRange(tansy_core::ListRange::new(
+                tansy_core::MAX_ID,
+                0,
+                tansy_core::MAX_REQUEST_ROWS,
+                None,
+            )?),
+        },
+        Event {
+            node: NodeId::new(65_537)?,
+            kind: EventKind::ListRange(tansy_core::ListRange::new(
+                0,
+                tansy_core::MAX_LIST_COUNT,
+                tansy_core::MAX_LIST_COUNT,
+                Some(tansy_core::MAX_LIST_COUNT - 1),
+            )?),
+        },
+    ];
+    let outputs = manual(
+        "__tansy.listen({event(e){console.log(JSON.stringify(e))},fatal(){}})",
+        events.iter().cloned().map(Step::Post).collect(),
+    )?;
+    let values = console_text(&outputs)
+        .into_iter()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    assert_eq!(
+        values,
+        events
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()?
+    );
+    Ok(())
+}

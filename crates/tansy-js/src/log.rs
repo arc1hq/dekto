@@ -28,8 +28,8 @@ use tansy_core::{Channel, Delivery, Event, EventKind, MAX_NODES, MAX_TOTAL_TEXT_
 pub const ENTRY_OVERHEAD_BYTES: usize = 128;
 
 /// Largest payload of a latest channel other than text. Text is bounded by the tree's text
-/// budget instead. Image lifecycle and slider values use fixed-size fields; the constant
-/// reserves headroom in [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the
+/// budget instead. Image lifecycle, slider values and list ranges use fixed-size fields.
+/// The constant reserves headroom in [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the
 /// budget valid.
 pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 
@@ -37,8 +37,8 @@ pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 /// past it is refused with [`QueueFullReason::StateBudget`].
 pub const SEALED_STATE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Most keys held after the seal line. A live node is a `TextInput`, an Image or a Slider,
-/// or owns no latest channel, so it owns at most one key; only a producer that posts for
+/// Most keys held after the seal line. Only a `TextInput`, Image, Slider or windowed
+/// list View owns a latest channel, and each owns exactly one; only a producer posting for
 /// destroyed nodes without retiring them reaches this cap.
 pub const MAX_TAIL_KEYS: usize = MAX_NODES;
 
@@ -57,12 +57,17 @@ const _: () = assert!(
 const _: () = assert!(SEALED_STATE_BYTES >= tansy_core::MAX_TEXT_BYTES + ENTRY_OVERHEAD_BYTES);
 
 /// Every latest channel, for retiring all of a node's keys.
-const CHANNELS: [Channel; 3] = [Channel::Text, Channel::Image, Channel::Value];
+const CHANNELS: [Channel; 4] = [
+    Channel::Text,
+    Channel::Image,
+    Channel::Value,
+    Channel::Range,
+];
 
 // A channel added to core fails this match; add it to `CHANNELS` too, or `retire` would
 // leave that channel's values of destroyed nodes behind.
 const _: fn(Channel) = |channel| match channel {
-    Channel::Text | Channel::Image | Channel::Value => {}
+    Channel::Text | Channel::Image | Channel::Value | Channel::Range => {}
 };
 
 /// Absolute position of an entry in one log.

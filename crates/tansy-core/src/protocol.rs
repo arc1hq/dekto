@@ -680,6 +680,8 @@ pub struct Modifiers {
     serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum EventKind {
+    /// Coarse native request for logical rows of a windowed list.
+    ListRange(crate::ListRange),
     /// Native numeric snapshot.
     ValueChange(crate::ValueChange),
     /// Pointer sliding began.
@@ -745,6 +747,7 @@ impl EventKind {
     #[must_use]
     pub const fn priority(&self) -> Priority {
         match self {
+            Self::ListRange(_) => Priority::Continuous,
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Priority::Default
             }
@@ -766,6 +769,7 @@ impl EventKind {
     #[must_use]
     pub const fn delivery(&self) -> Delivery {
         match self {
+            Self::ListRange(_) => Delivery::Latest(Channel::Range),
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
@@ -789,7 +793,8 @@ impl EventKind {
     #[must_use]
     pub fn payload_bytes(&self) -> usize {
         match self {
-            Self::ImageLoadStart { .. }
+            Self::ListRange(_)
+            | Self::ImageLoadStart { .. }
             | Self::ImageLoad { .. }
             | Self::ImageError { .. }
             | Self::SlideStart
@@ -820,6 +825,8 @@ pub enum Delivery {
 /// Variants are added together with the event kind that uses them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
+    /// Windowed list logical row requests.
+    Range,
     /// Slider numeric snapshots.
     Value,
     /// Image lifecycle state shared by start, success and failure.
@@ -1148,6 +1155,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         #[derive(serde::Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Input {
+            ListRange(crate::ListRange),
             /// A committed image request began loading.
             ImageLoadStart {
                 /// Request identity for stale-event rejection.
@@ -1189,6 +1197,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             ChangeText(TextChange),
         }
         Ok(match Input::deserialize(deserializer)? {
+            Input::ListRange(range) => Self::ListRange(range),
             Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
             Input::ImageLoad {
                 request,

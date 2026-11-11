@@ -366,3 +366,69 @@ fn bounded_final_count_allows_larger_intermediate_running_counts() {
     .unwrap();
     assert_eq!(tree.list_rows(id(65536)).unwrap().count(), count);
 }
+
+#[test]
+fn native_range_constructor_and_delivery_guarantees() {
+    use tansy_core::{
+        Channel, Delivery, EventKind, ListRange, MAX_ID, MAX_LIST_COUNT, MAX_REQUEST_ROWS, Priority,
+    };
+    let range = ListRange::new(
+        MAX_ID,
+        MAX_LIST_COUNT - MAX_REQUEST_ROWS,
+        MAX_LIST_COUNT,
+        Some(0),
+    )
+    .unwrap();
+    let kind = EventKind::ListRange(range);
+    assert_eq!(kind.priority(), Priority::Continuous);
+    assert_eq!(kind.delivery(), Delivery::Latest(Channel::Range));
+    assert_eq!(kind.payload_bytes(), 0);
+    for (revision, start, end, focus) in [
+        (MAX_ID + 1, 0, 0, None),
+        (0, 1, 0, None),
+        (0, 0, MAX_REQUEST_ROWS + 1, None),
+        (0, MAX_LIST_COUNT, MAX_LIST_COUNT + 1, None),
+        (0, 0, 0, Some(MAX_LIST_COUNT)),
+    ] {
+        assert!(ListRange::new(revision, start, end, focus).is_err());
+    }
+}
+
+#[test]
+fn range_retirement_survives_mode_changes_and_rolls_back_with_destroy() {
+    let mut tree = initial();
+    let snapshot = tree.clone();
+    assert!(
+        tree.apply(batch(json!([
+            {"op":"destroy","id":65536},
+            {"op":"destroy","id":65537}
+        ])))
+        .is_err()
+    );
+    assert_eq!(tree, snapshot);
+    let changes = tree
+        .apply(batch(json!([
+            {"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":40}}}},
+            {"op":"destroy","id":65536}
+        ])))
+        .unwrap();
+    assert_eq!(changes.retired_channels, [id(65536)]);
+}
+
+#[test]
+fn windowed_views_own_only_one_latest_channel_even_after_multiple_mode_patches() {
+    let mut tree = initial();
+    let changes = tree.apply(batch(json!([
+        {"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":40}}}},
+        {"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":40,"windowed":true}}}},
+        {"op":"destroy","id":65536}
+    ]))).unwrap();
+    assert_eq!(changes.retired_channels, [id(65536)]);
+    let mut tree = Tree::new();
+    let changes = tree
+        .apply(batch(json!([
+            create(65536, true), {"op":"destroy","id":65536}
+        ])))
+        .unwrap();
+    assert!(changes.retired_channels.is_empty());
+}

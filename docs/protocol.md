@@ -407,8 +407,23 @@ It counts as one op and carries no text bytes.
 `NodeChange.list_rows` marks changed logical declarations. `ChangeSet.list_splices`
 owns nonempty accepted splice arrays in op order, at most one per list per batch.
 Mode resets also invalidate the declaration through `list` and `list_rows`.
-This wire stage defines no range channel or range event. Until renderer integration,
-windowed children render as ordinary mounted list rows.
+
+Native requests rows through the exact event
+`{"node":65536,"kind":"list_range","revision":3,"start":120,"end":372,"focus":null,"priority":"continuous"}`.
+All fields are required; extra fields and contradictory priorities fail decode.
+Revision is a safe integer in 0..=2^53-1, `start <= end <= MAX_LIST_COUNT`
+(2^24), and `end - start <= MAX_REQUEST_ROWS` (512). `focus` is null or an
+integer in 0..<2^24, and may lie outside the requested range. Native additionally
+bounds the range and pin by its current logical count. JS ignores requests whose
+revision differs from its committed rows revision. Delivery is latest on `range`:
+a newer pending request replaces the older one in place, while a later ordered
+event seals the preceding request. The fixed-size payload costs zero variable bytes.
+A windowed list View owns only this latest channel. Destruction includes it in
+`ChangeSet::retired_channels`; `Handle::retire` drops its pending requests.
+Range dispatch uses continuous priority and is exempt from the hidden-ancestor
+filter so a request posted just before hiding remains usable.
+Native range production and JS dispatch are subsequent integration stages. Until
+renderer integration, windowed children render as ordinary mounted list rows.
 
 ## Focus and keyboard
 
@@ -941,6 +956,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
 | Key up      | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
+| List range  | `{"node":65536,"kind":"list_range","revision":3,"start":120,"end":372,"focus":null,"priority":"continuous"}`                                                                    |
 | Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"sync":false,"priority":"discrete"}`            |
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
@@ -966,13 +982,14 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 
 `EventKind::delivery()` in `tansy-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
 
-| Kind                                         | Delivery         | Priority |
-| -------------------------------------------- | ---------------- | -------- |
-| press, focus, blur, key_down, key_up, submit | ordered          | discrete |
-| change_text                                  | latest (`text`)  | discrete |
-| value_change                                 | latest (`value`) | discrete |
-| slide_start, slide_end                       | ordered          | discrete |
-| image_load_start, image_load, image_error    | latest (`image`) | default  |
+| Kind                                         | Delivery         | Priority   |
+| -------------------------------------------- | ---------------- | ---------- |
+| press, focus, blur, key_down, key_up, submit | ordered          | discrete   |
+| change_text                                  | latest (`text`)  | discrete   |
+| list_range                                   | latest (`range`) | continuous |
+| value_change                                 | latest (`value`) | discrete   |
+| slide_start, slide_end                       | ordered          | discrete   |
+| image_load_start, image_load, image_error    | latest (`image`) | default    |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
 - **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.
@@ -1123,4 +1140,4 @@ Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_ra
 
 Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
 
-Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. Range events and channels are a subsequent integration stage.
+Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel; native production and JS dispatch are subsequent integration stages.

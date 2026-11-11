@@ -199,6 +199,7 @@ pub(super) fn labels(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .map(|event| match &event.kind {
+            EventKind::ListRange(_) => "list_range".into(),
             EventKind::KeyDown { key, .. } => format!("down:{}", key.as_str()),
             EventKind::KeyUp { key, .. } => format!("up:{}", key.as_str()),
             EventKind::ChangeText(change) => format!("text:{}", change.revision()),

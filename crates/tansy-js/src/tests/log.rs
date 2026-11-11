@@ -493,10 +493,10 @@ fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
     assert!(log.retire(&nodes).is_empty());
     assert_eq!(log.retire_lookups(), 0);
 
-    // With one key held, the same call looks up every node on each of the three channels.
+    // With one key held, the same call looks up every node on each of the four channels.
     log.post(text(5, 1, "x")?)?;
     assert_eq!(log.retire(&nodes).len(), 1);
-    assert_eq!(log.retire_lookups(), 3_000);
+    assert_eq!(log.retire_lookups(), 4_000);
     log.audit()?;
     Ok(())
 }
@@ -645,5 +645,85 @@ fn image_lifecycle_shares_one_latest_channel_and_retires() -> TestResult {
     })?;
     log.retire(&[node]);
     assert!(log.pop().is_none());
+    Ok(())
+}
+
+fn list_range(node: u64, revision: u64) -> Result<Event, Box<dyn std::error::Error>> {
+    Ok(Event {
+        node: NodeId::new(node)?,
+        kind: EventKind::ListRange(tansy_core::ListRange::new(revision, 0, 512, None)?),
+    })
+}
+
+#[test]
+fn range_replaces_in_place_and_ordered_events_seal_it() -> TestResult {
+    let mut log = EventLog::new(4);
+    log.post(list_range(1, 1)?)?;
+    log.post(list_range(2, 1)?)?;
+    log.post(list_range(1, 2)?)?;
+    assert_eq!(log.usage().tail_keys, 2);
+    assert_eq!(log.usage().tail_bytes, 2 * ENTRY_OVERHEAD_BYTES);
+    assert_eq!(log.pop(), Some(list_range(1, 2)?));
+    assert_eq!(log.pop(), Some(list_range(2, 1)?));
+    assert_eq!(log.pop(), None);
+    log.post(list_range(1, 3)?)?;
+    log.post(press(2)?)?;
+    log.post(list_range(1, 4)?)?;
+    assert_eq!(log.pop(), Some(list_range(1, 3)?));
+    assert_eq!(log.pop(), Some(press(2)?));
+    assert_eq!(log.pop(), Some(list_range(1, 4)?));
+    assert_eq!(log.pop(), None);
+    log.audit()?;
+    Ok(())
+}
+
+#[test]
+fn destroyed_windowed_list_retires_sealed_and_tail_ranges() -> TestResult {
+    let windowed = NodeId::new(65_536)?;
+    let ordinary = NodeId::new(65_537)?;
+    let mut tree = tansy_core::Tree::new();
+    let batch = |ops| tansy_core::Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    };
+    let extent = tansy_core::ItemExtent::new(40.0)?;
+    let config = |windowed| tansy_core::ListConfig {
+        windowed,
+        axis: tansy_core::ListAxis::Vertical,
+        extent: tansy_core::ListExtent::Fixed(extent),
+        overscan: None,
+    };
+    tree.apply(batch(vec![
+        tansy_core::Op::Create {
+            id: windowed,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                list: Some(Box::new(config(true))),
+                ..tansy_core::Props::default()
+            }),
+        },
+        tansy_core::Op::Create {
+            id: ordinary,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                list: Some(Box::new(config(false))),
+                ..tansy_core::Props::default()
+            }),
+        },
+    ]))?;
+    let mut log = EventLog::new(4);
+    log.post(list_range(windowed.get(), 1)?)?;
+    log.post(press(1)?)?;
+    log.post(list_range(windowed.get(), 2)?)?;
+    let changes = tree.apply(batch(vec![
+        tansy_core::Op::Destroy { id: windowed },
+        tansy_core::Op::Destroy { id: ordinary },
+    ]))?;
+    assert_eq!(changes.retired_channels, [windowed]);
+    assert_eq!(log.retire(&changes.retired_channels).len(), 2);
+    assert_eq!(log.usage().tail_keys, 0);
+    assert_eq!(log.usage().tail_bytes, 0);
+    assert_eq!(log.usage().sealed_bytes, 0);
+    assert_eq!(log.pop(), Some(press(1)?));
+    assert_eq!(log.pop(), None);
+    log.audit()?;
     Ok(())
 }

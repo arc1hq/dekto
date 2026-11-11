@@ -8,6 +8,7 @@ import {
   MAX_LIST_COUNT,
   MAX_LIST_RUNS,
   MAX_LIST_SPLICES,
+  MAX_REQUEST_ROWS,
   MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
   MAX_TRANSITION_DURATION_MS,
@@ -471,6 +472,25 @@ const scalarBoundary = (text: string, offset: number) =>
 const eventBase = { node: id, priority: z.literal("discrete") };
 const imageBase = { node: id, priority: z.literal("default"), request: id };
 export const eventSchema = z.union([
+  z
+    .strictObject({
+      node: id,
+      kind: z.literal("list_range"),
+      priority: z.literal("continuous"),
+      revision: id,
+      start: z.number().int().min(0).max(MAX_LIST_COUNT),
+      end: z.number().int().min(0).max(MAX_LIST_COUNT),
+      focus: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_LIST_COUNT - 1)
+        .nullable(),
+    })
+    .refine(
+      (range) =>
+        range.start <= range.end && range.end - range.start <= MAX_REQUEST_ROWS,
+    ),
   z.strictObject({
     ...eventBase,
     kind: z.literal("value_change"),

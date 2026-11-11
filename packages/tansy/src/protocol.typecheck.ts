@@ -526,3 +526,23 @@ export type WindowedChecks = [
       : false
   >,
 ];
+
+/** Range payload and continuous priority agree in both event mirrors. */
+export type ListRangeTypeChecks = [
+  Assert<
+    Extract<Wire.Event, { kind: "list_range" }> extends Extract<
+      SchemaEvent,
+      { kind: "list_range" }
+    >
+      ? true
+      : false
+  >,
+  Assert<
+    Extract<SchemaEvent, { kind: "list_range" }> extends Extract<
+      Wire.Event,
+      { kind: "list_range" }
+    >
+      ? true
+      : false
+  >,
+];
