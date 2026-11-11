@@ -88,6 +88,32 @@ impl Renderer {
         self.focus.reveal = Some(target);
     }
 
+    /// Makes the next layout a retry of the current surface frame, as a paint-time
+    /// rehover that changed layout does: it keeps this frame's spent tokens.
+    #[cfg(test)]
+    pub(crate) fn queue_measurement_retry(&mut self) {
+        self.measurement_retry = Some(self.measurement_frame);
+    }
+
+    /// The pending reveal target and the completed one whose row is still held.
+    #[cfg(test)]
+    pub(crate) fn reveal_state(&self) -> (Option<NodeId>, Option<NodeId>) {
+        (self.focus.reveal, self.focus.revealed)
+    }
+
+    /// Every node whose latest-frame hit region contains `position`, topmost first,
+    /// without the focus and press side effects of a real press.
+    #[cfg(test)]
+    pub(crate) fn hit_regions_at(&self, position: gpui::Point<gpui::Pixels>) -> Vec<NodeId> {
+        self.hits.brute_force(position)
+    }
+
+    /// The focus target and whether it is keyboard-visible.
+    #[cfg(test)]
+    pub(crate) fn focus_state(&self) -> (Option<NodeId>, bool) {
+        (self.focus.target, self.focus.visible)
+    }
+
     /// Current frame island computations and per-list admission, including retries.
     #[cfg(test)]
     pub(crate) fn row_work(&self) -> (Vec<NodeId>, usize) {
@@ -202,6 +228,26 @@ impl Renderer {
             }
             node = parent;
         }
+    }
+
+    /// Makes the estimated rows that own a resized Image stale, so the next window
+    /// layout re-measures them under the shared budget. Costs the queued Images' depth.
+    pub(super) fn invalidate_resized_images(&mut self, tree: &Tree) {
+        if self.resized_images.is_empty() {
+            return;
+        }
+        let mut visited = HashSet::new();
+        for id in std::mem::take(&mut self.resized_images) {
+            // A commit removes destroyed Images from the queue, so each one is live.
+            self.invalidate_row_ancestry(live(tree, id), &mut visited);
+        }
+    }
+
+    /// Whether some estimated list holds `target`, so that its row can be pending.
+    pub(super) fn in_estimated_list(&self, tree: &Tree, target: NodeId) -> bool {
+        !self.estimated_lists.is_empty()
+            && std::iter::successors(live(tree, target).parent(), |node| node.parent())
+                .any(|node| self.estimated_lists.contains(&node.id()))
     }
 
     fn remember_measurement_styles(&mut self, node: NodeRef<'_>) {
@@ -1214,6 +1260,22 @@ impl Renderer {
         };
         let offset = main_axis(self.list_offset(id), axis);
         self.constrain_list(tree, id, geometry, window);
+        // A reveal, pending or settling, overrides the leading-row anchor: corrections
+        // keep its row at the screen position this pass starts with.
+        let held = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
+            let index = self
+                .list_indices
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("list index"));
+            debug_assert!(
+                index.row_info(row).is_some_and(|(visible, _)| visible),
+                "a revealable target's row is shown"
+            );
+            (
+                row,
+                index.start(row, geometry.gap, f64::from(geometry.start)) - offset,
+            )
+        });
         let index = self
             .list_indices
             .get_mut(&id)
@@ -1293,7 +1355,10 @@ impl Renderer {
                     self.release_row(tree, row);
                     continue;
                 }
-                let corrected = if offset == 0.0 {
+                let corrected = if let Some((held_row, screen)) = held {
+                    // `place_logical` below clamps this into the corrected content.
+                    index.start(held_row, geometry.gap, f64::from(geometry.start)) - screen
+                } else if offset == 0.0 {
                     0.0
                 } else {
                     position.measured_offset(index, anchor_geometry, old_extent)
@@ -1361,7 +1426,7 @@ impl Renderer {
         }
         let mut candidates = Vec::new();
         let mut selected = HashSet::new();
-        let focus_row = self.pending_list_row(tree, id);
+        let focus_row = list_row_of(tree, id, self.focus.reveal);
         let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
         let center = anchor.or_else(|| index.select(bounds.start));
         let mut append = |row, priority| {
@@ -1446,17 +1511,6 @@ impl Renderer {
             }
         }
         candidates
-    }
-
-    fn pending_list_row(&self, tree: &Tree, list: NodeId) -> Option<NodeId> {
-        let mut child = live(tree, self.focus.reveal?);
-        while let Some(parent) = child.parent() {
-            if parent.id() == list {
-                return Some(child.id());
-            }
-            child = parent;
-        }
-        None
     }
 
     fn place_measured_window(
@@ -2116,6 +2170,18 @@ fn row_cross(geometry: ListGeometry, style: &tansy_core::Style, scale: f32) -> f
     } else {
         placement.width
     }
+}
+
+/// The direct row of `list` that holds `target`, if `list` holds it at all.
+fn list_row_of(tree: &Tree, list: NodeId, target: Option<NodeId>) -> Option<NodeId> {
+    let mut child = live(tree, target?);
+    while let Some(parent) = child.parent() {
+        if parent.id() == list {
+            return Some(child.id());
+        }
+        child = parent;
+    }
+    None
 }
 
 #[cfg(test)]

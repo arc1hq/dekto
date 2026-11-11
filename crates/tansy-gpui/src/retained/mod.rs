@@ -308,6 +308,9 @@ pub(crate) struct Renderer {
     estimated_lists: HashSet<NodeId>,
     // Only measured subtrees need old styles for off-window paint-only comparisons.
     measurement_styles: HashMap<NodeId, Style>,
+    // Images whose natural size changed since the last layout; their owning estimated
+    // rows become stale there. Filled only while some list is estimated.
+    resized_images: HashSet<NodeId>,
     // Paint-time rehover shares the preceding prepaint's measurement identity.
     measurement_frame: u64,
     measurement_retry: Option<u64>,
@@ -350,6 +353,7 @@ impl Renderer {
             ready_images: HashMap::new(),
             estimated_lists: HashSet::new(),
             measurement_styles: HashMap::new(),
+            resized_images: HashSet::new(),
             measurement_frame: 0,
             measurement_retry: None,
             measurement_pending: false,
@@ -375,6 +379,7 @@ impl Renderer {
         self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
         for id in &changes.destroyed {
             self.ready_images.remove(id);
+            self.resized_images.remove(id);
         }
         let mut pending = Pending::default();
         // List discovery needs these core lookups; reuse them in both ordinary commit
@@ -951,21 +956,41 @@ impl Renderer {
                     .measure(known, available, scale, text, counters)
             },
         );
+        self.invalidate_resized_images(tree);
         self.layout_lists(tree, scale, window);
         self.clamp_scrollers(scale);
         // Focus overlays can resize the target; reveal its newly laid-out border box.
-        if let Some(target) = self.focus.reveal.take() {
-            let moved = self.reveal(tree, target);
-            if !moved.is_empty() {
-                // Their windows were computed for the old offsets; rows that the reveal
-                // brought into view must be laid out in this frame, not the next.
-                self.layout_list_set(tree, moved, scale, window);
-                self.clamp_scrollers(scale);
+        if let Some(target) = self.focus.reveal {
+            if let Some(slot) = self.nodes.slot(target) {
+                self.focus.reveal = None;
+                // Set first: the second pass below must already hold this row.
+                self.focus.revealed = Some(target);
+                let moved = self.reveal(tree, slot);
+                if !moved.is_empty() {
+                    // Their windows were computed for the old offsets; rows that the reveal
+                    // brought into view must be laid out in this frame, not the next.
+                    self.layout_list_set(tree, moved, scale, window);
+                    self.clamp_scrollers(scale);
+                }
+            } else if self.focus_unreachable(tree, target) {
+                // A capped or zero-sized viewport (including precision collapse) can
+                // preserve Tab order without admitting any layout for this target.
+                self.focus.reveal = None;
+            } else if self.in_estimated_list(tree, target) {
+                // Its row could not be made ready within this frame's shared budget; it
+                // stays the top-priority candidate of the continuation frame.
+                self.measurement_pending = true;
+            } else {
+                unreachable!("fixed windows realize a reachable, revealable target");
             }
         }
         if self.measurement_pending && self.continuation_frame != Some(self.measurement_frame) {
             self.continuation_frame = Some(self.measurement_frame);
             window.request_animation_frame();
+        }
+        if !self.measurement_pending {
+            // Every window is ready, so nothing can move the revealed row any more.
+            self.focus.revealed = None;
         }
     }
 
@@ -1064,6 +1089,10 @@ impl Renderer {
             moved |= state.consume(&mut remaining);
         }
         self.a11y_dirty |= moved;
+        if moved {
+            // The user's newest position wins over a pending or settling reveal.
+            self.focus.cancel_reveal();
+        }
         moved
     }
 

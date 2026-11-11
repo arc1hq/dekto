@@ -3647,3 +3647,438 @@ fn stale_children_become_placeholders_until_the_new_signature_is_ready() -> Test
     });
     Ok(())
 }
+
+/// The far reveal target of the pending-focus tests.
+const TARGET: u64 = FIRST + 500;
+
+const RING: [u8; 4] = [255, 0, 0, 255];
+
+/// 1000 rows that measure 1 point under a 2-point estimate, except `TARGET`, which
+/// measures 40. Every row draws a red focus ring while it is keyboard-focused.
+fn reveal_rows() -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = tiny_measured_rows(1000, 1.0)?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.focus_style = tansy_core::Overlay::new(Style {
+                background: Some(Color::from(RING)),
+                ..Style::default()
+            });
+            if *node == id(TARGET) {
+                props.style.height = Some(points(40.0));
+            }
+        }
+    }
+    Ok(ops)
+}
+
+/// Whether the latest scene holds any focus-ring quad.
+fn ring_painted(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|window, _| {
+        window.painted_quads().iter().any(|quad| {
+            quad.background.as_solid().is_some_and(|colour| {
+                let rgba = gpui::Rgba::from(colour);
+                rgba.r > 0.99 && rgba.g < 0.01 && rgba.b < 0.01 && rgba.a > 0.99
+            })
+        })
+    })
+}
+
+/// Whether any row has a hit region at `y` in the latest frame.
+fn row_hit(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, y: f32) -> bool {
+    cx.update(|_, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .hit_regions_at(point(px(50.0), px(y)))
+            .iter()
+            .any(|node| node.get() >= FIRST)
+    })
+}
+
+/// Presses and releases at `y`, returning whether anything took the press.
+fn press_hits(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, y: f32) -> bool {
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, _| {
+            let position = point(px(50.0), px(y));
+            surface.renderer.press(&surface.tree, position);
+            let pressed = !surface.renderer.pressed().is_empty();
+            let released = surface
+                .renderer
+                .release(&surface.tree, position, true)
+                .target
+                .is_some();
+            pressed || released
+        })
+    })
+}
+
+/// Spends the first frame's 32 tokens on the top rows, then focuses `TARGET` in a
+/// retry of that frame, as a paint-time rehover that changed layout runs it. The
+/// target's row cannot get a token, so its reveal stays pending.
+fn pending_reveal(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> TestResult {
+    estimated_commit(cx, entity, reveal_rows()?, 2.0)?;
+    let spent = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    assert_eq!(spent.len(), 32);
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.renderer.budget_focus(&surface.tree, id(TARGET));
+            surface.renderer.queue_measurement_retry();
+            surface.renderer.focus_events();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().0),
+        spent,
+        "a retry neither resets nor replaces the frame's tokens"
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
+        (Some(id(TARGET)), None)
+    );
+    // Index arithmetic already aligned the estimated row's end: 32 measured rows of 1
+    // point and 468 estimated rows of 2 put it at 968..970 in a 100-point viewport.
+    assert_offset(cx, entity, 870.0);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn pending_focus_reveal_is_a_placeholder_until_a_later_frame_reveals_and_holds_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    pending_reveal(cx, &entity)?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
+        (Some(id(TARGET)), true),
+        "focus itself moved at once"
+    );
+    assert!(painted(cx, &entity, id(TARGET)).is_none());
+    assert!(
+        !ring_painted(cx),
+        "a pending placeholder draws no focus ring"
+    );
+    assert!(!row_hit(cx, &entity, 99.0), "nor has a hit target");
+
+    assert_eq!(cx.update(gpui::Window::simulate_next_frame), 1);
+    cx.run_until_parked();
+    let computations = cx.update(|_, cx| entity.read(cx).renderer.row_work().0);
+    assert!(
+        computations.len() <= 32,
+        "the reveal pass shares the frame's tokens"
+    );
+    assert_eq!(computations.first(), Some(&id(TARGET)));
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
+        (None, Some(id(TARGET)))
+    );
+    let bounds = painted(cx, &entity, id(TARGET)).ok_or("revealed row missing")?;
+    // It was below the viewport, so its measured box is aligned to the viewport's end.
+    assert_eq!((bounds.top(), bounds.bottom()), (px(60.0), px(100.0)));
+    assert!(ring_painted(cx));
+    assert!(row_hit(cx, &entity, 80.0));
+
+    // Rows above it keep shrinking from their estimate; the revealed row holds still.
+    let mut settled = false;
+    for _ in 0..16 {
+        if cx.update(gpui::Window::simulate_next_frame) == 0 {
+            settled = true;
+            break;
+        }
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()) <= 32);
+        assert_eq!(top(cx, &entity, TARGET), Some(60.0));
+    }
+    assert!(settled, "continuations stop once the window is ready");
+    assert_eq!(top(cx, &entity, TARGET), Some(60.0));
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
+        (None, None)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
+    use crate::retained::a11y::AccessibilityAction;
+    for navigation in ["wheel", "scroll into view", "tab", "press"] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        pending_reveal(cx, &entity)?;
+        let expected_focus = match navigation {
+            "wheel" => {
+                wheel(cx, -800.0, false);
+                Some(TARGET)
+            }
+            "press" => {
+                // The placeholder takes no press; pressing nothing focusable clears focus.
+                assert!(!press_hits(cx, &entity, 99.0));
+                cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
+                cx.run_until_parked();
+                None
+            }
+            "scroll into view" => {
+                assert!(cx.update(|_, cx| {
+                    entity.update(cx, |surface, cx| {
+                        cx.notify();
+                        surface.renderer.accessibility_action(
+                            &surface.tree,
+                            id(FIRST + 10),
+                            AccessibilityAction::ScrollIntoView,
+                        )
+                    })
+                }));
+                cx.run_until_parked();
+                Some(TARGET)
+            }
+            _ => {
+                assert_eq!(tab(cx, &entity), vec![id(TARGET + 1)]);
+                cx.run_until_parked();
+                Some(TARGET + 1)
+            }
+        };
+        for _ in 0..16 {
+            if cx.update(gpui::Window::simulate_next_frame) == 0 {
+                break;
+            }
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
+            (expected_focus.map(id), expected_focus.is_some()),
+            "{navigation}: focus stays as the focus model says"
+        );
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.reveal_state()),
+            (None, None),
+            "{navigation}"
+        );
+        match navigation {
+            "wheel" => {
+                // The user's position stands; the old reveal never snaps back.
+                assert!(painted(cx, &entity, id(TARGET)).is_none());
+                assert!(anchored_offset(cx, &entity) < 200.0);
+            }
+            "press" => {
+                assert!(
+                    painted(cx, &entity, id(TARGET)).is_some(),
+                    "now measured in place"
+                );
+                assert!(!ring_painted(cx));
+            }
+            "scroll into view" => {
+                assert!(painted(cx, &entity, id(TARGET)).is_none());
+                assert_eq!(top(cx, &entity, FIRST + 10), Some(0.0));
+            }
+            _ => {
+                assert!(painted(cx, &entity, id(TARGET + 1)).is_some());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_focused_row_that_turns_stale_draws_no_ring_until_it_is_ready_again() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = tiny_measured_rows(100, 1.0)?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.focus_style = tansy_core::Overlay::new(Style {
+                background: Some(Color::from(RING)),
+                ..Style::default()
+            });
+        }
+    }
+    estimated_commit(cx, &entity, ops, 1.0)?;
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.renderer.budget_focus(&surface.tree, id(FIRST + 90));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    while cx.update(gpui::Window::simulate_next_frame) != 0 {
+        cx.run_until_parked();
+    }
+    assert!(painted(cx, &entity, id(FIRST + 90)).is_some());
+    assert!(ring_painted(cx));
+    // A new cross size makes every row stale; 32 tokens do not reach row 90.
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                style: Patch::Set(sized(150.0, 100.0)),
+                ..PropsPatch::default()
+            },
+        }],
+    )?;
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.row_work().0.len()),
+        32
+    );
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.focus_state()),
+        (Some(id(FIRST + 90)), true)
+    );
+    assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
+    assert!(
+        !ring_painted(cx),
+        "a stale placeholder keeps no old focus ring"
+    );
+    assert!(!row_hit(cx, &entity, 90.5));
+    while cx.update(gpui::Window::simulate_next_frame) != 0 {
+        cx.run_until_parked();
+    }
+    assert!(painted(cx, &entity, id(FIRST + 90)).is_some());
+    assert!(ring_painted(cx));
+    Ok(())
+}
+
+const IMAGE: u64 = 90_000;
+
+/// 100 rows of at least 20 points; `row` holds an unsized Image that is not ready.
+fn image_rows(row: u64) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = tiny_measured_rows(100, 20.0)?;
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node != id(LIST)
+        {
+            props.style.height = None;
+            props.style.min_height = Some(points(20.0));
+            props.style.align = Some(tansy_core::Align::Start);
+        }
+    }
+    ops.extend([
+        Op::Create {
+            id: id(IMAGE),
+            kind: Kind::Image(Box::new(tansy_core::ImageProps {
+                props: Props::default(),
+                source: std::sync::Arc::new(tansy_core::ImageRequest {
+                    request: tansy_core::ImageRequestId::new(1)?,
+                    value: tansy_core::ImageSource::Bundle("unused.png".into()),
+                }),
+                resize_mode: tansy_core::ResizeMode::Contain,
+                load_start: false,
+                load: false,
+                error: false,
+            })),
+        },
+        append(row, IMAGE),
+    ]);
+    Ok(ops)
+}
+
+/// Completes `IMAGE` with a 10 by 50 bitmap, as a finished load does.
+fn image_ready(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> TestResult {
+    let ready = crate::retained::image::ReadyImage::from_bgra(10, 50, vec![255; 2000])?;
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            assert!(surface.renderer.set_ready_image(id(IMAGE), ready));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    Ok(())
+}
+
+fn settle(cx: &mut gpui::VisualTestContext) {
+    for _ in 0..16 {
+        if cx.update(gpui::Window::simulate_next_frame) == 0 {
+            return;
+        }
+        cx.run_until_parked();
+    }
+}
+
+#[::core::prelude::v1::test]
+fn image_readiness_remeasures_its_row_and_moves_only_following_rows() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, image_rows(FIRST + 12)?, 20.0)?;
+    settle(cx);
+    wheel(cx, 205.0, false);
+    settle(cx);
+    let extent = |cx: &mut gpui::VisualTestContext, row| {
+        cx.update(|_, cx| entity.read(cx).renderer.measured_row(id(LIST), id(row)))
+    };
+    assert!((extent(cx, FIRST + 12).0 - 20.0).abs() < 1e-6);
+    assert_eq!(top(cx, &entity, FIRST + 10), Some(-5.0));
+    assert_eq!(top(cx, &entity, FIRST + 13), Some(55.0));
+    let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    image_ready(cx, &entity)?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    assert_eq!(after.list_measurements - before.list_measurements, 1);
+    assert_eq!(after.child_reads, before.child_reads);
+    assert!((extent(cx, FIRST + 12).0 - 50.0).abs() < 1e-6);
+    assert_eq!(top(cx, &entity, FIRST + 13), Some(85.0));
+    // The anchor row above the image keeps its screen position.
+    assert_eq!(top(cx, &entity, FIRST + 10), Some(-5.0));
+    assert_offset(cx, &entity, 205.0);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_culled_image_that_becomes_ready_makes_its_row_stale_until_it_reenters() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    estimated_commit(cx, &entity, image_rows(FIRST + 60)?, 20.0)?;
+    wheel(cx, 1200.0, false);
+    settle(cx);
+    wheel(cx, -10_000.0, false);
+    settle(cx);
+    let extent = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            entity
+                .read(cx)
+                .renderer
+                .measured_row(id(LIST), id(FIRST + 60))
+        })
+    };
+    assert!(extent(cx).1, "measured while it was in view");
+    assert!(painted(cx, &entity, id(IMAGE)).is_none());
+    let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    image_ready(cx, &entity)?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    assert_eq!(after.list_measurements, before.list_measurements);
+    let (hint, measured, _) = extent(cx);
+    assert!(!measured, "its old measurement is stale");
+    assert!((hint - 20.0).abs() < 1e-6, "and kept as the hint");
+    wheel(cx, 1200.0, false);
+    settle(cx);
+    assert!((extent(cx).0 - 50.0).abs() < 1e-6);
+    assert!(extent(cx).1);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn fixed_list_image_readiness_keeps_extents_and_does_no_measurement_work() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, image_rows(FIRST + 2)?)?;
+    assert_eq!(top(cx, &entity, FIRST + 3), Some(60.0));
+    let before = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    image_ready(cx, &entity)?;
+    let after = cx.update(|_, cx| entity.read(cx).renderer.measurement_counters());
+    assert!(painted(cx, &entity, id(IMAGE)).is_some());
+    assert_eq!(top(cx, &entity, FIRST + 3), Some(60.0));
+    assert_eq!(after.list_measurements, before.list_measurements);
+    assert_eq!(after.measurement_ancestors, before.measurement_ancestors);
+    Ok(())
+}

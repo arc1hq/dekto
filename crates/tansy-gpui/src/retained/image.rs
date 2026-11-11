@@ -264,7 +264,7 @@ impl super::Renderer {
     /// Forgets the bitmap of `id`. A live Image that had one loses its natural size,
     /// so its layout leaf is restyled at the next frame, which the caller schedules.
     pub(crate) fn reset_image(&mut self, id: tansy_core::NodeId) {
-        self.ready_images.remove(&id);
+        let had_bitmap = self.ready_images.remove(&id).is_some();
         if let Some(slot) = self.nodes.slot(id)
             && let Some(image) = self.nodes.get_mut(slot).image_mut()
         {
@@ -273,7 +273,20 @@ impl super::Renderer {
             image.error = None;
             if resized {
                 self.queue_restyle(slot);
+                self.queue_image_extent(id);
             }
+        } else if had_bitmap {
+            // A culled Image's row may still hold a measurement that included it.
+            self.queue_image_extent(id);
+        }
+    }
+
+    /// Records that `id`'s natural size changed, so the next layout makes the estimated
+    /// row that owns it stale: O(1) here and O(depth) there, never a scan of images or
+    /// rows. Fixed lists and ordinary layout need nothing beyond the leaf restyle.
+    fn queue_image_extent(&mut self, id: tansy_core::NodeId) {
+        if !self.estimated_lists.is_empty() {
+            self.resized_images.insert(id);
         }
     }
 
@@ -307,8 +320,12 @@ impl super::Renderer {
     /// Installs an already validated bitmap on a live Image; caller schedules repaint.
     /// A changed natural size restyles the Image's layout leaf at the next frame.
     pub(crate) fn set_ready_image(&mut self, id: tansy_core::NodeId, ready: ReadyImage) -> bool {
-        self.ready_images.insert(id, ready.clone());
+        let previous = self.ready_images.insert(id, ready.clone());
         let Some(slot) = self.nodes.slot(id) else {
+            // A culled Image's row may still hold a measurement taken at the old size.
+            if previous.is_none_or(|previous| previous.pixels != ready.pixels) {
+                self.queue_image_extent(id);
+            }
             return true;
         };
         let Some(image) = self.nodes.get_mut(slot).image_mut() else {
@@ -327,6 +344,7 @@ impl super::Renderer {
         // siblings keep their cached measurements.
         if resized {
             self.queue_restyle(slot);
+            self.queue_image_extent(id);
         }
         true
     }

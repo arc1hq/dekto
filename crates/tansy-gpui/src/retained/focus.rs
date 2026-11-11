@@ -11,8 +11,12 @@ pub(super) struct Focus {
     pub(super) visible: bool,
     pub(super) inactive: bool,
     /// The node the next layout scrolls into view: the Tab or assistive-technology
-    /// focus target, or a `ScrollIntoView` target that focus does not follow.
+    /// focus target, or a `ScrollIntoView` target that focus does not follow. It stays
+    /// pending across frames while an estimated list cannot make its row ready.
     pub(super) reveal: Option<NodeId>,
+    /// The latest completed reveal target. Estimated lists keep its row at its revealed
+    /// screen position while their windows settle, instead of their leading row.
+    pub(super) revealed: Option<NodeId>,
     pub(super) space: Option<NodeId>,
     pub(super) pointer_press: Option<NodeId>,
     keys: HashMap<String, NodeId>,
@@ -33,6 +37,13 @@ impl Focus {
     /// Queues a native event behind every event queued before it.
     pub(super) fn post(&mut self, event: Event) {
         self.events.push(event);
+    }
+
+    /// Newer navigation supersedes an earlier reveal, pending or settling, so it
+    /// cannot scroll the list back later.
+    pub(super) fn cancel_reveal(&mut self) {
+        self.reveal = None;
+        self.revealed = None;
     }
 
     /// True only for the keyboard-visible target in an active window.
@@ -81,10 +92,17 @@ impl Renderer {
         {
             self.focus.reveal = None;
         }
+        if self
+            .focus
+            .revealed
+            .is_some_and(|id| !self.revealable(tree, id))
+        {
+            self.focus.revealed = None;
+        }
     }
 
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
-        self.focus.reveal = None;
+        self.focus.cancel_reveal();
         let mut cursor = hit.and_then(|id| tree.get(id));
         let mut target = None;
         while let Some(node) = cursor {
@@ -105,7 +123,7 @@ impl Renderer {
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         if previous != target {
-            self.focus.reveal = None;
+            self.focus.cancel_reveal();
             self.focus.space = None;
             self.set_pressed(tree, self.focus.pointer_press, &mut pending, &mut effect);
             if let Some(node) = previous.filter(|&id| tree.get(id).is_some()) {
@@ -160,21 +178,13 @@ impl Renderer {
         }
     }
 
-    /// Scrolls every scroll container around reveal target `id`, innermost first, so
-    /// the target's laid-out border box is in view: a box that starts before a viewport or
-    /// is longer than it is aligned to its start, one that ends after it to its end.
-    /// Returns the lists whose offset changed; their windows were computed for the old
-    /// offset. A target that no list can lay out is left alone.
-    pub(super) fn reveal(&mut self, tree: &Tree, id: NodeId) -> Vec<Slot> {
+    /// Scrolls every scroll container around the laid-out reveal target `slot`,
+    /// innermost first, so the target's border box is in view: a box that starts before
+    /// a viewport or is longer than it is aligned to its start, one that ends after it
+    /// to its end. Returns the lists whose offset changed; their windows were computed
+    /// for the old offset.
+    pub(super) fn reveal(&mut self, tree: &Tree, slot: Slot) -> Vec<Slot> {
         let mut moved_lists = Vec::new();
-        let Some(slot) = self.nodes.slot(id) else {
-            // A capped or zero-sized viewport (including precision collapse) can
-            // preserve Tab order without admitting any layout for this target.
-            if self.focus_unreachable(tree, id) {
-                return moved_lists;
-            }
-            unreachable!("a reachable, revealable target owns layout state");
-        };
         let scale = self.scale.unwrap_or(1.0);
         let placement = self.placement(slot);
         let logical = |device: f32| f64::from(device) / f64::from(scale);
