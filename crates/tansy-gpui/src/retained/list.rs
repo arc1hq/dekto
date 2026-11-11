@@ -1,5 +1,7 @@
-//! Fixed-extent row order and visibility. Geometry never walks omitted rows.
+//! Fixed-extent row order and visibility, and keyed anchoring across commits.
+//! Geometry never walks omitted rows.
 use super::layout::{self, TextLeaf};
+use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position};
 use super::nodes::{Content, Slot};
 use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
@@ -21,9 +23,14 @@ impl Renderer {
 
     fn rebuild_list_index(&mut self, node: NodeRef<'_>) {
         self.counters.list_rebuilds += 1;
-        let index = RowIndex::build(node.children().map(|child| {
+        let extent = list_extent(node);
+        let index = RowIndex::build_extents(node.children().map(|child| {
             self.counters.child_reads += 1;
-            (child.id(), !props(child).is_some_and(|props| props.hidden))
+            (
+                child.id(),
+                !props(child).is_some_and(|props| props.hidden),
+                extent,
+            )
         }));
         self.list_indices.insert(node.id(), index);
     }
@@ -51,6 +58,8 @@ impl Renderer {
                 } else if change.list {
                     self.lists.remove(&change.id);
                     self.list_indices.remove(&change.id);
+                    self.list_presented.remove(&change.id);
+                    self.list_restores.remove(&change.id);
                     if let Some(slot) = self.nodes.slot(change.id) {
                         // Normal layout must replace the fixed row dimensions and insets.
                         for row in self.nodes.get(slot).children.clone() {
@@ -64,17 +73,36 @@ impl Renderer {
         for id in &changes.destroyed {
             self.lists.remove(id);
             self.list_indices.remove(id);
+            self.list_presented.remove(id);
+            self.list_restores.remove(id);
         }
         if self.lists.is_empty() {
             self.queue_list_mode_growth(live_changes, pending);
             return;
         }
         for &(change, node) in live_changes {
-            if self.lists.contains(&change.id)
-                && (change.created
-                    || change.children
-                    || !self.list_indices.contains_key(&change.id))
-            {
+            if !self.lists.contains(&change.id) {
+                continue;
+            }
+            // One rebuild per list per commit, from its final children: the core
+            // change set names each node once, however many sibling ops it took.
+            // Every row stores `item_extent`, so only a list patch that changes it
+            // rebuilds; an axis or overscan patch keeps the index.
+            let rebuild = change.created
+                || change.children
+                || self.list_indices.get(&change.id).is_none_or(|index| {
+                    change.list && indexed_extent(index) != Some(list_extent(node).to_bits())
+                });
+            if !change.created && (rebuild || change.list || change.style) {
+                // Only a child-list change can drop the anchor row from membership.
+                let kind = if change.children {
+                    Change::Structural
+                } else {
+                    Change::GeometryOnly
+                };
+                self.begin_restore(change.id, kind, rebuild);
+            }
+            if rebuild {
                 self.rebuild_list_index(node);
             }
         }
@@ -157,14 +185,185 @@ impl Renderer {
         for change in &changes.live {
             if change.hidden
                 && let Some(parent) = live(tree, change.id).parent()
-                && let Some(index) = self.list_indices.get_mut(&parent.id())
+                && self.list_indices.contains_key(&parent.id())
             {
-                index.set_visible(
+                self.record_visibility(
+                    parent.id(),
                     change.id,
                     !props(live(tree, change.id)).is_some_and(|props| props.hidden),
                 );
             }
         }
+    }
+
+    /// Applies one row's visibility edit in O(log n), capturing the list's anchor
+    /// first. The live index keeps the presented order and extents, so an undo log
+    /// replaces a copy, except when the edit hides the anchor row itself: its
+    /// fallback needs presented starts, so the presented index is copied once, in
+    /// O(n). Amortized over the log, any other edit costs O(log n).
+    fn record_visibility(&mut self, list: NodeId, row: NodeId, visible: bool) {
+        let index = self
+            .list_indices
+            .get(&list)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let (previous, _) = index
+            .row_info(row)
+            .unwrap_or_else(|| unreachable!("a list's core children are indexed"));
+        // A rebuild earlier in this commit already read the final visibility.
+        if previous == visible {
+            return;
+        }
+        self.begin_restore(list, Change::GeometryOnly, false);
+        let index = self
+            .list_indices
+            .get_mut(&list)
+            .unwrap_or_else(|| unreachable!("list index"));
+        // A list never laid out has no restore, and a snapshot needs no undo log.
+        if let Some(restore) = self.list_restores.get_mut(&list)
+            && let PresentedRows::Edited(edits) = &mut restore.old
+        {
+            // A hidden list can take edits for many commits; past one per row a copy
+            // is cheaper than the log, which keeps it bounded by the row count.
+            if (!visible && anchor_row(restore.position) == Some(row))
+                || edits.len() >= index.row_count()
+            {
+                let mut presented = index.clone();
+                undo(&mut presented, edits);
+                restore.old = PresentedRows::Snapshot(presented);
+            } else {
+                edits.push(VisibilityEdit { row, previous });
+            }
+        }
+        index.set_visible(row, visible);
+    }
+
+    /// Captures list `id`'s anchor before a commit changes its rows or geometry, unless
+    /// an earlier commit since its last layout already did: that capture still names
+    /// what the user sees. `rebuild` means the caller replaces the index next, so the
+    /// presented one is moved out rather than copied. Lists never laid out show
+    /// nothing to keep.
+    fn begin_restore(&mut self, id: NodeId, change: Change, rebuild: bool) {
+        let Some(&presented) = self.list_presented.get(&id) else {
+            return;
+        };
+        if let Some(restore) = self.list_restores.get_mut(&id) {
+            if matches!(change, Change::Structural) {
+                restore.change = Change::Structural;
+            }
+            if rebuild && let PresentedRows::Edited(edits) = &mut restore.old {
+                let mut index = self
+                    .list_indices
+                    .remove(&id)
+                    .unwrap_or_else(|| unreachable!("presented lists are indexed"));
+                undo(&mut index, edits);
+                restore.old = PresentedRows::Snapshot(index);
+            }
+            return;
+        }
+        let offset = main_axis(self.list_offset(id), presented.configuration.axis);
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("presented lists are indexed"));
+        let position = Position::capture(index, presented.geometry, offset);
+        let old = if rebuild {
+            PresentedRows::Snapshot(
+                self.list_indices
+                    .remove(&id)
+                    .unwrap_or_else(|| unreachable!("presented lists are indexed")),
+            )
+        } else {
+            PresentedRows::Edited(Vec::new())
+        };
+        self.list_restores.insert(
+            id,
+            Restore {
+                position,
+                captured_offset: offset,
+                presented,
+                old,
+                change,
+            },
+        );
+    }
+
+    /// Logical offset of list `id`, whether its state is realized or dormant.
+    fn list_offset(&self, id: NodeId) -> LogicalAxes {
+        self.nodes
+            .slot(id)
+            .and_then(|slot| self.nodes.get(slot).scroll.as_deref())
+            .or_else(|| self.dormant_scroll.get(&id).map(Box::as_ref))
+            .map_or(LogicalAxes::ZERO, |scroll| scroll.logical_offset())
+    }
+
+    /// Final offset of a pending restore against `current` geometry, before clamping
+    /// to the list's own content length. An axis change starts at zero; an offset that
+    /// moved since capture is a user scroll of the presented rows, so it is recaptured.
+    /// A list whose chosen offset is zero stays at zero.
+    fn restored_offset(
+        &self,
+        id: NodeId,
+        restore: &Restore,
+        current: Presented,
+        offset: f64,
+    ) -> f64 {
+        let live = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("restored lists are indexed"));
+        if let Some(reset) = anchor::reset(
+            Some(restore.presented.configuration),
+            Some(current.configuration),
+            live,
+            current.geometry,
+        ) {
+            return reset.offset;
+        }
+        let scrolled = offset.to_bits() != restore.captured_offset.to_bits();
+        // At the start, stay at the start: rows inserted at the top become visible,
+        // as CSS `overflow-anchor` behaves at the scroll origin. The restore is still
+        // kept, because a user scroll after the commit chooses a row anchor.
+        let chosen = if scrolled {
+            offset
+        } else {
+            restore.captured_offset
+        };
+        if chosen == 0.0 {
+            return 0.0;
+        }
+        let materialized;
+        let old =
+            match &restore.old {
+                PresentedRows::Snapshot(index) => index,
+                PresentedRows::Edited(edits) if scrolled && !edits.is_empty() => {
+                    let mut presented = live.clone();
+                    undo(&mut presented, edits);
+                    materialized = presented;
+                    &materialized
+                }
+                // Visibility edits keep every row's extent, and none hid the anchor
+                // row: a surviving anchor's only old-index query, its extent, agrees.
+                PresentedRows::Edited(_) => {
+                    debug_assert!(anchor_row(restore.position).is_none_or(|row| {
+                        live.row_info(row).is_some_and(|(visible, _)| visible)
+                    }));
+                    live
+                }
+            };
+        let position = if scrolled {
+            Position::capture(old, restore.presented.geometry, offset)
+        } else {
+            restore.position
+        };
+        position
+            .restore(
+                old,
+                restore.presented.geometry,
+                live,
+                current.geometry,
+                restore.change,
+            )
+            .offset
     }
 
     /// A missing row root is a deliberate boundary of the derived forest.
@@ -377,6 +576,7 @@ impl Renderer {
         } / scale;
         let style = super::overlay::effective(list_props, self.activity(state.id, list_props));
         let gap = style.gap.map_or(0.0, tansy_core::NonNegative::get);
+        let axis = config.axis;
         let extent = config.item_extent.get();
         let stride = extent + gap;
         let index = self
@@ -392,12 +592,15 @@ impl Renderer {
             .overscan
             .map_or(f64::from(viewport), tansy_core::Overscan::get);
         ListGeometry {
+            axis,
             horizontal,
             placement,
             padding,
             border,
             viewport,
             start,
+            end,
+            gap,
             extent,
             stride,
             count,
@@ -531,9 +734,12 @@ impl Renderer {
         self.nodes.get_mut(slot).order = None;
         let geometry = self.list_geometry(tree, slot, scale);
         let ListGeometry {
+            axis,
             horizontal,
             viewport,
             start,
+            end,
+            gap,
             extent,
             stride,
             count,
@@ -541,6 +747,25 @@ impl Renderer {
             overscan,
             ..
         } = geometry;
+        let id = self.nodes.get(slot).id;
+        let presented = Presented {
+            geometry: anchor::Geometry {
+                gap,
+                padding_start: f64::from(start),
+                padding_end: f64::from(end),
+                viewport: f64::from(viewport),
+            },
+            configuration: Configuration {
+                axis,
+                mode: Mode::Fixed,
+            },
+        };
+        // Restore before clamping, so the old maximum never limits the anchored offset.
+        let current = main_axis(self.list_offset(id), axis);
+        let anchored = self
+            .list_restores
+            .remove(&id)
+            .map(|restore| self.restored_offset(id, &restore, presented, current));
         let scroll = self
             .nodes
             .get_mut(slot)
@@ -548,11 +773,11 @@ impl Renderer {
             .as_mut()
             .unwrap_or_else(|| unreachable!("lists scroll"));
         let max = (length - f64::from(viewport)).max(0.0);
-        scroll.clamp_logical(if horizontal {
-            LogicalAxes { x: max, y: 0.0 }
-        } else {
-            LogicalAxes { x: 0.0, y: max }
-        });
+        scroll.clamp_logical(along(axis, max));
+        if let Some(anchored) = anchored {
+            scroll.place_logical(along(axis, anchored));
+        }
+        self.list_presented.insert(id, presented);
         self.reveal_list_row(tree, slot, geometry);
         let scroll = self
             .nodes
@@ -731,12 +956,15 @@ impl Renderer {
 
 #[derive(Clone, Copy)]
 struct ListGeometry {
+    axis: ListAxis,
     horizontal: bool,
     placement: layout::Placement,
     padding: taffy::Rect<f32>,
     border: taffy::Rect<f32>,
     viewport: f32,
     start: f32,
+    end: f32,
+    gap: f64,
     extent: f64,
     stride: f64,
     count: usize,
@@ -744,6 +972,98 @@ struct ListGeometry {
     overscan: f64,
 }
 
+/// Declared `item_extent` of list `node`.
+fn list_extent(node: NodeRef<'_>) -> f64 {
+    props(node)
+        .and_then(|props| props.list.as_deref())
+        .unwrap_or_else(|| unreachable!("indexed nodes are lists"))
+        .item_extent
+        .get()
+}
+
+/// Bits of the extent a fixed list's index was built with, or None for no rows.
+/// `rebuild_list_index` is the only writer of fixed lists' extents and gives every
+/// row the same one, so the first row speaks for all of them.
+fn indexed_extent(index: &RowIndex) -> Option<u64> {
+    let first = index.identities().next()?;
+    let (_, extent) = index
+        .row_info(first)
+        .unwrap_or_else(|| unreachable!("indexed identities have rows"));
+    Some(extent.to_bits())
+}
+
 fn count_points(count: usize) -> f64 {
     f64::from(u32::try_from(count).unwrap_or_else(|_| unreachable!("core node budget fits u32")))
+}
+
+/// What a list showed at its latest layout, in logical points along its axis.
+#[derive(Clone, Copy)]
+pub(super) struct Presented {
+    geometry: anchor::Geometry,
+    configuration: Configuration,
+}
+
+/// An anchor captured by the first commit since a list's latest layout that changes
+/// its rows or geometry. Later commits before that layout only widen `change`.
+pub(super) struct Restore {
+    position: Position,
+    /// Offset at capture. A different offset at restore is a user scroll of the
+    /// presented rows after the commit, which then chooses the anchor instead.
+    captured_offset: f64,
+    presented: Presented,
+    old: PresentedRows,
+    change: Change,
+}
+
+impl Restore {
+    /// Undo log length; zero once the presented index is a snapshot.
+    #[cfg(test)]
+    pub(super) fn visibility_edits(&self) -> usize {
+        match &self.old {
+            PresentedRows::Snapshot(_) => 0,
+            PresentedRows::Edited(edits) => edits.len(),
+        }
+    }
+}
+
+/// The presented row index, kept until the restore that needs it.
+enum PresentedRows {
+    /// Moved out by a rebuild; the live index replaced it.
+    Snapshot(RowIndex),
+    /// The live index, after these visibility edits, oldest first, none of which hid
+    /// the anchor row. Undoing them in reverse recovers the presented index. Never
+    /// longer than the list's row count.
+    Edited(Vec<VisibilityEdit>),
+}
+
+struct VisibilityEdit {
+    row: NodeId,
+    previous: bool,
+}
+
+fn undo(index: &mut RowIndex, edits: &[VisibilityEdit]) {
+    for edit in edits.iter().rev() {
+        index.set_visible(edit.row, edit.previous);
+    }
+}
+
+fn anchor_row(position: Position) -> Option<NodeId> {
+    match position {
+        Position::Row(anchor) => Some(anchor.key.0),
+        Position::Absolute(_) => None,
+    }
+}
+
+fn main_axis(offset: LogicalAxes, axis: ListAxis) -> f64 {
+    match axis {
+        ListAxis::Horizontal => offset.x,
+        ListAxis::Vertical => offset.y,
+    }
+}
+
+fn along(axis: ListAxis, points: f64) -> LogicalAxes {
+    match axis {
+        ListAxis::Horizontal => LogicalAxes { x: points, y: 0.0 },
+        ListAxis::Vertical => LogicalAxes { x: 0.0, y: points },
+    }
 }

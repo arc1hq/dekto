@@ -213,6 +213,16 @@ impl ScrollState {
         clamp_logical(*axes, offset, max);
     }
 
+    /// Moves a list to a restored anchor position exactly, then clamps it into the
+    /// maximum from `clamp_logical`. Not input: it leaves no wheel remainder.
+    pub(super) fn place_logical(&mut self, position: LogicalAxes) {
+        let Self::List { axes, offset, max } = self else {
+            unreachable!("anchored positions belong to lists");
+        };
+        *offset = position;
+        clamp_logical(*axes, offset, max);
+    }
+
     /// Takes a wheel delta in logical points and leaves its unconsumed remainder.
     pub(super) fn consume(&mut self, delta: &mut LogicalAxes) -> bool {
         match self {

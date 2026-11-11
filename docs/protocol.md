@@ -184,8 +184,44 @@ The native windowing contract for stage A2 is:
   these leave an axis `auto`, that axis collapses to the list's padding and
   border, where a ScrollView would size to its content.
 - Hidden rows take no space and no gap. Gaps occur only between visible rows.
-- Offset is native and clamped as for any scroll container. There is no scroll
-  anchoring: inserting above the viewport moves content as in ScrollView.
+- Offset is native and clamped as for any scroll container, and is keyed-anchored
+  across commits. Before a commit changes a list's rows (insert, remove, move,
+  hide, unhide), its `item_extent` or its style (gap, padding), the native side
+  records the anchor: the first visible row whose end lies strictly after the
+  viewport's leading edge, identified by its native node identity, and the
+  signed number of points from that row's start to the edge. That is the
+  position the user last saw, including any wheel scroll since the last frame.
+  After all of the commit's changes are applied, the list scrolls so that the
+  anchor row starts at the same distance from the edge. Op order inside a batch
+  is never visible, and the row index is rebuilt once per commit, not once per
+  sibling op. If the anchor row was removed or hidden, the first surviving
+  visible row after it in the old order keeps its old screen position; if there
+  is none, the nearest surviving row before it does; if no row survives, the
+  offset is zero. A React remount gives a row a new identity, which counts as
+  removing the old row.
+- A moved anchor row does not drag the viewport: it counts as removed, and only
+  rows that did not move are fallbacks, so the content around its old position
+  stays put. Rows inserted or removed around it move nothing. When rows are
+  reordered, a surviving row did not move if some largest set of surviving rows
+  that kept their relative order contains it. When order alone cannot tell, as
+  when two adjacent rows swap places, neither moved. Rows moved past the anchor
+  from elsewhere do not move it.
+- At the start, stay at the start. If the offset on the list's axis is exactly
+  zero when the anchor is recorded, the list is not anchored and the offset
+  stays zero, so rows inserted at the top become visible, as CSS
+  `overflow-anchor` behaves at the scroll origin. A wheel scroll between the
+  commit and the next frame chooses the position again, by the same rule.
+- Anchoring only keeps a screen position, then the offset is clamped to the new
+  content. Content shorter than the viewport, or too short to hold the anchor at
+  its position, scrolls only as far as it can. Reaching the end does not make the
+  list follow later appends: rows appended below keep the current content in
+  place. A change of `axis`, and turning a View into a list, start at offset
+  zero. A list hidden by `hidden` keeps its anchor and restores it when shown.
+  A rejected batch changes neither offset nor anchor. A `list` patch that keeps
+  `item_extent` (an `overscan` or `axis` change) does not rebuild the row index.
+  Hover, pressed and focus overlays that change gap or padding are not commits
+  and are not anchored. A focus reveal, applied after anchoring, still moves the
+  list.
 - Content main-axis length is start/end padding plus the sum of visible row
   extents plus gaps. Compute in f64 and cap at 2^24 points. Rows starting beyond
   the cap are not laid out, painted or hit-tested, and scrolling cannot reach

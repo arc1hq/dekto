@@ -35,6 +35,7 @@ struct TreeNode {
     branch: usize,
 }
 
+#[derive(Clone)]
 struct Row {
     id: NodeId,
     visible: bool,
@@ -44,6 +45,9 @@ struct Row {
 /// One complete binary tree, with core-order rows at its power-of-two leaf base.
 /// Slots beyond the last row and slot zero remain empty. Identity positions never
 /// escape this type; changes replace a leaf and recompute, never add float deltas.
+/// Cloning costs O(n); commit anchoring clones only when it must keep a presented
+/// order whose anchor row a visibility edit hides, or after a user scroll.
+#[derive(Clone)]
 pub(super) struct RowIndex {
     rows: Vec<Row>,
     positions: HashMap<NodeId, RowPosition>,
@@ -56,15 +60,20 @@ pub(super) struct RowIndex {
 }
 
 impl RowIndex {
-    /// Builds counts in O(n); fixed geometry remains in the caller.
+    /// Builds counts in O(n) with zero extents, for model tests of visibility.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "native lists always build with their extents")
+    )]
     pub(super) fn build(rows: impl Iterator<Item = (NodeId, bool)>) -> Self {
         Self::build_extents(rows.map(|(id, visible)| (id, visible, 0.0)))
     }
 
+    /// Builds counts and validated finite, nonnegative extents in O(n).
     // Core bounds row count; capacity and all child slots fit usize. Leaves are
     // initialized before the reverse pass, and every internal child is in storage.
     #[allow(clippy::indexing_slicing)]
-    fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
+    pub(super) fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
         let rows: Vec<_> = rows
             .map(|(id, visible, extent)| {
                 debug_assert!(extent.is_finite() && (0.0..=MAX_MAGNITUDE).contains(&extent));
@@ -196,6 +205,11 @@ impl RowIndex {
         }
     }
 
+    /// Number of core-order rows, hidden ones included.
+    pub(super) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Number of visible rows, including zero-extent rows.
     pub(super) fn len(&self) -> usize {
         self.summary(1).visible_count
@@ -282,14 +296,7 @@ impl RowIndex {
     }
 }
 
-// Extent queries are deliberately private until the precise placement/anchor stages.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "List B stages 5/6 consume measured extent queries"
-    )
-)]
+// Extent queries serve keyed anchoring; fixed lists store `item_extent` per row.
 impl RowIndex {
     /// Looks up visibility and retained extent without requiring membership.
     pub(super) fn row_info(&self, id: NodeId) -> Option<(bool, f64)> {
@@ -297,6 +304,12 @@ impl RowIndex {
             let row = self.row(position);
             (row.visible, row.extent)
         })
+    }
+
+    /// Position in core order, hidden and zero rows included, without requiring
+    /// membership. Unlike `rank`, distinct rows never share a position.
+    pub(super) fn core_position(&self, id: NodeId) -> Option<usize> {
+        self.positions.get(&id).map(|position| position.0)
     }
 
     /// Core order, including hidden and zero rows; one pass costs O(n).
@@ -340,6 +353,10 @@ impl RowIndex {
     }
 
     /// Replaces a validated finite extent; invalid measurements leave the tree intact.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "measured rows (List B task 8) set extents")
+    )]
     pub(super) fn set_extent(&mut self, id: NodeId, extent: f64) -> bool {
         if !extent.is_finite() || !(0.0..=MAX_MAGNITUDE).contains(&extent) {
             return false;

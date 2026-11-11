@@ -281,6 +281,12 @@ pub(crate) struct Renderer {
     /// Row order and visibility of each list in `lists` whose index has been built,
     /// kept current for every commit, whether or not the list is in a window.
     list_indices: HashMap<NodeId, list::RowIndex>,
+    /// Main-axis geometry each list was last laid out with: what the user sees, and
+    /// so what the next commit that changes the list's rows or geometry anchors to.
+    list_presented: HashMap<NodeId, list::Presented>,
+    /// Anchors captured by commits since the list's last layout, restored by its next
+    /// layout against the final geometry of every such commit. Hidden lists keep theirs.
+    list_restores: HashMap<NodeId, list::Restore>,
     /// User scroll positions survive eviction of layout and shaped text.
     dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
     interaction: Interaction,
@@ -309,6 +315,8 @@ impl Renderer {
             scrollers: HashSet::new(),
             lists: HashSet::new(),
             list_indices: HashMap::new(),
+            list_presented: HashMap::new(),
+            list_restores: HashMap::new(),
             dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
             counters: Counters::default(),
@@ -997,6 +1005,14 @@ impl Renderer {
             .as_deref()?
             .drawing_offset();
         Some(gpui::point(gpui::px(offset.x), gpui::px(offset.y)))
+    }
+
+    /// Length of the visibility undo log of list `id`'s pending anchor restore.
+    #[cfg(test)]
+    pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
+        self.list_restores
+            .get(&id)
+            .map(list::Restore::visibility_edits)
     }
 
     /// Exact logical scroll position for headless assertions, including lists.

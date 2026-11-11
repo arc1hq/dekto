@@ -324,6 +324,94 @@ fn deleted_hidden_successor_preserves_old_screen_coordinate_without_gap_bound() 
     );
 }
 
+fn ordered(keys: &[u64]) -> Vec<Row> {
+    keys.iter()
+        .map(|&value| Row {
+            key: key(value),
+            visible: true,
+            extent: 20.0,
+            binding: None,
+        })
+        .collect()
+}
+
+fn stationary_flags(old: &[u64], new: &[u64]) -> Option<Vec<bool>> {
+    match Stationary::compute(&index(&ordered(old)), &index(&ordered(new))) {
+        Stationary::All => None,
+        Stationary::Rows(rows) => Some(rows),
+    }
+}
+
+#[test]
+fn only_rows_outside_every_longest_kept_order_moved() {
+    let old = [1, 2, 3, 4, 5, 6];
+    // Inserting and removing rows moves none of the survivors.
+    assert_eq!(stationary_flags(&old, &[7, 1, 2, 4, 5, 6, 8]), None);
+    assert_eq!(stationary_flags(&old, &[]), None);
+    assert_eq!(
+        stationary_flags(&old, &[1, 2, 4, 5, 6, 3]),
+        Some(vec![true, true, false, true, true, true])
+    );
+    // A removed row is not stationary even when others moved.
+    assert_eq!(
+        stationary_flags(&old, &[6, 2, 3, 4, 5]),
+        Some(vec![false, true, true, true, true, false])
+    );
+    // Order cannot say which of two swapped rows moved, so neither did.
+    assert_eq!(
+        stationary_flags(&old, &[2, 1, 3, 4, 5, 6]),
+        Some(vec![true; 6])
+    );
+    assert_eq!(
+        stationary_flags(&old, &[6, 5, 4, 3, 2, 1]),
+        Some(vec![true; 6])
+    );
+    assert_eq!(
+        increasing_lengths([3, 1, 4, 2, 5].into_iter()),
+        [1, 1, 2, 2, 3]
+    );
+}
+
+#[test]
+fn a_moved_anchor_falls_back_to_rows_that_stayed() {
+    let old = ordered(&[1, 2, 3, 4, 5, 6]);
+    // Anchor 3, 5 points in; row 4 is 15 points below the leading edge.
+    let moved = ordered(&[1, 2, 4, 5, 6, 3]);
+    let result = transition(
+        &old,
+        &moved,
+        geometry(),
+        geometry(),
+        45.0,
+        Change::Structural,
+    );
+    close(result.offset, 25.0);
+    // Its successor moved as well, so row 5, 35 points down, holds its place.
+    let longer = ordered(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    let both = ordered(&[1, 2, 5, 6, 7, 8, 3, 4]);
+    let result = transition(
+        &longer,
+        &both,
+        geometry(),
+        geometry(),
+        45.0,
+        Change::Structural,
+    );
+    close(result.offset, 5.0);
+    // Without stationary successors, the nearest stationary predecessor is used:
+    // row 2, 25 points above the edge, asks for 65, clamped to the end.
+    let tail = ordered(&[3, 1, 2]);
+    let result = transition(
+        &ordered(&[1, 2, 3]),
+        &tail,
+        geometry(),
+        geometry(),
+        45.0,
+        Change::Structural,
+    );
+    close(result.offset, 55.0);
+}
+
 #[test]
 fn nearest_predecessor_fallback_and_bounds_clamp() {
     let old = rows(&[30.0, 30.0, 30.0]);
@@ -707,6 +795,52 @@ fn reference_capture(model: &[Row], geometry: Geometry, offset: f64) -> Position
     }
 }
 
+/// Per old row: whether it survives on some longest order-kept subsequence, by
+/// quadratic dynamic programming rather than patience sorting.
+fn reference_stationary(old: &[Row], new: &[Row]) -> Vec<bool> {
+    let positions: Vec<Option<usize>> = old
+        .iter()
+        .map(|row| new.iter().position(|entry| entry.key == row.key))
+        .collect();
+    let longest_through = |index: usize, forward: bool| {
+        let mut lengths = vec![0_usize; positions.len()];
+        let order: Vec<usize> = if forward {
+            (0..positions.len()).collect()
+        } else {
+            (0..positions.len()).rev().collect()
+        };
+        for &current in &order {
+            let Some(value) = positions[current] else {
+                continue;
+            };
+            let mut best = 0;
+            for &earlier in order.iter().take_while(|&&earlier| earlier != current) {
+                if let Some(other) = positions[earlier]
+                    && ((forward && other < value) || (!forward && other > value))
+                {
+                    best = best.max(lengths[earlier]);
+                }
+            }
+            lengths[current] = best + 1;
+        }
+        lengths[index]
+    };
+    let lengths: Vec<usize> = (0..positions.len())
+        .map(|index| {
+            if positions[index].is_some() {
+                longest_through(index, true) + longest_through(index, false) - 1
+            } else {
+                0
+            }
+        })
+        .collect();
+    let longest = lengths.iter().copied().max().unwrap_or(0);
+    lengths
+        .iter()
+        .map(|&length| length > 0 && length == longest)
+        .collect()
+}
+
 fn reference_restore(
     old: &[Row],
     new: &[Row],
@@ -724,7 +858,16 @@ fn reference_restore(
                 .iter()
                 .find(|row| row.0 == anchor.key)
                 .unwrap_or_else(|| unreachable!("captured row exists"));
-            if let Some(new_box) = new_boxes.iter().find(|row| row.0 == anchor.key) {
+            let stationary = reference_stationary(old, new);
+            let stayed = |key: RowKey| {
+                old.iter()
+                    .position(|row| row.key == key)
+                    .is_some_and(|position| stationary[position])
+            };
+            if let Some(new_box) = new_boxes
+                .iter()
+                .find(|row| row.0 == anchor.key && stayed(row.0))
+            {
                 let within = anchor.within_row_points;
                 let distance = if within < 0.0 {
                     let previous_end = new_boxes
@@ -747,9 +890,10 @@ fn reference_restore(
                     .position(|row| row.key == anchor.key)
                     .unwrap_or_else(|| unreachable!("captured identity"));
                 let eligible = |row: &&Row| {
-                    new_boxes
-                        .iter()
-                        .any(|entry| entry.0 == row.key && entry.2 > entry.1)
+                    stayed(row.key)
+                        && new_boxes
+                            .iter()
+                            .any(|entry| entry.0 == row.key && entry.2 > entry.1)
                 };
                 let fallback = old
                     .iter()
@@ -804,8 +948,10 @@ impl Random {
         usize::try_from(self.next()).unwrap_or_else(|_| unreachable!("u32 fits usize")) % length
     }
 
+    /// Binary fractions keep every prefix sum exact, so the sequential reference and
+    /// the summary tree agree on which row an offset at a row end falls into.
     fn points(&mut self) -> f64 {
-        f64::from(self.next() % 1000) / 7.0
+        f64::from(self.next() % 1000) / 8.0
     }
 }
 
@@ -844,7 +990,7 @@ fn seeded_atomic_mutation_stream_matches_naive_key_and_screen_offset() {
                     let other = random.position(next.len());
                     next.swap(position, other);
                 }
-                5 => after.gap = random.points() / 10.0,
+                5 => after.gap = random.points() / 16.0,
                 6 => after.padding_start = random.points(),
                 7 => after.padding_end = random.points(),
                 _ => after.viewport = random.points(),
