@@ -179,3 +179,44 @@ export function Switch(props: SwitchProps): ReactNode {
   const callback = props.onValueChange;
   return toggle(props, "switch", value, on, () => callback?.(!value), track);
 }
+
+/** Declaration of an indeterminate native progress arc, with no default label. */
+export interface ActivityIndicatorProps extends AccessibilityProps {
+  /** Whether the arc is visible and rotating; defaults to true. */
+  animating?: boolean;
+  /** Diameter in points: small is 20 (default), large is 36. */
+  size?: "small" | "large" | number;
+  /** Arc colour; defaults natively to #999999 and is never inherited. */
+  color?: string;
+  /** Box style, applied after the size defaults. */
+  style?: StyleInput<ViewStyle>;
+}
+
+/**
+ * A native progress arc that animates without JS and freezes under reduce motion.
+ * Stopping hides the arc while retaining its box. There is no hidesWhenStopped
+ * prop because native stopped indicators always have that behavior.
+ */
+export function ActivityIndicator(props: ActivityIndicatorProps): ReactNode {
+  const {
+    size = "small",
+    color,
+    style,
+    animating = true,
+    ...accessibility
+  } = props;
+  const diameter = size === "small" ? 20 : size === "large" ? 36 : size;
+  if (typeof diameter !== "number")
+    throw new TypeError(
+      `ActivityIndicator size must be small, large or a number: ${String(size)}`,
+    );
+  return createElement("ActivityIndicator", {
+    ...accessibility,
+    animating,
+    style: [
+      { width: diameter, height: diameter },
+      style,
+      color === undefined ? false : { color },
+    ],
+  });
+}

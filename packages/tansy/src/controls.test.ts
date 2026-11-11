@@ -9,11 +9,12 @@ import { batchSchema } from "./protocol.schema.js";
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
 // these tests see exactly the batches native would receive.
 const source = `import React from 'react';
-import {createRoot, Checkbox, Switch, Text} from './src/index.ts';
+import {createRoot, ActivityIndicator, Checkbox, Switch, Text} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 const label = (text) => text === undefined ? undefined : h(Text, null, text);
 globalThis.api = {
+  indicator(props) { root.render(h(ActivityIndicator, props)) },
   checkbox(props, text) { root.render(h(Checkbox, props, label(text))) },
   switch(props, text) { root.render(h(Switch, props, label(text))) },
 };`;
@@ -35,6 +36,7 @@ if (!script) throw new Error("Missing test bundle");
 
 type Props = Record<string, unknown>;
 interface Api {
+  indicator(props: Props): void;
   checkbox(props: Props, text?: string): void;
   switch(props: Props, text?: string): void;
 }
@@ -438,5 +440,105 @@ test("values TypeScript would reject are developer errors before anything is sen
     runtime.render(kind, { value });
     expect(runtime.batches).toEqual([]);
     expect(String(runtime.errors[0]?.[1])).toMatch(/value must be/);
+  }
+});
+
+test("ActivityIndicator emits one native leaf with size, colour and accessibility", () => {
+  for (const [size, diameter] of [
+    [undefined, 20],
+    ["small", 20],
+    ["large", 36],
+    [28, 28],
+  ] as const) {
+    const runtime = realm();
+    runtime.render("indicator", {
+      size,
+      color: "#ff0000",
+      accessibilityLabel: "ignored",
+      "aria-label": "Loading results",
+      accessibilityHint: "Please wait",
+      accessibilityState: { busy: true },
+      accessibilityRole: "image",
+      "aria-hidden": true,
+    });
+    expect(runtime.errors).toEqual([]);
+    expect(runtime.batches).toHaveLength(1);
+    expect(runtime.batches[0]?.ops).toEqual([
+      {
+        op: "create",
+        id: 65536,
+        kind: {
+          activity_indicator: {
+            animating: true,
+            style: {
+              width: { points: diameter },
+              height: { points: diameter },
+              color: [255, 0, 0, 255],
+            },
+            accessibility: {
+              role: "image",
+              label: "Loading results",
+              hint: "Please wait",
+              hidden: true,
+              state: { busy: true },
+            },
+          },
+        },
+      },
+      { op: "append", parent: 0, child: 65536 },
+    ]);
+  }
+});
+
+test("ActivityIndicator equal props send nothing; stopping and restarting each send one patch", () => {
+  const runtime = realm();
+  const props = () => ({
+    size: "large",
+    style: { margin: 4 },
+    color: "#00ff00",
+  });
+  runtime.render("indicator", props());
+  runtime.render("indicator", { ...props(), animating: true });
+  expect(runtime.batches).toHaveLength(1);
+  runtime.render("indicator", { ...props(), animating: false });
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { animating: { set: false } } },
+  ]);
+  runtime.render("indicator", { ...props(), animating: false });
+  expect(runtime.batches).toHaveLength(2);
+  runtime.render("indicator", props());
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { animating: { set: true } } },
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("ActivityIndicator has no default label or explicit colour and style overrides its size", () => {
+  const runtime = realm();
+  runtime.render("indicator", { style: { width: 42, padding: 2 } });
+  const props = created(runtime.batches[0]).get(65536);
+  expect(props).toMatchObject({
+    style: {
+      width: { points: 42 },
+      height: { points: 20 },
+      padding: [2, 2, 2, 2],
+    },
+  });
+  expect(props).not.toHaveProperty("accessibility");
+  expect(props?.style).not.toHaveProperty("color");
+});
+
+test("ActivityIndicator rejects invalid sizes and animating declarations before sending", () => {
+  for (const props of [
+    { size: "medium" },
+    { size: -1 },
+    { size: Number.NaN },
+    { size: Number.POSITIVE_INFINITY },
+    { animating: "yes" },
+  ]) {
+    const runtime = realm();
+    runtime.render("indicator", props);
+    expect(runtime.batches).toEqual([]);
+    expect(runtime.errors.length).toBeGreaterThan(0);
   }
 });

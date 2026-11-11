@@ -129,7 +129,10 @@
   Without a role: Text → Label, TextInput → TextInput, a pressable View or Image →
   Button, a labelled Image → Image, a focusable View or Image → Group, a View with a
   declared `label` or `hint` → Group, a clipping View → Group; anything else is
-  transparent. `label` is the name, except on Label-role nodes where it replaces the
+  transparent. An animating ActivityIndicator → ProgressIndicator with no numeric
+  value (indeterminate); a stopped indicator has no implicit role unless labelled,
+  in which case it → Group. A declared role still wins, including `none`.
+  `label` is the name, except on Label-role nodes where it replaces the
   visible text as the value; `hint` is the description; `disabled`, `busy`, `selected`,
   `expanded` and `checked` (`true`/`false`/`"mixed"`) are published only when declared.
   Buttons and checkboxes without a label are named from their descendants by the
@@ -605,9 +608,31 @@ reverted within a batch do not. Failed batches restore the entire declaration.
 
 `style.color` is the arc colour, default `[153,153,153,255]`, never inherited from
 ancestors. State overlays can override it; accumulated opacity applies as usual.
-The kind has no intrinsic size; style and flex determine its box. This stage paints
-only its background and border as a View box. Native arc animation and the implicit
-progress accessibility role are subsequent stages. There is no default label.
+The kind has no intrinsic size; style and flex determine its box. The public JS
+`ActivityIndicator` supplies a square of 20 points (`size="small"`, the default),
+36 points (`size="large"`), or a numeric diameter. `style` overrides those dimensions;
+`color` sets the arc colour. `animating` defaults to true. Accessibility props pass
+through, with no default label. There is no `hidesWhenStopped` prop: a stopped native
+indicator always hides its arc and retains its layout box, so that prop would have
+no effect.
+
+The native arc sweeps 270 degrees, centred in the content box. With diameter D equal
+to the smaller content dimension, stroke width is max(2, D/10) and radius is
+D/2 minus half the stroke. Background paints before the arc, border after it;
+content, ancestor and viewport clips apply. The arc rotates once per second from
+a shared native surface epoch, preserving phase across list-window eviction.
+Animation never calls JS. Only painted, visible, nontransparent running arcs request
+a next frame, coalesced to one request per surface. Stopping paints no arc and
+requests no further frames; background and border remain. Hidden nodes have no box.
+GPUI reduce motion paints a static arc at angle zero without frame requests;
+resuming restores the shared phase. The pinned GPUI reduce-motion flag is not wired
+to the platform preference.
+
+While animating, the implicit accessibility role is ProgressIndicator with no numeric
+value (indeterminate). A stopped indicator publishes nothing unless it declares a
+role or label; a label alone publishes a named Group, preserving explicit author
+intent without announcing ongoing progress. Declared roles always win, including
+`none`; accessibility-hidden nodes remain omitted. There is no default label.
 
 ### TextInput (v10; controlled mode v13)
 

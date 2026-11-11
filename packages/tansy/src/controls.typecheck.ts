@@ -1,4 +1,8 @@
-import type { CheckboxProps, SwitchProps } from "./controls.js";
+import type {
+  ActivityIndicatorProps,
+  CheckboxProps,
+  SwitchProps,
+} from "./controls.js";
 
 // `pnpm -r typecheck` fails if any rejected shape below starts to type-check.
 const checkbox: CheckboxProps = {
@@ -43,4 +47,19 @@ export const controlTypeChecks = [
   stringValue,
   missingValue,
   trackArray,
+];
+
+const indicator: ActivityIndicatorProps = {
+  size: 28,
+  animating: false,
+  accessibilityLabel: "Loading",
+};
+// @ts-expect-error: only small, large or a numeric diameter are valid.
+const badIndicatorSize: ActivityIndicatorProps = { size: "medium" };
+// @ts-expect-error: native stopped indicators always hide their arc and keep their box.
+const stoppedVisibility: ActivityIndicatorProps = { hidesWhenStopped: false };
+export const indicatorTypeChecks = [
+  indicator,
+  badIndicatorSize,
+  stoppedVisibility,
 ];

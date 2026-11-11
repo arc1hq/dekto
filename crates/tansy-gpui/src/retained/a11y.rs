@@ -335,19 +335,18 @@ impl Snapshot {
             Some(declared) => declared_role(declared),
             None if list => Some(Role::List),
             None if row.is_some() => Some(Role::ListItem),
-            None => implicit_role(
-                Shape::of_content(&state.content),
-                properties,
-                declaration,
-                state.clips,
-            ),
+            None => implicit_role(Shape::of_node(core), properties, declaration, state.clips),
         }
         .map_or_else(
             // A declared `none` drops the node's semantics but not its clip: without
             // the boundary, scrolled-out descendants would pass common_filter. Keyed
             // on the node's own clip, not the focus waiver, so focus never re-parents
             // a list's rows.
-            || state.clips.then(|| Node::new(Role::Group)),
+            || {
+                // Indicators are leaves, so retaining their clip cannot protect descendants.
+                (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
+                    .then(|| Node::new(Role::Group))
+            },
             |role| {
                 let text = realized_text(tree, state);
                 let summary = text
@@ -525,26 +524,20 @@ enum Shape {
     Paragraph,
     Input,
     Image,
+    Indicator { animating: bool },
 }
 
 impl Shape {
-    fn of_content(content: &Content) -> Self {
-        match content {
-            Content::Root => Self::Root,
-            Content::View => Self::View,
-            Content::Paragraph(_) => Self::Paragraph,
-            Content::Input(_) => Self::Input,
-            Content::Image(_) => Self::Image,
-        }
-    }
-
     /// The shape of a node that owns layout when realized: never raw or inline text.
     fn of_node(node: tansy_core::NodeRef<'_>) -> Self {
         match node.kind() {
             tansy_core::NodeKind::Root => Self::Root,
-            tansy_core::NodeKind::Element(
-                tansy_core::Kind::View(_) | tansy_core::Kind::ActivityIndicator(_),
-            ) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::View(_)) => Self::View,
+            tansy_core::NodeKind::Element(tansy_core::Kind::ActivityIndicator(indicator)) => {
+                Self::Indicator {
+                    animating: indicator.animating,
+                }
+            }
             tansy_core::NodeKind::Element(tansy_core::Kind::Text(_)) => Self::Paragraph,
             tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_)) => Self::Input,
             tansy_core::NodeKind::Element(tansy_core::Kind::Image(_)) => Self::Image,
@@ -567,6 +560,9 @@ fn implicit_role(
     let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
     let hinted = declaration.is_some_and(|declaration| declaration.hint.is_some());
     match shape {
+        Shape::Indicator { animating: true } => Some(Role::ProgressIndicator),
+        // A stopped arc is absent, but an explicit name still conveys author intent.
+        Shape::Indicator { animating: false } if labelled => Some(Role::Group),
         Shape::Paragraph => Some(Role::Label),
         Shape::Input => Some(Role::TextInput),
         Shape::View | Shape::Image if press => Some(Role::Button),
@@ -579,7 +575,7 @@ fn implicit_role(
         // common_filter skips GenericContainer parents, so even a purely structural
         // clip needs a Group to retain its clipping boundary.
         Shape::View | Shape::Image if clips => Some(Role::Group),
-        Shape::Root | Shape::View | Shape::Image => None,
+        Shape::Indicator { animating: false } | Shape::Root | Shape::View | Shape::Image => None,
     }
 }
 

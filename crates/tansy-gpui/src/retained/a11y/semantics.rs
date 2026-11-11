@@ -944,3 +944,97 @@ mod random {
         Ok(())
     }
 }
+
+#[test]
+fn activity_indicator_publishes_indeterminate_progress_only_while_running() {
+    let mut ops = Vec::new();
+    for (offset, animating, role, label) in [
+        (0, true, None, None),
+        (1, false, None, None),
+        (2, true, None, Some("Loading results")),
+        (3, false, None, Some("Results paused")),
+        (4, true, Some(AccessibilityRole::Image), Some("Working")),
+        (5, false, Some(AccessibilityRole::Image), None),
+        (6, true, Some(AccessibilityRole::None), Some("Suppressed")),
+    ] {
+        ops.extend(create(
+            65_536 + offset,
+            Kind::ActivityIndicator(Box::new(tansy_core::ActivityIndicatorProps {
+                props: with(declared(role, label)),
+                animating,
+            })),
+            0,
+        ));
+    }
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    let running = node(&consumer, 65_536);
+    assert_eq!(running.role(), Role::ProgressIndicator);
+    assert_eq!(running.numeric_value(), None);
+    assert_eq!(running.value(), None);
+    assert_eq!(running.label(), None);
+    assert!(published(&consumer, 65_537).is_none());
+    let named = node(&consumer, 65_538);
+    assert_eq!(named.role(), Role::ProgressIndicator);
+    assert_eq!(named.label().as_deref(), Some("Loading results"));
+    assert_eq!(named.numeric_value(), None);
+    let stopped = node(&consumer, 65_539);
+    assert_eq!(stopped.role(), Role::Group);
+    assert_eq!(stopped.label().as_deref(), Some("Results paused"));
+    assert_eq!(node(&consumer, 65_540).role(), Role::Image);
+    assert_eq!(node(&consumer, 65_541).role(), Role::Image);
+    assert!(published(&consumer, 65_542).is_none());
+}
+
+#[test]
+fn activity_indicator_animating_patches_update_semantics_without_a_cached_role() {
+    let mut tree = tree(create(65_536, Kind::ActivityIndicator(Box::default()), 0));
+    let mut renderer = Renderer::new(&tree, id(0));
+    for (animating, expected) in [
+        (Patch::Keep, Some(Role::ProgressIndicator)),
+        (Patch::Set(false), None),
+        (Patch::Reset, Some(Role::ProgressIndicator)),
+    ] {
+        apply(
+            &mut tree,
+            &mut renderer,
+            vec![Op::Patch {
+                id: id(65_536),
+                props: PropsPatch {
+                    animating,
+                    ..PropsPatch::default()
+                },
+            }],
+        );
+        let consumer = load(&tree, &renderer);
+        assert_eq!(
+            published(&consumer, 65_536).map(|node| node.role()),
+            expected
+        );
+    }
+}
+
+#[test]
+fn stopped_or_explicitly_transparent_indicator_needs_no_accessibility_clip_boundary() {
+    let mut ops = Vec::new();
+    for (offset, animating, role) in [(0, false, None), (1, true, Some(AccessibilityRole::None))] {
+        ops.extend(create(
+            65_536 + offset,
+            Kind::ActivityIndicator(Box::new(tansy_core::ActivityIndicatorProps {
+                props: Props {
+                    style: Style {
+                        overflow: Some(Overflow::Hidden),
+                        ..Style::default()
+                    },
+                    ..with(declared(role, None))
+                },
+                animating,
+            })),
+            0,
+        ));
+    }
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    assert!(published(&consumer, 65_536).is_none());
+    assert!(published(&consumer, 65_537).is_none());
+}

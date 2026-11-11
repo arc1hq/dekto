@@ -2,6 +2,8 @@
 
 export type { AccessibilityProps } from "./accessibility.js";
 export {
+  ActivityIndicator,
+  type ActivityIndicatorProps,
   Checkbox,
   type CheckboxProps,
   Switch,
