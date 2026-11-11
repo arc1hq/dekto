@@ -28,17 +28,7 @@ pub(super) fn install(
             let keys = commit_keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
             commit_state.commit(&ctx, value, commit_sink.as_ref(), &keys)
         })?;
-        let console_sink = sink.clone();
-        let output = Function::new(ctx.clone(), move |level: String, text: String| {
-            let level = match level.as_str() {
-                "info" => ConsoleLevel::Info,
-                "warn" => ConsoleLevel::Warn,
-                "error" => ConsoleLevel::Error,
-                "debug" => ConsoleLevel::Debug,
-                _ => ConsoleLevel::Log,
-            };
-            console_sink(Output::Console { level, text });
-        })?;
+        let output = console_output(&ctx, sink.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
         let now = Function::new(ctx.clone(), move || task_clock.now())?;
@@ -104,4 +94,105 @@ pub(super) fn deliver<'js>(
     let control = control.clone().restore(ctx)?;
     let function: Function = control.get("native")?;
     function.call((kind, data?))
+}
+
+// Reading existing Error strings in native code does not need JS heap for formatting.
+fn inspect_error<'js>(
+    ctx: &Ctx<'js>,
+    value: &Value<'js>,
+    sanitize: Option<&Function<'js>>,
+) -> String {
+    let read = |key: &str| {
+        let result = value
+            .as_object()
+            .and_then(|object| object.get::<_, rquickjs::String<'_>>(key).ok())
+            .and_then(|text| console_string(text, sanitize).ok());
+        // A hostile getter must not leave a pending exception on the console path.
+        let _ = ctx.catch();
+        result
+    };
+    let name = read("name").unwrap_or_else(|| "Error".into());
+    let message = read("message").unwrap_or_default();
+    let stack = read("stack").unwrap_or_default();
+    let heading = if message.is_empty() {
+        name
+    } else {
+        format!("{name}: {message}")
+    };
+    if stack.is_empty() || stack.starts_with(&heading) {
+        if stack.is_empty() { heading } else { stack }
+    } else {
+        format!("{heading}\n{stack}")
+    }
+}
+
+// Keep Error details even when JS inspection itself runs out of memory or is poisoned.
+fn inspect_fallback<'js>(
+    ctx: &Ctx<'js>,
+    arguments: &rquickjs::Array<'js>,
+    sanitize: Option<&Function<'js>>,
+) -> String {
+    let mut parts = Vec::new();
+    for index in 0..arguments.len().min(32) {
+        let value = arguments.get::<Value<'_>>(index);
+        let _ = ctx.catch();
+        let part = match value {
+            Ok(value) if value.is_null() => "null".into(),
+            Ok(value) if value.is_error() => inspect_error(ctx, &value, sanitize),
+            Ok(value) => value
+                .as_string()
+                .and_then(|text| console_string(text.clone(), sanitize).ok())
+                .unwrap_or_else(|| "[Uninspectable]".into()),
+            Err(_) => "[Uninspectable]".into(),
+        };
+        let _ = ctx.catch();
+        parts.push(part);
+    }
+    parts.join(" ")
+}
+
+// QuickJS encodes lone surrogates as invalid UTF-8; sanitize only that rare case in JS.
+fn console_string<'js>(
+    text: rquickjs::String<'js>,
+    sanitize: Option<&Function<'js>>,
+) -> rquickjs::Result<String> {
+    match text.to_string() {
+        Err(rquickjs::Error::Utf8(_)) => sanitize.ok_or(rquickjs::Error::Unknown)?.call((text,)),
+        result => result,
+    }
+}
+
+fn console_output<'js>(
+    ctx: &Ctx<'js>,
+    console_sink: Rc<dyn Fn(Output)>,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(
+        ctx.clone(),
+        move |ctx: Ctx<'js>,
+              level: String,
+              value: Value<'js>,
+              original: rquickjs::function::Opt<rquickjs::Array<'js>>,
+              sanitize: rquickjs::function::Opt<Function<'js>>| {
+            let mut text = if value.is_error() {
+                inspect_error(&ctx, &value, sanitize.0.as_ref())
+            } else {
+                value
+                    .as_string()
+                    .ok_or(rquickjs::Error::Unknown)?
+                    .to_string()?
+            };
+            let level = match level.as_str() {
+                "info" => ConsoleLevel::Info,
+                "warn" => ConsoleLevel::Warn,
+                "error" => ConsoleLevel::Error,
+                "debug" => ConsoleLevel::Debug,
+                _ => ConsoleLevel::Log,
+            };
+            if let Some(arguments) = original.0 {
+                text = inspect_fallback(&ctx, &arguments, sanitize.0.as_ref());
+            }
+            console_sink(Output::Console { level, text });
+            Ok::<(), rquickjs::Error>(())
+        },
+    )
 }

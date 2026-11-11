@@ -38,7 +38,7 @@ globalThis.api={
  controlled(policy,initial,extra={},record=()=>{}){root.render(h(Controlled,{policy,initial,extra,record}))},
  setParentValue(value){setParentValue(value)},
  queueEditorText(text){queueEditorText(text)},
- virtualList(values,extent=40){root.render(h(List,{data:values,itemExtent:extent,keyExtractor:item=>item,renderItem:({item})=>h(Text,null,item)}))},
+ virtualList(values,extent=40,decorated=false){root.render(h(List,{data:values,itemExtent:extent,...(decorated?{overscan:0}:{}),keyExtractor:String,renderItem:({item})=>decorated?h(View,{hidden:item==='3',accessibilityElementsHidden:item==='4',focusable:Number(item)%2===0,accessibilityLabel:'Declared row '+item,onPress:()=>{},onFocus:()=>{},onBlur:()=>{},focusStyle:{backgroundColor:'#ffaaaa'},style:{height:36,justifyContent:'center'}},h(Text,null,'List text '+item)):h(Text,null,item)}))},
  show(value){root.render(value)}, second(){createRoot(1).render(h(Text,null,'second window'))}, unmount(){root.unmount()},
  text(value){root.render(h(Text,null,value))},
  list(values){root.render(h(View,null,values.map(value=>h(Text,{key:value},value))))},
@@ -94,7 +94,7 @@ type API = {
   ): void;
   setParentValue(value: string): void;
   queueEditorText(text: string): void;
-  virtualList(values: string[], extent?: number): void;
+  virtualList(values: string[], extent?: number, decorated?: boolean): void;
   rawActivity(mode: string, value: string): void;
   hiddenProp(hidden: boolean): void;
   second(): void;
@@ -1700,3 +1700,29 @@ test("switching a mounted TextInput between value and defaultValue warns once an
   expect(uncontrolled.batches).toHaveLength(1);
   expect(uncontrolled.warnings).toHaveLength(1);
 });
+
+test.each(
+  [10, 1000, 10000].flatMap((count) =>
+    [false, true].map((decorated) => ({ count, decorated })),
+  ),
+)(
+  "removing the first of $count List rows (decorated=$decorated) permits later commits",
+  ({ count, decorated }) => {
+    const runtime = realm(script);
+    const rows = Array.from({ length: count }, (_, index) => String(index));
+    runtime.api.virtualList(rows, 36, decorated);
+    runtime.drain();
+    expect(runtime.errors).toEqual([]);
+    runtime.api.virtualList(rows.slice(1), 36, decorated);
+    runtime.drain();
+    expect(runtime.errors).toEqual([]);
+    expect(runtime.batches[1]?.ops.map((op) => op.op)).toEqual([
+      "remove",
+      "destroy",
+    ]);
+    runtime.api.text("Semantics");
+    runtime.drain();
+    expect(runtime.errors).toEqual([]);
+    expect(runtime.batches).toHaveLength(3);
+  },
+);

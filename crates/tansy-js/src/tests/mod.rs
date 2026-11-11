@@ -136,6 +136,7 @@ fn console_text(outputs: &[Output]) -> Vec<&str> {
 mod decode;
 mod delivery;
 mod host;
+mod list;
 mod log;
 mod log_fuzz;
 mod regression;

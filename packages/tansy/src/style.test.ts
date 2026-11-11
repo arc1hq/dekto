@@ -263,3 +263,15 @@ test("overlays send only their own wire fields, completing edges and flex from t
     normalizeOverlay({}, JSON.parse('{"color":"#fff"}'), "View", "hoverStyle"),
   ).toThrow("View hoverStyle.color: invalid value #fff");
 });
+
+test("absent styles and overlays share an immutable empty declaration", () => {
+  const empty = normalizeStyle(undefined, "View");
+  expect(Object.isFrozen(empty)).toBe(true);
+  expect(normalizeStyle(false, "Text")).toBe(empty);
+  expect(normalizeOverlay(undefined, undefined, "View", "focusStyle")).toBe(
+    empty,
+  );
+  expect(normalizeOverlay({ gap: 2 }, undefined, "View", "hoverStyle")).toBe(
+    empty,
+  );
+});

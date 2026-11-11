@@ -23,7 +23,11 @@
       if (value === null || typeof value !== "object") return stringify(value);
       if (includes(seen, value)) return "[Circular]";
       if (depth >= 3) return isArray(value) ? "[Array]" : "[Object]";
-      if (value instanceof ErrorType) return value.stack || stringify(value);
+      if (value instanceof ErrorType) {
+        const heading = stringify(value);
+        const stack = value.stack;
+        return stack ? `${heading}\n${stack}` : heading;
+      }
       const next = slice(seen);
       next[next.length] = value;
       const names = slice(keys(value), 0, 32);
@@ -45,6 +49,11 @@
   for (const level of ["log", "info", "warn", "error", "debug"]) {
     console[level] = (...args) => {
       try {
+        // Engine errors must remain reportable when JS cannot allocate inspector arrays.
+        if (args.length === 1 && args[0] instanceof ErrorType) {
+          output(level, args[0], undefined, wellFormed);
+          return;
+        }
         output(
           level,
           wellFormed(
@@ -56,7 +65,7 @@
         );
       } catch (_) {
         try {
-          output(level, "[Uninspectable]");
+          output(level, "[Uninspectable]", args, wellFormed);
         } catch (_) {}
       }
     };

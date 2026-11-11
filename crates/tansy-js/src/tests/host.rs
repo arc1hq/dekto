@@ -262,3 +262,64 @@ fn events_after_runtime_exit_are_stopped() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn console_preserves_error_details_when_javascript_inspection_fails() -> TestResult {
+    let outputs = evaluate(
+        r"
+        const failure = Error('row render failed');
+        Object.defineProperty(Array, Symbol.species, {get(){throw Error('poisoned inspector')}});
+        console.error('Tansy React error', failure, {});
+        console.error(failure);
+        const brokenStack = Error('message survives');
+        Object.defineProperty(brokenStack, 'stack', {get(){throw Error('bad stack')}});
+        console.error(brokenStack);
+        ",
+    )?;
+    let text = console_text(&outputs);
+    let [reported, single, broken] = text.as_slice() else {
+        return Err("missing console output".into());
+    };
+    assert!(reported.starts_with("Tansy React error Error: row render failed\n"));
+    assert!(reported.contains("test-bundle.js"));
+    assert!(single.starts_with("Error: row render failed\n"));
+    assert_eq!(*broken, "Error: message survives");
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. }))
+    );
+    Ok(())
+}
+
+#[test]
+fn console_reports_heap_exhaustion_as_an_error() -> TestResult {
+    let mut config = options(
+        r"
+        const retained = [];
+        try { for (;;) retained.push(new Array(1000).fill('retained')); }
+        catch (error) { console.error('Tansy React error', error); }
+        ",
+    );
+    config.limits.memory_bytes = 8 * 1024 * 1024;
+    let outputs = evaluate_options(config)?;
+    assert!(
+        console_text(&outputs)
+            .iter()
+            .any(|text| text.contains("out of memory")),
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn console_error_replaces_lone_surrogates() -> TestResult {
+    let outputs = evaluate(r"console.error(Error('broken\ud800text'))")?;
+    assert!(
+        console_text(&outputs)
+            .iter()
+            .any(|text| text.starts_with("Error: broken�text\n")),
+        "{outputs:?}"
+    );
+    Ok(())
+}

@@ -184,6 +184,8 @@ type Handler = (
 const handlers: Record<string, Handler> = Object.create(null);
 const registered = new WeakSet<object>();
 const cached = new WeakMap<object, Map<string, Style>>();
+// Most host nodes have no overlays; share their immutable empty declaration.
+const emptyStyle: Style = Object.freeze({});
 handlers.gap = (output, value, component, key) => {
   output.gap = numeric(value, component, key);
 };
@@ -382,6 +384,7 @@ export function normalizeStyle(
   component: string,
   prop: StyleProp = "style",
 ): Style {
+  if (!input) return emptyStyle;
   if (
     input &&
     !Array.isArray(input) &&
