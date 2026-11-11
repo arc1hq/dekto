@@ -1,0 +1,916 @@
+// Test vectors index locally bounded vectors, casts convert bounded test values, and
+// float equality is exact by design: stream values are short dyadic fractions.
+#![allow(
+    clippy::float_cmp,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+use super::*;
+
+/// Deterministic splitmix64 stream, so every run replays the same edits.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
+    }
+
+    /// Uniform in `[0, bound)`; `bound` is positive.
+    fn below(&mut self, bound: u32) -> u32 {
+        (self.next() % u64::from(bound)) as u32
+    }
+
+    /// Uniform in `[0, bound]`.
+    fn through(&mut self, bound: u32) -> u32 {
+        (self.next() % (u64::from(bound) + 1)) as u32
+    }
+
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    fn pick<T: Copy>(&mut self, values: &[T]) -> T {
+        values[self.below(values.len() as u32) as usize]
+    }
+}
+
+fn counter(counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>) -> usize {
+    counter.with(std::cell::Cell::get)
+}
+
+fn row(index: u32) -> LogicalRow {
+    LogicalRow(index)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ReferenceRow {
+    measured: Option<f32>,
+    collapsed: bool,
+}
+
+/// One record per logical row: the naive model every query is checked against.
+struct Reference {
+    rows: Vec<ReferenceRow>,
+    estimate: f64,
+}
+
+/// Starts, layout extents and ranks of every row of a reference, in one O(N) pass.
+struct Geometry {
+    starts: Vec<f64>,
+    extents: Vec<f64>,
+    ranks: Vec<u32>,
+    visible: u32,
+    extent_sum: f64,
+}
+
+impl Reference {
+    fn new(count: u32, estimate: f64) -> Self {
+        Self {
+            rows: vec![ReferenceRow::default(); count as usize],
+            estimate,
+        }
+    }
+
+    fn layout(&self, row: ReferenceRow) -> f64 {
+        if row.collapsed {
+            0.0
+        } else {
+            row.measured.map_or(self.estimate, f64::from)
+        }
+    }
+
+    fn geometry(&self, gap: f64, padding: f64) -> Geometry {
+        let mut geometry = Geometry {
+            starts: Vec::with_capacity(self.rows.len()),
+            extents: Vec::with_capacity(self.rows.len()),
+            ranks: Vec::with_capacity(self.rows.len()),
+            visible: 0,
+            extent_sum: 0.0,
+        };
+        let mut position = padding;
+        for &reference in &self.rows {
+            let extent = self.layout(reference);
+            geometry.starts.push(position);
+            geometry.extents.push(extent);
+            geometry.ranks.push(geometry.visible);
+            if !reference.collapsed {
+                position += extent + gap;
+                geometry.visible += 1;
+                geometry.extent_sum += extent;
+            }
+        }
+        geometry
+    }
+
+    fn splice(&mut self, splices: &[Splice]) {
+        for splice in splices {
+            let at = splice.at as usize;
+            self.rows.splice(
+                at..at + splice.remove as usize,
+                std::iter::repeat_n(ReferenceRow::default(), splice.insert as usize),
+            );
+        }
+    }
+
+    fn positive(&self, index: usize) -> bool {
+        self.layout(self.rows[index]) > 0.0
+    }
+}
+
+/// Structural invariants of the store: normalization, leaves, internal nodes and the
+/// remembered byte count, all recomputed from scratch.
+fn check_store(index: &LogicalRows) {
+    let store = &index.store;
+    assert_eq!(
+        store.capacity,
+        store.chunks.len().max(1).next_power_of_two()
+    );
+    assert_eq!(store.nodes.len(), store.capacity * 2);
+    let mut bytes = 0;
+    for (position, chunk) in store.chunks.iter().enumerate() {
+        assert!(chunk.rows() > 0, "empty chunk at {position}");
+        if let Chunk::Dense(rows) = chunk {
+            assert!(rows.len() <= DENSE_ROWS);
+            assert_eq!(rows.extents.len(), rows.states.len());
+            let mut fresh = rows.clone();
+            fresh.summarize();
+            assert_eq!(fresh.summary, rows.summary, "stale Dense summary");
+            for offset in 0..rows.len() {
+                let (state, extent) = rows.row(offset);
+                if !state.measured() {
+                    assert_eq!(extent.to_bits(), 0);
+                }
+            }
+        }
+        if position > 0 {
+            match (&store.chunks[position - 1], chunk) {
+                (Chunk::Uniform { .. }, Chunk::Uniform { .. }) => {
+                    unreachable!("adjacent Uniform chunks at {position}")
+                }
+                (Chunk::Dense(left), Chunk::Dense(right)) => {
+                    assert!(
+                        left.len() + right.len() > DENSE_ROWS,
+                        "mergeable at {position}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(store.nodes[store.capacity + position], chunk.summary());
+        bytes += chunk.remembered_bytes();
+    }
+    for position in store.chunks.len()..store.capacity {
+        assert_eq!(store.nodes[store.capacity + position], Summary::default());
+    }
+    for cursor in 1..store.capacity {
+        assert_eq!(
+            store.nodes[cursor],
+            store.nodes[cursor * 2].combine(store.nodes[cursor * 2 + 1]),
+        );
+    }
+    assert_eq!(store.remembered_bytes, bytes);
+}
+
+fn reference_seek(geometry: &Geometry, reference: &Reference, offset: f64) -> Option<u32> {
+    if offset.is_nan() {
+        return None;
+    }
+    // Ends never decrease, so the first row ending after `offset` is a partition point.
+    let (mut low, mut high) = (0, reference.rows.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if geometry.starts[middle] + geometry.extents[middle] <= offset {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    let first = low;
+    (first..reference.rows.len())
+        .find(|&index| geometry.extents[index] > 0.0)
+        .map(|index| index as u32)
+}
+
+fn reference_neighbor(reference: &Reference, index: usize, after: bool) -> Option<u32> {
+    if after {
+        (index + 1..reference.rows.len()).find(|&other| reference.positive(other))
+    } else {
+        (0..index).rev().find(|&other| reference.positive(other))
+    }
+    .map(|other| other as u32)
+}
+
+/// Checks every query at sampled rows and offsets; exact, because stream extents,
+/// estimates, gaps and paddings are short dyadic fractions.
+fn verify(index: &LogicalRows, reference: &Reference, random: &mut Random) {
+    check_store(index);
+    let count = reference.rows.len() as u32;
+    assert_eq!(index.count(), count);
+    let gap = random.pick(&[0.0, 2.5]);
+    let padding = random.pick(&[0.0, 3.25]);
+    let geometry = reference.geometry(gap, padding);
+    assert_eq!(index.visible_count(), geometry.visible);
+    let total =
+        (padding + 1.5 + geometry.extent_sum + f64::from(geometry.visible.saturating_sub(1)) * gap)
+            .min(MAX_MAGNITUDE);
+    assert_eq!(index.total(gap, padding, 1.5).to_bits(), total.to_bits());
+    if count == 0 {
+        assert_eq!(index.seek(0.0, gap, padding), None);
+        assert_eq!(index.select(0), None);
+        return;
+    }
+    let mut samples: Vec<u32> = (0..48).map(|_| random.below(count)).collect();
+    samples.extend([0, count - 1]);
+    // Every row with state, bounded so million-row streams stay quick.
+    samples.extend(
+        reference
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, reference)| **reference != ReferenceRow::default())
+            .map(|(position, _)| position as u32)
+            .take(256),
+    );
+    let mut offsets = vec![-1.0, 0.0, padding, f64::INFINITY, f64::NAN];
+    for &sample in &samples {
+        let position = sample as usize;
+        let reference_row = reference.rows[position];
+        let start = geometry.starts[position];
+        let extent = geometry.extents[position];
+        assert_eq!(
+            index.start(row(sample), gap, padding),
+            Ok(start),
+            "start {sample}"
+        );
+        assert_eq!(index.end(row(sample), gap, padding), Ok(start + extent));
+        assert_eq!(index.rank(row(sample)), Ok(geometry.ranks[position]));
+        assert_eq!(
+            index.row_info(row(sample)),
+            Ok(RowInfo {
+                visible: !reference_row.collapsed,
+                extent: reference_row.measured.map_or(reference.estimate, f64::from),
+                remembered: reference_row.measured.is_some(),
+            })
+        );
+        if !reference_row.collapsed {
+            assert_eq!(index.select(geometry.ranks[position]), Some(row(sample)));
+        }
+        for after in [false, true] {
+            assert_eq!(
+                index.positive_neighbor(row(sample), after),
+                Ok(reference_neighbor(reference, position, after).map(row)),
+                "neighbor of {sample}, after {after}"
+            );
+        }
+        offsets.extend([
+            start,
+            start + extent,
+            start + extent / 2.0,
+            start + extent + gap / 2.0,
+        ]);
+    }
+    let last = geometry.starts[count as usize - 1] + geometry.extents[count as usize - 1];
+    offsets.extend((0..16).map(|_| random.unit() * (last + 10.0)));
+    for offset in offsets {
+        assert_eq!(
+            index.seek(offset, gap, padding),
+            reference_seek(&geometry, reference, offset).map(row),
+            "seek {offset}, gap {gap}"
+        );
+    }
+    assert_eq!(index.select(geometry.visible), None);
+    assert_eq!(
+        index.start(row(count), gap, padding),
+        Err(LogicalRowsError::RowOutOfRange { row: count, count })
+    );
+}
+
+fn random_splices(random: &mut Random, count: u32, splices: usize) -> Vec<Splice> {
+    let mut result = Vec::with_capacity(splices);
+    let mut running = count;
+    let mut cursor = 0;
+    for _ in 0..splices {
+        if cursor > running {
+            break;
+        }
+        // Skew towards short hops, so some commits cluster and some spread out.
+        let room = running - cursor;
+        let hop = if random.below(2) == 0 {
+            random.through(room.min(8))
+        } else {
+            random.through(room)
+        };
+        let at = cursor + hop;
+        let remove = random.through((running - at).min(5));
+        let mut insert = random.through(5);
+        if remove == 0 && insert == 0 {
+            insert = 1;
+        }
+        result.push(Splice { at, remove, insert });
+        running = running - remove + insert;
+        cursor = at + insert;
+    }
+    result
+}
+
+const EXTENTS: [f64; 6] = [0.0, 12.5, 40.0, 97.25, 3.0, 0.75];
+
+fn run_stream(seed: u64, count: u32, operations: usize, verify_every: usize) {
+    let mut random = Random(seed);
+    let estimate = 40.0;
+    let mut index = LogicalRows::new(count, estimate).unwrap_or_else(|_| unreachable!("valid"));
+    let mut reference = Reference::new(count, estimate);
+    for operation in 0..operations {
+        let current = index.count();
+        let choice = random.below(100);
+        if choice < 40 && current > 0 {
+            let target = random.below(current);
+            let extent = random.pick(&EXTENTS);
+            assert_eq!(index.set_extent(row(target), extent), Ok(()));
+            reference.rows[target as usize].measured = Some(extent as f32);
+        } else if choice < 50 && current > 0 {
+            let target = random.below(current);
+            let collapsed = random.below(2) == 0;
+            assert_eq!(index.set_collapsed(row(target), collapsed), Ok(()));
+            reference.rows[target as usize].collapsed = collapsed;
+        } else if choice < 80 {
+            let splices = if random.below(5) == 0 {
+                1 + random.below(8) as usize
+            } else {
+                1
+            };
+            let splices = random_splices(&mut random, current, splices);
+            let expected = splices.iter().fold(current, |running, splice| {
+                running - splice.remove + splice.insert
+            });
+            assert_eq!(index.splice(&splices), Ok(expected), "{splices:?}");
+            reference.splice(&splices);
+        } else if choice < 90 {
+            let estimate = random.pick(&[1.0, 40.0, 300.0, 12.25]);
+            assert_eq!(index.set_estimate(estimate), Ok(()));
+            reference.estimate = estimate;
+        } else if choice < 95 {
+            let viewport = random.below(current.max(1));
+            let cap = index.remembered_bytes() / 2;
+            index.enforce_cap(row(viewport), cap);
+            check_store(&index);
+            // Evicted rows read the estimate again; nothing else changes.
+            for (position, reference_row) in reference.rows.iter_mut().enumerate() {
+                if reference_row.measured.is_some() {
+                    let info = index
+                        .row_info(row(position as u32))
+                        .unwrap_or_else(|_| unreachable!("in range"));
+                    if !info.remembered {
+                        assert!(!reference_row.collapsed, "evicted a collapsed row");
+                        reference_row.measured = None;
+                    }
+                }
+            }
+        }
+        if operation % verify_every == 0 || operation + 1 == operations {
+            verify(&index, &reference, &mut random);
+        }
+    }
+}
+
+#[test]
+fn random_streams_match_the_naive_reference() {
+    for seed in 0..40 {
+        let count = [0, 1, 1000, 1000, 5000][seed as usize % 5];
+        run_stream(seed, count, 400, 1);
+    }
+}
+
+#[test]
+fn random_streams_over_a_hundred_thousand_rows_match_the_reference() {
+    for seed in 100..106 {
+        run_stream(seed, 100_000, 400, 10);
+    }
+}
+
+#[test]
+fn random_streams_over_a_million_rows_match_the_reference() {
+    for seed in 200..203 {
+        run_stream(seed, 1_000_000, 300, 30);
+    }
+}
+
+#[test]
+fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
+    let heap = |index: &LogicalRows| {
+        index.store.chunks.capacity() * size_of::<Chunk>()
+            + index.store.nodes.capacity() * size_of::<Summary>()
+    };
+    let one = LogicalRows::new(1, 40.0).unwrap_or_else(|_| unreachable!("valid"));
+    let mut million = LogicalRows::new(1_000_000, 40.0).unwrap_or_else(|_| unreachable!("valid"));
+    assert_eq!(million.store.chunks.len(), 1);
+    assert_eq!(heap(&million), heap(&one));
+    assert_eq!(million.remembered_bytes(), 0);
+    // The model's middle splice: inserted rows merge into the surrounding run.
+    assert_eq!(
+        million.splice(&[Splice {
+            at: 500_000,
+            remove: 3,
+            insert: 7
+        }]),
+        Ok(1_000_004)
+    );
+    assert_eq!(million.store.chunks.len(), 1);
+    assert_eq!(million.remembered_bytes(), 0);
+    assert!(million.store.chunks.capacity() <= 4);
+    assert_eq!(million.start(row(999_999), 0.0, 0.0), Ok(999_999.0 * 40.0));
+    // Collapsing and restoring a row leaves no Dense chunk after the next pass.
+    assert_eq!(million.set_collapsed(row(10), true), Ok(()));
+    // The window [0, 64) starts the list: one Dense chunk, then the rest of the run.
+    assert_eq!(million.store.chunks.len(), 2);
+    assert_eq!(million.set_collapsed(row(10), false), Ok(()));
+    assert_eq!(
+        million.splice(&[Splice {
+            at: 0,
+            remove: 0,
+            insert: 1
+        }]),
+        Ok(1_000_005)
+    );
+    assert_eq!(million.store.chunks.len(), 1);
+    assert_eq!(million.remembered_bytes(), 0);
+}
+
+#[test]
+fn first_measurement_densifies_one_aligned_window() -> Result<(), LogicalRowsError> {
+    let mut index = LogicalRows::new(1000, 10.0)?;
+    index.set_extent(row(130), 25.0)?;
+    let rows: Vec<_> = index.store.chunks.iter().map(Chunk::rows).collect();
+    assert_eq!(rows, [128, 64, 808]);
+    let before = index.store.chunks.len();
+    // A neighbour in the same window edits in place.
+    let steps = counter(&CHUNK_STEPS);
+    index.set_extent(row(191), 5.0)?;
+    assert_eq!(counter(&CHUNK_STEPS), steps);
+    assert_eq!(index.store.chunks.len(), before);
+    // A window clipped by the run's start, then one by the list's end.
+    index.set_extent(row(0), 1.0)?;
+    index.set_extent(row(999), 1.0)?;
+    let rows: Vec<_> = index.store.chunks.iter().map(Chunk::rows).collect();
+    assert_eq!(rows, [64, 64, 64, 768, 40]);
+    // Windows align to absolute indices, so a run that starts mid-window clips.
+    let mut shifted = LogicalRows::new(200, 10.0)?;
+    shifted.set_extent(row(70), 1.0)?;
+    shifted.splice(&[Splice {
+        at: 0,
+        remove: 0,
+        insert: 10,
+    }])?;
+    shifted.set_extent(row(150), 1.0)?;
+    let rows: Vec<_> = shifted.store.chunks.iter().map(Chunk::rows).collect();
+    assert_eq!(rows, [74, 64, 54, 18]);
+    check_store(&shifted);
+    // Row 0, rows 1..130 at the estimate, row 130, rows 131..191, then row 191.
+    assert_eq!(
+        index.start(row(192), 0.0, 0.0),
+        Ok(1.0 + 129.0 * 10.0 + 25.0 + 60.0 * 10.0 + 5.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn splices_apply_in_running_coordinates_and_merge_neighbours() -> Result<(), LogicalRowsError> {
+    let mut index = LogicalRows::new(100, 10.0)?;
+    for target in [10, 11, 70] {
+        index.set_extent(row(target), 1.0)?;
+    }
+    // Windows [0, 64) and [64, 100): adjacent, but 100 rows do not fit in one chunk.
+    assert_eq!(index.store.chunks.len(), 2);
+    // Prepend one row, then remove the old rows 64..100 (now 65..101): rows 10 and 11
+    // shift to 11 and 12, and the second Dense chunk goes entirely.
+    index.splice(&[
+        Splice {
+            at: 0,
+            remove: 0,
+            insert: 1,
+        },
+        Splice {
+            at: 65,
+            remove: 36,
+            insert: 0,
+        },
+    ])?;
+    assert_eq!(index.count(), 65);
+    assert_eq!(index.row_info(row(11))?.extent, 1.0);
+    assert_eq!(index.row_info(row(12))?.extent, 1.0);
+    assert!(!index.row_info(row(10))?.remembered);
+    check_store(&index);
+    // Removing the rows between two Dense pieces makes them adjacent; they fit in one.
+    let mut index = LogicalRows::new(128, 10.0)?;
+    index.set_extent(row(0), 1.0)?;
+    index.set_extent(row(127), 2.0)?;
+    index.splice(&[Splice {
+        at: 20,
+        remove: 88,
+        insert: 0,
+    }])?;
+    let rows: Vec<_> = index.store.chunks.iter().map(Chunk::rows).collect();
+    assert_eq!(rows, [40]);
+    assert_eq!(index.row_info(row(39))?.extent, 2.0);
+    check_store(&index);
+    Ok(())
+}
+
+/// Spreads `chunks` Dense windows over a list, every other aligned window.
+fn spread(chunks: u32) -> LogicalRows {
+    let count = chunks * DENSE_ROWS * 2;
+    let mut index = LogicalRows::new(count, 10.0).unwrap_or_else(|_| unreachable!("valid"));
+    for window in 0..chunks {
+        let target = window * DENSE_ROWS * 2 + 3;
+        index
+            .set_extent(row(target), 7.0)
+            .unwrap_or_else(|_| unreachable!("in range"));
+    }
+    index
+}
+
+#[test]
+fn a_commit_of_many_splices_is_one_linear_pass() -> Result<(), LogicalRowsError> {
+    let mut index = spread(1024);
+    let chunks = index.store.chunks.len();
+    assert_eq!(chunks, 2048);
+    let mut random = Random(7);
+    let splices = random_splices(&mut random, index.count(), 256);
+    assert_eq!(splices.len(), 256);
+    let (chunk_steps, row_steps) = (counter(&CHUNK_STEPS), counter(&ROW_STEPS));
+    index.splice(&splices)?;
+    let chunk_steps = counter(&CHUNK_STEPS) - chunk_steps;
+    let row_steps = counter(&ROW_STEPS) - row_steps;
+    // One pass: every old chunk is pulled once and pushed at most once, plus two
+    // splits and one insertion per splice. Per-splice rebuilding would cost S·C.
+    let budget = 2 * chunks + 8 * splices.len() + 4;
+    assert!(
+        chunk_steps <= budget,
+        "{chunk_steps} chunk steps > {budget}"
+    );
+    assert!(budget * 32 < splices.len() * chunks);
+    // Splits and merges copy and summarize at most a few 64-row chunks per splice.
+    let row_budget = splices.len() * 8 * DENSE_ROWS as usize;
+    assert!(
+        row_steps <= row_budget,
+        "{row_steps} row steps > {row_budget}"
+    );
+    check_store(&index);
+    Ok(())
+}
+
+#[test]
+fn seeks_and_queries_cost_log_chunks_plus_one_chunk() -> Result<(), LogicalRowsError> {
+    let index = spread(4096);
+    let chunks = index.store.chunks.len();
+    let height = chunks.next_power_of_two().trailing_zeros() as usize;
+    let total = index.total(1.0, 0.0, 0.0);
+    let mut random = Random(11);
+    for _ in 0..200 {
+        let offset = random.unit() * total;
+        let (visits, rows) = (counter(&TREE_VISITS), counter(&ROW_STEPS));
+        let found = index.seek(offset, 1.0, 0.0);
+        assert!(found.is_some());
+        let (visits, rows) = (counter(&TREE_VISITS) - visits, counter(&ROW_STEPS) - rows);
+        assert!(
+            visits <= 4 * height + 4,
+            "{visits} tree visits for {chunks} chunks"
+        );
+        assert!(rows <= DENSE_ROWS as usize, "{rows} row steps");
+        let target = row(random.below(index.count()));
+        let (visits, rows) = (counter(&TREE_VISITS), counter(&ROW_STEPS));
+        index.start(target, 1.0, 0.0)?;
+        index.rank(target)?;
+        index.positive_neighbor(target, true)?;
+        let (visits, rows) = (counter(&TREE_VISITS) - visits, counter(&ROW_STEPS) - rows);
+        assert!(
+            visits <= 8 * height + 8,
+            "{visits} tree visits for {chunks} chunks"
+        );
+        assert!(rows <= 3 * DENSE_ROWS as usize, "{rows} row steps");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_estimate_edit_touches_no_chunk() -> Result<(), LogicalRowsError> {
+    let mut index = spread(512);
+    let chunks = format!("{:?}", index.store.chunks);
+    let nodes = index.store.nodes.clone();
+    let target = row(index.count() - 1);
+    let before = index.start(target, 0.0, 0.0)?;
+    let steps = (
+        counter(&TREE_VISITS),
+        counter(&CHUNK_STEPS),
+        counter(&ROW_STEPS),
+    );
+    index.set_estimate(20.0)?;
+    assert_eq!(
+        (
+            counter(&TREE_VISITS),
+            counter(&CHUNK_STEPS),
+            counter(&ROW_STEPS)
+        ),
+        steps
+    );
+    assert_eq!(format!("{:?}", index.store.chunks), chunks);
+    assert_eq!(index.store.nodes, nodes);
+    let unknown_before = f64::from(target.0 - 512);
+    assert_eq!(
+        index.start(target, 0.0, 0.0)?,
+        before + unknown_before * 10.0
+    );
+    // Measured rows keep their extents across the edit.
+    assert_eq!(index.row_info(row(3))?.extent, 7.0);
+    assert_eq!(index.row_info(row(4))?.extent, 20.0);
+    Ok(())
+}
+
+#[test]
+fn cap_eviction_forgets_the_farthest_chunks_first() -> Result<(), LogicalRowsError> {
+    let mut index = spread(64);
+    let per_chunk = index.remembered_bytes() / 64;
+    assert_eq!(per_chunk, DENSE_CHUNK_BYTES + 64 * DENSE_ROW_BYTES);
+    // A collapsed row pins the farthest chunk: it is mounted state, not memory.
+    index.set_collapsed(row(4), true)?;
+    let viewport = 40 * 128 + 10;
+    let cap = 20 * per_chunk;
+    let freed = index.enforce_cap(row(viewport), cap);
+    assert!(index.remembered_bytes() <= cap);
+    assert!(
+        index.remembered_bytes() + per_chunk > cap,
+        "evicted more than needed"
+    );
+    assert_eq!(freed, 44 * per_chunk);
+    check_store(&index);
+    let mut kept = Vec::new();
+    let mut evicted = Vec::new();
+    for window in 0..64 {
+        let target = window * 128 + 3;
+        let info = index.row_info(row(target))?;
+        let span = distance(window * 128, window * 128 + 64, viewport);
+        if info.remembered {
+            assert_eq!(info.extent, 7.0);
+            kept.push((window, span));
+        } else {
+            assert_eq!(info.extent, 10.0, "an evicted row takes the estimate");
+            evicted.push(span);
+        }
+    }
+    assert_eq!(kept.first(), Some(&(0, distance(0, 64, viewport))));
+    let nearest_evicted = evicted.iter().copied().min().unwrap_or(u32::MAX);
+    assert!(
+        kept.iter()
+            .skip(1)
+            .all(|&(_, span)| span <= nearest_evicted)
+    );
+    assert!(!index.row_info(row(4))?.visible);
+    // Under the cap nothing happens; a zero cap forgets all but the pinned chunk.
+    assert_eq!(index.enforce_cap(row(viewport), cap), 0);
+    assert_eq!(index.enforce_cap(row(viewport), 0), 19 * per_chunk);
+    assert_eq!(index.remembered_bytes(), per_chunk);
+    assert_eq!(index.store.chunks.len(), 2);
+    check_store(&index);
+    Ok(())
+}
+
+#[test]
+fn eviction_ties_and_the_list_cap() -> Result<(), LogicalRowsError> {
+    // Windows [0, 64) and, after one prepended row in the gap, [129, 193).
+    let tied = || -> Result<LogicalRows, LogicalRowsError> {
+        let mut index = spread(2);
+        index.splice(&[Splice {
+            at: 64,
+            remove: 0,
+            insert: 1,
+        }])?;
+        Ok(index)
+    };
+    let per_chunk = DENSE_CHUNK_BYTES + 64 * DENSE_ROW_BYTES;
+    for (viewport, left_evicted) in [(96, true), (95, false), (97, true), (0, false), (300, true)] {
+        let mut index = tied()?;
+        assert_eq!(index.remembered_bytes(), 2 * per_chunk);
+        assert_eq!(index.enforce_cap(row(viewport), per_chunk), per_chunk);
+        assert_eq!(
+            index.row_info(row(3))?.remembered,
+            !left_evicted,
+            "viewport {viewport}"
+        );
+        assert_eq!(
+            index.row_info(row(132))?.remembered,
+            left_evicted,
+            "viewport {viewport}"
+        );
+    }
+    // The list budget is a real cap: past it, the next enforcement evicts.
+    let mut index = spread(1);
+    assert_eq!(index.enforce_cap(row(0), LIST_REMEMBERED_BYTES), 0);
+    assert_eq!(index.enforce_cap(row(0), per_chunk - 1), per_chunk);
+    Ok(())
+}
+
+#[test]
+fn every_invalid_input_is_a_typed_error_and_changes_nothing() -> Result<(), LogicalRowsError> {
+    assert_eq!(
+        LogicalRows::new(MAX_LOGICAL_ROWS + 1, 1.0).err(),
+        Some(LogicalRowsError::TooManyRows {
+            count: u64::from(MAX_LOGICAL_ROWS) + 1
+        })
+    );
+    assert!(LogicalRows::new(MAX_LOGICAL_ROWS, 1.0).is_ok());
+    for extent in [f64::NAN, f64::INFINITY, -1.0, MAX_MAGNITUDE * 2.0] {
+        assert!(matches!(
+            LogicalRows::new(1, extent),
+            Err(LogicalRowsError::InvalidExtent { .. })
+        ));
+    }
+    let mut index = spread(4);
+    index.set_collapsed(row(5), true)?;
+    let snapshot = format!("{:?}", index.store.chunks);
+    let estimate = index.estimate();
+    let count = index.count();
+    let out = row(count);
+    let range = Err(LogicalRowsError::RowOutOfRange { row: count, count });
+    assert_eq!(index.set_extent(out, 1.0), range);
+    assert_eq!(index.set_collapsed(out, true), range);
+    assert_eq!(index.row_info(out).err(), range.err());
+    assert_eq!(index.rank(out).err(), range.err());
+    assert_eq!(index.end(out, 0.0, 0.0).err(), range.err());
+    assert_eq!(index.positive_neighbor(out, true).err(), range.err());
+    for extent in [f64::NAN, f64::NEG_INFINITY, -0.5, MAX_MAGNITUDE + 1.0] {
+        assert!(matches!(
+            index.set_extent(row(0), extent),
+            Err(LogicalRowsError::InvalidExtent { .. })
+        ));
+        assert!(matches!(
+            index.set_estimate(extent),
+            Err(LogicalRowsError::InvalidExtent { .. })
+        ));
+    }
+    let splice = |at, remove, insert| Splice { at, remove, insert };
+    let cases = [
+        (
+            vec![splice(0, 0, 1), splice(3, 0, 0)],
+            LogicalRowsError::EmptySplice { splice: 1 },
+        ),
+        // The second `at` precedes the first's inserted rows in running coordinates.
+        (
+            vec![splice(10, 0, 5), splice(14, 1, 0)],
+            LogicalRowsError::SpliceNotAscending { splice: 1 },
+        ),
+        (
+            vec![splice(10, 2, 0), splice(9, 0, 1)],
+            LogicalRowsError::SpliceNotAscending { splice: 1 },
+        ),
+        (
+            vec![splice(count, 1, 0)],
+            LogicalRowsError::SpliceOutOfRange { splice: 0 },
+        ),
+        (
+            vec![splice(count + 1, 0, 1)],
+            LogicalRowsError::SpliceOutOfRange { splice: 0 },
+        ),
+        // Valid against the old count, but the first splice shrank the running count.
+        (
+            vec![splice(0, 10, 0), splice(count - 10, 1, 0)],
+            LogicalRowsError::SpliceOutOfRange { splice: 1 },
+        ),
+        (
+            vec![splice(0, 0, u32::MAX)],
+            LogicalRowsError::TooManyRows {
+                count: u64::from(count) + u64::from(u32::MAX),
+            },
+        ),
+        (
+            vec![
+                splice(0, 0, MAX_LOGICAL_ROWS),
+                splice(MAX_LOGICAL_ROWS, 0, 1),
+            ],
+            LogicalRowsError::TooManyRows {
+                count: u64::from(count) + u64::from(MAX_LOGICAL_ROWS) + 1,
+            },
+        ),
+    ];
+    for (splices, error) in cases {
+        assert_eq!(index.splice(&splices), Err(error), "{splices:?}");
+    }
+    assert_eq!(format!("{:?}", index.store.chunks), snapshot);
+    assert_eq!(index.estimate().to_bits(), estimate.to_bits());
+    assert_eq!(index.count(), count);
+    // Boundary cases that are valid: removing up to the count, and an `at` equal to the
+    // previous `at + insert`.
+    assert_eq!(
+        index.splice(&[splice(10, 0, 5), splice(15, 1, 0)]),
+        Ok(count + 4)
+    );
+    assert_eq!(index.splice(&[splice(0, count + 4, 0)]), Ok(0));
+    assert_eq!(index.splice(&[]), Ok(0));
+    assert_eq!(index.remembered_bytes(), 0);
+    check_store(&index);
+    Ok(())
+}
+
+#[test]
+fn zero_extent_rows_and_zero_estimates_seek_past_them() -> Result<(), LogicalRowsError> {
+    let mut index = LogicalRows::new(50_000, 0.0)?;
+    assert_eq!(index.seek(0.0, 0.0, 0.0), None);
+    assert_eq!(index.positive_neighbor(row(0), true), Ok(None));
+    index.set_extent(row(45_000), 8.0)?;
+    index.set_extent(row(3), 0.0)?;
+    let visits = counter(&TREE_VISITS);
+    assert_eq!(index.seek(0.0, 2.0, 0.0), Some(row(45_000)));
+    assert!(counter(&TREE_VISITS) - visits < 64);
+    assert_eq!(index.positive_neighbor(row(0), true), Ok(Some(row(45_000))));
+    assert_eq!(
+        index.positive_neighbor(row(49_999), false),
+        Ok(Some(row(45_000)))
+    );
+    assert_eq!(index.positive_neighbor(row(45_000), true), Ok(None));
+    // Collapsed rows take no gap: 45,000 visible rows of zero extent before it, minus one.
+    index.set_collapsed(row(10), true)?;
+    assert_eq!(index.start(row(45_000), 2.0, 0.0), Ok(44_999.0 * 2.0));
+    assert_eq!(index.rank(row(45_000)), Ok(44_999));
+    assert_eq!(index.select(44_999), Some(row(45_000)));
+    assert_eq!(index.visible_count(), 49_999);
+    Ok(())
+}
+
+/// Extents in units of 2^-48: every f32 value at or above 2^-20 and below 2^24 is an
+/// integer in these units, so i128 sums are exact references.
+fn exact_units(extent: f32) -> i128 {
+    let value = f64::from(extent) * (1_u64 << 48) as f64;
+    assert_eq!(value.fract(), 0.0);
+    value as i128
+}
+
+fn from_units(units: i128) -> f64 {
+    units as f64 / (1_u64 << 48) as f64
+}
+
+#[test]
+fn a_million_fractional_extents_stay_within_row_index_tolerance() -> Result<(), LogicalRowsError> {
+    let count = 1_000_000_u32;
+    let mut random = Random(0x5eed);
+    let mut extents: Vec<f32> = (0..count)
+        .map(|_| (0.001 + random.unit() * 199.0) as f32)
+        .collect();
+    // Built directly from Dense chunks: measuring each row through the API would
+    // densify 15,625 windows and only slow the test down.
+    let chunks = extents
+        .chunks(DENSE_ROWS as usize)
+        .map(|window| {
+            Chunk::Dense(DenseRows::new(
+                window.into(),
+                vec![RowState::Measured; window.len()].into_boxed_slice(),
+            ))
+        })
+        .collect();
+    let mut index = LogicalRows {
+        store: ChunkStore::new(chunks),
+        estimate: 40.0,
+    };
+    check_store(&index);
+    // History: swing rows between a huge and a tiny extent. Delta-adjusted sums would
+    // drift by an ulp of the root per swing; recomputed ones keep no history.
+    for _ in 0..50_000 {
+        let target = random.below(count);
+        index.set_extent(row(target), 16_000_000.0)?;
+        let extent = (0.001 + random.unit()) as f32;
+        index.set_extent(row(target), f64::from(extent))?;
+        extents[target as usize] = extent;
+    }
+    // Every node equals its children's combination bit for bit, as a fresh build would
+    // compute it, so the edit history left no trace in any sum.
+    check_store(&index);
+    let mut prefix = vec![0_i128; count as usize + 1];
+    for (position, &extent) in extents.iter().enumerate() {
+        prefix[position + 1] = prefix[position] + exact_units(extent);
+    }
+    let mut targets: Vec<u32> = (0..2000).map(|_| random.below(count)).collect();
+    targets.extend([0, count - 1, count / 2]);
+    for target in targets {
+        let expected = from_units(prefix[target as usize]);
+        let actual = index.start(row(target), 0.0, 0.0)?;
+        assert!(
+            (actual - expected).abs() <= 1e-6,
+            "row {target}: {actual} != {expected}"
+        );
+    }
+    let total = index.store.root().measured_sum;
+    assert!((total - from_units(prefix[count as usize])).abs() <= 1e-6);
+    Ok(())
+}
+
+#[test]
+fn sizes_are_as_reported() {
+    // Recorded in the stage report; a change here should update it.
+    assert_eq!(size_of::<Summary>(), 24);
+    assert!(size_of::<Chunk>() <= 64, "{}", size_of::<Chunk>());
+    assert_eq!(DENSE_ROW_BYTES, 5);
+}

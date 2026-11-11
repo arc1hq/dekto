@@ -30,6 +30,8 @@ mod layout;
 mod list;
 mod list_anchor;
 mod list_index;
+#[cfg_attr(not(test), expect(dead_code, reason = "integrated by List C stage C5"))]
+mod list_logical;
 mod nodes;
 mod paint;
 mod scroll;
