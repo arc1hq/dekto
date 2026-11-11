@@ -3585,6 +3585,48 @@ fn dense_measured_window_admits_512_and_continues_only_until_ready() -> TestResu
     Ok(())
 }
 
+/// A bad estimate (1pt for 25pt rows) changes an extent with every measurement, so
+/// each one recomputes the window's candidate order. Every order, ranked from a full
+/// admission or walked out from the viewport, queries the index once per row it
+/// considers plus a constant, not once per comparison or cursor step.
+#[::core::prelude::v1::test]
+fn candidate_orders_query_the_index_once_per_considered_row() -> TestResult {
+    const PER_ORDER: usize = 12;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = tiny_measured_rows(20_000, 25.0)?;
+    if let Some(Op::Create {
+        kind: Kind::View(props),
+        ..
+    }) = ops.first_mut()
+    {
+        props.list = Some(config(ListAxis::Vertical, 1.0, Some(1000.0))?);
+    }
+    estimated_commit(cx, &entity, ops, 1.0)?;
+    let (mut full, mut partial) = (0, 0);
+    for frame in 0..24 {
+        if frame == 8 {
+            wheel(cx, 9_000.0, false);
+        } else if cx.update(gpui::Window::simulate_next_frame) == 0 && frame > 8 {
+            break;
+        }
+        cx.run_until_parked();
+        let work = cx.update(|_, cx| entity.read(cx).renderer.candidate_order_work());
+        assert!(
+            work.prefix_walks <= work.rows + PER_ORDER * work.orders,
+            "frame {frame}: {work:?}"
+        );
+        full += work.full;
+        partial += work.orders - work.full;
+    }
+    assert!(full > 0, "a dense window filled admission");
+    assert!(
+        partial > 0,
+        "a measured window was walked from the viewport"
+    );
+    Ok(())
+}
+
 #[::core::prelude::v1::test]
 fn huge_measured_jump_and_evicted_reconstruction_share_the_frame_limit() -> TestResult {
     let mut app = TestAppContext::single();

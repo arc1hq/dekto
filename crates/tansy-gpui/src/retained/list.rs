@@ -2,7 +2,7 @@
 //! Geometry never walks omitted rows.
 use super::layout::{self, TextLeaf};
 use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position};
-use super::list_index::{Constraints, ExtentMode, WindowKey};
+use super::list_index::{Constraints, ExtentMode, RowMetrics, WindowKey};
 use super::nodes::{Content, Slot};
 use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
@@ -41,6 +41,8 @@ pub(super) struct RowWorkBudget {
     admitted: HashMap<NodeId, HashSet<NodeId>>,
     #[cfg(test)]
     computations: Vec<NodeId>,
+    #[cfg(test)]
+    candidate_orders: std::cell::Cell<CandidateOrderWork>,
 }
 
 impl Default for RowWorkBudget {
@@ -50,6 +52,8 @@ impl Default for RowWorkBudget {
             admitted: HashMap::new(),
             #[cfg(test)]
             computations: Vec::new(),
+            #[cfg(test)]
+            candidate_orders: std::cell::Cell::default(),
         }
     }
 }
@@ -66,7 +70,10 @@ impl RowWorkBudget {
             used
         });
         #[cfg(test)]
-        self.computations.clear();
+        {
+            self.computations.clear();
+            self.candidate_orders.take();
+        }
     }
 
     fn admit(&mut self, list: NodeId, row: NodeId) -> bool {
@@ -198,6 +205,12 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn skipped_placements(&self) -> usize {
         self.placements.skipped
+    }
+
+    /// Index work of this frame's candidate orders.
+    #[cfg(test)]
+    pub(crate) fn candidate_order_work(&self) -> CandidateOrderWork {
+        self.row_work.candidate_orders.get()
     }
 
     /// Returns cumulative measurement work without changing native state.
@@ -1556,7 +1569,136 @@ impl Renderer {
     }
 
     /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work.
+    /// Each row costs one metrics query when its cursor reaches it, so an order of k
+    /// rows makes O(k) index queries; a full admission is ranked by `admitted_order`.
     fn measured_candidates(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+    ) -> Vec<(NodeId, u8)> {
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        #[cfg(test)]
+        let walks = RowIndex::prefix_walks();
+        let candidates = self.candidate_order(tree, id, index, geometry, offset);
+        #[cfg(test)]
+        {
+            let full = self
+                .row_work
+                .admitted
+                .get(&id)
+                .map(HashSet::len)
+                .filter(|&rows| rows == MAX_ADMITTED_ROWS);
+            let work = self.row_work.candidate_orders.get();
+            self.row_work.candidate_orders.set(CandidateOrderWork {
+                orders: work.orders + 1,
+                full: work.full + usize::from(full.is_some()),
+                rows: work.rows + full.unwrap_or(candidates.len()),
+                prefix_walks: work.prefix_walks + (RowIndex::prefix_walks() - walks),
+            });
+            debug_assert_eq!(
+                candidates,
+                self.measured_candidates_reference(tree, id, geometry, offset),
+                "a candidate order matches the reference order"
+            );
+        }
+        candidates
+    }
+
+    /// The order `measured_candidates` returns, without its test-build accounting.
+    fn candidate_order(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        index: &RowIndex,
+        geometry: ListGeometry,
+        offset: f64,
+    ) -> Vec<(NodeId, u8)> {
+        let bounds = measured_bounds(index, geometry, offset);
+        if bounds.is_empty() {
+            return Vec::new();
+        }
+        let mut candidates = Vec::new();
+        let mut selected = HashSet::new();
+        let focus_row = list_row_of(tree, id, self.focus.reveal);
+        let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
+        let center = anchor.or_else(|| index.select(bounds.start));
+        if let Some(admitted) = self
+            .row_work
+            .admitted
+            .get(&id)
+            .filter(|rows| rows.len() == MAX_ADMITTED_ROWS)
+        {
+            return admitted_order(
+                index,
+                admitted,
+                &AdmittedWindow {
+                    bounds,
+                    geometry,
+                    offset,
+                    focus_row,
+                    anchor,
+                },
+            );
+        }
+        let mut append = |row, priority| {
+            if bounds.contains(&index.rank(row)) && selected.insert(row) {
+                candidates.push((row, priority));
+            }
+        };
+        if let Some(row) = focus_row {
+            append(row, 0);
+        }
+        if let Some(row) = anchor {
+            append(row, 1);
+        }
+        // A cursor row inside the bounds with its distance from the viewport. Index
+        // state and the offset are fixed for this call, so each is computed once.
+        let reach = |row: Option<NodeId>| {
+            row.and_then(|row| {
+                let metrics = index
+                    .row_metrics(row, geometry.gap, f64::from(geometry.start))
+                    .unwrap_or_else(|| unreachable!("cursors visit indexed rows"));
+                bounds
+                    .contains(&metrics.rank)
+                    .then(|| (row, viewport_distance(index, metrics, geometry, offset)))
+            })
+        };
+        let mut right = reach(center);
+        let mut left = reach(center.and_then(|row| index.positive_neighbor(row, false)));
+        while candidates.len() < MAX_ADMITTED_ROWS {
+            let (row, distance) = match (left, right) {
+                (None, None) => break,
+                (Some(before), Some(after)) if before.1 < after.1 => {
+                    left = reach(index.positive_neighbor(before.0, false));
+                    before
+                }
+                (_, Some(after)) => {
+                    right = reach(index.positive_neighbor(after.0, true));
+                    after
+                }
+                (Some(before), None) => {
+                    left = reach(index.positive_neighbor(before.0, false));
+                    before
+                }
+            };
+            let priority = if distance == 0.0 { 2 } else { 3 };
+            if selected.insert(row) {
+                candidates.push((row, priority));
+            }
+        }
+        candidates
+    }
+
+    /// `measured_candidates` as first written, querying the index for both cursors
+    /// on every step and for both rows on every comparison; test builds check every
+    /// order against it.
+    #[cfg(test)]
+    fn measured_candidates_reference(
         &self,
         tree: &Tree,
         id: NodeId,
@@ -2127,6 +2269,107 @@ fn constrain_intrinsic_cross(style: &mut taffy::Style, cross: f32, horizontal: b
     style.margin = taffy::Rect::zero();
     style.position = taffy::Position::Relative;
     style.inset = taffy::Rect::auto();
+}
+
+/// What `admitted_order` ranks admitted rows against.
+struct AdmittedWindow {
+    bounds: std::ops::Range<usize>,
+    geometry: ListGeometry,
+    offset: f64,
+    focus_row: Option<NodeId>,
+    anchor: Option<NodeId>,
+}
+
+/// The candidate order of a list whose admission is full: its admitted rows that are
+/// shown, positive and inside `bounds`, by priority, then viewport distance, then
+/// rank. Each row's key is computed once from one index lookup and prefix walk, so a
+/// full window costs O(k log n) index work instead of a comparator that walks the
+/// index for both rows on each of O(k log k) comparisons. Ranks of shown rows are
+/// distinct, so the keys are totally ordered and the order matches the comparator's.
+fn admitted_order(
+    index: &RowIndex,
+    admitted: &HashSet<NodeId>,
+    window: &AdmittedWindow,
+) -> Vec<(NodeId, u8)> {
+    let geometry = window.geometry;
+    let mut keyed: Vec<_> = admitted
+        .iter()
+        .filter_map(|&row| {
+            let metrics = index.row_metrics(row, geometry.gap, f64::from(geometry.start))?;
+            if !(metrics.visible && metrics.extent > 0.0 && window.bounds.contains(&metrics.rank)) {
+                return None;
+            }
+            let distance = viewport_distance(index, metrics, geometry, window.offset);
+            let priority = if Some(row) == window.focus_row {
+                0
+            } else if Some(row) == window.anchor {
+                1
+            } else if distance == 0.0 {
+                2
+            } else {
+                3
+            };
+            Some(AdmittedKey {
+                row,
+                priority,
+                distance,
+                rank: metrics.rank,
+            })
+        })
+        .collect();
+    keyed.sort_by(|left, right| {
+        left.priority
+            .cmp(&right.priority)
+            .then_with(|| left.distance.total_cmp(&right.distance))
+            .then_with(|| left.rank.cmp(&right.rank))
+    });
+    keyed
+        .into_iter()
+        .map(|key| (key.row, key.priority))
+        .collect()
+}
+
+/// How far outside the viewport at `offset` a row lies, zero when it intersects it;
+/// bit-identical to computing it from `row_start` and `row_extent`.
+fn viewport_distance(
+    index: &RowIndex,
+    metrics: RowMetrics,
+    geometry: ListGeometry,
+    offset: f64,
+) -> f64 {
+    let (start, extent) = match index.mode {
+        ExtentMode::Fixed(_) => (
+            f64::from(geometry.start) + count_points(metrics.rank) * geometry.stride,
+            geometry.extent,
+        ),
+        ExtentMode::Estimated(_) => (metrics.start, metrics.extent),
+    };
+    (offset - (start + extent))
+        .max(start - offset - f64::from(geometry.viewport))
+        .max(0.0)
+}
+
+/// One admitted row's sort key; see `admitted_order`.
+struct AdmittedKey {
+    row: NodeId,
+    priority: u8,
+    distance: f64,
+    rank: usize,
+}
+
+/// Index work of this frame's candidate orders, for complexity tests.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CandidateOrderWork {
+    /// Orders computed.
+    pub(crate) orders: usize,
+    /// Orders of a list whose admission was full.
+    pub(crate) full: usize,
+    /// Rows each order considered, summed: the admitted rows of a full admission,
+    /// otherwise the rows it returned.
+    pub(crate) rows: usize,
+    /// Index prefix walks those orders made, the reference check excluded.
+    pub(crate) prefix_walks: usize,
 }
 
 /// The inputs outside the index of list `id`'s candidate order at `offset`, with

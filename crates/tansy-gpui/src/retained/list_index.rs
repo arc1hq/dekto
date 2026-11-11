@@ -159,6 +159,25 @@ pub(super) struct WindowKey {
     pub(super) focus_row: Option<NodeId>,
 }
 
+// Per-thread, so that counting keeps `RowIndex` (held inline by restore snapshots)
+// the same size, and parallel tests cannot see each other's walks.
+#[cfg(test)]
+thread_local! {
+    static PREFIX_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One row's position queries; see `RowIndex::row_metrics`.
+#[derive(Clone, Copy)]
+pub(super) struct RowMetrics {
+    /// Visible rows strictly before it, as `RowIndex::rank`.
+    pub(super) rank: usize,
+    /// Uncapped logical start, as `RowIndex::start`.
+    pub(super) start: f64,
+    pub(super) visible: bool,
+    /// Retained extent, including a hidden row's hint.
+    pub(super) extent: f64,
+}
+
 /// A computed candidate order and the inputs outside the index it was computed from.
 #[derive(Clone)]
 struct CachedWindow {
@@ -447,6 +466,8 @@ impl RowIndex {
 
     fn prefix_summary(&self, end: RowPosition) -> Summary {
         debug_assert!(end.0 <= self.rows.len());
+        #[cfg(test)]
+        PREFIX_WALKS.with(|walks| walks.set(walks.get() + 1));
         if end.0 == self.capacity {
             return self.summary(1);
         }
@@ -524,6 +545,34 @@ impl RowIndex {
             let row = self.row(position);
             (row.visible, row.extent)
         })
+    }
+
+    /// `rank`, `start` and `row_info` of one row from a single identity lookup and
+    /// prefix walk, bit-identical to calling the three separately, or `None` for a
+    /// row the index does not hold.
+    pub(super) fn row_metrics(
+        &self,
+        id: NodeId,
+        gap: f64,
+        padding_start: f64,
+    ) -> Option<RowMetrics> {
+        self.positions.get(&id).map(|&position| {
+            let prefix = self.prefix_summary(position);
+            let row = self.row(position);
+            RowMetrics {
+                rank: prefix.visible_count,
+                start: padding_start + prefix.points(gap),
+                visible: row.visible,
+                extent: row.extent,
+            }
+        })
+    }
+
+    /// Prefix walks this thread's indices made so far; every rank and start query
+    /// costs one.
+    #[cfg(test)]
+    pub(super) fn prefix_walks() -> usize {
+        PREFIX_WALKS.with(std::cell::Cell::get)
     }
 
     /// Position in core order, hidden and zero rows included, without requiring

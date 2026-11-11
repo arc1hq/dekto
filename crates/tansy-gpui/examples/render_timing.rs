@@ -1371,6 +1371,20 @@ fn report_measured_lists() -> Result<()> {
             },
         ),
     ]);
+    // Profiler filter: `TANSY_MEASURED_SHAPE=<name>` runs only that lean shape,
+    // `TANSY_MEASURED_REPEAT` times, so a sampling profiler sees nothing else.
+    if let Ok(only) = std::env::var("TANSY_MEASURED_SHAPE") {
+        let repeat = match std::env::var("TANSY_MEASURED_REPEAT") {
+            Ok(count) => count.parse()?,
+            Err(_) => 1,
+        };
+        for (rows, shape) in runs.into_iter().filter(|(_, shape)| shape.name == only) {
+            for _ in 0..repeat {
+                print_measured(rows, shape.name, measure_measured(shape, rows)?)?;
+            }
+        }
+        return Ok(());
+    }
     for (rows, shape) in runs {
         print_measured(rows, shape.name, measure_measured(shape, rows)?)?;
     }
