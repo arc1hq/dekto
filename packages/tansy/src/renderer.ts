@@ -1,4 +1,5 @@
 import { createElement, type ReactNode, useReducer } from "react";
+import { jsx } from "react/jsx-runtime";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
 import type { AccessibilityProps } from "./accessibility.js";
@@ -16,6 +17,19 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "./style.js";
+
+// Development props can contain React's non-enumerable key warning accessor,
+// which JSX diagnoses as a key spread. Preserve createElement's development path.
+type ForwardHostElement = (
+  type: "View" | "Text" | "Image",
+  props: ViewProps | TextProps | ImageProps,
+) => ReactNode;
+
+// React's runtime accepts custom renderer strings; its JSX types list DOM tags.
+const hostElement: ForwardHostElement =
+  process.env.NODE_ENV === "production"
+    ? (jsx as (type: string, props: unknown) => ReactNode)
+    : createElement;
 
 export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
   children?: ReactNode;
@@ -51,7 +65,7 @@ export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
 }
 /** Declares a replaced leaf. This protocol stage paints only its styled box. */
 export function Image(props: ImageProps): ReactNode {
-  return createElement("Image", props);
+  return hostElement("Image", props);
 }
 export interface TextInputProps
   extends FocusProps<TextStyle>,
@@ -137,8 +151,10 @@ export interface ScrollViewProps extends AccessibilityProps {
   /** Style of the inner View that holds the children and moves inside the viewport. */
   contentContainerStyle?: StyleInput<ViewStyle>;
 }
+// JSX reuses React-owned props in production; createElement copies them per host
+// node and per alternate, which pushes large List updates over the heap budget.
 export function View(props: ViewProps): ReactNode {
-  return createElement("View", props);
+  return hostElement("View", props);
 }
 // The content container never shrinks along the scroll axis, as in React Native: a
 // scroll container's flex items would otherwise shrink to fit its viewport.
@@ -183,7 +199,7 @@ export function ScrollView(props: ScrollViewProps): ReactNode {
   );
 }
 export function Text(props: TextProps): ReactNode {
-  return createElement("Text", props);
+  return hostElement("Text", props);
 }
 /** A View that presses; see `PressableProps`. Its role defaults to `"button"`. */
 export function Pressable(props: PressableProps): ReactNode {

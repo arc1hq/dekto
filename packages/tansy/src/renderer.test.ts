@@ -1846,3 +1846,26 @@ for (const field of ["transitionDuration", "transitionEasing"] as const) {
     expect(runtime.batches).toHaveLength(2);
   });
 }
+
+test("production host forwarding reuses React-owned props", async () => {
+  const result = await build({
+    stdin: {
+      contents: `import {View, Text, Image} from './src/index.ts';
+        const props = Object.freeze({accessibilityLabel:'row', style:{height:36}});
+        for (const component of [View, Text, Image]) {
+          const element = component(props);
+          if (element.props !== props) throw new Error('host forwarding copied props');
+        }`,
+      resolveDir: new URL("..", import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    platform: "neutral",
+    define: hostDefines(true),
+    plugins: hostPlugins(),
+  });
+  const output = result.outputFiles[0]?.text;
+  if (!output) throw new Error("Missing forwarding test bundle");
+  runInNewContext(output);
+});

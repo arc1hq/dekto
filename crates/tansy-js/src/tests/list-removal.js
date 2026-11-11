@@ -14,6 +14,11 @@ function App() {
       ? createElement(Text, null, "Semantics")
       : createElement(List, {
           data: removed ? rows.slice(1) : rows,
+          getItemAccessibility: globalThis.wrapperLabels
+            ? (item, index) => ({
+                accessibilityLabel: `Wrapper row ${item} index ${index}`,
+              })
+            : undefined,
           itemExtent: 36,
           overscan: 0,
           keyExtractor: String,
