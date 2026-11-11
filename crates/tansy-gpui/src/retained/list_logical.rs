@@ -876,26 +876,35 @@ impl LogicalRows {
         gap: f64,
     ) -> Option<u32> {
         match self.store.chunk(position) {
-            Chunk::Uniform { count } => {
+            Chunk::Uniform { count: rows } => {
                 if self.estimate <= 0.0 {
                     return None;
                 }
-                let end = |row: u32| self.uniform_start(base, row, gap) + self.estimate;
-                // Arithmetic guess, then exact correction against the same formula
-                // `start` uses, so seek and start agree at every boundary.
+                // The same formula `start` uses, so seek and start agree at every
+                // boundary. Correctly rounded products and sums are monotone, so it
+                // never decreases in `row`.
+                let after = |row: u32| {
+                    #[cfg(test)]
+                    count(&ROW_STEPS, 1);
+                    self.uniform_start(base, row, gap) + self.estimate > offset
+                };
                 let guess = (offset - base - self.estimate) / (self.estimate + gap);
-                let mut row = if guess < 0.0 {
+                let row = if guess < 0.0 {
                     0
                 } else {
-                    floor_rows(guess, *count).saturating_add(1).min(*count)
+                    floor_rows(guess, *rows).saturating_add(1).min(*rows)
                 };
-                while row > 0 && end(row - 1) > offset {
-                    row -= 1;
-                }
-                while row < *count && end(row) <= offset {
-                    row += 1;
-                }
-                (row < *count).then_some(row)
+                // The guess is usually exact. When `estimate + gap` is below an ulp of
+                // `base`, runs of rows round to one end and the guess can be off by
+                // most of the chunk, so the correction is a binary search.
+                let found = if row > 0 && after(row - 1) {
+                    first_after(0, row - 1, after)
+                } else if row < *rows && !after(row) {
+                    first_after(row + 1, *rows, after)
+                } else {
+                    row
+                };
+                (found < *rows).then_some(found)
             }
             Chunk::Dense(rows) => rows
                 .walk(base, self.estimate, gap)
@@ -1638,6 +1647,22 @@ fn valid_extent(extent: f64) -> Result<f64, LogicalRowsError> {
 )]
 fn to_f32(extent: f64) -> f32 {
     extent as f32
+}
+
+/// First row in `low..=high` where the monotone `after` holds, in at most
+/// `ceil(log2(high - low + 1))` probes. The caller knows the answer is in range:
+/// `after(high)` holds, or `high` is one past the rows.
+fn first_after(mut low: u32, mut high: u32, after: impl Fn(u32) -> bool) -> u32 {
+    debug_assert!(low <= high);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if after(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
 }
 
 // Clamped to [0, limit] before the cast, so it neither truncates nor wraps.

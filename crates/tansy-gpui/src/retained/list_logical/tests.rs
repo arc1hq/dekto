@@ -1266,3 +1266,166 @@ fn bulk_collapse_of_a_large_reservoir_has_linear_chunk_work() -> Result<(), Logi
     assert!(counter(&CHUNK_STEPS) - before < 1_000_000);
     Ok(())
 }
+
+/// Probes one Uniform seek may make: the guess check, the opposite neighbour, then a
+/// binary search over at most the whole chunk.
+fn uniform_seek_budget(rows: u32) -> usize {
+    2 + rows.next_power_of_two().trailing_zeros() as usize
+}
+
+#[test]
+fn rounding_ties_in_a_uniform_run_seek_in_log_rows() -> Result<(), LogicalRowsError> {
+    // The review's case: `estimate + gap` is far below half an ulp of the base, so
+    // about 4.66M consecutive rows round to one end and the guess is that far off.
+    let rows = MAX_LOGICAL_ROWS;
+    let padding = f64::from(1_u32 << 23);
+    for (estimate, gap) in [(2e-16, 0.0), (1e-15, 0.0), (1e-16, 1e-16)] {
+        let index = LogicalRows::new(rows, estimate)?;
+        let last = index.end(row(rows - 1), gap, padding)?;
+        for offset in [
+            padding - 1.0,
+            padding,
+            padding.next_up(),
+            last.next_down(),
+            last,
+        ] {
+            let steps = counter(&ROW_STEPS);
+            let found = index.seek(offset, gap, padding);
+            let steps = counter(&ROW_STEPS) - steps;
+            assert!(
+                steps <= uniform_seek_budget(rows),
+                "{steps} row steps for estimate {estimate}, offset {offset}"
+            );
+            // The contract, read back through `end`: the first row ending after.
+            match found {
+                Some(found) => {
+                    assert!(index.end(found, gap, padding)? > offset);
+                    if let Some(previous) = found.0.checked_sub(1) {
+                        assert!(index.end(row(previous), gap, padding)? <= offset);
+                    }
+                }
+                None => assert!(last <= offset, "no row ends after {offset}"),
+            }
+        }
+    }
+    let index = LogicalRows::new(rows, 2e-16)?;
+    let found = index.seek(padding, 0.0, padding);
+    assert!(found.is_some_and(|found| found.0 > 4_000_000), "{found:?}");
+    Ok(())
+}
+
+/// First positive row whose end, as `end` reports it, is after `offset`: a linear
+/// scan over precomputed ends, so it shares no search code with `seek`.
+fn linear_seek(ends: &[f64], positive: &[bool], offset: f64) -> Option<LogicalRow> {
+    if offset.is_nan() {
+        return None;
+    }
+    (0..ends.len())
+        .find(|&index| positive[index] && ends[index] > offset)
+        .map(|index| row(index as u32))
+}
+
+/// How a randomized seek case picks its numbers and chunks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SeekCase {
+    /// One Uniform chunk, any values: seek must match `end` bit for bit.
+    Uniform,
+    /// Dense chunks too, with short dyadic values, so every sum is exact.
+    MixedExact,
+    /// Dense chunks with arbitrary values. A Dense chunk's row walk and the summary
+    /// that places the next chunk round differently, so only the result's own chunk
+    /// is held to `end` exactly.
+    MixedRounded,
+}
+
+#[test]
+fn seek_agrees_with_a_linear_scan_over_extreme_extents() -> Result<(), LogicalRowsError> {
+    let mut random = Random(41);
+    let counts = [1, 2, 3, 63, 64, 65, 1000, 4096];
+    for case in 0..600 {
+        let kind = [
+            SeekCase::Uniform,
+            SeekCase::MixedExact,
+            SeekCase::MixedRounded,
+        ][case % 3];
+        let count = random.pick(&counts);
+        let (padding, estimate, gap) = if kind == SeekCase::MixedExact {
+            (
+                random.pick(&[0.0, 3.25, 1000.0, f64::from(1_u32 << 23)]),
+                random.pick(&[40.0, 0.75, 12.25, 0.25]),
+                random.pick(&[0.0, 2.5]),
+            )
+        } else {
+            let padding = random.pick(&[0.0, 3.25, 1000.0, f64::from(1_u32 << 23), MAX_MAGNITUDE]);
+            // Most cases put `estimate + gap` within a few binades of the base's ulp,
+            // where runs of rows tie; the rest are ordinary or extreme values.
+            let ulp = padding.max(1.0).next_up() - padding.max(1.0);
+            let tiny = ulp * (random.unit() - f64::from(random.below(14))).exp2();
+            (
+                padding,
+                random.pick(&[
+                    tiny,
+                    tiny,
+                    tiny,
+                    40.0,
+                    0.75,
+                    1.0 / 3.0,
+                    0.1,
+                    1e-300,
+                    4.9e-324,
+                ]),
+                random.pick(&[0.0, 0.0, 2.5, tiny, 1e-9, 1.0 / 7.0]),
+            )
+        };
+        let mut index = LogicalRows::new(count, estimate)?;
+        if kind != SeekCase::Uniform {
+            for _ in 0..=random.below(5) {
+                let target = row(random.below(count));
+                match random.below(3) {
+                    0 => index.set_extent(target, random.pick(&[0.0, 12.5, 0.75]))?,
+                    1 => index.set_collapsed(target, true)?,
+                    _ => index.set_extent(target, f64::from(to_f32(estimate)))?,
+                }
+            }
+        }
+        let mut ends = Vec::with_capacity(count as usize);
+        let mut positive = Vec::with_capacity(count as usize);
+        for target in (0..count).map(row) {
+            let info = index.row_info(target)?;
+            ends.push(index.end(target, gap, padding)?);
+            positive.push(info.visible && info.extent > 0.0);
+        }
+        let mut offsets = vec![-1.0, 0.0, padding, f64::INFINITY, f64::NAN];
+        offsets.extend((0..12).map(|_| ends[random.below(count) as usize]));
+        let samples = offsets.clone();
+        // Exact boundaries: on an end, and the neighbouring floats on either side.
+        offsets.extend(samples.iter().map(|&offset| offset.next_up()));
+        offsets.extend(samples.iter().map(|&offset| offset.next_down()));
+        let last = ends.last().copied().unwrap_or(padding);
+        offsets.extend((0..8).map(|_| padding + random.unit() * (last - padding)));
+        for offset in offsets {
+            let found = index.seek(offset, gap, padding);
+            let context = format!(
+                "case {case} {kind:?}: count {count}, estimate {estimate}, gap {gap}, \
+                 padding {padding}, offset {offset}"
+            );
+            if kind != SeekCase::MixedRounded {
+                assert_eq!(found, linear_seek(&ends, &positive, offset), "{context}");
+                continue;
+            }
+            let Some(found) = found else {
+                continue;
+            };
+            let at = found.0 as usize;
+            assert!(positive[at] && ends[at] > offset, "{context}");
+            let located = index.locate(found);
+            let chunk_start = at - located.offset as usize;
+            assert_eq!(
+                linear_seek(&ends[chunk_start..at], &positive[chunk_start..at], offset),
+                None,
+                "{context}"
+            );
+        }
+    }
+    Ok(())
+}
