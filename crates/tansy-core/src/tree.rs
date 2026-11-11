@@ -46,8 +46,8 @@ struct Node {
 }
 
 // Arena nodes are inline; growing each record penalizes mounts even without lists.
-// The out-of-line accessibility declaration in `Props` took this from 488 to 496.
-const _: () = assert!(size_of::<Node>() <= 496);
+// Accessibility took this from 488 to 496; inline transitions add 8 aligned bytes.
+const _: () = assert!(size_of::<Node>() <= 504);
 
 /// Borrowed slot handle. Cannot survive a mutable tree borrow or expose stale slots.
 #[derive(Clone, Copy)]
@@ -2143,7 +2143,7 @@ mod tests {
     }
     #[test]
     fn node_record_size_stays_compact() {
-        assert_eq!(size_of::<Node>(), 496);
+        assert_eq!(size_of::<Node>(), 504);
         assert_eq!(size_of::<NodeChange>(), 32);
         println!(
             "Node={} NodeChange={}",

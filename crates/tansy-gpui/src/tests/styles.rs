@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    fixtures::{append, view},
+    *,
+};
+use tansy_core::{Patch, PropsPatch, TransitionDuration, TransitionEasing};
 
 #[::core::prelude::v1::test]
 fn style_defaults_and_families() -> TestResult {
@@ -35,6 +39,8 @@ fn style_defaults_and_families() -> TestResult {
         text_align: Some(tansy_core::TextAlign::End),
         overflow: None,
         cursor: None,
+        transition_duration: None,
+        transition_easing: None,
     };
     let mapped = legacy::layout(&input);
     assert_eq!(mapped.flex_direction, Some(FlexDirection::Row));
@@ -126,5 +132,70 @@ fn ordinary_large_geometry_and_percentages_are_preserved() -> TestResult {
     let layout = legacy::layout(&bounded);
     assert_eq!(layout.size.width, Some(gpui::relative(3.0).into()));
     assert_eq!(layout.size.height, Some(px(20_000.0).into()));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn transition_only_style_patches_do_no_layout_work() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &entity,
+        vec![view(65536, Props::default()), append(0, 65536)],
+    )?;
+    let counters =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| entity.read(cx).renderer.counters());
+    let transition = Style {
+        transition_duration: Some(TransitionDuration::new(150.0)?),
+        transition_easing: Some(TransitionEasing::EaseOut),
+        ..Style::default()
+    };
+    assert_eq!(
+        crate::overlay::reach(&transition),
+        crate::overlay::Reach::default()
+    );
+    for (index, props) in [
+        PropsPatch {
+            style: Patch::Set(transition.clone()),
+            ..PropsPatch::default()
+        },
+        PropsPatch {
+            hover_style: Patch::Set(transition.clone().into()),
+            ..PropsPatch::default()
+        },
+        PropsPatch {
+            focus_style: Patch::Set(transition.clone().into()),
+            ..PropsPatch::default()
+        },
+        PropsPatch {
+            pressed_style: Patch::Set(transition.into()),
+            ..PropsPatch::default()
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let before = counters(cx);
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(65536),
+                props,
+            }],
+        )?;
+        let work = counters(cx) - before;
+        assert_eq!(
+            (
+                work.layout_writes,
+                work.measures,
+                work.shapes,
+                work.paragraphs
+            ),
+            (0, 0, 0, 0),
+            "patch {index}: {work:?}"
+        );
+    }
     Ok(())
 }

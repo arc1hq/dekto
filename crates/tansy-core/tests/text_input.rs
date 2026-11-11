@@ -146,7 +146,7 @@ fn per_string_aggregate_and_batch_budgets_include_inputs() -> TestResult {
 fn wire_rejects_unpaired_surrogates_without_mutation() {
     for text in [r"\ud800", r"\udfff"] {
         let source = format!(
-            r#"{{"version":15,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
+            r#"{{"version":16,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
         );
         assert!(serde_json::from_str::<Batch>(&source).is_err());
     }
@@ -280,8 +280,8 @@ fn op_stays_compact_because_input_patch_fields_are_boxed() {
         size_of::<Option<Box<Patch<Accessibility>>>>(),
         size_of::<usize>()
     );
-    assert!(size_of::<PropsPatch>() <= 440);
-    assert!(size_of::<Op>() <= 448);
+    assert!(size_of::<PropsPatch>() <= 448);
+    assert!(size_of::<Op>() <= 456);
 }
 
 #[test]
@@ -486,7 +486,7 @@ fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
         r#""list":{"axis":"vertical","item_extent":40}"#,
     ] {
         let source = format!(
-            r#"{{"version":15,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
+            r#"{{"version":16,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
         );
         assert!(serde_json::from_str::<Batch>(&source).is_err(), "{field}");
     }

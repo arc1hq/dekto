@@ -6,6 +6,12 @@ pub const MAX_MAGNITUDE: f64 = 16_777_216.0;
 /// Typed construction constraints; decoders add paths at their own boundary.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValueError {
+    /// A transition duration must be whole milliseconds in the supported range.
+    #[error("transition_duration: {value} must be an integer in 0..={max}", max = MAX_TRANSITION_DURATION_MS)]
+    TransitionDuration {
+        /// Rejected milliseconds.
+        value: f64,
+    },
     /// Pixel dimensions must fit the loader limits.
     #[error("image dimension must be in 1..4096")]
     ImageDimension,
@@ -344,3 +350,58 @@ list_scalar!(
     true,
     "finite, greater than 0 and at most 16777216"
 );
+
+/// Longest accepted `transition_duration`, in milliseconds.
+pub const MAX_TRANSITION_DURATION_MS: u16 = 10_000;
+
+/// Whole milliseconds in 0..=`MAX_TRANSITION_DURATION_MS`; zero disables transitions.
+/// Stored offset by one so optional durations occupy only two bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "u16"))]
+pub struct TransitionDuration(std::num::NonZeroU16);
+
+impl Default for TransitionDuration {
+    fn default() -> Self {
+        Self(std::num::NonZeroU16::MIN)
+    }
+}
+
+impl TransitionDuration {
+    /// Validates whole milliseconds before storage.
+    ///
+    /// # Errors
+    /// Rejects nonfinite, fractional or out-of-range durations.
+    pub fn new(value: f64) -> Result<Self, ValueError> {
+        if !value.is_finite()
+            || !(0.0..=f64::from(MAX_TRANSITION_DURATION_MS)).contains(&value)
+            || value.fract() != 0.0
+        {
+            return Err(ValueError::TransitionDuration { value });
+        }
+        // The range and integer checks above prove this conversion is exact.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let milliseconds = value as u16;
+        Ok(Self(std::num::NonZeroU16::MIN.saturating_add(milliseconds)))
+    }
+
+    /// Returns validated whole milliseconds without allocation.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0.get() - 1
+    }
+}
+
+impl TryFrom<f64> for TransitionDuration {
+    type Error = ValueError;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<TransitionDuration> for u16 {
+    fn from(value: TransitionDuration) -> Self {
+        value.get()
+    }
+}

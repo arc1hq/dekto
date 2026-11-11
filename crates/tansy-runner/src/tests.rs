@@ -64,7 +64,7 @@ fn usage_and_bounded_bundle() -> TestResult {
 #[test]
 fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult {
     for source in [
-        "__tansy.acknowledge({version:15});__tansy.commit({bad:true})",
+        "__tansy.acknowledge({version:16});__tansy.commit({bad:true})",
         "__tansy.acknowledge({version:3})",
         "throw Error('evaluation failed')",
     ] {
@@ -117,7 +117,7 @@ fn apply_failure_reaches_runtime_and_stops_it() -> TestResult {
     let (sender, outputs) = mpsc::channel();
     let runtime = tansy_js::spawn(
         options(
-            "__tansy.acknowledge({version:15});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
+            "__tansy.acknowledge({version:16});__tansy.listen({event(){},fatal(e){console.log(e.kind)}})",
         ),
         move |output| {
             let _ = sender.send(output);
@@ -158,7 +158,7 @@ fn shutdown_interrupts_busy_engine_and_releases_full_renderer_queue() -> TestRes
         let (sender, outputs) = mpsc::channel();
         let runtime = tansy_js::spawn(
             options(if full {
-                "__tansy.acknowledge({version:15});__tansy.commit({version:15,ops:[]})"
+                "__tansy.acknowledge({version:16});__tansy.commit({version:16,ops:[]})"
             } else {
                 "console.log('entering loop');while(true){}"
             }),
@@ -315,11 +315,11 @@ fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
         }
     };
     let source = r"
-        __tansy.acknowledge({version:15});
+        __tansy.acknowledge({version:16});
         __tansy.listen({event(){
-            __tansy.commit({version:15,ops:[]});
+            __tansy.commit({version:16,ops:[]});
         },fatal(){}});
-        __tansy.commit({version:15,ops:[
+        __tansy.commit({version:16,ops:[
             {op:'create',id:65536,kind:{view:{
                 press:true,style:{width:{percent:100},height:{percent:100}}
             }}},
@@ -356,7 +356,7 @@ fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish()
     let native = Headless::new()?;
     let mut session = Session::new(None);
     session.start(
-        options("__tansy.acknowledge({version:15})"),
+        options("__tansy.acknowledge({version:16})"),
         native.handle(),
     );
     session.apply_error(ApplyError::Batch {
@@ -601,7 +601,7 @@ impl Drop for ImageTestDirectory {
 fn missing_assets_allows_bundle_startup_and_data_but_denies_bundle_images() -> TestResult {
     let directory = ImageTestDirectory::new()?;
     let bundle = directory.0.join("app.js");
-    let script = "__tansy.acknowledge({version:15});";
+    let script = "__tansy.acknowledge({version:16});";
     std::fs::write(&bundle, script)?;
     assert_eq!(read_bundle(&bundle)?, script);
     let roots = bundle_image_roots(&bundle)?;

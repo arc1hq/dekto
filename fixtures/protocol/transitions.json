@@ -1,0 +1,824 @@
+{
+  "roots": [],
+  "steps": [
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": 0,
+                  "transition_easing": "ease_in_out"
+                },
+                "hover_style": {
+                  "transition_duration": 10000,
+                  "transition_easing": "ease_out"
+                },
+                "focus_style": {
+                  "transition_easing": "linear"
+                },
+                "pressed_style": {
+                  "transition_easing": "ease_in"
+                },
+                "press": true
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "transition_duration": 0,
+                "transition_easing": "ease_in_out"
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "hover_style": {
+                "transition_duration": 10000,
+                "transition_easing": "ease_out"
+              },
+              "focus_style": {
+                "transition_easing": "linear"
+              },
+              "pressed_style": {
+                "transition_easing": "ease_in"
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": -1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_duration": -1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_duration": -1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_duration": -1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": 1.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_duration": 1.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_duration": 1.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_duration": 1.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": 10001
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_duration": 10001
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_duration": 10001
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_duration": 10001
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_duration": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_duration": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_duration": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": "100"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_duration": "100"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_duration": "100"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_duration": "100"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_duration": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_duration": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_duration": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_duration": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_easing": "ease"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_easing": "ease"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_easing": "ease"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_easing": "ease"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_easing": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_easing": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_easing": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_easing": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_easing": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_easing": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_easing": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_easing": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "style": {
+                  "transition_easing": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "hover_style": {
+                  "transition_easing": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "focus_style": {
+                  "transition_easing": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 16,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "pressed_style": {
+                  "transition_easing": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    }
+  ]
+}

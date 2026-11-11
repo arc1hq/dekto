@@ -651,6 +651,6 @@ fn estimated_list_flat_wire_is_strict_and_round_trips() {
     assert!(matches!(config.extent, ListExtent::Estimated(_)));
     assert_eq!(serde_json::to_value(config).unwrap(), wire);
     assert_eq!(size_of::<ListConfig>(), 40);
-    assert_eq!(size_of::<Op>(), 448);
-    assert_eq!(size_of::<Props>(), 392);
+    assert_eq!(size_of::<Op>(), 456);
+    assert_eq!(size_of::<Props>(), 400);
 }

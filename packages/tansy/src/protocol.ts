@@ -1,7 +1,15 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 15 as const;
+export const PROTOCOL_VERSION = 16 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
+/** Native transition curves; these are not CSS cubic-bezier curves. */
+export type TransitionEasing =
+  | "linear"
+  | "ease_in"
+  | "ease_out"
+  | "ease_in_out";
+/** Longest accepted `transition_duration`, in milliseconds. */
+export const MAX_TRANSITION_DURATION_MS = 10_000;
 export type Justify =
   | "start"
   | "center"
@@ -94,6 +102,8 @@ export interface Style {
   border_color?: Color;
   border_radius?: number;
   opacity?: number;
+  transition_duration?: number;
+  transition_easing?: TransitionEasing;
   color?: Color;
   font_size?: number;
   font_weight?: FontWeight;

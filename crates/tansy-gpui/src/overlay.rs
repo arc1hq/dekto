@@ -166,6 +166,9 @@ pub(crate) fn reach(style: &Style) -> Reach {
         text_align,
         overflow,
         cursor,
+        // Timing declarations alone change neither target geometry nor paint.
+        transition_duration: _,
+        transition_easing: _,
     } = style;
     Reach {
         layout: direction.is_some()

@@ -6,6 +6,7 @@ import {
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
   MAX_TEXT_BYTES,
+  MAX_TRANSITION_DURATION_MS,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 
@@ -130,6 +131,12 @@ export const styleSchema = z
     border_color: color,
     border_radius: nonnegative,
     opacity: nonnegative.max(1),
+    transition_duration: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_TRANSITION_DURATION_MS),
+    transition_easing: z.enum(["linear", "ease_in", "ease_out", "ease_in_out"]),
     color,
     font_size: nonnegative,
     font_weight: fontWeight,

@@ -1,4 +1,10 @@
-import type { Color, Length, Style } from "./protocol.js";
+import {
+  type Color,
+  type Length,
+  MAX_TRANSITION_DURATION_MS,
+  type Style,
+  type TransitionEasing,
+} from "./protocol.js";
 
 /** Maximum supported layout measurement in logical points (2^24). */
 export const MAX_LAYOUT_POINTS = 2 ** 24;
@@ -46,6 +52,10 @@ interface LayoutStyle extends EdgesStyle {
   borderColor?: string;
   borderRadius?: number;
   opacity?: number;
+  /** Whole milliseconds in 0..=MAX_TRANSITION_DURATION_MS; defaults to zero. */
+  transitionDuration?: number;
+  /** Native curves, not CSS cubic-bezier curves; defaults to ease_in_out. */
+  transitionEasing?: TransitionEasing;
   /** Shown while the pointer is over the node or a descendant, innermost first. */
   cursor?: "default" | "pointer" | "text";
 }
@@ -343,6 +353,24 @@ handlers.cursor = (output, value, component, key) => {
       return;
     case "text":
       output.cursor = "text";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
+handlers.transitionDuration = (output, value, component, key) => {
+  const duration = numeric(value, component, key);
+  if (!Number.isInteger(duration) || duration > MAX_TRANSITION_DURATION_MS)
+    invalid(component, key, value);
+  output.transition_duration = duration;
+};
+handlers.transitionEasing = (output, value, component, key) => {
+  switch (value) {
+    case "linear":
+    case "ease_in":
+    case "ease_out":
+    case "ease_in_out":
+      output.transition_easing = value;
       return;
     default:
       invalid(component, key, value);

@@ -229,6 +229,8 @@ fn style() -> impl Strategy<Value = Style> {
             // and it predates cursors.
             overflow: None,
             cursor: None,
+            transition_duration: None,
+            transition_easing: None,
         },
     )
 }

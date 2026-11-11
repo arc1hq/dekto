@@ -5,7 +5,7 @@ use tansy_core::{
     Justify, Kind, Length, ListAxis, ListConfig, MAX_ACCESSIBILITY_TEXT_BYTES,
     MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId, NonNegative, Op, Opacity, Overflow,
     Overlay, Overscan, Patch, Props, PropsPatch, Scroll, Style, TextAlign, TextInputPatch,
-    TextSelection, ValueError, editing::Utf16Offset,
+    TextSelection, TransitionDuration, TransitionEasing, ValueError, editing::Utf16Offset,
 };
 
 #[derive(Debug)]
@@ -217,6 +217,8 @@ pub(crate) struct Keys {
     font_weight: Persistent<Atom<'static>>,
     text_align: Persistent<Atom<'static>>,
     overflow: Persistent<Atom<'static>>,
+    transition_duration: Persistent<Atom<'static>>,
+    transition_easing: Persistent<Atom<'static>>,
     cursor: Persistent<Atom<'static>>,
 }
 fn persistent_key(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<Persistent<Atom<'static>>> {
@@ -224,6 +226,8 @@ fn persistent_key(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<Persistent<Atom
 }
 
 impl Keys {
+    // Keep all interned wire keys in one auditable schema table.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
         let key = |name: &str| persistent_key(ctx, name);
         Ok(Self {
@@ -326,6 +330,8 @@ impl Keys {
             font_weight: key("font_weight")?,
             text_align: key("text_align")?,
             overflow: key("overflow")?,
+            transition_duration: key("transition_duration")?,
+            transition_easing: key("transition_easing")?,
             cursor: key("cursor")?,
         })
     }
@@ -1532,6 +1538,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.text_align,
                 &self.keys.overflow,
                 &self.keys.cursor,
+                &self.keys.transition_duration,
+                &self.keys.transition_easing,
             ],
         )?;
         let mut result = Style::default();
@@ -1717,7 +1725,37 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 cursor(self.get(&object, &self.keys.cursor).field("cursor")?).field("cursor")?,
             );
         }
+        if present & (1 << 27) != 0 {
+            result.transition_duration = Some(
+                transition_duration(
+                    self.get(&object, &self.keys.transition_duration)
+                        .field("transition_duration")?,
+                )
+                .field("transition_duration")?,
+            );
+        }
+        if present & (1 << 28) != 0 {
+            result.transition_easing = Some(
+                transition_easing(
+                    self.get(&object, &self.keys.transition_easing)
+                        .field("transition_easing")?,
+                )
+                .field("transition_easing")?,
+            );
+        }
         Ok(result)
+    }
+}
+fn transition_duration(value: Value<'_>) -> Result<TransitionDuration, DecodeError> {
+    TransitionDuration::new(number(value)?).map_err(|error| fail(Reason::Range(error)))
+}
+fn transition_easing(value: Value<'_>) -> Result<TransitionEasing, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "linear" => Ok(TransitionEasing::Linear),
+        "ease_in" => Ok(TransitionEasing::EaseIn),
+        "ease_out" => Ok(TransitionEasing::EaseOut),
+        "ease_in_out" => Ok(TransitionEasing::EaseInOut),
+        _ => Err(fail(Reason::UnknownVariant)),
     }
 }
 fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {

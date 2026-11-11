@@ -1,4 +1,20 @@
-use crate::{Finite, NonNegative, Opacity};
+use crate::{Finite, NonNegative, Opacity, TransitionDuration};
+
+/// Native transition curves; these are not CSS cubic-bezier curves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum TransitionEasing {
+    /// Constant speed.
+    Linear,
+    /// Quadratic acceleration.
+    EaseIn,
+    /// Quintic deceleration.
+    EaseOut,
+    /// Quadratic acceleration and deceleration; the protocol default.
+    #[default]
+    EaseInOut,
+}
 
 /// Flex main-axis orientation.
 #[derive(Debug, Clone, PartialEq, Copy)]
@@ -227,6 +243,10 @@ macro_rules! style {
 }
 
 style! {
+    /// Whole milliseconds in 0..=`MAX_TRANSITION_DURATION_MS`; defaults to zero (no transition).
+    pub transition_duration: Option<TransitionDuration> => decode_style_transition_duration => "decode_style_transition_duration",
+    /// Native easing curve; defaults to `ease_in_out`.
+    pub transition_easing: Option<TransitionEasing> => decode_style_transition_easing => "decode_style_transition_easing",
     /// Flex main axis; defaults to column.
     pub direction: Option<Direction> => decode_style_direction => "decode_style_direction",
     /// Main-axis free-space distribution; defaults to start.
@@ -294,6 +314,9 @@ impl Style {
     #[must_use]
     pub fn same_layout(&self, other: &Self) -> bool {
         let Self {
+            // Timing declarations do not change target layout.
+            transition_duration: _,
+            transition_easing: _,
             // Flex main axis: places and sizes children.
             direction,
             // Distributes main-axis free space: moves children.

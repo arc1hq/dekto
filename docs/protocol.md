@@ -1,4 +1,4 @@
-# Tansy protocol version 15
+# Tansy protocol version 16
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":15,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":15}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":16,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":16}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -219,7 +219,7 @@ mode with the other in one patch is legal. Separate ops cannot temporarily
 violate this rule, even if a later op would fix it. Failure rolls back the
 whole batch.
 
-The native windowing contract in version 15 is:
+The native windowing contract in version 16 is:
 
 - Each direct child is one row, in child order. Rows lie back to back along
   `axis`, separated by the list's `gap`, inside its padding box.
@@ -398,7 +398,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":15,"ops":[]}`. Both fields are required.
+A Batch is `{"version":16,"ops":[]}`. Both fields are required.
 
 | Op              | Exact example                                                                                              | Semantics                                                                                     |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -419,7 +419,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 15,
+  "version": 16,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -461,6 +461,8 @@ Initial mount example:
 | background                                   | Color                                                                                 | transparent [0,0,0,0]                     |
 | border_width, border_radius                  | nonnegative number                                                                    | 0                                         |
 | border_color                                 | Color                                                                                 | transparent [0,0,0,0]                     |
+| transition_duration                          | integer milliseconds in 0..=10000                                                     | 0 (no transition)                         |
+| transition_easing                            | `"linear"`, `"ease_in"`, `"ease_out"`, `"ease_in_out"`                                | ease_in_out                               |
 | opacity                                      | number in 0..1                                                                        | 1                                         |
 | color                                        | Color                                                                                 | inherited or [0,0,0,255]                  |
 | font_size                                    | nonnegative points                                                                    | inherited or 14                           |
@@ -470,6 +472,9 @@ Initial mount example:
 | overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
 | cursor                                       | `"default"`, `"pointer"`, `"text"`                                                    | the platform arrow                        |
 
+- Transition fields are ordinary Style fields, including in focus, hover and pressed overlays. The after-change effective style supplies the transition, so an overlay can fade in and out with different timing. JS uses `transitionDuration` and `transitionEasing`.
+- Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
+- Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The current renderer accepts and stores transition fields but still applies every change instantly; animated transitions are not implemented yet.
 - Text-only fields on Views are stored without effect, and so is `overflow` on Text.
 - `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
@@ -818,7 +823,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":15}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":16}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -902,3 +907,5 @@ native measured placeholders and budgeted convergence. Existing fixed declaratio
 keep their wire shape; update version constants in bundles and native binaries
 together. Both modes use keyed commit anchoring; changing mode or axis resets to
 the new mode's clamped start. There is no version fallback or new host function.
+
+Version 16 adds `transition_duration` and `transition_easing` Style fields, including overlay declarations, with bounded whole-millisecond durations and native easing curves. The renderer does not animate them yet.

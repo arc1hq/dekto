@@ -122,15 +122,16 @@ pub struct Props {
 
 // These records travel through every mount, including non-list trees. Keep cold list
 // data out of line: larger inline records measurably regress first-mount throughput.
-// Props was exactly 384 bytes before accessibility; its one out-of-line pointer adds 8.
-const _: () = assert!(size_of::<Props>() <= 392);
+// Accessibility added 8 bytes to 384; transition declarations add 8 aligned bytes.
+const _: () = assert!(size_of::<Props>() <= 400);
 // Every op of every mount has this size, so Patch keeps input-only fields out of line.
 // `Op::Patch` is the largest variant: an 8-byte id plus `PropsPatch`. Before inputs,
 // `PropsPatch` held 413 bytes padded to 416; the one-pointer input group makes it 421,
 // padded to 424. Image adds a second pointer, taking Op from 432 to 440 bytes. The
 // out-of-line accessibility patch adds a third, taking it to 448 (`Patch<Box<_>>` inline
 // would cost 16, because `Box` has a single niche and `Patch` needs two).
-const _: () = assert!(size_of::<Op>() <= 448);
+// Inline transition declarations add another 8 aligned bytes, taking Op to 456.
+const _: () = assert!(size_of::<Op>() <= 456);
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.

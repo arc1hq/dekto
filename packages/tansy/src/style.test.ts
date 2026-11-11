@@ -275,3 +275,46 @@ test("absent styles and overlays share an immutable empty declaration", () => {
     empty,
   );
 });
+
+test("transition declarations normalize and overlays keep only their own timing", () => {
+  const base = StyleSheet.create({
+    base: { transitionDuration: 150, transitionEasing: "ease_in" },
+  }).base;
+  expect(normalizeStyle(base, "View")).toEqual({
+    transition_duration: 150,
+    transition_easing: "ease_in",
+  });
+  expect(normalizeStyle({}, "View")).toEqual({});
+  for (const prop of ["focusStyle", "hoverStyle", "pressedStyle"] as const) {
+    expect(
+      normalizeOverlay(base, { transitionDuration: 0 }, "View", prop),
+    ).toEqual({ transition_duration: 0 });
+  }
+  for (const easing of [
+    "linear",
+    "ease_in",
+    "ease_out",
+    "ease_in_out",
+  ] as const) {
+    expect(
+      normalizeStyle(
+        { transitionDuration: 10000, transitionEasing: easing },
+        "Text",
+      ),
+    ).toEqual({ transition_duration: 10000, transition_easing: easing });
+  }
+});
+for (const value of [-1, 1.5, 10001, NaN, Infinity, "150", null]) {
+  test(`rejects invalid transition duration ${value}`, () => {
+    expect(() =>
+      normalizeStyle({ ["transitionDuration" as string]: value }, "View"),
+    ).toThrow(/transitionDuration/);
+  });
+}
+test("rejects unknown and wrong-type transition easing", () => {
+  for (const value of ["ease", 1, null]) {
+    expect(() =>
+      normalizeStyle({ ["transitionEasing" as string]: value }, "View"),
+    ).toThrow(/transitionEasing/);
+  }
+});

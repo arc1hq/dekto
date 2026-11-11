@@ -140,9 +140,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 15, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 16, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(15);
+      expect(ack.version).toBe(16);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -1819,3 +1819,30 @@ scenario("list-estimate", (runtime) => {
   runtime.drain();
   expect(runtime.batches).toHaveLength(2);
 });
+
+for (const field of ["transitionDuration", "transitionEasing"] as const) {
+  test(`changing only ${field} emits one patch and unchanged emits none`, () => {
+    const runtime = realm(script);
+    const before = field === "transitionDuration" ? 100 : "ease_in";
+    const after = field === "transitionDuration" ? 200 : "ease_out";
+    runtime.api.props({ [field]: before });
+    runtime.drain();
+    runtime.api.props({ [field]: after });
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(2);
+    const wireField =
+      field === "transitionDuration"
+        ? "transition_duration"
+        : "transition_easing";
+    expect(runtime.batches[1]?.ops).toEqual([
+      {
+        op: "patch",
+        id: 65536,
+        props: { style: { set: { [wireField]: after } } },
+      },
+    ]);
+    runtime.api.props({ [field]: after });
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(2);
+  });
+}
