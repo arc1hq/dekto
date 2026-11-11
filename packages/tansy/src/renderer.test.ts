@@ -2512,3 +2512,93 @@ test("a later range request replaces an earlier one before commit", () => {
     mounted: [{ start: 1, count: 2 }],
   });
 });
+
+/** Core's per-batch op limit (`tansy_core::MAX_OPS`); a larger batch is fatal. */
+const CORE_MAX_OPS = 100_000;
+
+test("a large insertion inside the mounted window mounts a bounded reservoir", () => {
+  const runtime = realm(script);
+  const data = Array.from({ length: 200 }, (_, index) => `r${index}`);
+  runtime.api.windowList(data, { initialNumToRender: 50 });
+  runtime.drain();
+  const inserted = Array.from({ length: 100_000 }, (_, index) => `n${index}`);
+  runtime.api.windowList(
+    [...data.slice(0, 20), ...inserted, ...data.slice(20)],
+    { initialNumToRender: 50 },
+  );
+  runtime.drain();
+  expect(runtime.errors).toEqual([]);
+  // Every committed batch has passed the wire schema in `realm`.
+  expect(runtime.batches).toHaveLength(2);
+  const batch = runtime.batches[1];
+  expect(batch?.ops.length).toBeLessThan(CORE_MAX_OPS);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 2,
+      count: 100_200,
+      mounted: [{ start: 0, count: 512 }],
+      splices: [{ at: 20, remove: 0, insert: 100_000 }],
+    },
+  ]);
+  // Rows 20..49 left the reservoir; 492 inserted rows joined it.
+  const ops = batch?.ops ?? [];
+  expect(ops.filter((op) => op.op === "destroy")).toHaveLength(30);
+  expect(
+    ops.filter((op) => op.op === "create" && "view" in op.kind),
+  ).toHaveLength(2 * 492);
+});
+
+test("a coarse 10 to 1M data replacement mounts a bounded reservoir", () => {
+  const runtime = realm(script);
+  const data = Array.from({ length: 10 }, (_, index) => `r${index}`);
+  runtime.api.windowList(data);
+  runtime.drain();
+  const next = Array.from({ length: 1_000_000 }, (_, index) =>
+    index === 0 ? "r0" : `n${index}`,
+  );
+  runtime.api.windowList(next);
+  runtime.drain();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops.length).toBeLessThan(CORE_MAX_OPS);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: 65536,
+      revision: 2,
+      count: 1_000_000,
+      mounted: [{ start: 0, count: 512 }],
+      splices: [{ at: 1, remove: 9, insert: 999_999 }],
+    },
+  ]);
+});
+
+test("range requests past the committed count are ignored and valid ones still apply", () => {
+  const runtime = realm(script);
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 });
+  runtime.drain();
+  const list = windowedListId(runtime);
+  listRange(runtime, list, { revision: 1, start: 4, end: 7, focus: null });
+  runtime.drain();
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: 6 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.errors).toEqual([]);
+  listRange(runtime, list, { revision: 1, start: 4, end: 6, focus: 0 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: list,
+      revision: 1,
+      count: 6,
+      mounted: [
+        { start: 0, count: 1 },
+        { start: 4, count: 2 },
+      ],
+    },
+  ]);
+});

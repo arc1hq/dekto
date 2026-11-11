@@ -15,7 +15,11 @@ import { MAX_LAYOUT_POINTS, type StyleInput, type ViewStyle } from "./style.js";
 interface ListCommonProps<T> {
   /** Mount only the requested reservoir of rows. Changing mode remounts the list. */
   windowed?: boolean;
-  /** Initial mounted row count in windowed mode; defaults to 10. */
+  /**
+   * Initial mounted row count in windowed mode; defaults to 10. Honoured as given,
+   * even above the 512-row native request cap; mounting that many rows in one
+   * commit is the app's choice.
+   */
   initialNumToRender?: number;
   /** Items retained by React in source order. */
   data: readonly T[];
@@ -132,12 +136,23 @@ function renderList<T>(
   );
 }
 
-/** Rejects requests against another committed order and avoids redundant updates. */
+/**
+ * Rejects requests against another committed order and avoids redundant updates.
+ * A request whose range ends past the committed count or whose focus is not a row
+ * of it is ignored, not clamped: it was computed against another declaration (for
+ * example a reused revision after the list left and re-entered windowed mode), and
+ * native requests again against the current one.
+ */
 export function requestedListWindow(
   request: ListRangeRequest,
-  committed: { revision: number; window: ListWindow },
+  committed: { revision: number; count: number; window: ListWindow },
 ): ListWindow | undefined {
   if (request.revision !== committed.revision) return undefined;
+  if (
+    request.end > committed.count ||
+    (request.focus !== null && request.focus >= committed.count)
+  )
+    return undefined;
   const previous = committed.window;
   if (
     request.start === previous.start &&
@@ -174,6 +189,9 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
   const committed = useRef<CommittedList<T> | null>(null);
   const initialNumToRender =
     props.initialNumToRender ?? DEFAULT_INITIAL_NUM_TO_RENDER;
+  // Only this initial reservoir (first mount, or data arriving into an empty list)
+  // may exceed MAX_REQUEST_ROWS, as the app asked. After that, mapWindow never lets an
+  // edit grow the window past the larger of its current length and that cap.
   const initialWindow = (count: number): ListWindow => ({
     start: 0,
     end: Math.min(count, initialNumToRender),
@@ -233,6 +251,7 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
           return previousRequest;
         const next = requestedListWindow(request, {
           revision: latest.revision,
+          count: latest.data.length,
           window:
             previousRequest.revision === latest.revision
               ? previousRequest.window

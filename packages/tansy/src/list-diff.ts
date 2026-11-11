@@ -1,3 +1,5 @@
+import { MAX_REQUEST_ROWS } from "./protocol.js";
+
 /** A nonempty edit in ascending final coordinates; inserted rows come from next. */
 export interface ListSplice {
   readonly at: number;
@@ -157,6 +159,11 @@ export function diff<T>(
  * insertions at end stay outside. Removed starts collapse after inserted rows;
  * removed ends collapse before them. A completely removed window becomes empty.
  * Focus follows its surviving row, or becomes null on removal (including a move).
+ * The result is never longer than the larger of the input's length and
+ * `MAX_REQUEST_ROWS`; otherwise one large insertion strictly inside would mount
+ * every inserted row in a single commit. The bound applies once, after all splices,
+ * by cutting the end and keeping the start, so a mapping that already fits it is
+ * returned exactly. A focus row cut out of the range stays pinned as its own run.
  * Runs in O(splices), without mutating either input or visiting mounted rows.
  */
 export function mapWindow(
@@ -164,6 +171,7 @@ export function mapWindow(
   splices: readonly ListSplice[],
 ): ListWindow {
   let { start, end, focus } = window;
+  const bound = Math.max(end - start, MAX_REQUEST_ROWS);
   for (const { at, remove, insert } of splices) {
     const removedEnd = at + remove;
     const delta = insert - remove;
@@ -175,5 +183,5 @@ export function mapWindow(
     if (focus !== null && focus >= at)
       focus = focus < removedEnd ? null : focus + delta;
   }
-  return { start, end, focus };
+  return { start, end: Math.min(end, start + bound), focus };
 }

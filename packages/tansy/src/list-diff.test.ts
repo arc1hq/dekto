@@ -5,6 +5,7 @@ import {
   type ListWindow,
   mapWindow,
 } from "./list-diff.js";
+import { MAX_REQUEST_ROWS } from "./protocol.js";
 
 interface Row {
   key: number;
@@ -351,5 +352,59 @@ test("window mapping follows diff's kept rows and treats a moved focus as remove
     start: 0,
     end: 2,
     focus: 0,
+  });
+});
+
+test("an insertion strictly inside a window grows it to the request cap at most", () => {
+  expect(
+    mapWindow({ start: 100, end: 150, focus: null }, [
+      { at: 120, remove: 0, insert: 100_000 },
+    ]),
+  ).toEqual({ start: 100, end: 100 + MAX_REQUEST_ROWS, focus: null });
+  // The focus keeps following its row; past the trimmed end it is a separate pin.
+  expect(
+    mapWindow({ start: 100, end: 150, focus: 140 }, [
+      { at: 120, remove: 0, insert: 100_000 },
+    ]),
+  ).toEqual({ start: 100, end: 100 + MAX_REQUEST_ROWS, focus: 100_140 });
+});
+
+test("growth up to the request cap maps exactly as without a bound", () => {
+  const small = { start: 10, end: 20, focus: null };
+  const fits = MAX_REQUEST_ROWS - 10;
+  expect(mapWindow(small, [{ at: 15, remove: 0, insert: fits }])).toEqual({
+    start: 10,
+    end: 20 + fits,
+    focus: null,
+  });
+  expect(mapWindow(small, [{ at: 15, remove: 0, insert: fits + 1 }])).toEqual({
+    start: 10,
+    end: 10 + MAX_REQUEST_ROWS,
+    focus: null,
+  });
+});
+
+test("a window already longer than the request cap keeps its own length as the bound", () => {
+  const long = { start: 0, end: 2 * MAX_REQUEST_ROWS, focus: null };
+  expect(mapWindow(long, [{ at: 5, remove: 0, insert: 50_000 }])).toEqual(long);
+  // Shrinking still maps exactly; the bound never lengthens a window.
+  expect(mapWindow(long, [{ at: 5, remove: 100, insert: 0 }])).toEqual({
+    start: 0,
+    end: 2 * MAX_REQUEST_ROWS - 100,
+    focus: null,
+  });
+});
+
+test("a coarse 10 to 1M replacement sharing one key maps to a bounded window", () => {
+  const before = Array.from({ length: 10 }, (_, index) => `k${index}`);
+  const after = Array.from({ length: 1_000_000 }, (_, index) =>
+    index === 0 ? "k0" : `n${index}`,
+  );
+  const splices = diff(before, after, (key) => key);
+  expect(splices).toEqual([{ at: 1, remove: 9, insert: 999_999 }]);
+  expect(mapWindow({ start: 0, end: 10, focus: null }, splices)).toEqual({
+    start: 0,
+    end: MAX_REQUEST_ROWS,
+    focus: null,
   });
 });

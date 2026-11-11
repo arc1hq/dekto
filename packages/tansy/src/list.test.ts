@@ -171,6 +171,7 @@ for (const value of [-1, 1.5, NaN, Infinity, "2", null]) {
 test("range requests reject stale revisions and identical windows", () => {
   const committed = {
     revision: 3,
+    count: 50,
     window: { start: 10, end: 20, focus: null },
   };
   expect(
@@ -188,6 +189,36 @@ test("range requests reject stale revisions and identical windows", () => {
       committed,
     ),
   ).toEqual({ start: 30, end: 40, focus: 15 });
+});
+
+test("range requests outside the committed count are ignored, not clamped", () => {
+  const committed = {
+    revision: 3,
+    count: 50,
+    window: { start: 10, end: 20, focus: null },
+  };
+  for (const request of [
+    { start: 40, end: 51, focus: null },
+    { start: 60, end: 60, focus: null },
+    { start: 30, end: 40, focus: 50 },
+    { start: 30, end: 40, focus: 1000 },
+  ])
+    expect(
+      requestedListWindow({ revision: 3, ...request }, committed),
+    ).toBeUndefined();
+  // The last row and the full extent remain requestable.
+  expect(
+    requestedListWindow(
+      { revision: 3, start: 0, end: 50, focus: 49 },
+      committed,
+    ),
+  ).toEqual({ start: 0, end: 50, focus: 49 });
+  expect(
+    requestedListWindow(
+      { revision: 3, start: 0, end: 0, focus: null },
+      { ...committed, count: 0 },
+    ),
+  ).toEqual({ start: 0, end: 0, focus: null });
 });
 
 test("runs include a pin before or after the reservoir exactly once", () => {
