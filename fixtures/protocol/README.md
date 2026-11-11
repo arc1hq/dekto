@@ -4,7 +4,7 @@ Each JSON file is an independent runtime session:
 `{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
 Register roots in order, then process steps in order on the same Tree.
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
-An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 10 stable codes);
+An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 11 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
 
 Snapshots include every retained node in ascending ID order, including detached
@@ -29,3 +29,8 @@ Startup and Acknowledgement messages. Native state semantics are tested in Rust,
 `hover.json` covers `hover_style` and `pressed_style` on Views, paragraphs and inline spans (set, replace, reset, keep, and an empty overlay equal to none), the `cursor` style field, `kind` apply errors for overlay patches on raw text and roots, and decode errors for null, unknown and invalid overlay values and cursors. Serde accepts a JSON array where a style object is expected (derived struct decoding takes sequences), while the live decoder and the schema reject it, so that case is tested per decoder instead.
 
 `keyboard-events.json` and `text-events.json` hold an `events` array instead of steps: each entry is `{ "event": Event }` or `{ "event": unknown, "decode_error": true }`. Rust decodes every event and re-encodes each valid one to the identical JSON, both with serde and with the live QuickJS encoder; TypeScript checks the decode outcome with `eventSchema`. `text-events.json` covers `change_text` selections and composing ranges (including empty ones and `null`) around multi-byte and surrogate-pair text, the largest revision, and rejected revisions, selections, composing values (booleans, arrays, reversed, out-of-range and pair-splitting ranges, a missing field), text types, unknown fields and contradictory priorities. Oversize text (more than 1 MiB) and unpaired surrogates (which serde_json refuses to parse, so the file would not load in Rust) are tested in each language's unit tests instead. Delivery order and coalescing are transport semantics, implemented and tested in Rust only.
+
+`image.json` also declares compact `source_boundaries` cases. TypeScript schema and
+live-engine tests expand them to limit and limit+1 strings, avoiding checked-in
+eleven-megabyte data strings. Image transaction and batch/retained budget edges
+are covered by `crates/tansy-core/tests/image.rs`.

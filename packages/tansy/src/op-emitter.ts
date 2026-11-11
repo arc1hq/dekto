@@ -1,5 +1,6 @@
 import type { Host } from "./host.js";
 import {
+  type Kind,
   type Op,
   PROTOCOL_VERSION,
   type Props,
@@ -15,6 +16,7 @@ import {
   type ParentNode,
   type RawNode,
   unlink,
+  validateImageProps,
 } from "./shadow-tree.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
@@ -96,17 +98,31 @@ export function createEmitter(
         const scroll = current.props.scroll ?? "none";
         if (current.type === "View" && scroll !== "none") props.scroll = scroll;
       }
-      ops.push({
-        op: "create",
-        id: nativeId(current),
-        kind:
-          current.type === "Raw"
+      const kind: Kind =
+        current.type === "Image"
+          ? {
+              image: {
+                ...props,
+                source: { request: current.request, value: current.source },
+                ...(current.props.resizeMode === undefined
+                  ? {}
+                  : { resize_mode: current.props.resizeMode }),
+                ...(current.props.onLoadStart ? { load_start: true } : {}),
+                ...(current.props.onLoad ? { load: true } : {}),
+                ...(current.props.onError ? { error: true } : {}),
+              },
+            }
+          : current.type === "Raw"
             ? { raw: current.hidden ? "" : current.text }
             : current.type === "TextInput"
               ? { text_input: props }
               : current.type === "Text"
                 ? { text: props }
-                : { view: props },
+                : { view: props };
+      ops.push({
+        op: "create",
+        id: nativeId(current),
+        kind,
       });
       // An explicit stack keeps deep declarative trees off the interpreter stack.
       if (current.type === "Raw") continue;
@@ -260,6 +276,38 @@ export function createEmitter(
         inputPatch.change_text = { set: Boolean(props.onChangeText) };
       if (Boolean(props.onSubmit) !== Boolean(instance.props.onSubmit))
         inputPatch.submit = { set: Boolean(props.onSubmit) };
+    }
+    if (instance.type === "Image") {
+      const source = validateImageProps(props, {
+        style,
+        hoverStyle,
+        focusStyle,
+        pressedStyle,
+      });
+      const previous = instance.source;
+      if (
+        source.bundle !== previous.bundle ||
+        source.file !== previous.file ||
+        source.data !== previous.data
+      ) {
+        const request = instance.request + 1;
+        if (!Number.isSafeInteger(request))
+          throw new Error("Image request space exhausted; restart runtime");
+        instance.request = request;
+        instance.source = source;
+        inputPatch.source = { set: { request, value: source } };
+      }
+      if (
+        (props.resizeMode ?? "contain") !==
+        (instance.props.resizeMode ?? "contain")
+      )
+        inputPatch.resize_mode = { set: props.resizeMode ?? "contain" };
+      if (Boolean(props.onLoadStart) !== Boolean(instance.props.onLoadStart))
+        inputPatch.load_start = { set: Boolean(props.onLoadStart) };
+      if (Boolean(props.onLoad) !== Boolean(instance.props.onLoad))
+        inputPatch.load = { set: Boolean(props.onLoad) };
+      if (Boolean(props.onError) !== Boolean(instance.props.onError))
+        inputPatch.error = { set: Boolean(props.onError) };
     }
     instance.props = props;
     instance.style = style;

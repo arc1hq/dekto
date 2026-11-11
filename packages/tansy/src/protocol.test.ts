@@ -1,6 +1,6 @@
-import { MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { MAX_KEY_BYTES, MAX_TEXT_BYTES } from "./protocol.js";
 import {
   acknowledgementSchema,
   applyErrorSchema,
@@ -125,7 +125,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 10,
+          version: 11,
           ops: [
             {
               op: "create",
@@ -236,4 +236,31 @@ describe("change_text event schema", () => {
     ])
       expect(parses({ revision })).toBe(false);
   });
+});
+
+test("shared Image source byte boundaries", () => {
+  const fixture: { source_boundaries: { variant: string; limit: number }[] } =
+    JSON.parse(readFileSync(new URL("image.json", directory), "utf8"));
+  for (const { variant, limit } of fixture.source_boundaries) {
+    for (const excess of [0, 1]) {
+      const batch = {
+        version: 11,
+        ops: [
+          {
+            op: "create",
+            id: 65536,
+            kind: {
+              image: {
+                source: {
+                  request: 1,
+                  value: { [variant]: "a".repeat(limit + excess) },
+                },
+              },
+            },
+          },
+        ],
+      };
+      expect(isBatch(batch)).toBe(excess === 0);
+    }
+  }
 });

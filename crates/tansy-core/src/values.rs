@@ -6,6 +6,9 @@ pub const MAX_MAGNITUDE: f64 = 16_777_216.0;
 /// Typed construction constraints; decoders add paths at their own boundary.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ValueError {
+    /// Pixel dimensions must fit the loader limits.
+    #[error("image dimension must be in 1..4096")]
+    ImageDimension,
     /// Invalid list measurement, with the field and its full constraint.
     #[error("{field}: {value} must be {constraint}")]
     ListNumber {

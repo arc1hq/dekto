@@ -5,6 +5,12 @@ use crate::NodeId;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Resource {
+    /// Bytes in one image source.
+    ImageBytes,
+    /// Source bytes carried by a batch.
+    BatchImageBytes,
+    /// Source bytes retained in the tree.
+    TotalImageBytes,
     /// Root-relative nesting depth.
     Depth,
     /// Retained nodes.
@@ -22,6 +28,9 @@ pub enum Resource {
 impl std::fmt::Display for Resource {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::ImageBytes => "image_bytes",
+            Self::BatchImageBytes => "batch_image_bytes",
+            Self::TotalImageBytes => "total_image_bytes",
             Self::Depth => "depth",
             Self::Nodes => "nodes",
             Self::Ops => "ops",
@@ -40,6 +49,18 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Request decreased or changed source reused the committed request identity.
+    #[error("image request reused at {id:?}")]
+    ImageRequest {
+        /// Rejected node.
+        id: NodeId,
+    },
+    /// Required image source cannot be reset.
+    #[error("image source reset at {id:?}")]
+    ImageSource {
+        /// Rejected node.
+        id: NodeId,
+    },
     /// Controlled input mode is reserved for a later protocol stage.
     #[error("controlled input is unsupported at {id:?}")]
     InputMode {

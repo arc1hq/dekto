@@ -12,7 +12,7 @@ import { normalizeStyle, StyleSheet } from "./style.js";
 function harness() {
   const batches: Batch[] = [];
   const host: Host = {
-    startup: { version: 10, roots: [0] },
+    startup: { version: 11, roots: [0] },
     acknowledge() {},
     listen() {},
     commit(batch) {
@@ -164,7 +164,7 @@ test("percentage and signed edge bounds retain the source key and value", () => 
   ).toEqual([-16777216, -16777216, -16777216, -16777216]);
   expect(
     batchSchema.safeParse({
-      version: 10,
+      version: 11,
       ops: [
         {
           op: "create",

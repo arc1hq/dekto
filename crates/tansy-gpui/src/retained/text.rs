@@ -245,7 +245,8 @@ pub(crate) struct PaintedLines {
 fn props(node: NodeRef<'_>) -> &tansy_core::Props {
     match node.kind() {
         NodeKind::Element(Kind::Text(props)) => props,
-        NodeKind::Root | NodeKind::Element(Kind::View(_) | Kind::Raw(_) | Kind::TextInput(_)) => {
+        NodeKind::Root
+        | NodeKind::Element(Kind::View(_) | Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_)) => {
             unreachable!("paragraph state belongs to a Text node")
         }
     }

@@ -16,6 +16,8 @@ enum Segment {
 #[derive(Debug)]
 pub(crate) enum Budget {
     StringBytes,
+    ImageBytes,
+    BatchImageBytes,
     TextBytes,
     BatchTextBytes,
     ArrayEntries,
@@ -23,6 +25,8 @@ pub(crate) enum Budget {
 impl std::fmt::Display for Budget {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::ImageBytes => "image_bytes",
+            Self::BatchImageBytes => "batch_image_bytes",
             Self::StringBytes => "string bytes",
             Self::TextBytes => "text_bytes",
             Self::BatchTextBytes => "batch_text_bytes",
@@ -112,6 +116,17 @@ fn engine(error: rquickjs::Error) -> DecodeError {
 }
 
 pub(crate) struct Keys {
+    image: Persistent<Atom<'static>>,
+    source: Persistent<Atom<'static>>,
+    request: Persistent<Atom<'static>>,
+    bundle: Persistent<Atom<'static>>,
+    file: Persistent<Atom<'static>>,
+    data: Persistent<Atom<'static>>,
+    resize_mode: Persistent<Atom<'static>>,
+    load_start: Persistent<Atom<'static>>,
+    load: Persistent<Atom<'static>>,
+    error: Persistent<Atom<'static>>,
+
     create: Persistent<Atom<'static>>,
     patch: Persistent<Atom<'static>>,
     append: Persistent<Atom<'static>>,
@@ -186,6 +201,17 @@ pub(crate) struct Keys {
 impl Keys {
     pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
         Ok(Self {
+            image: Persistent::save(ctx, Atom::from_str(ctx.clone(), "image")?),
+            source: Persistent::save(ctx, Atom::from_str(ctx.clone(), "source")?),
+            request: Persistent::save(ctx, Atom::from_str(ctx.clone(), "request")?),
+            bundle: Persistent::save(ctx, Atom::from_str(ctx.clone(), "bundle")?),
+            file: Persistent::save(ctx, Atom::from_str(ctx.clone(), "file")?),
+            data: Persistent::save(ctx, Atom::from_str(ctx.clone(), "data")?),
+            resize_mode: Persistent::save(ctx, Atom::from_str(ctx.clone(), "resize_mode")?),
+            load_start: Persistent::save(ctx, Atom::from_str(ctx.clone(), "load_start")?),
+            load: Persistent::save(ctx, Atom::from_str(ctx.clone(), "load")?),
+            error: Persistent::save(ctx, Atom::from_str(ctx.clone(), "error")?),
+
             create: Persistent::save(ctx, Atom::from_str(ctx.clone(), "create")?),
             patch: Persistent::save(ctx, Atom::from_str(ctx.clone(), "patch")?),
             append: Persistent::save(ctx, Atom::from_str(ctx.clone(), "append")?),
@@ -271,6 +297,7 @@ enum Scrollable {
 struct Decoder<'keys, const STRICT: bool = true> {
     keys: &'keys Keys,
     text_left: usize,
+    image_left: usize,
 }
 fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
     if value.is_array() || value.is_function() {
@@ -546,9 +573,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.text,
                 &self.keys.raw,
                 &self.keys.text_input,
+                &self.keys.image,
             ],
         )?;
         match present {
+            16 => self
+                .image(self.get(&object, &self.keys.image)?)
+                .map(|image| Kind::Image(Box::new(image)))
+                .field("image"),
             1 => Ok(Kind::View(
                 self.props(
                     self.get(&object, &self.keys.view).field("view")?,
@@ -674,6 +706,90 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
         Ok(result)
     }
+    fn image_source(&mut self, value: Value<'_>) -> Result<tansy_core::ImageRequest, DecodeError> {
+        let object = self.fields(value, &[&self.keys.request, &self.keys.value])?;
+        let request =
+            tansy_core::ImageRequestId::new(integer(self.get(&object, &self.keys.request)?)?)
+                .map_err(|error| fail(error.into()))?;
+        let (source, present) = self.scan(
+            self.get(&object, &self.keys.value)?,
+            &[&self.keys.bundle, &self.keys.file, &self.keys.data],
+        )?;
+        let (key, cap) = match present {
+            1 => (&self.keys.bundle, tansy_core::MAX_IMAGE_PATH_BYTES),
+            2 => (&self.keys.file, tansy_core::MAX_IMAGE_PATH_BYTES),
+            4 => (&self.keys.data, tansy_core::MAX_IMAGE_DATA_BYTES),
+            _ => return Err(fail(Reason::VariantCount)),
+        };
+        let source =
+            text(self.get(&source, key)?, cap.min(self.image_left)).map_err(|mut error| {
+                if matches!(error.reason, Reason::Budget(_)) {
+                    error.reason = Reason::Budget(if self.image_left < cap {
+                        Budget::BatchImageBytes
+                    } else {
+                        Budget::ImageBytes
+                    });
+                }
+                error
+            })?;
+        self.image_left -= source.len();
+        let value = match present {
+            1 => tansy_core::ImageSource::Bundle(source),
+            2 => tansy_core::ImageSource::File(source),
+            _ => tansy_core::ImageSource::Data(source),
+        };
+        Ok(tansy_core::ImageRequest { request, value })
+    }
+
+    fn resize_mode(value: Value<'_>) -> Result<tansy_core::ResizeMode, DecodeError> {
+        match text(value, 16)?.as_str() {
+            "contain" => Ok(tansy_core::ResizeMode::Contain),
+            "cover" => Ok(tansy_core::ResizeMode::Cover),
+            "stretch" => Ok(tansy_core::ResizeMode::Stretch),
+            "center" => Ok(tansy_core::ResizeMode::Center),
+            _ => Err(fail(Reason::UnknownVariant)),
+        }
+    }
+
+    fn image(&mut self, value: Value<'_>) -> Result<tansy_core::ImageProps, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.style,
+                &self.keys.hover_style,
+                &self.keys.pressed_style,
+                &self.keys.press,
+                &self.keys.hidden,
+                &self.keys.focus_style,
+                &self.keys.focusable,
+                &self.keys.source,
+                &self.keys.resize_mode,
+                &self.keys.load_start,
+                &self.keys.load,
+                &self.keys.error,
+            ],
+        )?;
+        if present & (1 << 7) == 0 {
+            return Err(fail(Reason::MissingField)).field("source");
+        }
+        Ok(tansy_core::ImageProps {
+            props: self.common_props(&object, present, Scrollable::No, false)?,
+            source: std::sync::Arc::new(
+                self.image_source(self.get(&object, &self.keys.source)?)
+                    .field("source")?,
+            ),
+            resize_mode: if present & (1 << 8) != 0 {
+                Self::resize_mode(self.get(&object, &self.keys.resize_mode)?)?
+            } else {
+                tansy_core::ResizeMode::default()
+            },
+            load_start: present & (1 << 9) != 0
+                && boolean(self.get(&object, &self.keys.load_start)?)?,
+            load: present & (1 << 10) != 0 && boolean(self.get(&object, &self.keys.load)?)?,
+            error: present & (1 << 11) != 0 && boolean(self.get(&object, &self.keys.error)?)?,
+        })
+    }
+
     fn input(&mut self, value: Value<'_>) -> Result<tansy_core::TextInputProps, DecodeError> {
         let input_keys = [
             &self.keys.style,
@@ -805,8 +921,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             decode(self, self.get(&object, &self.keys.set).field("set")?).field("set")?,
         ))
     }
-    fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
-        let (object, present) = self.scan(
+    fn scan_props_patch<'js>(&self, value: Value<'js>) -> Result<(Object<'js>, u32), DecodeError> {
+        self.scan(
             value,
             &[
                 &self.keys.style,
@@ -825,8 +941,17 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.value,
                 &self.keys.change_text,
                 &self.keys.submit,
+                &self.keys.source,
+                &self.keys.resize_mode,
+                &self.keys.load_start,
+                &self.keys.load,
+                &self.keys.error,
             ],
-        )?;
+        )
+    }
+
+    fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
+        let (object, present) = self.scan_props_patch(value)?;
         let mut result = PropsPatch::default();
         if present & (1 << 0) != 0 {
             result.style = self
@@ -904,8 +1029,45 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("focusable")?;
         }
         result.input = self.input_patch(&object, present)?;
+        result.image = self.image_patch(&object, present)?;
         Ok(result)
     }
+    fn image_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: u32,
+    ) -> Result<Option<Box<tansy_core::ImagePatch>>, DecodeError> {
+        let mut image = tansy_core::ImagePatch::default();
+        if present & (1 << 16) != 0 {
+            image.source = self.patch(self.get(object, &self.keys.source)?, |decoder, value| {
+                decoder.image_source(value)
+            })?;
+        }
+        if present & (1 << 17) != 0 {
+            image.resize_mode = self
+                .patch(self.get(object, &self.keys.resize_mode)?, |_, value| {
+                    Self::resize_mode(value)
+                })?;
+        }
+        if present & (1 << 18) != 0 {
+            image.load_start = self
+                .patch(self.get(object, &self.keys.load_start)?, |_, value| {
+                    boolean(value)
+                })?;
+        }
+        if present & (1 << 19) != 0 {
+            image.load = self.patch(self.get(object, &self.keys.load)?, |_, value| {
+                boolean(value)
+            })?;
+        }
+        if present & (1 << 20) != 0 {
+            image.error = self.patch(self.get(object, &self.keys.error)?, |_, value| {
+                boolean(value)
+            })?;
+        }
+        Ok((!image.is_keep()).then(|| Box::new(image)))
+    }
+
     /// Decodes the flat input-only fields of a props patch into the boxed group, or
     /// `None` when none of them changes anything. Allocates only when one is present.
     fn input_patch(
@@ -1320,7 +1482,11 @@ pub(crate) fn acknowledgement(
     value: Value<'_>,
     keys: &Keys,
 ) -> Result<Acknowledgement, DecodeError> {
-    let decoder = Decoder::<true> { keys, text_left: 0 };
+    let decoder = Decoder::<true> {
+        keys,
+        text_left: 0,
+        image_left: 0,
+    };
     let object = decoder
         .fields(value, &[&keys.version])
         .field("acknowledge")?;
@@ -1344,6 +1510,7 @@ fn batch_impl<const STRICT: bool>(value: Value<'_>, keys: &Keys) -> Result<Batch
     let mut decoder = Decoder::<STRICT> {
         keys,
         text_left: MAX_BATCH_TEXT_BYTES,
+        image_left: tansy_core::MAX_BATCH_IMAGE_BYTES,
     };
     let object = decoder.fields(value, &[&keys.version, &keys.ops])?;
     let version = version(decoder.get(&object, &keys.version)?).field("version")?;

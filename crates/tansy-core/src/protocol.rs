@@ -114,9 +114,8 @@ const _: () = assert!(size_of::<Props>() <= 384);
 // Every op of every mount has this size, so Patch keeps input-only fields out of line.
 // `Op::Patch` is the largest variant: an 8-byte id plus `PropsPatch`. Before inputs,
 // `PropsPatch` held 413 bytes padded to 416; the one-pointer input group makes it 421,
-// padded to 424, so the guard moved from 424 to 432 (8 bytes, not the 144 that inline
-// input fields cost).
-const _: () = assert!(size_of::<Op>() <= 432);
+// padded to 424. Image adds a second pointer, taking Op from 432 to 440 bytes.
+const _: () = assert!(size_of::<Op>() <= 440);
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
@@ -157,6 +156,8 @@ impl TextInputPatch {
     serde(from = "props_patch::Wire", into = "props_patch::Wire")
 )]
 pub struct PropsPatch {
+    /// Image-only changes, stored out of line to keep common ops compact.
+    pub image: Option<Box<ImagePatch>>,
     /// Input-only changes. `None` and a patch whose fields are all `Keep` both mean
     /// that no input field changes. Any other value on a node that is not a
     /// `TextInput` is rejected by `Tree::apply` with a `kind` error.
@@ -232,6 +233,8 @@ impl Default for TextInputProps {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Kind {
+    /// Replaced leaf; this stage paints only its styled box.
+    Image(Box<ImageProps>),
     /// Container of views and paragraphs.
     View(Props),
     /// Focusable single-line input with no children.
@@ -473,6 +476,28 @@ pub struct Modifiers {
     serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum EventKind {
+    /// A committed image request began loading.
+    ImageLoadStart {
+        /// Request identity for stale-event rejection.
+        request: ImageRequestId,
+    },
+    /// Image metadata became ready (not a display acknowledgement).
+    ImageLoad {
+        /// Request identity.
+        request: ImageRequestId,
+        /// Validated pixel width.
+        width: ImageDimension,
+        /// Validated pixel height.
+        height: ImageDimension,
+    },
+    /// Image request failed without exposing source contents.
+    ImageError {
+        /// Request identity.
+        request: ImageRequestId,
+        /// Stable sanitized error code.
+        code: ImageErrorCode,
+    },
+
     /// Pointer or keyboard activation of an interested target.
     Press,
     /// Target gained focus.
@@ -510,6 +535,9 @@ impl EventKind {
     #[must_use]
     pub const fn priority(&self) -> Priority {
         match self {
+            Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
+                Priority::Default
+            }
             Self::Submit
             | Self::Press
             | Self::Focus
@@ -525,6 +553,9 @@ impl EventKind {
     #[must_use]
     pub const fn delivery(&self) -> Delivery {
         match self {
+            Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
+                Delivery::Ordered
+            }
             Self::Submit
             | Self::Press
             | Self::Focus
@@ -542,7 +573,13 @@ impl EventKind {
     #[must_use]
     pub fn payload_bytes(&self) -> usize {
         match self {
-            Self::Submit | Self::Press | Self::Focus | Self::Blur => 0,
+            Self::ImageLoadStart { .. }
+            | Self::ImageLoad { .. }
+            | Self::ImageError { .. }
+            | Self::Submit
+            | Self::Press
+            | Self::Focus
+            | Self::Blur => 0,
             Self::KeyDown { key, .. } | Self::KeyUp { key, .. } => key.as_str().len(),
             Self::ChangeText(change) => change.text().len(),
         }
@@ -857,6 +894,28 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         #[derive(serde::Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Input {
+            /// A committed image request began loading.
+            ImageLoadStart {
+                /// Request identity for stale-event rejection.
+                request: ImageRequestId,
+            },
+            /// Image metadata became ready (not a display acknowledgement).
+            ImageLoad {
+                /// Request identity.
+                request: ImageRequestId,
+                /// Validated pixel width.
+                width: ImageDimension,
+                /// Validated pixel height.
+                height: ImageDimension,
+            },
+            /// Image request failed without exposing source contents.
+            ImageError {
+                /// Request identity.
+                request: ImageRequestId,
+                /// Stable sanitized error code.
+                code: ImageErrorCode,
+            },
+
             Submit {},
             Press {},
             Focus {},
@@ -873,6 +932,17 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             ChangeText(TextChange),
         }
         Ok(match Input::deserialize(deserializer)? {
+            Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
+            Input::ImageLoad {
+                request,
+                width,
+                height,
+            } => Self::ImageLoad {
+                request,
+                width,
+                height,
+            },
+            Input::ImageError { request, code } => Self::ImageError { request, code },
             Input::Submit {} => Self::Submit,
             Input::Press {} => Self::Press,
             Input::Focus {} => Self::Focus,
@@ -949,6 +1019,17 @@ mod props_patch {
     #[serde(deny_unknown_fields)]
     pub(super) struct Wire {
         #[serde(default)]
+        source: super::Patch<super::ImageRequest>,
+        #[serde(default)]
+        resize_mode: super::Patch<super::ResizeMode>,
+        #[serde(default)]
+        load_start: super::Patch<bool>,
+        #[serde(default)]
+        load: super::Patch<bool>,
+        #[serde(default)]
+        error: super::Patch<bool>,
+
+        #[serde(default)]
         default_value: Patch<String>,
         #[serde(default)]
         placeholder: Patch<String>,
@@ -984,6 +1065,13 @@ mod props_patch {
 
     impl From<Wire> for PropsPatch {
         fn from(wire: Wire) -> Self {
+            let image = super::ImagePatch {
+                source: wire.source,
+                resize_mode: wire.resize_mode,
+                load_start: wire.load_start,
+                load: wire.load,
+                error: wire.error,
+            };
             let input = TextInputPatch {
                 default_value: wire.default_value,
                 placeholder: wire.placeholder,
@@ -996,6 +1084,7 @@ mod props_patch {
             Self {
                 // Patches without input fields, nearly all of them, allocate nothing.
                 input: (!input.is_keep()).then(|| Box::new(input)),
+                image: (!image.is_keep()).then(|| Box::new(image)),
                 style: wire.style,
                 hover_style: wire.hover_style,
                 focus_style: wire.focus_style,
@@ -1011,8 +1100,14 @@ mod props_patch {
 
     impl From<PropsPatch> for Wire {
         fn from(patch: PropsPatch) -> Self {
+            let image = patch.image.map(|image| *image).unwrap_or_default();
             let input = patch.input.map(|input| *input).unwrap_or_default();
             Self {
+                source: image.source,
+                resize_mode: image.resize_mode,
+                load_start: image.load_start,
+                load: image.load,
+                error: image.error,
                 default_value: input.default_value,
                 placeholder: input.placeholder,
                 editable: input.editable,
@@ -1135,5 +1230,318 @@ mod input_props {
                 submit: input.submit,
             }
         }
+    }
+}
+
+/// Maximum source path length; mirrors the bounded asset loader.
+pub const MAX_IMAGE_PATH_BYTES: usize = 4096;
+/// Longest JPEG header plus padded base64 for eight mebibytes.
+pub const MAX_IMAGE_DATA_BYTES: usize =
+    "data:image/jpeg;base64,".len() + (8 * 1024 * 1024usize).div_ceil(3) * 4;
+/// Source bytes carried by creates and replacements in one batch.
+pub const MAX_BATCH_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Source bytes retained by all image nodes, including detached nodes.
+pub const MAX_TOTAL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Exact source authority declaration; roots are native configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum ImageSource {
+    /// Relative path under the bundle asset root.
+    Bundle(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_path"))] String),
+    /// Relative path under the optional native file grant.
+    File(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_path"))] String),
+    /// Bounded data URI; content validation belongs to the later loader stage.
+    Data(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_data"))] String),
+}
+
+impl ImageSource {
+    /// Returns the source bytes without resolving or reading them.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Bundle(value) | Self::File(value) | Self::Data(value) => value,
+        }
+    }
+
+    /// Maximum UTF-8 bytes allowed for this source variant.
+    #[must_use]
+    pub const fn byte_limit(&self) -> usize {
+        match self {
+            Self::Data(_) => MAX_IMAGE_DATA_BYTES,
+            _ => MAX_IMAGE_PATH_BYTES,
+        }
+    }
+}
+
+/// Source and safe-integer request identity are replaced together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct ImageRequest {
+    /// Request identity, independent of the node identity space.
+    pub request: ImageRequestId,
+    /// Exact one-key source union.
+    pub value: ImageSource,
+}
+
+/// Geometry for the later pixel painting stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum ResizeMode {
+    /// Uniform minimum scale, centered; may upscale.
+    #[default]
+    Contain,
+    /// Uniform maximum scale, centered and clipped.
+    Cover,
+    /// Nonuniform scale to fill both axes.
+    Stretch,
+    /// Center with uniform scale down only.
+    Center,
+}
+
+/// Image declaration; no file access or decode occurs during application.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "image_props::Wire", into = "image_props::Wire")
+)]
+pub struct ImageProps {
+    /// Common style, input and visibility properties; padding is rejected.
+    pub props: Props,
+    /// Required source and request identity. Shared so subscription-only patches
+    /// cannot duplicate megabytes of unchanged data in the rollback journal.
+    pub source: std::sync::Arc<ImageRequest>,
+    /// Geometry, default contain.
+    pub resize_mode: ResizeMode,
+    /// Lifecycle subscription flags, independent of one another.
+    pub load_start: bool,
+    /// Interest in successful image metadata.
+    pub load: bool,
+    /// Interest in typed loading errors.
+    pub error: bool,
+}
+
+/// Image-only patch group; source reset is an application error.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ImagePatch {
+    /// Replace source and request together; reset is invalid.
+    pub source: Patch<ImageRequest>,
+    /// Keep, reset or replace geometry.
+    pub resize_mode: Patch<ResizeMode>,
+    /// Keep, reset or replace load-start interest.
+    pub load_start: Patch<bool>,
+    /// Keep, reset or replace load interest.
+    pub load: Patch<bool>,
+    /// Keep, reset or replace error interest.
+    pub error: Patch<bool>,
+}
+
+impl ImagePatch {
+    /// Whether the patch changes no image-only field.
+    #[must_use]
+    pub fn is_keep(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[cfg(feature = "serde")]
+mod image_props {
+    use super::{ImageProps, ImageRequest, Props, ResizeMode};
+
+    use crate::{Overlay, Style};
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    // Independent native event interests and common state flags.
+    #[allow(clippy::struct_excessive_bools)]
+    pub(super) struct Wire {
+        source: ImageRequest,
+        #[serde(default)]
+        resize_mode: ResizeMode,
+        #[serde(default)]
+        load_start: bool,
+        #[serde(default)]
+        load: bool,
+        #[serde(default)]
+        error: bool,
+        #[serde(default)]
+        style: Style,
+        #[serde(default)]
+        hover_style: Overlay,
+        #[serde(default)]
+        pressed_style: Overlay,
+        #[serde(default)]
+        focus_style: Overlay,
+        #[serde(default)]
+        press: bool,
+        #[serde(default)]
+        focusable: bool,
+        #[serde(default)]
+        hidden: bool,
+    }
+
+    impl From<Wire> for ImageProps {
+        fn from(wire: Wire) -> Self {
+            Self {
+                source: std::sync::Arc::new(wire.source),
+                resize_mode: wire.resize_mode,
+                load_start: wire.load_start,
+                load: wire.load,
+                error: wire.error,
+                props: Props {
+                    style: wire.style,
+                    hover_style: wire.hover_style,
+                    pressed_style: wire.pressed_style,
+                    focus_style: wire.focus_style,
+                    press: wire.press,
+                    focusable: wire.focusable,
+                    hidden: wire.hidden,
+                    ..Props::default()
+                },
+            }
+        }
+    }
+
+    impl From<ImageProps> for Wire {
+        fn from(image: ImageProps) -> Self {
+            Self {
+                source: std::sync::Arc::unwrap_or_clone(image.source),
+                resize_mode: image.resize_mode,
+                load_start: image.load_start,
+                load: image.load,
+                error: image.error,
+                style: image.props.style,
+                hover_style: image.props.hover_style,
+                pressed_style: image.props.pressed_style,
+                focus_style: image.props.focus_style,
+                press: image.props.press,
+                focusable: image.props.focusable,
+                hidden: image.props.hidden,
+            }
+        }
+    }
+}
+
+/// Closed, sanitized image failure catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum ImageErrorCode {
+    /// Native authority denied access.
+    Denied,
+    /// Source does not exist.
+    NotFound,
+    /// Source or dimensions exceed limits.
+    TooLarge,
+    /// Format is outside the allowlist.
+    UnsupportedFormat,
+    /// Malformed image data.
+    Decode,
+    /// Native admission budget exhausted.
+    ResourceLimit,
+}
+
+/// Pixel dimension bounded to the loader's inclusive 1..4096 range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
+pub struct ImageDimension(u32);
+
+impl TryFrom<u32> for ImageDimension {
+    type Error = crate::ValueError;
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        if (1..=4096).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(crate::ValueError::ImageDimension)
+        }
+    }
+}
+
+impl From<ImageDimension> for u32 {
+    fn from(value: ImageDimension) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "serde")]
+fn decode_image_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    decode_image_string::<D, MAX_IMAGE_PATH_BYTES>(deserializer)
+}
+
+#[cfg(feature = "serde")]
+fn decode_image_data<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    decode_image_string::<D, MAX_IMAGE_DATA_BYTES>(deserializer)
+}
+
+#[cfg(feature = "serde")]
+fn decode_image_string<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    struct Bounded<const CAP: usize>;
+    impl<const CAP: usize> serde::de::Visitor<'_> for Bounded<CAP> {
+        type Value = String;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a bounded image source string")
+        }
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<String, E> {
+            if value.len() > CAP {
+                return Err(E::custom("image source exceeds byte limit"));
+            }
+            Ok(value.to_owned())
+        }
+    }
+    deserializer.deserialize_str(Bounded::<LIMIT>)
+}
+
+/// Safe-integer identity of an image request, separate from the tree node space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
+pub struct ImageRequestId(u64);
+
+impl ImageRequestId {
+    /// Validates a request identity without reserving any node identity.
+    ///
+    /// # Errors
+    /// Rejects values above the largest JavaScript safe integer.
+    pub fn new(value: u64) -> Result<Self, ValueError> {
+        if value > crate::MAX_ID {
+            return Err(ValueError::IdentityRange {
+                value,
+                maximum: crate::MAX_ID,
+            });
+        }
+        Ok(Self(value))
+    }
+
+    /// Returns the exact wire integer.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<u64> for ImageRequestId {
+    type Error = ValueError;
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<ImageRequestId> for u64 {
+    fn from(value: ImageRequestId) -> Self {
+        value.0
     }
 }

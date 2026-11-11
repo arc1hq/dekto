@@ -448,9 +448,13 @@ fn delivery_and_priority_tables_cover_every_kind() {
     let text = TextChange::new("é😀".into(), 3, selection(3, 1), Some(range(1, 3))).unwrap();
     // The match is exhaustive so that a new kind fails to compile until it has a row.
     let row = |kind: &EventKind| match kind {
-        EventKind::Submit | EventKind::Press | EventKind::Focus | EventKind::Blur => {
-            (Delivery::Ordered, 0)
-        }
+        EventKind::ImageLoadStart { .. }
+        | EventKind::ImageLoad { .. }
+        | EventKind::ImageError { .. }
+        | EventKind::Submit
+        | EventKind::Press
+        | EventKind::Focus
+        | EventKind::Blur => (Delivery::Ordered, 0),
         EventKind::KeyDown { .. } | EventKind::KeyUp { .. } => (Delivery::Ordered, 5),
         EventKind::ChangeText(_) => (Delivery::Latest(Channel::Text), 6),
     };

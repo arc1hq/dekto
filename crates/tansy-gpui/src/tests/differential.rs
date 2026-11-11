@@ -278,7 +278,7 @@ fn parents_for(tree: &Tree, child: NodeId) -> Vec<NodeId> {
         .filter(|parent| match parent.kind() {
             NodeKind::Root | NodeKind::Element(Kind::View(_)) => !inline,
             NodeKind::Element(Kind::Text(_)) => inline || text,
-            NodeKind::Element(Kind::Raw(_) | Kind::TextInput(_)) => false,
+            NodeKind::Element(Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_)) => false,
         })
         .map(NodeRef::id)
         .collect()
@@ -369,7 +369,8 @@ fn toggle(model: &Tree, node: usize) -> Option<Vec<Op>> {
             NodeKind::Element(Kind::View(props) | Kind::Text(props)) => {
                 Some((node.id(), props.hidden))
             }
-            NodeKind::Root | NodeKind::Element(Kind::Raw(_) | Kind::TextInput(_)) => None,
+            NodeKind::Root
+            | NodeKind::Element(Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_)) => None,
         })
         .collect();
     let (node, hidden) = choose(&containers, node)?;

@@ -301,8 +301,8 @@ export type FocusTypeChecks = [
   >,
 ];
 
-import { List, type ListProps } from "./list.js";
 import { createElement } from "react";
+import { List, type ListProps } from "./list.js";
 
 const typedRows: ListProps<{ id: string }> = {
   data: [{ id: "row" }],
@@ -324,4 +324,28 @@ export type ListTypeChecks = [
       : false
   >,
   Reject<{ list: Wire.ListConfig } extends TextNodeProps ? true : false>,
+];
+
+/** Image source and declaration mirrors must agree in both directions. */
+export type ImageTypeChecks = [
+  Assert<
+    [Wire.ImageSource] extends [Exact<z.infer<typeof Schema.imageSource>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.imageSource>>] extends [Wire.ImageSource]
+      ? true
+      : false
+  >,
+  Assert<
+    [Wire.ImageNodeProps] extends [Exact<z.infer<typeof Schema.imageProps>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.imageProps>>] extends [Wire.ImageNodeProps]
+      ? true
+      : false
+  >,
 ];

@@ -761,3 +761,44 @@ fn text_input_is_a_styled_leaf_and_takes_tab_focus() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn image_lays_out_and_paints_its_styled_box() -> TestResult {
+    let mut style = sized(180.0, 32.0);
+    let background = tansy_core::Color::from([30, 80, 120, 255]);
+    style.background = Some(background);
+    style.border_width = Some(tansy_core::NonNegative::new(2.0)?);
+    style.border_radius = Some(tansy_core::NonNegative::new(6.0)?);
+    let image = tansy_core::ImageProps {
+        props: Props {
+            style,
+            ..Props::default()
+        },
+        source: tansy_core::ImageRequest {
+            request: tansy_core::ImageRequestId::new(1)?,
+            value: tansy_core::ImageSource::Bundle("never-read.png".into()),
+        }
+        .into(),
+        resize_mode: tansy_core::ResizeMode::Contain,
+        load_start: false,
+        load: false,
+        error: false,
+    };
+    let mut native = mounted(
+        Rc::new(RefCell::new(Vec::new())),
+        vec![
+            Op::Create {
+                id: id(65536),
+                kind: Kind::Image(Box::new(image)),
+            },
+            append(0, 65536),
+        ],
+    )?;
+    let bounds = native
+        .painted_bounds(id(65536))
+        .ok_or("image bounds missing")?;
+    assert!((bounds.width - 180.0).abs() < f32::EPSILON);
+    assert!((bounds.height - 32.0).abs() < f32::EPSILON);
+    assert_eq!(native.painted_background(id(65536)), Some(background));
+    Ok(())
+}

@@ -1,17 +1,17 @@
-import type { FocusProps } from "./focus-props.js";
 import { createElement, type ReactNode } from "react";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
 import { dispatchAtPriority } from "./events.js";
 import { fatalMessage } from "./fatal.js";
+import type { FocusProps } from "./focus-props.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
 import { type ChangeTextEvent, PROTOCOL_VERSION } from "./protocol.js";
 import type { Node, RootNode } from "./shadow-tree.js";
 import {
-  StyleSheet,
   type StyleInput,
+  StyleSheet,
   type TextStyle,
   type ViewStyle,
 } from "./style.js";
@@ -36,6 +36,22 @@ export interface ViewProps extends FocusProps<ViewStyle> {
   onPress?: () => void;
 }
 /** Uncontrolled single-line native input; later defaultValue changes are ignored. */
+export interface ImageProps extends FocusProps<ViewStyle> {
+  source: import("./protocol.js").ImageSource;
+  resizeMode?: import("./protocol.js").ResizeMode;
+  style?: StyleInput<ViewStyle>;
+  hoverStyle?: StyleInput<ViewStyle>;
+  pressedStyle?: StyleInput<ViewStyle>;
+  hidden?: boolean;
+  onPress?: () => void;
+  onLoadStart?: () => void;
+  onLoad?: (event: import("./protocol.js").ImageLoadEvent) => void;
+  onError?: (event: import("./protocol.js").ImageErrorEvent) => void;
+}
+/** Declares a replaced leaf. This protocol stage paints only its styled box. */
+export function Image(props: ImageProps): ReactNode {
+  return createElement("Image", props);
+}
 export interface TextInputProps extends FocusProps<TextStyle> {
   /** Initial text, never the live edit buffer. */
   defaultValue?: string;
@@ -185,6 +201,21 @@ function session(host: Host) {
       const props = instance.props;
       let handler: (() => void) | undefined;
       switch (event.kind) {
+        case "image_load_start":
+        case "image_load":
+        case "image_error":
+          if (instance.type !== "Image" || instance.request !== event.request)
+            return;
+          if (event.kind === "image_load_start") handler = props.onLoadStart;
+          else if (event.kind === "image_load" && props.onLoad) {
+            const callback = props.onLoad;
+            handler = () =>
+              callback({ width: event.width, height: event.height });
+          } else if (event.kind === "image_error" && props.onError) {
+            const callback = props.onError;
+            handler = () => callback({ code: event.code });
+          }
+          break;
         case "press":
           handler = props.onPress;
           break;

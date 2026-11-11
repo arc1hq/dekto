@@ -1,6 +1,12 @@
 import { z } from "zod";
 /** Every wire change requires a matching native version. */
-import { MAX_KEY_BYTES, MAX_TEXT_BYTES, PROTOCOL_VERSION } from "./protocol.js";
+import {
+  MAX_IMAGE_DATA_BYTES,
+  MAX_IMAGE_PATH_BYTES,
+  MAX_KEY_BYTES,
+  MAX_TEXT_BYTES,
+  PROTOCOL_VERSION,
+} from "./protocol.js";
 
 import { MAX_LAYOUT_POINTS } from "./style.js";
 
@@ -134,8 +140,40 @@ export const textInputProps = textProps
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+const imageString = (limit: number) =>
+  z
+    .string()
+    .refine(
+      (value) =>
+        value.length <= limit &&
+        wellFormed(value) &&
+        new TextEncoder().encode(value).length <= limit,
+    );
+export const imageSource = z.union([
+  z.strictObject({ bundle: imageString(MAX_IMAGE_PATH_BYTES) }),
+  z.strictObject({ file: imageString(MAX_IMAGE_PATH_BYTES) }),
+  z.strictObject({ data: imageString(MAX_IMAGE_DATA_BYTES) }),
+]);
+export const imageRequest = z.strictObject({ request: id, value: imageSource });
+export const resizeMode = z.enum(["contain", "cover", "stretch", "center"]);
+export const imageProps = textProps
+  .safeExtend({
+    source: imageRequest,
+    resize_mode: resizeMode.optional(),
+    load_start: z.boolean().optional(),
+    load: z.boolean().optional(),
+    error: z.boolean().optional(),
+  })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const propsPatch = z
   .strictObject({
+    source: patch(imageRequest),
+    resize_mode: patch(resizeMode),
+    load_start: patch(z.boolean()),
+    load: patch(z.boolean()),
+    error: patch(z.boolean()),
     default_value: patch(z.string().refine((value) => wellFormed(value))),
     placeholder: patch(z.string().refine((value) => wellFormed(value))),
     editable: patch(z.boolean()),
@@ -158,6 +196,7 @@ export const propsPatch = z
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const kind = z.union([
+  z.strictObject({ image: imageProps }),
   z.strictObject({ text_input: textInputProps }),
   z.strictObject({ view: props }),
   z.strictObject({ text: textProps }),
@@ -232,7 +271,27 @@ const scalarBoundary = (text: string, offset: number) =>
   );
 const utf16Offset = z.number().int().min(0);
 const eventBase = { node: id, priority: z.literal("discrete") };
+const imageBase = { node: id, priority: z.literal("default"), request: id };
 export const eventSchema = z.union([
+  z.strictObject({ ...imageBase, kind: z.literal("image_load_start") }),
+  z.strictObject({
+    ...imageBase,
+    kind: z.literal("image_load"),
+    width: z.number().int().min(1).max(4096),
+    height: z.number().int().min(1).max(4096),
+  }),
+  z.strictObject({
+    ...imageBase,
+    kind: z.literal("image_error"),
+    code: z.enum([
+      "denied",
+      "not_found",
+      "too_large",
+      "unsupported_format",
+      "decode",
+      "resource_limit",
+    ]),
+  }),
   z.strictObject({
     ...eventBase,
     kind: z.enum(["press", "focus", "blur", "submit"]),
@@ -286,6 +345,9 @@ export const reasonSchema = z.union([
       "text_bytes",
       "total_text_bytes",
       "batch_text_bytes",
+      "image_bytes",
+      "batch_image_bytes",
+      "total_image_bytes",
     ]),
     limit: z.int().nonnegative(),
     value: z.int().nonnegative(),
@@ -296,7 +358,10 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("kind"), id }),
   z.strictObject({ code: z.literal("conflict"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
-  z.strictObject({ code: z.literal("input_text"), id }),
+  z.strictObject({
+    code: z.enum(["input_text", "image_request", "image_source"]),
+    id,
+  }),
   z.strictObject({ code: z.literal("attached"), id, parent: id }),
   z.strictObject({ code: z.literal("child_kind"), parent: id, child: id }),
   z.strictObject({ code: z.literal("cycle"), parent: id, child: id }),

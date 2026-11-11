@@ -1,4 +1,4 @@
-# Tansy protocol version 10
+# Tansy protocol version 11
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":10,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":10}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":11,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":11}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -49,13 +49,14 @@
 - Every attached node occurs once in its parent's ordered list and has the matching parent link.
 - Cycles, sharing and dangling references are forbidden.
 
-| Parent    | View | Text | TextInput | Raw | Root |
-| --------- | ---- | ---- | --------- | --- | ---- |
-| Root      | yes  | yes  | yes       | no  | no   |
-| View      | yes  | yes  | yes       | no  | no   |
-| Text      | no   | yes  | no        | yes | no   |
-| TextInput | no   | no   | no        | no  | no   |
-| Raw       | no   | no   | no        | no  | no   |
+| Parent    | View | Text | TextInput | Image | Raw | Root |
+| --------- | ---- | ---- | --------- | ----- | --- | ---- |
+| Root      | yes  | yes  | yes       | yes   | no  | no   |
+| View      | yes  | yes  | yes       | yes   | no  | no   |
+| Text      | no   | yes  | no        | no    | yes | no   |
+| TextInput | no   | no   | no        | no    | no  | no   |
+| Image     | no   | no   | no        | no    | no  | no   |
+| Raw       | no   | no   | no        | no    | no  | no   |
 
 | Content    | Shape/example                                                                                                                                                                    | Meaning                                                        |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -68,7 +69,7 @@
 | PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value              |
 | Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                             |
 
-- `hidden` defaults to false on View, Text and TextInput. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
+- `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no events (CSS `display: none`).
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
 - Setting style replaces the whole object. JS merges declarative style fields before sending it.
 - `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
@@ -78,7 +79,7 @@
 
 ### Hover, pressed and cursor
 
-- `hover_style` and `pressed_style` are partial Style overlays on View and Text, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change.
+- `hover_style` and `pressed_style` are partial Style overlays on View, Text, TextInput and Image, inline spans included: the same fields, decoding and validation as `style`, retained, patchable and resettable like `style`, default empty. An empty overlay is the same value as none: setting `{}` over none is no change.
 - The effective style is `style`, then `focus_style` while focus-visible, then `hover_style` while the node is hovered, then `pressed_style` while it is pressed, each field the overlay sets overriding the one before. Padding and margin are one field each; JS completes an overlay's edges and `flex` from `style` before sending it.
 - Hovered follows CSS `:hover`. Hit regions are the border boxes of Views and paragraphs with `press`, `focusable`, a non-empty `hover_style` or a `cursor` (in `style` or either overlay), clipped to the window and to every clipping ancestor, scroll offsets applied; hidden nodes have none. The node under the pointer is the topmost (last painted) region containing it, or, in a paragraph, the innermost span under the pointer with a `hover_style` or `cursor`. That node and all its ancestors are hovered. A node with none of these has no region and does not occlude regions below it, for hover as for press; without absolute positioning, siblings overlap only through negative margins or overflowing content.
 - Hover is resolved again on pointer move, in every frame drawn while the pointer is in the window (so after a scroll moves content under it, or a commit changes layout), and cleared when the pointer leaves the window. A frame whose hover change applies a layout-affecting overlay lays out again before it is drawn but does not resolve hover a second time; the next pointer event does.
@@ -206,7 +207,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":10,"ops":[]}`. Both fields are required.
+A Batch is `{"version":11,"ops":[]}`. Both fields are required.
 
 | Op      | Exact example                                              | Semantics                                    |
 | ------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -226,7 +227,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 10,
+  "version": 11,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -285,6 +286,85 @@ Initial mount example:
 - GPUI preserves ordinary percentages, including 300%, but treats a percentage as 100% when the product of growth factors along its ancestor path would exceed 2^24. The path uses the maximum growth among width, height, min/max sizes and basis, never reduced below one; inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
 
+### Image (v11 protocol stage)
+
+```json
+{
+  "image": {
+    "source": { "request": 1, "value": { "bundle": "assets/logo.png" } },
+    "resize_mode": "contain",
+    "load_start": true,
+    "load": true,
+    "error": true,
+    "style": { "width": { "points": 128 }, "height": { "points": 64 } }
+  }
+}
+```
+
+Image is a leaf accepted by Root and View. It accepts no children; Text, Raw and
+TextInput cannot parent it. It shares the common style, hidden, hover/pressed/focus
+styles, press and focusable fields. All common defaults match View, including
+`focusable: false`. Scroll and list are View-only and fail Image decoding. Any
+padding field in Image's base style or any overlay (even zero padding) is an apply
+`kind` error. Use a wrapper View for padding. A patch changing scroll/list or
+input-only fields on an Image is also a `kind` error. Image-only patches on any
+other kind are `kind` errors; explicit `keep` is harmless.
+
+`source` is required on creation. Its exact shape is `{request, value}`. Request
+is an integer in 0..9007199254740991, independent of the node-ID allocation space.
+Value is exactly one of `{bundle: string}`, `{file: string}`, `{data: string}`;
+unknown, multiple or missing keys fail decoding. Bundle and file paths are relative
+to native-configured roots; JS cannot supply roots or grant file authority. URI
+syntax, path containment and format checks belong to the asset loader, not tree
+application. In this stage even a nonexistent or denied path is retained without I/O.
+
+Patch `source` with `{"set":{"request":2,"value":{"file":"photo.jpg"}}}`
+as one unit. Omission or `keep` preserves it; `reset` is an apply `image_source`
+error. Requests may never decrease. A changed source must carry a strictly greater
+request than the current one, otherwise apply reports `image_request`. An identical
+source/request is a no-op. Failed batches consume no request or byte accounting.
+The React emitter starts each Image at request 1 and increments only at committed
+source changes; equivalent one-key source objects do not emit a patch.
+
+`resize_mode` defaults to `contain`, and accepts exactly:
+
+| Mode    | Future pixel geometry in the box                                      |
+| ------- | --------------------------------------------------------------------- |
+| contain | Uniform minimum scale to fit both axes, centered; may upscale         |
+| cover   | Uniform maximum scale to fill both axes, centered, clipped to the box |
+| stretch | Independent horizontal and vertical scaling to fill the box           |
+| center  | Centered uniform scale-down-only; never upscale                       |
+
+This stage draws only the styled box (background, border and radius). Unknown
+intrinsic dimensions contribute zero; explicit style/min/flex constraints still
+apply. There is no I/O, image decoding, pixel painting, cache or lifecycle event
+production. `tansy-gpui` does not call or depend on `tansy-assets` for Image.
+
+`load_start`, `load`, `error` are independent booleans, default false, patchable and
+resettable. They reserve native event interests for a later stage. No functions or
+handler IDs cross the wire. The exact reserved events are:
+
+```json
+{"node":65536,"kind":"image_load_start","request":1,"priority":"default"}
+{"node":65536,"kind":"image_load","request":1,"width":128,"height":64,"priority":"default"}
+{"node":65536,"kind":"image_error","request":1,"code":"decode","priority":"default"}
+```
+
+Width and height are integers in 1..4096. The closed error codes are `denied`,
+`not_found`, `too_large`, `unsupported_format`, `decode`, `resource_limit`; they
+never echo paths or data URIs. Extra fields, missing request/payload fields and
+contradictory priorities fail decoding. Events use **default priority**, because
+loading is asynchronous work, and **ordered delivery**, because start and terminal
+notifications for one request must preserve post order rather than coalesce.
+The existing bounded ordered transport can refuse a post; this declaration makes
+no reliable-delivery promise. A later producer must define admission and retries.
+Load will mean decoded/admitted metadata, not physical display acknowledgement.
+
+JS dispatches to `onLoadStart()`, `onLoad({width,height})`, `onError({code})` only
+when the mounted Image's latest committed request matches the event. Destroyed,
+hidden, superseded requests and absent handlers are discarded. Handler changes
+alone emit nothing when event interest stays the same.
+
 ### TextInput (uncontrolled, v10)
 
 `{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. This stage lays out and focuses a styled leaf box; native editing, text painting and event production arrive in the surface bridge stage.
@@ -337,6 +417,7 @@ Initial mount example:
 | -------------------------------------------- | --------------- | -------- |
 | press, focus, blur, key_down, key_up, submit | ordered         | discrete |
 | change_text                                  | latest (`text`) | discrete |
+| image_load_start, image_load, image_error    | ordered         | default  |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
 - **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.
@@ -366,15 +447,19 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name      | Limit    | Includes                                                                                                         |
-| ---------------- | -------- | ---------------------------------------------------------------------------------------------------------------- |
-| depth            | 256      | Ancestors between a reachable node and its window root                                                           |
-| nodes            | 100000   | Roots, attached and detached nodes                                                                               |
-| ops              | 100000   | All operations in one batch                                                                                      |
-| text_bytes       | 1048576  | UTF-8 bytes in one raw string, input initial text or placeholder                                                 |
-| total_text_bytes | 16777216 | All retained raw strings, live input text and placeholders                                                       |
-| batch_text_bytes | 16777216 | Each raw create/text string and input default_value, placeholder or value string in creates/patches, once per op |
+| Budget name       | Limit                     | Includes                                                                                                         |
+| ----------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| depth             | 256                       | Ancestors between a reachable node and its window root                                                           |
+| nodes             | 100000                    | Roots, attached and detached nodes                                                                               |
+| ops               | 100000                    | All operations in one batch                                                                                      |
+| text_bytes        | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                 |
+| total_text_bytes  | 16777216                  | All retained raw strings, live input text and placeholders                                                       |
+| image_bytes       | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                 |
+| batch_image_bytes | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                       |
+| total_image_bytes | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                         |
+| batch_text_bytes  | 16777216                  | Each raw create/text string and input default_value, placeholder or value string in creates/patches, once per op |
 
+- Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
 - Append/insert checks the whole attached subtree when its target parent is rooted. A violation rejects that op with `{"code":"limit","resource":"depth","limit":256,"value":DEEPEST_ATTEMPTED_DEPTH}` and rolls back the batch.
 - The depth budget protects the main thread from recursive Taffy layout: measured with the retained renderer, a 256-deep tree needs 2,244 KiB of stack in debug builds and 596 KiB in release (about 8.5 and 2.3 KiB per level); the renderer requires 4 MiB (`REQUIRED_STACK_BYTES`).
@@ -383,25 +468,27 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":10}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":11}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code       | Level           | Additional reason payload                                                                       | Trigger                                                                            |
-| ---------- | --------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| version    | batch           | actual:u32, expected:u32                                                                        | Unsupported batch version                                                          |
-| limit      | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes, limit:usize, value:usize | Named resource exceeds cap                                                         |
-| revision   | batch/native    | none                                                                                            | Revision cannot increment                                                          |
-| id         | op/native       | id:ID, high_water?:ID                                                                           | Create reserved/not increasing; root registration non-root/duplicate               |
-| missing    | op              | id:ID                                                                                           | Reference absent, including retired ID                                             |
-| kind       | op              | id:ID                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child |
-| input_mode | op              | id:ID                                                                                           | Controlled value or mounted mode change is unsupported                             |
-| input_text | op              | id:ID                                                                                           | Input violates single-line or UTF-16 length constraints                            |
-| conflict   | op              | id:ID                                                                                           | View has both list and non-none scroll after a create or patch                     |
-| attached   | op              | id:ID, parent:ID                                                                                | Attach/destroy requires detached target                                            |
-| child_kind | op              | parent:ID, child:ID                                                                             | Matrix violation                                                                   |
-| cycle      | op              | parent:ID, child:ID                                                                             | Attachment creates cycle                                                           |
-| not_child  | op              | parent:ID, child:ID                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)            |
+| code          | Level           | Additional reason payload                                                                                                                       | Trigger                                                                            |
+| ------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| image_request | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                             |
+| image_source  | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                              |
+| version       | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                          |
+| limit         | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                         |
+| revision      | batch/native    | none                                                                                                                                            | Revision cannot increment                                                          |
+| id            | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate               |
+| missing       | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                             |
+| kind          | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child |
+| input_mode    | op              | id:ID                                                                                                                                           | Controlled value or mounted mode change is unsupported                             |
+| input_text    | op              | id:ID                                                                                                                                           | Input violates single-line or UTF-16 length constraints                            |
+| conflict      | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                     |
+| attached      | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                            |
+| child_kind    | op              | parent:ID, child:ID                                                                                                                             | Matrix violation                                                                   |
+| cycle         | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                           |
+| not_child     | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)            |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 `input_mode` (op, id) rejects controlled input or a value-mode patch; `input_text` (op, id) rejects single-line or UTF-16 length constraints. Per-string/aggregate byte excesses retain the standard `limit` code.
@@ -410,7 +497,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 ### Check order
 
-- Batch: version → op count → aggregate text bytes → revision → ordered ops.
+- Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops.
 - Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap.
 - TextInput create: ID → node cap → controlled `value` (`input_mode`) → scroll/list (`kind`) → default_value then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
@@ -449,3 +536,5 @@ Version 8 changes add the View-only `list` declaration and change-set flag, the 
 Version 9 changes add the discrete `change_text` event with its full-snapshot payload and the Event delivery contract (ordered and latest-value classes).
 
 Version 10 adds uncontrolled leaf TextInput, core-owned EditState and text accounting, typed input_mode/input_text errors, input declaration invalidations and ordered discrete submit events.
+
+Version 11 adds the Image leaf, dedicated source budgets, atomic source/request patches, image declaration invalidations and reserved ordered/default-priority image lifecycle events. Pixel loading and event production are later stages.

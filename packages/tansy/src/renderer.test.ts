@@ -9,7 +9,7 @@ import type { Batch } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 
 const source = `import React, {useState, Suspense, StrictMode, Activity} from 'react';
-import {createRoot, View, Text, ScrollView, Pressable, List, TextInput} from './src/index.ts';
+import {createRoot, View, Text, ScrollView, Pressable, List, TextInput, Image} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 class Boundary extends React.Component { state = {failed:false}; static getDerivedStateFromError(){return {failed:true}} render(){return this.state.failed ? h(Text,null,'error') : this.props.children} }
@@ -24,6 +24,7 @@ function Editor({submitted}){
 }
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ image(props){root.render(h(Image,props))},
  input(props){root.render(h(TextInput,props))},
  inputTree(props,hidden=false,mode='visible'){root.render(h(View,{hidden},h(Activity,{mode},h(TextInput,props))))},
  editor(submitted){root.render(h(Editor,{submitted}))},
@@ -67,6 +68,7 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  image(props: Record<string, unknown>): void;
   input(props: Record<string, unknown>): void;
   inputTree(
     props: Record<string, unknown>,
@@ -110,9 +112,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 10, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 11, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(10);
+      expect(ack.version).toBe(11);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -210,6 +212,118 @@ function scenario(
     expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
   });
 }
+scenario("image", (runtime) => {
+  const calls: unknown[] = [];
+  const handlers = {
+    onLoadStart: () => calls.push("start"),
+    onLoad: (event: unknown) => calls.push(event),
+    onError: (event: unknown) => calls.push(event),
+  };
+  runtime.api.image({
+    source: { bundle: "logo.png" },
+    style: { width: 120, height: 60 },
+    ...handlers,
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.batches[0]?.ops[0]).toMatchObject({
+    kind: {
+      image: {
+        source: { request: 1, value: { bundle: "logo.png" } },
+        load_start: true,
+        load: true,
+        error: true,
+      },
+    },
+  });
+  runtime.api.image({
+    source: { bundle: "logo.png" },
+    style: { width: 120, height: 60 },
+    ...handlers,
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.event({
+    node: 65536,
+    kind: "image_load_start",
+    priority: "default",
+    request: 1,
+  });
+  runtime.api.image({
+    source: { file: "next.png" },
+    resizeMode: "cover",
+    style: { width: 120, height: 60 },
+    ...handlers,
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        source: { set: { request: 2, value: { file: "next.png" } } },
+        resize_mode: { set: "cover" },
+      },
+    },
+  ]);
+  runtime.event({
+    node: 65536,
+    kind: "image_error",
+    priority: "default",
+    request: 1,
+    code: "decode",
+  });
+  runtime.event({
+    node: 65536,
+    kind: "image_load",
+    priority: "default",
+    request: 2,
+    width: 80,
+    height: 40,
+  });
+  runtime.event({
+    node: 65536,
+    kind: "image_error",
+    priority: "default",
+    request: 2,
+    code: "denied",
+  });
+  expect(calls).toEqual([
+    "start",
+    { width: 80, height: 40 },
+    { code: "denied" },
+  ]);
+  runtime.api.unmount();
+  runtime.drain();
+  runtime.event({
+    node: 65536,
+    kind: "image_load_start",
+    priority: "default",
+    request: 2,
+  });
+  expect(calls).toHaveLength(3);
+});
+
+test("Image validates source unions and padding even when TypeScript is bypassed", () => {
+  for (const props of [
+    {},
+    { source: { bundle: "a", file: "b" } },
+    { source: { uri: "http://x" } },
+    { source: { bundle: 3 } },
+    { source: { file: "x".repeat(4097) } },
+    { source: { bundle: "a" }, resizeMode: "repeat" },
+    { source: { bundle: "a" }, style: { padding: 0 } },
+    { source: { bundle: "a" }, hoverStyle: { padding: 1 } },
+  ]) {
+    const runtime = realm(script);
+    runtime.api.image(props);
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(0);
+    expect(runtime.errors.length).toBeGreaterThan(0);
+  }
+});
+
 scenario("text-input", (runtime) => {
   runtime.api.input({
     defaultValue: "hello😀",
@@ -866,7 +980,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(18);
+  ).toHaveLength(19);
 });
 
 test("dependency probe folding preserves application globals", async () => {

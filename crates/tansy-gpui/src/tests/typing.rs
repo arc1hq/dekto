@@ -206,6 +206,9 @@ fn labels(events: &[Event]) -> Vec<String> {
             EventKind::Press => "press".into(),
             EventKind::Focus => format!("focus:{}", event.node.get()),
             EventKind::Blur => format!("blur:{}", event.node.get()),
+            EventKind::ImageLoadStart { .. }
+            | EventKind::ImageLoad { .. }
+            | EventKind::ImageError { .. } => "image".into(),
         })
         .collect()
 }

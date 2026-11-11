@@ -1,9 +1,14 @@
-import type { FocusProps } from "./focus-props.js";
 import type { ReactNode } from "react";
+import type { FocusProps } from "./focus-props.js";
 import type { ChangeTextEvent, ListConfig, Scroll, Style } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
+  source?: import("./protocol.js").ImageSource;
+  resizeMode?: import("./protocol.js").ResizeMode;
+  onLoadStart?: () => void;
+  onLoad?: (event: import("./protocol.js").ImageLoadEvent) => void;
+  onError?: (event: import("./protocol.js").ImageErrorEvent) => void;
   children?: ReactNode;
   style?: StyleInput<ViewStyle | TextStyle>;
   /** Applied natively over `style` while hovered; JS is never told. */
@@ -26,6 +31,7 @@ export interface HostProps extends FocusProps<ViewStyle | TextStyle> {
   onSubmit?: () => void;
 }
 
+import { MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES } from "./protocol.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 
 interface Children {
@@ -67,12 +73,18 @@ export interface TextInputNode extends ChildLinks, Children, Styles {
   type: "TextInput";
   props: HostProps;
 }
-export type ElementNode = ViewNode | TextNode | TextInputNode;
+export interface ImageNode extends ChildLinks, Children, Styles {
+  type: "Image";
+  props: HostProps;
+  request: number;
+  source: import("./protocol.js").ImageSource;
+}
+export type ElementNode = ViewNode | TextNode | TextInputNode | ImageNode;
 export type ChildNode = ElementNode | RawNode;
 export type ParentNode = RootNode | ElementNode;
 export type Node = RootNode | ChildNode;
 export function makeElement(
-  type: "View" | "Text" | "TextInput",
+  type: "View" | "Text" | "TextInput" | "Image",
   props: HostProps,
 ): ElementNode {
   const fields = {
@@ -105,6 +117,10 @@ export function makeElement(
     attached: false,
     hidden: false,
   };
+  if (type === "Image") {
+    const source = validateImageProps(props, fields);
+    return { ...fields, type, request: 1, source };
+  }
   return { ...fields, type };
 }
 export function makeRaw(text: string): RawNode {
@@ -146,4 +162,63 @@ export function link(
   else parent.first = child;
   if (before) before.previous = child;
   else parent.last = child;
+}
+
+/** Runtime validation also protects callers using raw host strings or untyped JS. */
+export function validateImageProps(
+  props: HostProps,
+  styles: Styles,
+): import("./protocol.js").ImageSource {
+  if (props.children !== undefined && props.children !== null)
+    throw new TypeError("Image cannot contain children");
+  if (props.scroll !== undefined || props.list !== undefined)
+    throw new TypeError("Image cannot scroll or virtualize children");
+  if (
+    [
+      styles.style,
+      styles.hoverStyle,
+      styles.focusStyle,
+      styles.pressedStyle,
+    ].some((style) => style.padding !== undefined)
+  )
+    throw new TypeError("Image cannot have padding; use a View wrapper");
+  if (
+    props.resizeMode !== undefined &&
+    !["contain", "cover", "stretch", "center"].includes(props.resizeMode)
+  )
+    throw new TypeError("Invalid Image resizeMode");
+  const source = props.source;
+  if (
+    !source ||
+    typeof source !== "object" ||
+    Reflect.ownKeys(source).length !== 1
+  )
+    throw new TypeError("Image source must have exactly one key");
+  const key = Object.keys(source)[0];
+  if (key !== "bundle" && key !== "file" && key !== "data")
+    throw new TypeError("Invalid Image source key");
+  const value = source[key];
+  if (typeof value !== "string")
+    throw new TypeError("Image source must be a string");
+  const limit = key === "data" ? MAX_IMAGE_DATA_BYTES : MAX_IMAGE_PATH_BYTES;
+  if (value.length > limit)
+    throw new TypeError("Image source exceeds byte limit");
+  let bytes = 0;
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const low = value.charCodeAt(++index);
+      if (!(low >= 0xdc00 && low <= 0xdfff))
+        throw new TypeError("Invalid Image source Unicode");
+      bytes += 4;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff)
+      throw new TypeError("Invalid Image source Unicode");
+    else bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
+    if (bytes > limit) throw new TypeError("Image source exceeds byte limit");
+  }
+  return key === "bundle"
+    ? { bundle: value }
+    : key === "file"
+      ? { file: value }
+      : { data: value };
 }

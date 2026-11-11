@@ -24,6 +24,35 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
     object.set(
         "kind",
         match &event.kind {
+            EventKind::ImageLoadStart { request } => {
+                object.set("request", request.get())?;
+                "image_load_start"
+            }
+            EventKind::ImageLoad {
+                request,
+                width,
+                height,
+            } => {
+                object.set("request", request.get())?;
+                object.set("width", u32::from(*width))?;
+                object.set("height", u32::from(*height))?;
+                "image_load"
+            }
+            EventKind::ImageError { request, code } => {
+                object.set("request", request.get())?;
+                object.set(
+                    "code",
+                    match code {
+                        tansy_core::ImageErrorCode::Denied => "denied",
+                        tansy_core::ImageErrorCode::NotFound => "not_found",
+                        tansy_core::ImageErrorCode::TooLarge => "too_large",
+                        tansy_core::ImageErrorCode::UnsupportedFormat => "unsupported_format",
+                        tansy_core::ImageErrorCode::Decode => "decode",
+                        tansy_core::ImageErrorCode::ResourceLimit => "resource_limit",
+                    },
+                )?;
+                "image_error"
+            }
             EventKind::Submit => "submit",
             EventKind::Press => "press",
             EventKind::Focus => "focus",
@@ -91,6 +120,9 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             object.set(
                 "resource",
                 match resource {
+                    Resource::ImageBytes => "image_bytes",
+                    Resource::BatchImageBytes => "batch_image_bytes",
+                    Resource::TotalImageBytes => "total_image_bytes",
                     Resource::Depth => "depth",
                     Resource::Nodes => "nodes",
                     Resource::Ops => "ops",
@@ -149,6 +181,14 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::Conflict { id } => {
             object.set("id", id.get())?;
             "conflict"
+        }
+        Reason::ImageRequest { id } => {
+            object.set("id", id.get())?;
+            "image_request"
+        }
+        Reason::ImageSource { id } => {
+            object.set("id", id.get())?;
+            "image_source"
         }
         Reason::Revision => "revision",
     };

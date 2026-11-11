@@ -248,6 +248,10 @@ enum Undo {
         slot: Slot,
         text: String,
     },
+    Image {
+        slot: Slot,
+        props: Box<crate::ImageProps>,
+    },
     Input {
         slot: Slot,
         props: Box<crate::TextInputProps>,
@@ -324,6 +328,8 @@ pub struct NodeChange {
     pub list: bool,
     /// Input declaration changed; the live edit buffer is preserved.
     pub input: bool,
+    /// Image source, geometry or lifecycle interests changed.
+    pub image: bool,
     /// Raw text content changed.
     pub text: bool,
     /// Parent identity changed, including attachment and detachment.
@@ -347,6 +353,7 @@ impl NodeChange {
             scroll: false,
             list: false,
             input: false,
+            image: false,
             text: false,
             parent: false,
             children: false,
@@ -394,6 +401,7 @@ pub struct Tree {
     high_water: Option<NodeId>,
     revision: u64,
     text_bytes: usize,
+    image_bytes: usize,
 }
 
 impl PartialEq for Tree {
@@ -406,6 +414,7 @@ impl PartialEq for Tree {
             && self.high_water == other.high_water
             && self.revision == other.revision
             && self.text_bytes == other.text_bytes
+            && self.image_bytes == other.image_bytes
     }
 }
 
@@ -558,6 +567,12 @@ impl Tree {
         self.revision
     }
 
+    /// Retained image source bytes, including detached and hidden images.
+    #[must_use]
+    pub fn image_bytes(&self) -> usize {
+        self.image_bytes
+    }
+
     /// Retained raw UTF-8 bytes, including detached nodes.
     #[must_use]
     pub fn text_bytes(&self) -> usize {
@@ -581,7 +596,9 @@ impl Tree {
         limit(Resource::Ops, batch.ops.len(), MAX_OPS).map_err(fail)?;
         let mut bytes = 0usize;
         let mut creates = 0usize;
+        let mut image_bytes = 0usize;
         for op in &batch.ops {
+            charge_batch_image(op, &mut image_bytes).map_err(fail)?;
             creates += usize::from(matches!(op, Op::Create { .. }));
             let op_bytes = match op {
                 Op::Create {
@@ -623,6 +640,7 @@ impl Tree {
             .ok_or_else(|| fail(Reason::Revision))?;
         let previous_high_water = self.high_water;
         let previous_text_bytes = self.text_bytes;
+        let previous_image_bytes = self.image_bytes;
         // The validation pass already visits every op. Reserve bounded mount storage
         // once instead of repeatedly copying the large inline node arena and journal.
         // Creates take free slots first, so the arena grows only by what they cannot
@@ -641,6 +659,7 @@ impl Tree {
                 self.journal = journal;
                 self.high_water = previous_high_water;
                 self.text_bytes = previous_text_bytes;
+                self.image_bytes = previous_image_bytes;
                 return Err(ApplyError::Op { op, reason });
             }
         }
@@ -701,13 +720,11 @@ impl Tree {
                     }
                     mark.retired = None;
                 }
+                Undo::Image { slot, props } => {
+                    self.image_change(*slot, props, &mut changes, is_created);
+                }
                 Undo::Input { slot, props } => {
-                    self.update_change(*slot, &mut changes, is_created, |change, node| {
-                        let NodeKind::Element(Kind::TextInput(current)) = &node.kind else {
-                            unreachable!("input journal changed kind")
-                        };
-                        change.input = props.as_ref() != current.as_ref();
-                    });
+                    self.input_change(*slot, props, &mut changes, is_created);
                 }
                 Undo::Props { slot, props } => {
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
@@ -754,6 +771,7 @@ impl Tree {
                 || change.scroll
                 || change.list
                 || change.input
+                || change.image
                 || change.text
                 || change.parent
                 || change.children
@@ -828,6 +846,40 @@ impl Tree {
         Ok(total)
     }
 
+    fn input_change(
+        &mut self,
+        slot: Slot,
+        props: &crate::TextInputProps,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        self.update_change(slot, changes, is_created, |change, node| {
+            let NodeKind::Element(Kind::TextInput(current)) = &node.kind else {
+                unreachable!("input journal changed kind")
+            };
+            change.input = props != current.as_ref();
+        });
+    }
+
+    fn image_change(
+        &mut self,
+        slot: Slot,
+        props: &crate::ImageProps,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        self.update_change(slot, changes, is_created, |change, node| {
+            let NodeKind::Element(Kind::Image(current)) = &node.kind else {
+                unreachable!("image journal changed kind")
+            };
+            change.image = props.source != current.source
+                || props.resize_mode != current.resize_mode
+                || props.load_start != current.load_start
+                || props.load != current.load
+                || props.error != current.error;
+        });
+    }
+
     fn apply_props(
         &mut self,
         id: NodeId,
@@ -836,6 +888,7 @@ impl Tree {
     ) -> Result<(), Reason> {
         let slot = self.slot(id)?;
         self.apply_input_props(id, slot, &props, journal)?;
+        self.apply_image_props(id, slot, &props, journal)?;
         if matches!(self.node(slot).kind, NodeKind::Element(Kind::TextInput(_)))
             && props.focusable == Patch::Reset
         {
@@ -844,6 +897,11 @@ impl Tree {
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
             NodeKind::Element(Kind::View(current)) => current,
+            NodeKind::Element(Kind::Image(image))
+                if props.scroll == Patch::Keep && props.list == Patch::Keep =>
+            {
+                &mut image.props
+            }
             NodeKind::Element(Kind::TextInput(input))
                 if props.scroll == Patch::Keep && props.list == Patch::Keep =>
             {
@@ -855,7 +913,9 @@ impl Tree {
                 current
             }
             NodeKind::Root
-            | NodeKind::Element(Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_)) => {
+            | NodeKind::Element(
+                Kind::Text(_) | Kind::Raw(_) | Kind::TextInput(_) | Kind::Image(_),
+            ) => {
                 return Err(Reason::Kind { id });
             }
         };
@@ -881,6 +941,60 @@ impl Tree {
         if conflict {
             return Err(Reason::Conflict { id });
         }
+        if let NodeKind::Element(Kind::Image(image)) = &self.node(slot).kind {
+            validate_image(id, image)?;
+        }
+        Ok(())
+    }
+
+    fn apply_image_props(
+        &mut self,
+        id: NodeId,
+        slot: Slot,
+        props: &crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let update = props.image.as_deref().filter(|image| !image.is_keep());
+        let NodeKind::Element(Kind::Image(current)) = &self.node(slot).kind else {
+            return if update.is_some() {
+                Err(Reason::Kind { id })
+            } else {
+                Ok(())
+            };
+        };
+        let Some(update) = update else { return Ok(()) };
+        let mut next = current.clone();
+        match &update.source {
+            Patch::Reset => return Err(Reason::ImageSource { id }),
+            Patch::Set(source) => {
+                if source.request < current.source.request
+                    || (source.request == current.source.request
+                        && source.value != current.source.value)
+                {
+                    return Err(Reason::ImageRequest { id });
+                }
+                next.source = std::sync::Arc::new(source.clone());
+            }
+            Patch::Keep => {}
+        }
+        patch_field(&mut next.resize_mode, &update.resize_mode);
+        patch_field(&mut next.load_start, &update.load_start);
+        patch_field(&mut next.load, &update.load);
+        patch_field(&mut next.error, &update.error);
+        validate_image(id, &next)?;
+        let total = self.image_bytes - current.source.value.as_str().len()
+            + next.source.value.as_str().len();
+        limit(
+            Resource::TotalImageBytes,
+            total,
+            crate::MAX_TOTAL_IMAGE_BYTES,
+        )?;
+        journal.push(Undo::Image {
+            slot,
+            props: current.clone(),
+        });
+        self.image_bytes = total;
+        self.node_mut(slot).kind = NodeKind::Element(Kind::Image(next));
         Ok(())
     }
 
@@ -964,20 +1078,22 @@ impl Tree {
                         high_water: self.high_water,
                     });
                 }
-                if let Kind::Text(props) = &kind
-                    && (props.scroll != Scroll::None || props.list.is_some())
-                {
-                    return Err(Reason::Kind { id });
-                }
-                if let Kind::View(props) = &kind
-                    && props.list.is_some()
-                    && props.scroll != Scroll::None
-                {
-                    return Err(Reason::Conflict { id });
-                }
+                validate_create_kind(id, &kind)?;
                 limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
                 if let Kind::Raw(text) = &kind {
                     self.text_bytes = self.text_total(0, text.len())?;
+                }
+                if let Kind::Image(image) = &kind {
+                    validate_image(id, image)?;
+                    let total = self
+                        .image_bytes
+                        .saturating_add(image.source.value.as_str().len());
+                    limit(
+                        Resource::TotalImageBytes,
+                        total,
+                        crate::MAX_TOTAL_IMAGE_BYTES,
+                    )?;
+                    self.image_bytes = total;
                 }
                 let edit_state = if let Kind::TextInput(input) = &kind {
                     validate_input(id, input)?;
@@ -1071,6 +1187,9 @@ impl Tree {
             }
             let node = self.slots.take(slot);
             self.text_bytes -= owned_text_bytes(&node);
+            if let NodeKind::Element(Kind::Image(image)) = &node.kind {
+                self.image_bytes -= image.source.value.as_str().len();
+            }
             self.ids.remove(&node.id);
             self.free.push(slot);
             journal.push(Undo::Destroyed {
@@ -1105,7 +1224,9 @@ impl Tree {
             (&parent_node.kind, &child_node.kind),
             (
                 NodeKind::Root | NodeKind::Element(Kind::View(_)),
-                NodeKind::Element(Kind::View(_) | Kind::Text(_) | Kind::TextInput(_))
+                NodeKind::Element(
+                    Kind::View(_) | Kind::Text(_) | Kind::TextInput(_) | Kind::Image(_)
+                )
             ) | (
                 NodeKind::Element(Kind::Text(_)),
                 NodeKind::Element(Kind::Text(_) | Kind::Raw(_))
@@ -1234,6 +1355,9 @@ impl Tree {
                     };
                     *current = text;
                 }
+                Undo::Image { slot, props } => {
+                    self.node_mut(slot).kind = NodeKind::Element(Kind::Image(props));
+                }
                 Undo::Input { slot, props } => {
                     let node = self.node_mut(slot);
                     node.edit_state
@@ -1247,6 +1371,7 @@ impl Tree {
                     let target = match &mut self.node_mut(slot).kind {
                         NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
                         NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
+                        NodeKind::Element(Kind::Image(image)) => &mut image.props,
                         _ => unreachable!("props journal target changed kind"),
                     };
                     *target = *props;
@@ -1299,6 +1424,7 @@ fn common_props(kind: &NodeKind) -> Option<&Props> {
     match kind {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
         NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
+        NodeKind::Element(Kind::Image(image)) => Some(&image.props),
         _ => None,
     }
 }
@@ -1345,6 +1471,79 @@ fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Result<(), Reaso
 
 fn patch_field<T: Default + Clone>(target: &mut T, update: &Patch<T>) {
     patch(target, update.clone());
+}
+
+fn validate_image(id: NodeId, image: &crate::ImageProps) -> Result<(), Reason> {
+    let props = &image.props;
+    if props.scroll != Scroll::None
+        || props.list.is_some()
+        || props.style.padding.is_some()
+        || props
+            .hover_style
+            .style()
+            .is_some_and(|style| style.padding.is_some())
+        || props
+            .focus_style
+            .style()
+            .is_some_and(|style| style.padding.is_some())
+        || props
+            .pressed_style
+            .style()
+            .is_some_and(|style| style.padding.is_some())
+    {
+        return Err(Reason::Kind { id });
+    }
+    limit(
+        Resource::ImageBytes,
+        image.source.value.as_str().len(),
+        image.source.value.byte_limit(),
+    )
+}
+
+fn charge_batch_image(op: &Op, image_bytes: &mut usize) -> Result<(), Reason> {
+    let source = match op {
+        Op::Create {
+            kind: Kind::Image(image),
+            ..
+        } => Some(image.source.as_ref()),
+        Op::Patch { props, .. } => props
+            .image
+            .as_deref()
+            .and_then(|image| match &image.source {
+                Patch::Set(source) => Some(source),
+                _ => None,
+            }),
+        _ => None,
+    };
+    if let Some(source) = source {
+        limit(
+            Resource::ImageBytes,
+            source.value.as_str().len(),
+            source.value.byte_limit(),
+        )?;
+        *image_bytes = image_bytes.saturating_add(source.value.as_str().len());
+        limit(
+            Resource::BatchImageBytes,
+            *image_bytes,
+            crate::MAX_BATCH_IMAGE_BYTES,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
+    if let Kind::Text(props) = kind
+        && (props.scroll != Scroll::None || props.list.is_some())
+    {
+        return Err(Reason::Kind { id });
+    }
+    if let Kind::View(props) = kind
+        && props.list.is_some()
+        && props.scroll != Scroll::None
+    {
+        return Err(Reason::Conflict { id });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

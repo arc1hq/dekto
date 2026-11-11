@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 10 as const;
+export const PROTOCOL_VERSION = 11 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -89,6 +89,11 @@ export interface TextInputNodeProps extends TextNodeProps {
 }
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
+  source?: Patch<ImageRequest>;
+  resize_mode?: Patch<ResizeMode>;
+  load_start?: Patch<boolean>;
+  load?: Patch<boolean>;
+  error?: Patch<boolean>;
   default_value?: Patch<string>;
   placeholder?: Patch<string>;
   editable?: Patch<boolean>;
@@ -107,11 +112,77 @@ export interface PropsPatch {
   scroll?: Patch<Scroll>;
   list?: Patch<ListConfig>;
 }
+export type ImageSource =
+  | { bundle: string; file?: never; data?: never }
+  | { file: string; bundle?: never; data?: never }
+  | { data: string; bundle?: never; file?: never };
+export type ResizeMode = "contain" | "cover" | "stretch" | "center";
+export interface ImageRequest {
+  request: number;
+  value: ImageSource;
+}
+export interface ImageNodeProps extends TextNodeProps {
+  source: ImageRequest;
+  resize_mode?: ResizeMode;
+  load_start?: boolean;
+  load?: boolean;
+  error?: boolean;
+}
+export type ImageErrorCode =
+  | "denied"
+  | "not_found"
+  | "too_large"
+  | "unsupported_format"
+  | "decode"
+  | "resource_limit";
+export interface ImageLoadEvent {
+  width: number;
+  height: number;
+}
+export interface ImageErrorEvent {
+  code: ImageErrorCode;
+}
+export const MAX_IMAGE_PATH_BYTES = 4096;
+export const MAX_IMAGE_DATA_BYTES =
+  "data:image/jpeg;base64,".length + Math.ceil((8 * 1024 * 1024) / 3) * 4;
+export const MAX_BATCH_IMAGE_BYTES = 32 * 1024 * 1024;
+export const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
 export type Kind =
-  | { text_input: TextInputNodeProps; view?: never; text?: never; raw?: never }
-  | { view: Props; text?: never; raw?: never }
-  | { text: TextNodeProps; view?: never; raw?: never }
-  | { raw: string; view?: never; text?: never };
+  | {
+      image: ImageNodeProps;
+      view?: never;
+      text?: never;
+      raw?: never;
+      text_input?: never;
+    }
+  | {
+      text_input: TextInputNodeProps;
+      view?: never;
+      text?: never;
+      raw?: never;
+      image?: never;
+    }
+  | {
+      view: Props;
+      text?: never;
+      raw?: never;
+      image?: never;
+      text_input?: never;
+    }
+  | {
+      text: TextNodeProps;
+      view?: never;
+      raw?: never;
+      image?: never;
+      text_input?: never;
+    }
+  | {
+      raw: string;
+      view?: never;
+      text?: never;
+      image?: never;
+      text_input?: never;
+    };
 export type Op =
   | { op: "create"; id: NodeId; kind: Kind }
   | { op: "patch"; id: NodeId; props: PropsPatch }
@@ -166,12 +237,18 @@ export interface ChangeTextEvent {
   selection: TextSelection;
   composing: TextRange | null;
 }
-export type Event = { node: NodeId; priority: "discrete" } & (
-  | { kind: "press" | "focus" | "blur" | "submit" }
-  | ({ kind: "key_down" } & KeyEvent)
-  | ({ kind: "key_up" } & KeyUpEvent)
-  | ({ kind: "change_text" } & ChangeTextEvent)
-);
+export type Event =
+  | ({ node: NodeId; priority: "default"; request: number } & (
+      | { kind: "image_load_start" }
+      | ({ kind: "image_load" } & ImageLoadEvent)
+      | ({ kind: "image_error" } & ImageErrorEvent)
+    ))
+  | ({ node: NodeId; priority: "discrete" } & (
+      | { kind: "press" | "focus" | "blur" | "submit" }
+      | ({ kind: "key_down" } & KeyEvent)
+      | ({ kind: "key_up" } & KeyUpEvent)
+      | ({ kind: "change_text" } & ChangeTextEvent)
+    ));
 export type Reason =
   | { code: "version"; actual: number; expected: number }
   | {
@@ -182,14 +259,24 @@ export type Reason =
         | "ops"
         | "text_bytes"
         | "total_text_bytes"
-        | "batch_text_bytes";
+        | "batch_text_bytes"
+        | "image_bytes"
+        | "batch_image_bytes"
+        | "total_image_bytes";
       limit: number;
       value: number;
     }
   | { code: "revision" }
   | { code: "id"; id: NodeId; high_water?: NodeId }
   | {
-      code: "missing" | "kind" | "conflict" | "input_mode" | "input_text";
+      code:
+        | "missing"
+        | "kind"
+        | "conflict"
+        | "input_mode"
+        | "input_text"
+        | "image_request"
+        | "image_source";
       id: NodeId;
     }
   | { code: "attached"; id: NodeId; parent: NodeId }

@@ -1,0 +1,77 @@
+{
+  "scenario": "image",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 11,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "image": {
+              "style": {
+                "width": {
+                  "points": 120
+                },
+                "height": {
+                  "points": 60
+                }
+              },
+              "source": {
+                "request": 1,
+                "value": {
+                  "bundle": "logo.png"
+                }
+              },
+              "load_start": true,
+              "load": true,
+              "error": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 11,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "source": {
+              "set": {
+                "request": 2,
+                "value": {
+                  "file": "next.png"
+                }
+              }
+            },
+            "resize_mode": {
+              "set": "cover"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 11,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

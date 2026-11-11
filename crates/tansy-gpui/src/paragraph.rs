@@ -129,7 +129,8 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
                     paragraph.hover_targets.push(hover);
                 }
             }
-            NodeKind::Root | NodeKind::Element(Kind::View(_) | Kind::TextInput(_)) => {
+            NodeKind::Root
+            | NodeKind::Element(Kind::View(_) | Kind::TextInput(_) | Kind::Image(_)) => {
                 unreachable!("core enforces text children")
             }
         }

@@ -146,7 +146,7 @@ fn per_string_aggregate_and_batch_budgets_include_inputs() -> TestResult {
 fn wire_rejects_unpaired_surrogates_without_mutation() {
     for text in [r"\ud800", r"\udfff"] {
         let source = format!(
-            r#"{{"version":10,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
+            r#"{{"version":11,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{"default_value":"{text}"}}}}}}]}}"#
         );
         assert!(serde_json::from_str::<Batch>(&source).is_err());
     }
@@ -276,10 +276,10 @@ fn patch_op(id: NodeId, props: PropsPatch) -> Op {
 
 #[test]
 fn op_stays_compact_because_input_patch_fields_are_boxed() {
-    // Inline input fields made every op 568 bytes; the boxed group costs one pointer.
+    // Each boxed kind-specific patch group costs one pointer; Image adds a second.
     assert_eq!(size_of::<Option<Box<TextInputPatch>>>(), size_of::<usize>());
-    assert!(size_of::<PropsPatch>() <= 424);
-    assert!(size_of::<Op>() <= 432);
+    assert!(size_of::<PropsPatch>() <= 432);
+    assert!(size_of::<Op>() <= 440);
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
         r#""list":{"axis":"vertical","item_extent":40}"#,
     ] {
         let source = format!(
-            r#"{{"version":10,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
+            r#"{{"version":11,"ops":[{{"op":"create","id":65536,"kind":{{"text_input":{{{field}}}}}}}]}}"#
         );
         assert!(serde_json::from_str::<Batch>(&source).is_err(), "{field}");
     }
