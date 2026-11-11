@@ -166,10 +166,36 @@ const width = (points: number) => (props: Props) =>
   JSON.stringify((props.style as { width?: unknown } | undefined)?.width) ===
   JSON.stringify({ points });
 
-const BLUE = [37, 99, 235, 255];
+const BLUE = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
 const BORDER = [140, 144, 150, 255];
 const GREY = [201, 204, 209, 255];
+
+test("the JS accent equals the native Slider default fill colour", () => {
+  const controls = readFileSync(
+    new URL("./controls.ts", import.meta.url),
+    "utf8",
+  );
+  const slider = readFileSync(
+    new URL("../../../crates/tansy-core/src/slider.rs", import.meta.url),
+    "utf8",
+  );
+  const accent = /const ACCENT = "(#[\da-f]{6})";/i.exec(controls)?.[1];
+  const nativeFill =
+    /pub const DEFAULT_FILL_COLOR: crate::Color = crate::Color\s*\{\s*r:\s*(\d+),\s*g:\s*(\d+),\s*b:\s*(\d+),\s*a:\s*(\d+),\s*\}/.exec(
+      slider,
+    );
+  if (accent === undefined || nativeFill === null)
+    throw new Error("Missing JS accent or native Slider default fill constant");
+  const channels = nativeFill.slice(1).map(Number);
+  expect(channels).toEqual(BLUE);
+  expect(accent.toUpperCase()).toBe(
+    `#${channels
+      .slice(0, 3)
+      .map((channel) => channel.toString(16).padStart(2, "0"))
+      .join("")}`.toUpperCase(),
+  );
+});
 
 test("Checkbox declares its role and state on a focusable pressable row", () => {
   const runtime = realm();

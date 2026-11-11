@@ -50,7 +50,7 @@ export interface SwitchProps extends ToggleProps {
   thumbColor?: string;
 }
 
-const ACCENT = "#2563eb";
+const ACCENT = "#007AFF";
 const TRACK_OFF = "#c9ccd1";
 const THUMB = "#ffffff";
 
