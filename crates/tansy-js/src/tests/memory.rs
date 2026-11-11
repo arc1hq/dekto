@@ -1,5 +1,5 @@
 use super::*;
-use crate::watchdog::{self, STARVED_CALLS_LIMIT};
+use crate::watchdog::{self, STARVED_CALLS_LIMIT, STARVED_ENTRIES_LIMIT};
 use tansy_core::{EventKind, Kind, NodeId, Op};
 
 /// Small heaps keep exhaustion fast; React and the renderer need a few MiB.
@@ -589,6 +589,156 @@ fn a_microtask_drain_starts_its_own_refusal_count() -> TestResult {
     assert_eq!(reason, StopReason::Shutdown);
     assert!(
         totals.starved >= u64::from(STARVED_CALLS_LIMIT),
+        "{totals:?}"
+    );
+    Ok(())
+}
+
+/// With [`FILL`], defines `starve`, which fills the heap and then spends a few handler
+/// calls retrying on it, fewer than [`STARVED_CALLS_LIMIT`], and `trim`, which frees a
+/// few objects, far less than a reserve, so the bundle can schedule its next entry.
+const STARVE: &str = "const starve=()=>{fill();for(let i=0;i<20000;i++){try{grow()}catch(_){}}};\
+     const trim=()=>{for(let i=0;i<64&&head;i++)head=head.next};";
+
+/// Turns a bundle gets before it gives up by itself: far more than the run length, so
+/// a watchdog that misses the run lets it finish instead of hanging the test.
+const PATIENCE: u32 = 4 * STARVED_ENTRIES_LIMIT;
+
+/// Asserts that a bundle that retried on a full heap over many short entries was
+/// stopped by the run rule: no entry reached the per-entry limit, and the run did.
+fn assert_stopped_by_the_run(
+    outputs: &[Output],
+    reason: &StopReason,
+    totals: watchdog::tally::Totals,
+    heap: usize,
+) {
+    assert_eq!(
+        *reason,
+        StopReason::OutOfMemory { limit_bytes: heap },
+        "{outputs:?} {totals:?}"
+    );
+    assert!(console_text(outputs).is_empty(), "{outputs:?} {totals:?}");
+    assert_eq!(
+        totals.starved_entries,
+        u64::from(STARVED_ENTRIES_LIMIT),
+        "{totals:?}"
+    );
+    assert!(
+        (1..STARVED_CALLS_LIMIT).contains(&totals.most_starved_in_an_entry),
+        "{totals:?}"
+    );
+}
+
+#[test]
+fn retries_spread_over_many_short_turns_stop_the_session() -> TestResult {
+    let heap = 4 * 1024 * 1024;
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}{STARVE}let turns=0;\
+             const retry=()=>{{turns++;starve();trim();\
+               if(turns<{PATIENCE}){{try{{setTimeout(retry)}}catch(_){{}}}}\
+               else{{head=null;console.log('gave up')}}}};\
+             setTimeout(retry)"
+        ),
+        heap,
+    )?;
+    assert_stopped_by_the_run(&outputs, &reason, totals, heap);
+    Ok(())
+}
+
+#[test]
+fn retries_spread_over_many_short_drains_stop_the_session() -> TestResult {
+    let heap = 4 * 1024 * 1024;
+    // Each timer turn only queues the retry, so the starved entries are the drains.
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}{STARVE}let turns=0;\
+             const retry=()=>{{turns++;starve();trim();\
+               if(turns<{PATIENCE}){{try{{setTimeout(()=>{{try{{queueMicrotask(retry)}}catch(_){{}}}})}}catch(_){{}}}}\
+               else{{head=null;console.log('gave up')}}}};\
+             queueMicrotask(retry)"
+        ),
+        heap,
+    )?;
+    assert_stopped_by_the_run(&outputs, &reason, totals, heap);
+    Ok(())
+}
+
+#[test]
+fn touching_the_limit_and_freeing_in_every_turn_is_never_stopped() -> TestResult {
+    let heap = 4 * 1024 * 1024;
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}{STARVE}let turns=0;\
+             const work=()=>{{turns++;starve();head=null;\
+               if(turns<{PATIENCE})setTimeout(work);else console.log('worked '+turns)}};\
+             setTimeout(work)"
+        ),
+        heap,
+    )?;
+    let expected = format!("worked {PATIENCE}");
+    assert_eq!(
+        console_text(&outputs),
+        [expected.as_str()],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    // Every turn was refused, and every turn ended with headroom.
+    assert!(totals.starved >= u64::from(PATIENCE), "{totals:?}");
+    assert_eq!(totals.starved_entries, 0, "{totals:?}");
+    Ok(())
+}
+
+#[test]
+fn a_full_turn_that_a_later_entry_frees_is_never_stopped() -> TestResult {
+    let heap = 4 * 1024 * 1024;
+    // Each turn ends starved; the microtask after it frees the heap.
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}{STARVE}let turns=0;\
+             const work=()=>{{turns++;starve();trim();queueMicrotask(()=>{{head=null;\
+               if(turns<{PATIENCE})setTimeout(work);else console.log('worked '+turns)}})}};\
+             setTimeout(work)"
+        ),
+        heap,
+    )?;
+    let expected = format!("worked {PATIENCE}");
+    assert_eq!(
+        console_text(&outputs),
+        [expected.as_str()],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    // Counted without the drains that freed the heap, the turns would have stopped it.
+    assert_eq!(totals.starved_entries, u64::from(PATIENCE), "{totals:?}");
+    Ok(())
+}
+
+#[test]
+fn starved_runs_shorter_than_the_limit_are_never_stopped() -> TestResult {
+    let heap = 4 * 1024 * 1024;
+    // Runs of exactly one turn fewer than the limit, each closed by a turn that frees.
+    let (outputs, reason, totals) = checked_run(
+        &format!(
+            "{FILL}{STARVE}let turns=0;\
+             const work=()=>{{turns++;starve();\
+               if(turns%{STARVED_ENTRIES_LIMIT}===0)head=null;else trim();\
+               if(turns<{PATIENCE})setTimeout(work);else{{head=null;console.log('worked '+turns)}}}};\
+             setTimeout(work)"
+        ),
+        heap,
+    )?;
+    let expected = format!("worked {PATIENCE}");
+    assert_eq!(
+        console_text(&outputs),
+        [expected.as_str()],
+        "{outputs:?} {reason:?} {totals:?}"
+    );
+    assert_eq!(reason, StopReason::Shutdown);
+    let runs = PATIENCE / STARVED_ENTRIES_LIMIT;
+    assert_eq!(
+        totals.starved_entries,
+        u64::from(runs * (STARVED_ENTRIES_LIMIT - 1)),
         "{totals:?}"
     );
     Ok(())

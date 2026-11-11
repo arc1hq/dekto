@@ -1,8 +1,10 @@
 use super::{
-    ApplyError, Arc, AtomicBool, Clock, Context, Message, Options, Ordering, Output, Rc, Receiver,
-    RefCell, RejectionGuard, Rejections, Reserve, ReserveGuard, Runtime, Scheduler, Session,
-    Source, StopReason, Watchdog, checked, decode, deliver, drain, encode, heap_probe, install,
+    ApplyError, Arc, AtomicBool, Clock, Context, Ctx, Message, Options, Ordering, Output, Rc,
+    Receiver, RefCell, RejectionGuard, Rejections, Reserve, ReserveGuard, Runtime, Scheduler,
+    Session, Source, StopReason, Watchdog, checked, decode, deliver, drain, encode, heap_probe,
+    install,
 };
+use std::num::NonZeroUsize;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum RunError {
@@ -38,10 +40,18 @@ pub(super) fn run(
     ));
     let scheduler = Rc::new(RefCell::new(Scheduler::default()));
     let keys = context.with(|ctx| decode::Keys::new(&ctx).map(Rc::new))?;
-    let control = install(&context, options, &state, sink, clock, &scheduler, &keys)?;
-    watchdog.reset();
-    drain(&runtime, sink.as_ref(), &state, shutdown);
-    rejections.report(&context, sink.as_ref(), &state);
+    let entries = Entries {
+        runtime: &runtime,
+        context: &context,
+        rejections: &rejections,
+        watchdog: &watchdog,
+        state: &state,
+        sink: sink.as_ref(),
+        shutdown,
+    };
+    let control =
+        entries.run(|| install(&context, options, &state, sink, clock, &scheduler, &keys))?;
+    entries.drain();
     sink(Output::Ready);
     let mut source = Source::Native;
     let mut pending = None;
@@ -51,18 +61,8 @@ pub(super) fn run(
         }
         let fatal = state.take_fatal();
         if let Some(fatal) = fatal {
-            watchdog.reset();
-            context.with(|ctx| {
-                checked(
-                    &ctx,
-                    deliver(&ctx, &control, "fatal", encode::fatal(&ctx, &fatal)),
-                    sink.as_ref(),
-                    &state,
-                );
-            });
-            watchdog.reset();
-            drain(&runtime, sink.as_ref(), &state, shutdown);
-            rejections.report(&context, sink.as_ref(), &state);
+            entries.turn(|ctx| deliver(ctx, &control, "fatal", encode::fatal(ctx, &fatal)));
+            entries.drain();
         }
         if state.stopped() {
             break;
@@ -82,33 +82,20 @@ pub(super) fn run(
                 && let Some(event) = inbox.pop()?
             {
                 worked = true;
-                watchdog.reset();
-                context.with(|ctx| {
-                    let data = encode::event(&ctx, &event);
-                    checked(
-                        &ctx,
-                        deliver(&ctx, &control, "event", data),
-                        sink.as_ref(),
-                        &state,
-                    );
-                });
+                entries.turn(|ctx| deliver(ctx, &control, "event", encode::event(ctx, &event)));
             }
         } else {
             let callback = scheduler.borrow_mut().take(source, clock.now());
             if let Some(callback) = callback {
                 worked = true;
-                watchdog.reset();
-                context.with(|ctx| {
-                    let result = callback
-                        .restore(&ctx)
-                        .and_then(|callback| callback.call::<_, ()>(()));
-                    checked(&ctx, result, sink.as_ref(), &state);
+                entries.turn(|ctx| {
+                    callback
+                        .restore(ctx)
+                        .and_then(|callback| callback.call::<_, ()>(()))
                 });
             }
         }
-        watchdog.reset();
-        drain(&runtime, sink.as_ref(), &state, shutdown);
-        rejections.report(&context, sink.as_ref(), &state);
+        entries.drain();
         source = source.next();
         if !worked && source == Source::Native && !state.stopped() {
             let timeout = scheduler.borrow().delay(clock.now());
@@ -154,4 +141,74 @@ fn interrupt_on_stop(
         stop
     });
     watchdog
+}
+
+/// Brackets every JS entry (the initial script, a native turn, or a microtask drain)
+/// with the watchdog, so each one starts with no refusals counted and its end is
+/// judged for a run of starved entries.
+struct Entries<'run> {
+    runtime: &'run Runtime,
+    context: &'run Context,
+    rejections: &'run Rejections,
+    watchdog: &'run Watchdog,
+    state: &'run Session,
+    sink: &'run dyn Fn(Output),
+    shutdown: &'run AtomicBool,
+}
+
+impl Entries<'_> {
+    /// Runs `body` as one entry and returns what it returned.
+    fn run<T>(&self, body: impl FnOnce() -> T) -> T {
+        self.watchdog.reset();
+        let result = body();
+        self.finish();
+        result
+    }
+
+    /// Runs one native turn: calls into JS and reports what escaped it.
+    fn turn(&self, body: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<()>) {
+        self.run(|| {
+            self.context.with(|ctx| {
+                checked(&ctx, body(&ctx), self.sink, self.state);
+            });
+        });
+    }
+
+    /// Runs the pending microtasks as one entry. Reporting the unhandled rejections
+    /// reads the reasons' properties, which can run JS, so it belongs to the drain.
+    fn drain(&self) {
+        self.run(|| {
+            drain(self.runtime, self.sink, self.state, self.shutdown);
+            self.rejections.report(self.context, self.sink, self.state);
+        });
+    }
+
+    /// Ends an entry, with no JS running. Stops the session as exhausted when the
+    /// watchdog finds the entry was the last of a run of starved entries, so a bundle
+    /// that spreads its retries on a full heap over many short entries stops as one
+    /// that retries within a single entry does. A stopped session or a raised stop
+    /// flag runs no more JS, so nothing is probed then.
+    fn finish(&self) {
+        if self.state.stopped() || self.shutdown.load(Ordering::Acquire) {
+            return;
+        }
+        if self
+            .watchdog
+            .finish(|bytes| self.context.with(|ctx| has_headroom(&ctx, bytes)))
+        {
+            self.state.exhaust();
+        }
+    }
+}
+
+/// True when the engine heap could hold a string of `bytes` bytes right now. The
+/// string is freed as soon as it is made; a refusal leaves the engine's out-of-memory
+/// value pending, which is cleared here. This safe probe needs JS to be idle, which
+/// is why the interrupt handler uses the heap probe instead.
+fn has_headroom(ctx: &Ctx<'_>, bytes: NonZeroUsize) -> bool {
+    let fits = rquickjs::String::from_str(ctx.clone(), &" ".repeat(bytes.get())).is_ok();
+    if !fits {
+        let _ = ctx.catch();
+    }
+    fits
 }

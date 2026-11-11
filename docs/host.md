@@ -68,9 +68,28 @@ tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted`
   that find headroom neither add to it nor clear it. So a turn that touches the limit,
   frees memory and finishes is not stopped, while one that spends 160,000 checks with
   less than one reserve free is, even if it was not allocating.
-- Not detected: a bundle that spreads the retries over many short turns, each with
-  fewer than 16 refused checks. It keeps the JS thread busy on a full heap; native
-  rendering is unaffected and events are refused once the queue fills.
+- Retries spread over many short entries are stopped too. An entry (a native turn,
+  the initial script, or a microtask drain together with the rejection reports after
+  it) is _starved_ when at least one of its checks was refused and, once it returns,
+  the heap still cannot hold one reserve: native asks by allocating a string of the
+  reserve's size from an idle engine and freeing it. Native stops JS and reports
+  `OutOfMemory` at the end of the 16th starved entry in a row. Any entry that ends
+  with a reserve free closes the run, even one the 10,000-check interval never
+  visited; entries without a refused check that end full neither extend nor close
+  it. Native probes at an entry's end only while a run is open or the entry was
+  refused, so entries of an app with headroom cost nothing.
+- So a run that stops a session holds at least 16 refused checks, 160,000 checks
+  spent with less than one reserve free, and during it no entry finished with one
+  reserve free. A legitimate app near its limit is stopped only if it does exactly
+  that: in 16 consecutive refused entries it never frees back to one reserve
+  (64 KiB at most). Such an app could not make progress anyway: for 16 entries it
+  worked in less than one reserve, so anything larger it allocates fails, and it
+  freed nothing back. An app that touches the limit, frees memory and finishes its
+  entry ends the run there.
+- Not detected: a bundle that frees at least one reserve at the end of some entry and
+  then refills the heap, forever. Each such entry is indistinguishable from an app
+  that recovered; the JS thread keeps cycling through entries, so events are still
+  delivered between them.
 - Stopping always works. QuickJS stops JS by throwing an uncatchable
   `InternalError: interrupted` that it must allocate; on a full heap it would throw a
   catchable `null` instead, which a loop that swallows exceptions survives forever.
