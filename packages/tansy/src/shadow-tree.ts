@@ -55,7 +55,10 @@ export interface HostProps
   scroll?: Scroll;
   list?: ListConfig;
   rows?: ListRows;
-  /** Internal setter path; event dispatch is installed by LC-8b. */
+  /**
+   * Set by a windowed List. The renderer calls it for each native `list_range` at
+   * continuous priority, including while the View or an ancestor is hidden.
+   */
   onListRange?: (request: ListRangeRequest) => void;
   defaultValue?: string;
   /** Controlled text; its presence on mount fixes the input's mode. */

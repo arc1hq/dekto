@@ -420,10 +420,12 @@ a newer pending request replaces the older one in place, while a later ordered
 event seals the preceding request. The fixed-size payload costs zero variable bytes.
 A windowed list View owns only this latest channel. Destruction includes it in
 `ChangeSet::retired_channels`; `Handle::retire` drops its pending requests.
-Range dispatch uses continuous priority and is exempt from the hidden-ancestor
-filter so a request posted just before hiding remains usable.
-Native range production and JS dispatch are subsequent integration stages. Until
-renderer integration, windowed children render as ordinary mounted list rows.
+JS dispatches a request to the windowed List at continuous priority, also while the
+list or an ancestor is hidden (including a hidden React Activity), so a request posted
+just before hiding remains usable. An identical or stale request produces no batch, so
+native must not wait for a reply. Native range production is a subsequent integration
+stage. Until renderer integration, windowed children render as ordinary mounted list
+rows.
 
 ## Focus and keyboard
 
@@ -1140,4 +1142,4 @@ Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_ra
 
 Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
 
-Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel; native production and JS dispatch are subsequent integration stages.
+Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel; native production is a subsequent integration stage.

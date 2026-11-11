@@ -267,12 +267,14 @@ function session(host: Host) {
       if (stopped) return;
       const instance = live.get(event.node);
       if (!instance) return;
-      // Snapshots synchronize retained edit state even after a hide; interaction
-      // events queued before a hide must still be dropped.
+      // Snapshots synchronize retained edit state even after a hide, and a range
+      // posted just before a hide still updates the reservoir; interaction events
+      // queued before a hide must still be dropped.
       if (
         event.kind !== "blur" &&
         event.kind !== "change_text" &&
         event.kind !== "value_change" &&
+        event.kind !== "list_range" &&
         hiddenTarget(instance)
       )
         return;
@@ -332,6 +334,19 @@ function session(host: Host) {
           emitter.sliding.delete(instance);
           const value = instance.native.value;
           if (complete) handler = () => complete(value);
+          break;
+        }
+        case "list_range": {
+          const callback = props.onListRange;
+          if (instance.type !== "View" || !callback) break;
+          // Only the window fields: node, kind and priority are not part of a request.
+          const request = {
+            revision: event.revision,
+            start: event.start,
+            end: event.end,
+            focus: event.focus,
+          };
+          handler = () => callback(request);
           break;
         }
         case "press":

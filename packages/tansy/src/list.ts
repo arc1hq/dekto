@@ -1,7 +1,7 @@
 import {
   createElement,
   type ReactNode,
-  useLayoutEffect,
+  useInsertionEffect,
   useRef,
   useState,
 } from "react";
@@ -208,7 +208,11 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
         ? initialWindow(props.data.length)
         : mapWindow(baseline, splices);
   const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
-  useLayoutEffect(() => {
+  // Not a layout effect: under a hidden Activity, React still commits this List's
+  // host ops but disconnects layout effects, so the baseline would lag what native
+  // was sent (a later edit would diff against old data and repeat a revision).
+  // Insertion effects run on every commit of a hidden subtree too.
+  useInsertionEffect(() => {
     committed.current = { data: props.data, revision, window };
   });
   return renderList(

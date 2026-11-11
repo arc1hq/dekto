@@ -48,6 +48,7 @@ function Controlled({policy,initial,extra,record}){
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
  windowList(values,options={}){const {reconciler,root}=windowRenderer(); reconciler.updateContainer(h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}),root,null,null)},
+ sessionList(values,options={},wrap={}){root.render(h(View,{hidden:wrap.hidden ?? false},h(Text,null,wrap.label ?? 'label'),h(Activity,{mode:wrap.mode ?? 'visible'},h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}))))},
  listRange(request){for(const node of windowRenderer().emitter.live.values()) if(node.type==='View' && node.props.onListRange) node.props.onListRange(request)},
  rowPress(){for(const node of windowRenderer().emitter.live.values()) if(node.type==='View' && node.props.onPress) {node.props.onPress();break}},
  scrollAccessibility(props){root.render(h(ScrollView,props,h(Text,null,"content")))},
@@ -102,6 +103,15 @@ type API = {
   windowList(
     values: (string | { id: string; label: string })[],
     options?: { windowed?: boolean; initialNumToRender?: number },
+  ): void;
+  sessionList(
+    values: string[],
+    options?: {
+      windowed?: boolean;
+      initialNumToRender?: number;
+      hidden?: boolean;
+    },
+    wrap?: { hidden?: boolean; mode?: "visible" | "hidden"; label?: string },
   ): void;
   listRange(request: import("./shadow-tree.js").ListRangeRequest): void;
   rowPress(): void;
@@ -1214,7 +1224,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(27);
+  ).toHaveLength(29);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -2212,4 +2222,293 @@ test("the latest queued range can cancel a pending change before commit", () => 
   runtime.api.listRange({ revision: 1, start: 0, end: 1, focus: null });
   runtime.drain();
   expect(runtime.batches).toHaveLength(1);
+});
+
+/** The id of the session's windowed list View, from its create op. */
+function windowedListId(runtime: ReturnType<typeof realm>): number {
+  for (const batch of runtime.batches)
+    for (const op of batch.ops)
+      if (
+        op.op === "create" &&
+        "view" in op.kind &&
+        op.kind.view.list?.windowed
+      )
+        return op.id;
+  throw new Error("No windowed list was created");
+}
+
+function listRange(
+  runtime: ReturnType<typeof realm>,
+  node: number,
+  request: {
+    revision: number;
+    start: number;
+    end: number;
+    focus: number | null;
+  },
+) {
+  runtime.event({
+    node,
+    kind: "list_range",
+    priority: "continuous",
+    ...request,
+  });
+}
+
+const sixRows = ["a", "b", "c", "d", "e", "f"];
+
+/** Row labels a batch creates, in op order. */
+function createdRows(batch: Batch | undefined) {
+  return (batch?.ops ?? []).flatMap((op) =>
+    op.op === "create" && "raw" in op.kind && /^[a-z]$/.test(op.kind.raw)
+      ? [op.kind.raw]
+      : [],
+  );
+}
+
+scenario("list-windowed-dispatch", (runtime) => {
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  const list = windowedListId(runtime);
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  const moved = runtime.batches[1]?.ops ?? [];
+  expect(moved.filter((op) => op.op === "destroy")).toHaveLength(2);
+  expect(createdRows(runtime.batches[1])).toEqual(["d", "e"]);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: list,
+      revision: 1,
+      count: 6,
+      mounted: [{ start: 3, count: 2 }],
+    },
+  ]);
+  // A focus pin outside the requested range mounts one extra row as its own run.
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: 0 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops.some((op) => op.op === "destroy")).toBe(false);
+  expect(createdRows(runtime.batches[2])).toEqual(["a"]);
+  expect(rowsOps(runtime, 2)).toEqual([
+    {
+      op: "list_rows",
+      id: list,
+      revision: 1,
+      count: 6,
+      mounted: [
+        { start: 0, count: 1 },
+        { start: 3, count: 2 },
+      ],
+    },
+  ]);
+  listRange(runtime, list, { revision: 0, start: 0, end: 2, focus: null });
+  runtime.drain();
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: 0 });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a range request neither flushes synchronously nor waits behind default work", () => {
+  const runtime = realm(script, { roots: [0, 1] });
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 });
+  runtime.drain();
+  const list = windowedListId(runtime);
+  // React 19 renders sync, continuous and default lanes of one root together, so
+  // priorities are told apart across roots: another root's default render is
+  // scheduled first. A discrete dispatch would commit during the event, a default
+  // one after that render; continuous work is scheduled ahead of it.
+  runtime.api.second();
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  expect(runtime.batches).toHaveLength(1);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  expect(rowsOps(runtime, 1)).toEqual([
+    {
+      op: "list_rows",
+      id: list,
+      revision: 1,
+      count: 6,
+      mounted: [{ start: 3, count: 2 }],
+    },
+  ]);
+  expect(runtime.batches[2]?.ops.at(-1)).toMatchObject({
+    op: "append",
+    parent: 1,
+  });
+});
+
+test.each([
+  ["the List's own hidden prop", { hidden: true }, {}],
+  ["a hidden ancestor View", {}, { hidden: true }],
+] as const)(
+  "a range request on a List hidden by %s is applied",
+  (_, options, wrap) => {
+    const runtime = realm(script);
+    runtime.api.sessionList(
+      sixRows,
+      { initialNumToRender: 2, ...options },
+      wrap,
+    );
+    runtime.drain();
+    const list = windowedListId(runtime);
+    listRange(runtime, list, { revision: 1, start: 4, end: 6, focus: null });
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(2);
+    expect(createdRows(runtime.batches[1])).toEqual(["e", "f"]);
+    expect(rowsOps(runtime, 1)?.[0]).toMatchObject({
+      revision: 1,
+      mounted: [{ start: 4, count: 2 }],
+    });
+  },
+);
+
+scenario("list-windowed-activity", (runtime) => {
+  // Mounted visible, so its effects connect before the Activity hides it.
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 });
+  runtime.drain();
+  const list = windowedListId(runtime);
+  runtime.api.sessionList(
+    sixRows,
+    { initialNumToRender: 2 },
+    { mode: "hidden" },
+  );
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
+  expect(createdRows(runtime.batches[2])).toEqual(["d", "e"]);
+  // Each edit committed while hidden diffs against the previous hidden commit.
+  runtime.api.sessionList(
+    ["z", ...sixRows],
+    { initialNumToRender: 2 },
+    { mode: "hidden" },
+  );
+  runtime.drain();
+  runtime.api.sessionList(
+    ["y", "z", ...sixRows],
+    { initialNumToRender: 2 },
+    { mode: "hidden" },
+  );
+  runtime.drain();
+  expect([rowsOps(runtime, 3), rowsOps(runtime, 4)]).toEqual([
+    [
+      {
+        op: "list_rows",
+        id: list,
+        revision: 2,
+        count: 7,
+        mounted: [{ start: 4, count: 2 }],
+        splices: [{ at: 0, remove: 0, insert: 1 }],
+      },
+    ],
+    [
+      {
+        op: "list_rows",
+        id: list,
+        revision: 3,
+        count: 8,
+        mounted: [{ start: 5, count: 2 }],
+        splices: [{ at: 0, remove: 0, insert: 1 }],
+      },
+    ],
+  ]);
+  // Showing reconnects effects without re-declaring rows; a stale request after the
+  // edits is still rejected and a current one applies once.
+  runtime.api.sessionList(["y", "z", ...sixRows], { initialNumToRender: 2 });
+  runtime.drain();
+  expect(rowsOps(runtime, 5)).toEqual([]);
+  listRange(runtime, list, { revision: 1, start: 0, end: 2, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(6);
+  listRange(runtime, list, { revision: 3, start: 0, end: 2, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(7);
+  expect(createdRows(runtime.batches[6])).toEqual(["y", "z"]);
+  expect(rowsOps(runtime, 6)?.[0]).toMatchObject({
+    revision: 3,
+    mounted: [{ start: 0, count: 2 }],
+  });
+  listRange(runtime, list, { revision: 3, start: 0, end: 2, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(7);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a List first mounted inside a hidden Activity accepts range requests and edits", () => {
+  const runtime = realm(script);
+  const hidden = { mode: "hidden" } as const;
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 }, hidden);
+  runtime.drain();
+  const list = windowedListId(runtime);
+  const before = runtime.batches.length;
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(createdRows(runtime.batches[before])).toEqual(["d", "e"]);
+  runtime.api.sessionList(["z", ...sixRows], { initialNumToRender: 2 }, hidden);
+  runtime.drain();
+  expect(rowsOps(runtime, before + 1)).toEqual([
+    {
+      op: "list_rows",
+      id: list,
+      revision: 2,
+      count: 7,
+      mounted: [{ start: 4, count: 2 }],
+      splices: [{ at: 0, remove: 0, insert: 1 }],
+    },
+  ]);
+});
+
+test("range requests for a destroyed List or a View without a handler are dropped", () => {
+  const runtime = realm(script);
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2, windowed: false });
+  runtime.drain();
+  // The ordinary list View is the only `list` View; it installs no handler.
+  const ordinary = runtime.batches[0]?.ops.find(
+    (op) => op.op === "create" && "view" in op.kind && op.kind.view.list,
+  );
+  if (ordinary?.op !== "create") throw new Error("Missing ordinary list");
+  listRange(runtime, ordinary.id, {
+    revision: 0,
+    start: 0,
+    end: 2,
+    focus: null,
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 });
+  runtime.drain();
+  const list = windowedListId(runtime);
+  runtime.api.text("gone");
+  runtime.drain();
+  const count = runtime.batches.length;
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(count);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a later range request replaces an earlier one before commit", () => {
+  const runtime = realm(script);
+  runtime.api.sessionList(sixRows, { initialNumToRender: 2 });
+  runtime.drain();
+  const list = windowedListId(runtime);
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  listRange(runtime, list, { revision: 1, start: 0, end: 2, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  listRange(runtime, list, { revision: 1, start: 3, end: 5, focus: null });
+  listRange(runtime, list, { revision: 1, start: 1, end: 3, focus: null });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(createdRows(runtime.batches[1])).toEqual(["c"]);
+  expect(rowsOps(runtime, 1)?.[0]).toMatchObject({
+    revision: 1,
+    mounted: [{ start: 1, count: 2 }],
+  });
 });
