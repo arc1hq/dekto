@@ -534,3 +534,70 @@ fn a_limit_lowered_below_the_text_refuses_insertions_and_allows_deletions() -> R
     assert_eq!(long.text(), "😀");
     Ok(())
 }
+
+#[test]
+fn word_commands_follow_unicode_segments_and_snap_graphemes() -> Result<(), EditError> {
+    for text in ["hello", ",", "中", "👨‍👩‍👧", "e\u{301}"] {
+        let mut state = EditState::new(text, None)?;
+        state.apply(EditCommand::MoveWordLeft { extend: false }, MAX_TEXT_BYTES)?;
+        assert_eq!(state.selection(), Selection::caret(0), "{text}");
+        state.apply(EditCommand::MoveWordRight { extend: true }, MAX_TEXT_BYTES)?;
+        assert_eq!(state.selection().anchor, ByteOffset(0));
+        assert_eq!(state.selection().head, ByteOffset(text.len()));
+    }
+    let mut state = EditState::new("hello, 世界 e\u{301} 👨‍👩‍👧", None)?;
+    for prefix in [
+        "hello, 世界 e\u{301} ",
+        "hello, 世界 ",
+        "hello, 世",
+        "hello, ",
+        "hello",
+        "",
+    ] {
+        state.apply(EditCommand::MoveWordLeft { extend: false }, MAX_TEXT_BYTES)?;
+        assert_eq!(state.selection().head, ByteOffset(prefix.len()));
+    }
+    state.apply(EditCommand::DeleteWord, MAX_TEXT_BYTES)?;
+    assert_eq!(state.text(), ", 世界 e\u{301} 👨‍👩‍👧");
+    state.end(false)?;
+    state.apply(EditCommand::BackspaceWord, MAX_TEXT_BYTES)?;
+    assert_eq!(state.text(), ", 世界 e\u{301} ");
+    state.apply(EditCommand::BackspaceToStart, MAX_TEXT_BYTES)?;
+    assert_eq!(state.text(), "");
+    Ok(())
+}
+
+#[test]
+fn word_commands_from_scalar_carets_never_split_clusters() -> Result<(), EditError> {
+    for command in [
+        EditCommand::MoveWordLeft { extend: false },
+        EditCommand::MoveWordRight { extend: false },
+        EditCommand::BackspaceWord,
+        EditCommand::DeleteWord,
+    ] {
+        let mut state = EditState::new("👨‍👩‍👧", None)?;
+        state.apply(
+            EditCommand::Select {
+                anchor: Utf16Offset(3),
+                head: Utf16Offset(3),
+            },
+            MAX_TEXT_BYTES,
+        )?;
+        state.apply(command, MAX_TEXT_BYTES)?;
+        assert!(grapheme_range(state.text(), state.selection().head).is_empty());
+        assert!(state.text().is_empty() || state.text() == "👨‍👩‍👧");
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_raw_native_text_is_rejected_before_normalization() -> Result<(), EditError> {
+    let mut state = EditState::new("ok", None)?;
+    let before = state.clone();
+    assert_eq!(
+        state.replace_text_in_range(None, &"\r\n".repeat(MAX_TEXT_BYTES / 2 + 1)),
+        Err(EditError::TextTooLong)
+    );
+    assert_eq!(state, before);
+    Ok(())
+}

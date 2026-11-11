@@ -391,20 +391,60 @@ impl Surface {
         };
         match action {
             crate::retained::KeyAction::Edit(command) => {
-                // These edits come from the app, not the platform text system, so
-                // tell it; the macOS backend ignores both notifications today.
-                if let EditEffect::Changed { text, .. } = self.edit_input(id, command, window, cx) {
-                    if text {
-                        window.notify_text_input_changed(&self.focus_handle);
-                    } else {
-                        window.notify_text_selection_changed(&self.focus_handle);
+                self.input_edit_command(id, command, window, cx);
+            }
+            crate::retained::KeyAction::Copy { cut } => {
+                let selected = self.tree.edit_state(id).and_then(|edit| {
+                    let selected = edit.selected_text();
+                    (!selected.is_empty()).then(|| selected.to_owned())
+                });
+                if let Some(text) = selected {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    if cut {
+                        self.input_edit_command(id, EditCommand::Backspace, window, cx);
                     }
+                }
+            }
+            crate::retained::KeyAction::Paste => {
+                if let Some(text) = cx
+                    .read_from_clipboard()
+                    .as_ref()
+                    .and_then(crate::retained::KeyAction::clipboard_text)
+                {
+                    self.input_edit_command(
+                        id,
+                        EditCommand::Replace {
+                            range: None,
+                            text: &text,
+                        },
+                        window,
+                        cx,
+                    );
                 }
             }
             crate::retained::KeyAction::Submit => self.renderer.post_submit(&self.tree, id),
             crate::retained::KeyAction::Traverse => {}
         }
         true
+    }
+
+    /// Applies an app command and notifies the platform of the resulting state.
+    fn input_edit_command(
+        &mut self,
+        id: NodeId,
+        command: EditCommand<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        // These edits come from the app, not the platform text system; the macOS
+        // backend currently ignores both notifications.
+        if let EditEffect::Changed { text, .. } = self.edit_input(id, command, window, cx) {
+            if text {
+                window.notify_text_input_changed(&self.focus_handle);
+            } else {
+                window.notify_text_selection_changed(&self.focus_handle);
+            }
+        }
     }
 
     /// Queues the diagnostics the renderer found while drawing for delivery after the

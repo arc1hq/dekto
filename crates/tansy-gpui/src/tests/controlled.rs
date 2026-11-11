@@ -286,3 +286,26 @@ fn typing_echoes_while_js_is_stalled_and_the_value_wins_on_resume() -> TestResul
     assert_eq!(field.painted()?.text.as_ref(), "parent value");
     Ok(())
 }
+
+#[test]
+fn controlled_paste_posts_native_revision_and_stale_requests_cannot_erase_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = controlled(&mut app, "a", false)?;
+    field.clipboard("b\r\nc");
+    field.keys("cmd-v");
+    assert_eq!(field.text(), "ab c");
+    let events = field.take_events();
+    assert_eq!(kinds(&events), ["down:v", "edit:1"]);
+    let [change] = changes(&events)[..] else {
+        return Err("missing paste snapshot".into());
+    };
+    assert_eq!(change.text(), "ab c");
+    assert!(!change.sync());
+    field.commit(vec![request(0, "stale")?])?;
+    assert_eq!(field.text(), "ab c");
+    assert_eq!(kinds(&field.take_events()), ["sync:1"]);
+    field.commit(vec![request(1, "AB C")?])?;
+    assert_eq!(field.text(), "AB C");
+    assert_eq!(kinds(&field.take_events()), ["sync:2"]);
+    Ok(())
+}

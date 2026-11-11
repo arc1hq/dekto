@@ -863,3 +863,181 @@ fn a_never_recorded_input_without_a_known_content_box_returns_none() -> TestResu
     });
     Ok(())
 }
+
+impl Field {
+    pub(super) fn clipboard(&mut self, text: &str) {
+        self.cx.update(|_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+        });
+    }
+
+    fn copied(&mut self) -> Option<String> {
+        self.cx
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    }
+}
+
+#[test]
+fn clipboard_round_trip_and_empty_copy_cut_are_native() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "hello 😀", |_| {})?;
+    field.clipboard("sentinel");
+    field.keys("cmd-c cmd-x");
+    assert_eq!(field.copied().as_deref(), Some("sentinel"));
+    assert_eq!(field.text(), "hello 😀");
+    field.keys("cmd-a cmd-c");
+    assert_eq!(field.copied().as_deref(), Some("hello 😀"));
+    field.keys("cmd-x");
+    assert_eq!(field.text(), "");
+    field.keys("cmd-v");
+    assert_eq!(field.text(), "hello 😀");
+    // GPUI fallback must not insert the shortcut's printable key as well.
+    assert_eq!(field.state().3, 3);
+    assert_eq!(field.take_snapshots().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn clipboard_paste_normalizes_lines_and_refuses_limits_atomically() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "", |props| props.max_length_utf16 = Some(12))?;
+    field.clipboard("a\r\nb\rc\nd\u{2028}e\u{2029}f");
+    field.keys("cmd-v");
+    assert_eq!(field.text(), "a b c d e f");
+    let before = field.state();
+    field.clipboard("😀");
+    field.keys("cmd-v");
+    assert_eq!(field.state(), before);
+    field.clipboard(&"\r\n".repeat(tansy_core::MAX_TEXT_BYTES / 2 + 1));
+    field.keys("cmd-v");
+    assert_eq!(field.state(), before);
+    field.keys("cmd-a");
+    field.clipboard("😀");
+    field.keys("cmd-v");
+    assert_eq!(field.text(), "😀");
+    Ok(())
+}
+
+#[test]
+fn read_only_cut_copies_selection_and_refuses_deletion_and_paste() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "read only", |props| props.editable = false)?;
+    field.keys("cmd-a");
+    let before = field.state();
+    field.keys("cmd-x cmd-v alt-backspace alt-delete cmd-backspace");
+    assert_eq!(field.copied().as_deref(), Some("read only"));
+    assert_eq!(field.state(), before);
+    Ok(())
+}
+
+#[test]
+fn word_and_line_commands_extend_cross_anchor_and_delete() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "one two three", |_| {})?;
+    field.keys("alt-left");
+    assert_eq!(field.state().1, (8, 8));
+    field.keys("alt-shift-left");
+    assert_eq!(field.state().1, (8, 4));
+    field.keys("alt-shift-right alt-shift-right");
+    assert_eq!(field.state().1, (8, 13));
+    field.keys("cmd-left");
+    assert_eq!(field.state().1, (0, 0));
+    field.keys("alt-delete");
+    assert_eq!(field.text(), " two three");
+    field.keys("cmd-right alt-backspace");
+    assert_eq!(field.text(), " two ");
+    field.keys("cmd-backspace");
+    assert_eq!(field.text(), "");
+    Ok(())
+}
+
+#[test]
+fn forwarded_composition_commands_keep_existing_mark_rules() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "a ", |_| {})?;
+    field.handler(|surface, window, cx| {
+        surface.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+    });
+    field.keys("alt-shift-left cmd-c");
+    assert_eq!(field.state().2, Some((2, 8)));
+    assert_eq!(field.copied().as_deref(), Some("な"));
+    field.clipboard("x");
+    field.keys("cmd-v");
+    assert_eq!(field.text(), "a x");
+    assert_eq!(field.state().2, None);
+    Ok(())
+}
+
+#[test]
+fn option_printable_and_unknown_shortcuts_remain_unhandled() {
+    let option = gpui::Modifiers {
+        alt: true,
+        ..gpui::Modifiers::default()
+    };
+    for key in ["e", "a", "space"] {
+        assert_eq!(crate::retained::key_action(key, option), None);
+    }
+    let command = gpui::Modifiers {
+        platform: true,
+        ..gpui::Modifiers::default()
+    };
+    assert_eq!(crate::retained::key_action("z", command), None);
+}
+
+#[test]
+fn clipboard_strings_are_concatenated_only_after_the_aggregate_size_check() {
+    use gpui::{ClipboardEntry, ClipboardItem, ClipboardString};
+    let mut item = ClipboardItem {
+        entries: vec![
+            ClipboardEntry::String(ClipboardString::new("a\r".into())),
+            ClipboardEntry::String(ClipboardString::new("\nb".into())),
+        ],
+    };
+    assert_eq!(
+        crate::retained::KeyAction::clipboard_text(&item),
+        Some("a\r\nb".into())
+    );
+    item.entries
+        .push(ClipboardEntry::String(ClipboardString::new(
+            "x".repeat(tansy_core::MAX_TEXT_BYTES),
+        )));
+    assert_eq!(crate::retained::KeyAction::clipboard_text(&item), None);
+    assert_eq!(
+        crate::retained::KeyAction::clipboard_text(&ClipboardItem::new_string(String::new())),
+        None
+    );
+}
+
+#[test]
+fn backward_selection_cut_copies_document_order_and_deletes_only_selection() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "a 😀", |_| {})?;
+    field.keys("alt-shift-left cmd-x");
+    assert_eq!(field.copied().as_deref(), Some("😀"));
+    assert_eq!(field.text(), "a ");
+    assert_eq!(field.state().1, (2, 2));
+    Ok(())
+}
+
+#[test]
+fn handled_clipboard_key_stops_even_a_platform_printable_fallback() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "a", |_| {})?;
+    field.clipboard("b");
+    field.cx.update(|window, cx| {
+        window.dispatch_keystroke(
+            gpui::Keystroke {
+                modifiers: gpui::Modifiers {
+                    platform: true,
+                    ..gpui::Modifiers::default()
+                },
+                key: "v".into(),
+                key_char: Some("v".into()),
+            },
+            cx,
+        );
+    });
+    assert_eq!(field.text(), "ab");
+    assert_eq!(labels(&field.take_events()), ["down:v", "text:1"]);
+    Ok(())
+}

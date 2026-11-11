@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use thiserror::Error;
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
 
 use crate::MAX_TEXT_BYTES;
 
@@ -126,6 +126,22 @@ pub enum EditCommand<'a> {
         /// Keep the anchor (Shift).
         extend: bool,
     },
+    /// Moves to the preceding Unicode word segment, skipping whitespace.
+    MoveWordLeft {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// Moves to the following Unicode word segment, skipping whitespace.
+    MoveWordRight {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// Deletes the selection, else to the preceding word segment start.
+    BackspaceWord,
+    /// Deletes the selection, else to the following word segment end.
+    DeleteWord,
+    /// Deletes the selection, else to the start of this single line.
+    BackspaceToStart,
     /// As [`EditState::select_all`].
     SelectAll,
     /// As [`EditState::backspace`].
@@ -141,7 +157,13 @@ impl EditCommand<'_> {
     pub const fn edits_text(&self) -> bool {
         matches!(
             self,
-            Self::Replace { .. } | Self::ReplaceAndMark { .. } | Self::Backspace | Self::Delete
+            Self::Replace { .. }
+                | Self::ReplaceAndMark { .. }
+                | Self::Backspace
+                | Self::Delete
+                | Self::BackspaceWord
+                | Self::DeleteWord
+                | Self::BackspaceToStart
         )
     }
 }
@@ -339,6 +361,18 @@ impl EditState {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Borrows the selected text in document order, empty for a collapsed caret.
+    #[must_use]
+    pub fn selected_text(&self) -> &str {
+        let range = self.selection.range();
+        debug_assert!(range.end <= self.text.len());
+        debug_assert!(self.text.is_char_boundary(range.start));
+        debug_assert!(self.text.is_char_boundary(range.end));
+        // Private state stores only in-bounds scalar selection endpoints.
+        #[allow(clippy::indexing_slicing)]
+        &self.text[range]
     }
 
     /// Returns direction-preserving, scalar-safe byte endpoints.
@@ -563,6 +597,11 @@ impl EditState {
             EditCommand::Home { extend } => self.home(extend),
             EditCommand::End { extend } => self.end(extend),
             EditCommand::SelectAll => self.select_all(),
+            EditCommand::MoveWordLeft { extend } => self.move_to(self.word_left(), extend),
+            EditCommand::MoveWordRight { extend } => self.move_to(self.word_right(), extend),
+            EditCommand::BackspaceWord => self.delete_to(self.word_left(), false),
+            EditCommand::DeleteWord => self.delete_to(self.word_right(), true),
+            EditCommand::BackspaceToStart => self.delete_to(0, false),
             // Deletion only shrinks the text, so no byte budget can refuse it.
             EditCommand::Backspace => self.backspace(),
             EditCommand::Delete => self.delete(),
@@ -610,6 +649,45 @@ impl EditState {
             self.floor_boundary(range.start)..self.next_boundary(range.end)
         } else {
             range
+        };
+        self.delete_range(range)
+    }
+
+    // UAX #29 segments retain punctuation, ideographs and emoji as navigation stops.
+    // Only whitespace is skipped; grapheme snapping also covers platform scalar carets.
+    fn word_left(&self) -> usize {
+        let target = self
+            .text
+            .split_word_bound_indices()
+            .take_while(|(offset, _)| *offset < self.selection.head.0)
+            .filter(|(_, segment)| !segment.chars().all(char::is_whitespace))
+            .last()
+            .map_or(0, |(offset, _)| offset);
+        self.floor_boundary(target)
+    }
+
+    fn word_right(&self) -> usize {
+        let target = self
+            .text
+            .split_word_bound_indices()
+            .find(|(offset, segment)| {
+                offset + segment.len() > self.selection.head.0
+                    && !segment.chars().all(char::is_whitespace)
+            })
+            .map_or(self.text.len(), |(offset, segment)| offset + segment.len());
+        self.ceil_boundary(target)
+    }
+
+    fn delete_to(&mut self, target: usize, forward: bool) -> Result<EditEffect, EditError> {
+        let selection = self.selection.range();
+        let range = if selection.is_empty() {
+            if forward {
+                self.floor_boundary(selection.start)..target
+            } else {
+                target..self.ceil_boundary(selection.end)
+            }
+        } else {
+            selection
         };
         self.delete_range(range)
     }
@@ -789,6 +867,10 @@ fn validate_length(text: &str, limit: Option<usize>) -> Result<(), EditError> {
 }
 
 fn normalize(text: &str) -> Result<String, EditError> {
+    // Refuse oversized native input before allocating a normalized insertion.
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(EditError::TextTooLong);
+    }
     let mut normalized = String::new();
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {

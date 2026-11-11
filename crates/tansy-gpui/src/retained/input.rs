@@ -918,6 +918,10 @@ fn snapshot(edit: &EditState) -> TextChange {
 pub(crate) enum KeyAction {
     /// A native editing command.
     Edit(EditCommand<'static>),
+    /// Copy the nonempty selection, optionally deleting it through the edit path.
+    Copy { cut: bool },
+    /// Paste bounded plain text through the edit path.
+    Paste,
     /// Enter: submit, never a newline.
     Submit,
     /// Tab: focus traversal already ran; the key must not reach text input as `\t`.
@@ -926,7 +930,7 @@ pub(crate) enum KeyAction {
 
 /// The input meaning of key `name` with `modifiers`, or `None` for keys that belong
 /// to platform text input (printable keys, Space, dead keys and IME keys) or that this
-/// stage does not handle (Alt word moves, clipboard). A handled key stops GPUI
+/// stage does not handle. A handled key stops GPUI
 /// propagation so the platform input context cannot apply it a second time.
 pub(crate) fn key_action(name: &str, modifiers: gpui::Modifiers) -> Option<KeyAction> {
     let gpui::Modifiers {
@@ -936,8 +940,20 @@ pub(crate) fn key_action(name: &str, modifiers: gpui::Modifiers) -> Option<KeyAc
         platform,
         function,
     } = modifiers;
-    if control || alt || function {
+    if control || function {
         return None;
+    }
+    if alt {
+        if platform {
+            return None;
+        }
+        return Some(KeyAction::Edit(match name {
+            "left" => EditCommand::MoveWordLeft { extend },
+            "right" => EditCommand::MoveWordRight { extend },
+            "backspace" if !extend => EditCommand::BackspaceWord,
+            "delete" if !extend => EditCommand::DeleteWord,
+            _ => return None,
+        }));
     }
     let edit = match (name, platform) {
         ("tab", _) => return Some(KeyAction::Traverse),
@@ -949,7 +965,37 @@ pub(crate) fn key_action(name: &str, modifiers: gpui::Modifiers) -> Option<KeyAc
         ("home", false) | ("left", true) => EditCommand::Home { extend },
         ("end", false) | ("right", true) => EditCommand::End { extend },
         ("a", true) if !extend => EditCommand::SelectAll,
+        ("backspace", true) if !extend => EditCommand::BackspaceToStart,
+        ("c", true) if !extend => return Some(KeyAction::Copy { cut: false }),
+        ("x", true) if !extend => return Some(KeyAction::Copy { cut: true }),
+        ("v", true) if !extend => return Some(KeyAction::Paste),
         _ => return None,
     };
     Some(KeyAction::Edit(edit))
+}
+
+impl KeyAction {
+    /// Concatenates only string entries after checking the complete raw byte budget.
+    /// Platform acquisition precedes this; the bound covers subsequent Tansy copies.
+    pub(crate) fn clipboard_text(item: &gpui::ClipboardItem) -> Option<String> {
+        let mut length = 0_usize;
+        for entry in &item.entries {
+            if let gpui::ClipboardEntry::String(text) = entry {
+                length = length.checked_add(text.text().len())?;
+                if length > tansy_core::MAX_TEXT_BYTES {
+                    return None;
+                }
+            }
+        }
+        if length == 0 {
+            return None;
+        }
+        let mut result = String::with_capacity(length);
+        for entry in &item.entries {
+            if let gpui::ClipboardEntry::String(text) = entry {
+                result.push_str(text.text());
+            }
+        }
+        Some(result)
+    }
 }
