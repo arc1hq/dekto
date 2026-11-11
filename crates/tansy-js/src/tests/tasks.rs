@@ -40,7 +40,7 @@ fn deterministic_tasks_microtasks_intervals_and_clearing() -> TestResult {
 fn native_fifo_and_bidirectional_fairness() -> TestResult {
     let mut messages = Vec::new();
     for identity in 0..20 {
-        messages.push(Step::Ordered(Event {
+        messages.push(Step::Post(Event {
             node: tansy_core::NodeId::new(identity)?,
             kind: tansy_core::EventKind::Press,
         }));
@@ -163,7 +163,7 @@ fn post_between_park_and_wait_delivers_without_more_input() -> TestResult {
         // Also exercise a spurious wake before the raced post.
         steps: RefCell::new(std::collections::VecDeque::from([
             Step::Wake,
-            Step::Ordered(Event {
+            Step::Post(Event {
                 node: tansy_core::NodeId::new(42)?,
                 kind: tansy_core::EventKind::Press,
             }),

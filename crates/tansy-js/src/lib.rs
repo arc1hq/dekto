@@ -12,6 +12,10 @@ mod session;
 mod transport;
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
 use host::{deliver, install};
+pub use log::{
+    ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
+    SEALED_STATE_BYTES,
+};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
 use session::{Phase, Session};
@@ -30,14 +34,20 @@ use tansy_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 use transport::{Clock, Message};
 pub use transport::{Handle, spawn};
 
-/// Engine heap and execution-stack budgets, in bytes.
+/// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
+///
+/// Latest-value events (`change_text`) are not counted against `message_capacity`. They
+/// are bounded by fixed budgets: at most [`SEALED_STATE_BYTES`] of values waiting in
+/// front of ordered events, and at most [`MAX_TAIL_KEYS`] keys and [`MAX_TAIL_BYTES`]
+/// bytes after the newest one. Each value is charged its payload plus
+/// [`ENTRY_OVERHEAD_BYTES`].
 #[derive(Debug, Clone)]
 pub struct Limits {
     /// `QuickJS` heap ceiling; host-side batches are governed by protocol budgets.
     pub memory_bytes: usize,
     /// Maximum engine stack usage, below the OS thread stack size.
     pub stack_bytes: usize,
-    /// Maximum queued native messages. Delivery never waits for JS.
+    /// Maximum queued ordered events. Delivery never waits for JS.
     pub message_capacity: usize,
 }
 
@@ -129,9 +139,19 @@ pub enum Error {
     /// OS thread creation failed.
     #[error("could not spawn JS thread: {0}")]
     Spawn(#[from] std::io::Error),
-    /// Native input queue reached its configured bound.
-    #[error("native message queue is full")]
-    QueueFull,
+    /// An ordered event was refused and dropped; see the reason.
+    #[error("native event queue is full: {reason}")]
+    QueueFull {
+        /// Which bound refused the event.
+        reason: QueueFullReason,
+    },
+    /// A latest-value event was refused and dropped because a backstop cap was reached.
+    /// Only a producer that posts for nodes it never retires can reach it.
+    #[error("latest-value state is full: {resource}")]
+    StateFull {
+        /// Which cap was reached.
+        resource: StateResource,
+    },
     /// Runtime no longer receives messages.
     #[error("runtime is stopped")]
     Stopped,
@@ -144,6 +164,29 @@ pub enum Error {
     /// Native startup must use the supported wire version.
     #[error("unsupported native startup version {0}")]
     StartupVersion(u32),
+}
+
+/// Why an ordered event was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum QueueFullReason {
+    /// `Limits::message_capacity` ordered events are already queued.
+    #[error("ordered capacity reached")]
+    Capacity,
+    /// Admitting the event would hold more than [`SEALED_STATE_BYTES`] of latest values in
+    /// front of ordered events. Latest values keep coalescing, so no state is lost.
+    #[error("sealed latest-value budget reached")]
+    StateBudget,
+}
+
+/// Which latest-value backstop cap refused an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum StateResource {
+    /// [`MAX_TAIL_KEYS`] keys already hold a value after the newest ordered event.
+    #[error("tail keys")]
+    TailKeys,
+    /// The value would hold more than [`MAX_TAIL_BYTES`] after the newest ordered event.
+    #[error("tail bytes")]
+    TailBytes,
 }
 
 #[cfg(test)]

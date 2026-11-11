@@ -1,7 +1,10 @@
 use super::TestResult;
-use crate::Error;
-use crate::log::{AuditError, EventLog, Tamper};
-use tansy_core::{Event, EventKind, Key, Modifiers, NodeId};
+use crate::log::{AuditError, Budgets, Counter, EventLog, Tamper, Usage};
+use crate::{ENTRY_OVERHEAD_BYTES, Error, QueueFullReason, StateResource};
+use tansy_core::editing::Utf16Offset;
+use tansy_core::{
+    Event, EventKind, Key, MAX_TEXT_BYTES, Modifiers, NodeId, TextChange, TextSelection,
+};
 
 fn press(node: u64) -> Result<Event, Box<dyn std::error::Error>> {
     Ok(Event {
@@ -34,7 +37,7 @@ fn ordered_entries_pop_in_post_order_across_interleaved_pops() -> TestResult {
             press(node)?
         };
         expected.push(event.clone());
-        log.post_ordered(event)?;
+        log.post(event)?;
         log.audit()?;
         if node % 4 == 0 {
             popped.extend(log.pop());
@@ -55,17 +58,27 @@ fn ordered_entries_pop_in_post_order_across_interleaved_pops() -> TestResult {
 fn post_past_capacity_is_refused_and_leaves_the_log_unchanged() -> TestResult {
     let mut log = EventLog::new(3);
     for node in 1..=3 {
-        log.post_ordered(press(node)?)?;
+        log.post(press(node)?)?;
     }
     let line = log.seal_line();
-    assert!(matches!(log.post_ordered(press(4)?), Err(Error::QueueFull)));
+    assert!(matches!(
+        log.post(press(4)?),
+        Err(Error::QueueFull {
+            reason: QueueFullReason::Capacity
+        })
+    ));
     log.audit()?;
     assert_eq!(log.seal_line(), line);
 
     // Popping frees capacity; the refused event is never delivered.
     assert_eq!(log.pop(), Some(press(1)?));
-    log.post_ordered(press(5)?)?;
-    assert!(matches!(log.post_ordered(press(6)?), Err(Error::QueueFull)));
+    log.post(press(5)?)?;
+    assert!(matches!(
+        log.post(press(6)?),
+        Err(Error::QueueFull {
+            reason: QueueFullReason::Capacity
+        })
+    ));
     log.audit()?;
     let mut drained = Vec::new();
     while let Some(event) = log.pop() {
@@ -79,7 +92,12 @@ fn post_past_capacity_is_refused_and_leaves_the_log_unchanged() -> TestResult {
 #[test]
 fn zero_capacity_refuses_every_ordered_post() -> TestResult {
     let mut log = EventLog::new(0);
-    assert!(matches!(log.post_ordered(press(1)?), Err(Error::QueueFull)));
+    assert!(matches!(
+        log.post(press(1)?),
+        Err(Error::QueueFull {
+            reason: QueueFullReason::Capacity
+        })
+    ));
     assert_eq!(log.seal_line(), None);
     assert_eq!(log.pop(), None);
     log.audit()?;
@@ -90,9 +108,9 @@ fn zero_capacity_refuses_every_ordered_post() -> TestResult {
 fn seal_line_is_an_absolute_position_that_survives_pops() -> TestResult {
     let mut log = EventLog::new(8);
     assert_eq!(log.seal_line(), None);
-    log.post_ordered(press(1)?)?;
+    log.post(press(1)?)?;
     let first = log.seal_line();
-    log.post_ordered(press(2)?)?;
+    log.post(press(2)?)?;
     let second = log.seal_line();
     assert!(second > first);
 
@@ -102,7 +120,7 @@ fn seal_line_is_an_absolute_position_that_survives_pops() -> TestResult {
     assert!(log.pop().is_some());
     assert_eq!(log.seal_line(), second);
     log.audit()?;
-    log.post_ordered(press(3)?)?;
+    log.post(press(3)?)?;
     assert!(log.seal_line() > second);
     log.audit()?;
     Ok(())
@@ -111,8 +129,8 @@ fn seal_line_is_an_absolute_position_that_survives_pops() -> TestResult {
 #[test]
 fn audit_detects_a_miscounted_ordered_entry() -> TestResult {
     let mut log = EventLog::new(8);
-    log.post_ordered(press(1)?)?;
-    log.post_ordered(press(2)?)?;
+    log.post(press(1)?)?;
+    log.post(press(2)?)?;
     log.tamper(Tamper::OrderedCount(3));
     assert_eq!(
         log.audit(),
@@ -127,7 +145,7 @@ fn audit_detects_a_miscounted_ordered_entry() -> TestResult {
 #[test]
 fn audit_detects_a_seal_line_that_misses_the_newest_ordered_entry() -> TestResult {
     let mut log = EventLog::new(8);
-    log.post_ordered(press(1)?)?;
+    log.post(press(1)?)?;
     let line = log.seal_line();
     log.tamper(Tamper::ForgetSealLine);
     assert_eq!(
@@ -137,5 +155,376 @@ fn audit_detects_a_seal_line_that_misses_the_newest_ordered_entry() -> TestResul
             actual: line,
         })
     );
+    Ok(())
+}
+
+fn text(node: u64, revision: u64, body: &str) -> Result<Event, Box<dyn std::error::Error>> {
+    let caret = TextSelection {
+        anchor: Utf16Offset(0),
+        head: Utf16Offset(0),
+    };
+    Ok(Event {
+        node: NodeId::new(node)?,
+        kind: EventKind::ChangeText(TextChange::new(body.into(), revision, caret, None)?),
+    })
+}
+
+fn charge(body: &str) -> usize {
+    ENTRY_OVERHEAD_BYTES + body.len()
+}
+
+fn revision(event: &Event) -> Option<u64> {
+    match &event.kind {
+        EventKind::ChangeText(change) => Some(change.revision()),
+        _ => None,
+    }
+}
+
+fn drain(log: &mut EventLog) -> Result<Vec<Event>, AuditError> {
+    let mut popped = Vec::new();
+    while let Some(event) = log.pop() {
+        popped.push(event);
+        log.audit()?;
+    }
+    Ok(popped)
+}
+
+/// Sorts a run of latest values whose relative order rule 4 leaves open.
+fn unordered(events: &[Event]) -> Vec<(u64, Option<u64>)> {
+    let mut keys: Vec<_> = events
+        .iter()
+        .map(|event| (event.node.get(), revision(event)))
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn latest_posts_for_one_key_coalesce_in_place() -> TestResult {
+    let mut log = EventLog::new(8);
+    let mut displaced = 0;
+    for edit in 1..=10_000 {
+        let body = format!("rev {edit}");
+        if let Some(old) = log.post(text(1, edit, &body)?)? {
+            assert_eq!(revision(&old), Some(edit - 1));
+            displaced += 1;
+        }
+    }
+    log.audit()?;
+    assert_eq!(displaced, 9_999);
+    let last = "rev 10000";
+    assert_eq!(
+        log.usage(),
+        Usage {
+            ordered: 0,
+            sealed_bytes: 0,
+            tail_keys: 1,
+            tail_bytes: charge(last),
+            entries: 1,
+        }
+    );
+    assert_eq!(drain(&mut log)?, [text(1, 10_000, last)?]);
+    assert_eq!(log.usage().tail_bytes, 0);
+    Ok(())
+}
+
+#[test]
+fn an_ordered_post_seals_values_before_it() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(text(1, 1, "a")?)?;
+    log.post(press(1)?)?;
+    log.post(text(1, 2, "ab")?)?;
+    log.audit()?;
+    assert_eq!(log.usage().sealed_bytes, charge("a"));
+    assert_eq!(log.usage().tail_bytes, charge("ab"));
+    assert_eq!(
+        drain(&mut log)?,
+        [text(1, 1, "a")?, press(1)?, text(1, 2, "ab")?]
+    );
+
+    // A, B, Press(B), A', B': both keys seal, then both reopen past the line.
+    log.post(text(1, 3, "A")?)?;
+    log.post(text(2, 1, "B")?)?;
+    log.post(press(2)?)?;
+    log.post(text(1, 4, "A'")?)?;
+    log.post(text(2, 2, "B'")?)?;
+    // Values posted again after the seal replace only the tail entry.
+    log.post(text(1, 5, "A''")?)?;
+    log.audit()?;
+    let popped = drain(&mut log)?;
+    assert_eq!(popped.len(), 5);
+    let (before, rest) = popped.split_at(2);
+    let (ordered, after) = rest.split_at(1);
+    assert_eq!(unordered(before), [(1, Some(3)), (2, Some(1))]);
+    assert_eq!(ordered, [press(2)?]);
+    assert_eq!(unordered(after), [(1, Some(5)), (2, Some(2))]);
+    Ok(())
+}
+
+#[test]
+fn an_ordered_post_seals_every_node_not_only_its_own() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(text(1, 1, "typed in A")?)?;
+    log.post(press(2)?)?;
+    log.post(text(1, 2, "later")?)?;
+    log.audit()?;
+    assert_eq!(
+        drain(&mut log)?,
+        [text(1, 1, "typed in A")?, press(2)?, text(1, 2, "later")?]
+    );
+    Ok(())
+}
+
+#[test]
+fn ordered_capacity_never_refuses_latest_values() -> TestResult {
+    let mut log = EventLog::new(3);
+    for node in 1..=3 {
+        log.post(press(node)?)?;
+    }
+    assert!(matches!(
+        log.post(press(4)?),
+        Err(Error::QueueFull {
+            reason: QueueFullReason::Capacity
+        })
+    ));
+    log.post(text(9, 1, "x")?)?;
+    log.post(text(9, 2, "xy")?)?;
+    log.audit()?;
+    let popped = drain(&mut log)?;
+    assert_eq!(popped, [press(1)?, press(2)?, press(3)?, text(9, 2, "xy")?]);
+    Ok(())
+}
+
+#[test]
+fn the_ordered_post_that_would_seal_past_the_budget_is_refused() -> TestResult {
+    let body = "x".repeat(MAX_TEXT_BYTES);
+    let mut log = EventLog::new(1024);
+    let mut admitted = 0_u64;
+    let refused = loop {
+        log.post(text(1, admitted + 1, &body)?)?;
+        match log.post(press(1)?) {
+            Ok(_) => admitted += 1,
+            Err(error) => break error,
+        }
+        assert!(admitted < 64, "the sealed budget never refused");
+    };
+    assert!(matches!(
+        refused,
+        Error::QueueFull {
+            reason: QueueFullReason::StateBudget
+        }
+    ));
+    // 8 MiB holds seven sealed maximal texts; the eighth would cross it.
+    assert_eq!(admitted, 7);
+    log.audit()?;
+    assert_eq!(log.usage().sealed_bytes, 7 * charge(&body));
+
+    // State still coalesces in place, and the refusal itself changed nothing.
+    let entries = log.usage().entries;
+    log.post(text(1, 100, &body)?)?;
+    assert_eq!(log.usage().entries, entries);
+    log.audit()?;
+
+    let popped = drain(&mut log)?;
+    let presses = popped
+        .iter()
+        .filter(|event| event.kind == EventKind::Press)
+        .count();
+    assert_eq!(presses, 7);
+    assert_eq!(popped.last().and_then(revision), Some(100));
+    assert_eq!(log.usage().sealed_bytes, 0);
+    // Draining frees the budget, so ordered posts are admitted again.
+    log.post(press(1)?)?;
+    Ok(())
+}
+
+#[test]
+fn retire_frees_every_entry_of_a_node_and_nothing_else() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(text(1, 1, "sealed one")?)?;
+    log.post(text(2, 1, "other")?)?;
+    log.post(press(3)?)?;
+    log.post(text(1, 2, "sealed two")?)?;
+    log.post(press(3)?)?;
+    log.post(text(1, 3, "tail")?)?;
+    log.audit()?;
+    let retired = log.retire(&[NodeId::new(1)?]);
+    log.audit()?;
+    let mut revisions: Vec<_> = retired.iter().filter_map(revision).collect();
+    revisions.sort_unstable();
+    assert_eq!(revisions, [1, 2, 3]);
+    assert_eq!(log.usage().sealed_bytes, charge("other"));
+    assert_eq!(log.usage().tail_bytes, 0);
+    assert_eq!(log.usage().tail_keys, 0);
+
+    // Retiring again, or an unknown node, changes nothing.
+    let before = log.usage();
+    assert!(log.retire(&[NodeId::new(1)?, NodeId::new(77)?]).is_empty());
+    assert_eq!(log.usage(), before);
+    log.audit()?;
+
+    assert_eq!(
+        drain(&mut log)?,
+        [text(2, 1, "other")?, press(3)?, press(3)?]
+    );
+    // Tombstones popped with the entries around them.
+    assert_eq!(log.usage().entries, 0);
+    assert!(log.park());
+    Ok(())
+}
+
+#[test]
+fn retire_stops_at_entries_that_already_popped() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(text(1, 1, "a")?)?;
+    log.post(press(1)?)?;
+    log.post(text(1, 2, "ab")?)?;
+    assert_eq!(log.pop(), Some(text(1, 1, "a")?));
+    log.audit()?;
+    let retired = log.retire(&[NodeId::new(1)?]);
+    assert_eq!(retired, [text(1, 2, "ab")?]);
+    log.audit()?;
+    assert_eq!(drain(&mut log)?, [press(1)?]);
+    Ok(())
+}
+
+#[test]
+fn a_retired_node_posted_again_starts_a_new_chain() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(text(1, 1, "old")?)?;
+    log.retire(&[NodeId::new(1)?]);
+    log.post(text(1, 2, "new")?)?;
+    log.audit()?;
+    assert_eq!(drain(&mut log)?, [text(1, 2, "new")?]);
+    Ok(())
+}
+
+#[test]
+fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(press(1)?)?;
+    let nodes: Vec<_> = (1..=1_000).map(NodeId::new).collect::<Result<_, _>>()?;
+    assert!(log.retire(&nodes).is_empty());
+    assert_eq!(log.retire_lookups(), 0);
+
+    // With one key held, the same call looks up every node.
+    log.post(text(5, 1, "x")?)?;
+    assert_eq!(log.retire(&nodes).len(), 1);
+    assert_eq!(log.retire_lookups(), 1_000);
+    log.audit()?;
+    Ok(())
+}
+
+fn small_budgets() -> Budgets {
+    Budgets {
+        sealed_bytes: 1024,
+        tail_keys: 2,
+        tail_bytes: 3 * ENTRY_OVERHEAD_BYTES + 10,
+    }
+}
+
+#[test]
+fn tail_backstops_refuse_and_leave_the_log_unchanged() -> TestResult {
+    let mut log = EventLog::with_budgets(8, small_budgets());
+    log.post(text(1, 1, "")?)?;
+    log.post(text(2, 1, "")?)?;
+    let before = log.usage();
+    assert!(matches!(
+        log.post(text(3, 1, "")?),
+        Err(Error::StateFull {
+            resource: StateResource::TailKeys
+        })
+    ));
+    assert_eq!(log.usage(), before);
+    log.audit()?;
+
+    // An in-place replacement that grows past the byte cap is refused as well.
+    let grown = "y".repeat(ENTRY_OVERHEAD_BYTES + 11);
+    assert!(matches!(
+        log.post(text(1, 2, &grown)?),
+        Err(Error::StateFull {
+            resource: StateResource::TailBytes
+        })
+    ));
+    assert_eq!(log.usage(), before);
+    log.audit()?;
+
+    // Sealing clears the tail caps, so a new key is admitted after an ordered post.
+    log.post(press(1)?)?;
+    log.post(text(3, 1, "0123456789")?)?;
+    // A new key whose value alone exceeds the byte cap is refused.
+    let mut fresh = EventLog::with_budgets(8, small_budgets());
+    assert!(matches!(
+        fresh.post(text(1, 1, &"z".repeat(3 * ENTRY_OVERHEAD_BYTES))?),
+        Err(Error::StateFull {
+            resource: StateResource::TailBytes
+        })
+    ));
+    fresh.audit()?;
+    assert_eq!(fresh.usage().entries, 0);
+    log.audit()?;
+    assert_eq!(
+        drain(&mut log)?,
+        [
+            text(1, 1, "")?,
+            text(2, 1, "")?,
+            press(1)?,
+            text(3, 1, "0123456789")?
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn park_refuses_while_a_latest_value_is_pending() -> TestResult {
+    let mut log = EventLog::new(8);
+    assert!(log.park());
+    assert!(log.take_idle());
+    log.post(text(1, 1, "x")?)?;
+    assert!(!log.park());
+    assert!(!log.take_idle());
+    assert!(log.pop().is_some());
+    assert!(log.park());
+    Ok(())
+}
+
+fn populated() -> Result<EventLog, Box<dyn std::error::Error>> {
+    let mut log = EventLog::new(8);
+    log.post(text(1, 1, "a")?)?;
+    log.post(press(1)?)?;
+    log.post(text(1, 2, "ab")?)?;
+    log.audit()?;
+    Ok(log)
+}
+
+#[test]
+fn audit_detects_each_corrupted_latest_counter() -> TestResult {
+    for (tamper, counter, stored, actual) in [
+        (Tamper::SealedBytes(0), Counter::SealedBytes, 0, charge("a")),
+        (Tamper::TailBytes(1), Counter::TailBytes, 1, charge("ab")),
+        (Tamper::TailKeys(5), Counter::TailKeys, 5, 1),
+    ] {
+        let mut log = populated()?;
+        log.tamper(tamper);
+        assert_eq!(
+            log.audit(),
+            Err(AuditError::Counter {
+                counter,
+                stored,
+                actual
+            })
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn audit_detects_lost_slots_and_cut_chains() -> TestResult {
+    let mut log = populated()?;
+    log.tamper(Tamper::ForgetSlots);
+    assert_eq!(log.audit(), Err(AuditError::Slots));
+    let mut log = populated()?;
+    log.tamper(Tamper::CutChains);
+    assert!(matches!(log.audit(), Err(AuditError::Chain { .. })));
     Ok(())
 }

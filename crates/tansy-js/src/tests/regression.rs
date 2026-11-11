@@ -22,7 +22,12 @@ fn fatal_slot_survives_full_queue_and_rejects_later_events() -> TestResult {
         kind: tansy_core::EventKind::Press,
     };
     handle.event(event.clone())?;
-    assert!(matches!(handle.event(event.clone()), Err(Error::QueueFull)));
+    assert!(matches!(
+        handle.event(event.clone()),
+        Err(Error::QueueFull {
+            reason: QueueFullReason::Capacity
+        })
+    ));
     handle.apply_error(ApplyError::Batch {
         reason: tansy_core::Reason::Revision,
     })?;
@@ -176,7 +181,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
 fn malformed_registration_preserves_session_and_listeners() -> TestResult {
     let outputs = manual(
         "try{__tansy.acknowledge({version:null})}catch(e){console.log(e instanceof TypeError)};__tansy.acknowledge({version:9});__tansy.listen({event(){console.log('retained')},fatal(){}});try{__tansy.listen({event(){}})}catch(e){console.log(e instanceof TypeError)};__tansy.commit({version:9,ops:[]})",
-        vec![Step::Ordered(Event {
+        vec![Step::Post(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
         })],

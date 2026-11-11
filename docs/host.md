@@ -46,9 +46,13 @@ delivered. `fatal` is called at most once. Recovery is a fresh runtime.
 - Timer IDs share one numeric space; numeric clears coerce, and no timer nesting clamp applies.
 - Intervals schedule from callback start and skip missed ticks, preventing backlog bursts.
 - Console inspection has depth three and at most 32 object keys; cycles and uninspectable values use markers.
-- Default runtime budgets are 128 MiB heap, 512 KiB engine stack, 1,024 queued events and 4 MiB native stack; configured engine stack may not exceed 1 MiB. Engine and installation failures are asynchronous.
-- `Handle::event` returns `QueueFull` and drops that event when the native event queue is full; callers choose whether to retry or coalesce.
-- The first apply fatal uses a dedicated one-slot channel and bypasses event capacity. Fatal delivery takes priority; later events return `Stopped`, and queued events may be discarded. Duplicate fatals are ignored.
+- Default runtime budgets are 128 MiB heap, 512 KiB engine stack, 1,024 queued ordered events plus latest-value state bounded as below, and 4 MiB native stack; configured engine stack may not exceed 1 MiB. Engine and installation failures are asynchronous.
+- `Handle::event` routes each event by `EventKind::delivery()` into one log that upholds the ordering rules in `docs/protocol.md`, Event delivery. Ordered and latest posts wake an idle JS thread the same way, and JS pops one entry per native turn.
+  - **Ordered** events (press, focus, blur, key_down, key_up) are FIFO. A post returns `QueueFull { reason: Capacity }` and drops that event when `Limits::message_capacity` ordered events are queued, or `QueueFull { reason: StateBudget }` when queuing it would hold more than `SEALED_STATE_BYTES` (8 MiB) of latest values in front of ordered events. Callers choose whether to retry; repeat key-down is droppable.
+  - **Latest** events (`change_text`) are keyed by (node, channel). A post replaces the key's pending value in place unless an ordered event was posted after that value; then it queues a new value behind that event, so the event is delivered after the value it followed. Latest posts are never refused for capacity or the sealed budget. Each value is charged its payload bytes plus 128 (`ENTRY_OVERHEAD_BYTES`).
+  - Values after the newest ordered event are capped at `MAX_TAIL_KEYS` (100,000 keys) and `MAX_TAIL_BYTES` (48 MiB). These caps are a backstop above every tree budget: only a producer that posts for destroyed nodes without retiring them reaches one. A post past one returns `StateFull` and drops that event; debug builds also assert.
+  - `Handle::retire(nodes)` discards every pending latest value of those nodes and frees its budget. Call it with the destroyed, channel-owning nodes of an applied batch. It never wakes JS and costs O(1) when no latest value is pending. Values JS already received for a destroyed node are discarded by JS (rule 5).
+- The first apply fatal uses a dedicated one-slot channel and bypasses event capacity. Fatal delivery takes priority; later events and retires return `Stopped`, and queued events may be discarded. Duplicate fatals are ignored.
 
 ## Environment
 

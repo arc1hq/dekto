@@ -207,7 +207,7 @@ impl Session {
 }
 
 fn forward_event(handle: &tansy_js::Handle, event: tansy_core::Event, overflow: &AtomicBool) {
-    if matches!(handle.event(event), Err(tansy_js::Error::QueueFull))
+    if matches!(handle.event(event), Err(tansy_js::Error::QueueFull { .. }))
         && !overflow.swap(true, Ordering::Relaxed)
     {
         eprintln!("[warn] JS event queue full; dropping input (reported once)");

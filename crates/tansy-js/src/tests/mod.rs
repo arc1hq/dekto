@@ -40,7 +40,8 @@ fn evaluate_options(options: Options) -> Result<Vec<Output>, Box<dyn StdError>> 
 }
 
 enum Step {
-    Ordered(Event),
+    /// Posts by the event's delivery class, as `Handle::event` does.
+    Post(Event),
     Apply(ApplyError),
     Wake,
 }
@@ -48,7 +49,7 @@ enum Step {
 impl Step {
     fn apply(self, inbox: &transport::Inbox, sender: &SyncSender<Message>) -> TestResult {
         match self {
-            Self::Ordered(event) => inbox.post(event, sender)?,
+            Self::Post(event) => inbox.post(event, sender)?,
             Self::Apply(error) => sender.try_send(Message::Apply(error))?,
             Self::Wake => sender.try_send(Message::Wake)?,
         }
@@ -133,6 +134,7 @@ fn console_text(outputs: &[Output]) -> Vec<&str> {
 }
 
 mod decode;
+mod delivery;
 mod host;
 mod log;
 mod regression;

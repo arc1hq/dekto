@@ -334,7 +334,7 @@ The following rules are normative for every transport between native and JS. Her
 
 Rule 2 makes text typed before a later ordered event (blur, press, or a later submit) arrive before it, for every field, not only the event's own node, and it does so without sequence numbers on the wire. `change_text` is discrete so that React commits its state before the handler of any later discrete event runs. Delivery semantics are implemented and tested in Rust only; the shared fixtures cover payload decoding, not delivery order.
 
-Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Budgets for latest values and their refusal reasons are specified with the transport stage that enforces them. Until then the `tansy-js` transport carries `change_text` as an ordered event, so the latest-class guarantees above do not yet hold; no native producer emits `change_text` yet.
+Ordered events are bounded by the runtime's queue capacity (1,024 by default); a post at the bound returns `QueueFull` and drops that event (see `docs/host.md`). Latest values are never refused for that capacity; their budgets and refusal reasons are in `docs/host.md`.
 
 ## Atomicity and limits
 

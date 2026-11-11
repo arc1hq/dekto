@@ -113,7 +113,7 @@ fn apply_fatal_is_delivered_once_and_stops_events() -> TestResult {
             Step::Apply(ApplyError::Batch {
                 reason: tansy_core::Reason::Revision,
             }),
-            Step::Ordered(Event {
+            Step::Post(Event {
                 node: tansy_core::NodeId::new(0)?,
                 kind: tansy_core::EventKind::Press,
             }),
@@ -184,7 +184,7 @@ fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
         __tansy.listen({event(e){console.log(e.node)},fatal(){}});
         console = null; setTimeout = null; queueMicrotask = null; performance = null;
     ",
-        vec![Step::Ordered(Event {
+        vec![Step::Post(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
         })],
@@ -196,7 +196,7 @@ fn listener_replacement_missing_listener_and_global_mutation() -> TestResult {
     );
     let outputs = manual(
         "__tansy.acknowledge({version:9})",
-        vec![Step::Ordered(Event {
+        vec![Step::Post(Event {
             node: tansy_core::NodeId::new(0)?,
             kind: tansy_core::EventKind::Press,
         })],

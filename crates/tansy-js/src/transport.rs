@@ -27,16 +27,40 @@ impl Inbox {
         Self(Mutex::new(crate::log::EventLog::new(capacity)))
     }
 
+    #[cfg(test)]
+    pub(super) fn with_budgets(capacity: usize, budgets: crate::log::Budgets) -> Self {
+        Self(Mutex::new(crate::log::EventLog::with_budgets(
+            capacity, budgets,
+        )))
+    }
+
+    /// Admits an event of either class. Ordered and latest posts wake an idle JS thread
+    /// the same way.
     pub(super) fn post(&self, event: Event, sender: &SyncSender<Message>) -> Result<(), Error> {
-        let wake = {
+        let (wake, displaced) = {
             let mut log = self.0.lock().map_err(|_| Error::Thread)?;
-            log.post_ordered(event)?;
-            log.take_idle()
+            let posted = log.post(event);
+            // Tail caps sit above every bound the tree enforces, so reaching one means a
+            // producer posted for nodes it never retired.
+            debug_assert!(
+                !matches!(posted, Err(Error::StateFull { .. })),
+                "latest-value backstop reached: {posted:?}"
+            );
+            (log.take_idle(), posted?)
         };
+        // A displaced value may be a large string; free it after the lock is released.
+        drop(displaced);
         if wake {
             // Full means a wake is already pending. Never nest the channel lock with the log.
             let _ = sender.try_send(Message::Wake);
         }
+        Ok(())
+    }
+
+    /// Removes every held value of the nodes' latest channels. Never wakes JS.
+    pub(super) fn retire(&self, nodes: &[tansy_core::NodeId]) -> Result<(), Error> {
+        let retired = self.0.lock().map_err(|_| Error::Thread)?.retire(nodes);
+        drop(retired);
         Ok(())
     }
 
@@ -77,18 +101,41 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Queues a native event without waiting for JS execution.
+    /// Queues a native event without waiting for JS execution, by its kind's delivery
+    /// class. An ordered event joins the FIFO. A latest event replaces its (node,
+    /// channel) key's pending value in place unless an ordered event was posted after
+    /// that value, in which case it is queued behind that event. Either kind wakes an
+    /// idle JS thread. The ordering rules are in `docs/protocol.md`, Event delivery.
     ///
     /// # Errors
-    /// Returns `QueueFull` without queuing the event, `Stopped` after shutdown or a fatal,
-    /// or `Thread` if an unexpected Rust failure poisoned the log mutex.
+    /// Returns `QueueFull` without queuing an ordered event, `StateFull` without queuing
+    /// a latest event, `Stopped` after shutdown or a fatal, or `Thread` if an unexpected
+    /// Rust failure poisoned the log mutex. Debug builds also assert on `StateFull`,
+    /// which only a producer that never retires destroyed nodes can reach.
     pub fn event(&self, event: Event) -> Result<(), Error> {
+        self.running()?;
+        self.shared.inbox.post(event, &self.shared.sender)
+    }
+
+    /// Discards every pending latest value of these nodes and frees its budget. Call it
+    /// with the destroyed nodes of an applied batch that own a latest channel. Unknown
+    /// nodes are ignored, and it costs O(1) when no latest value is pending.
+    ///
+    /// # Errors
+    /// Returns `Stopped` after shutdown or a fatal, or `Thread` if an unexpected Rust
+    /// failure poisoned the log mutex.
+    pub fn retire(&self, nodes: &[tansy_core::NodeId]) -> Result<(), Error> {
+        self.running()?;
+        self.shared.inbox.retire(nodes)
+    }
+
+    fn running(&self) -> Result<(), Error> {
         if self.shared.shutdown.load(Ordering::Acquire)
             || self.shared.fatal.accepted.load(Ordering::Acquire)
         {
             return Err(Error::Stopped);
         }
-        self.shared.inbox.post(event, &self.shared.sender)
+        Ok(())
     }
 
     /// Latches the first fatal rejection independently of the bounded event queue.
@@ -257,6 +304,122 @@ mod tests {
         Ok(())
     }
 
+    fn text(node: u64, revision: u64) -> Result<Event, Box<dyn std::error::Error>> {
+        let caret = tansy_core::TextSelection {
+            anchor: tansy_core::editing::Utf16Offset(0),
+            head: tansy_core::editing::Utf16Offset(0),
+        };
+        Ok(Event {
+            node: tansy_core::NodeId::new(node)?,
+            kind: tansy_core::EventKind::ChangeText(tansy_core::TextChange::new(
+                format!("rev {revision}"),
+                revision,
+                caret,
+                None,
+            )?),
+        })
+    }
+
+    #[test]
+    fn latest_posts_wake_an_idle_thread_like_ordered_posts()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let inbox = Inbox::new(3);
+        let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+        // A pending latest value keeps JS from parking.
+        inbox.post(text(1, 1)?, &sender)?;
+        assert!(!inbox.park()?);
+        assert!(receiver.try_recv().is_err());
+        assert!(inbox.pop()?.is_some());
+        // Parked: the first latest post wakes, and a replacement in place does not
+        // send a second wake for the same idle period.
+        assert!(inbox.park()?);
+        inbox.post(text(1, 2)?, &sender)?;
+        inbox.post(text(1, 3)?, &sender)?;
+        assert!(matches!(receiver.try_recv()?, Message::Wake));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(inbox.pop()?, Some(text(1, 3)?));
+        assert!(inbox.pop()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn retire_neither_wakes_nor_leaves_values() -> Result<(), Box<dyn std::error::Error>> {
+        let inbox = Inbox::new(3);
+        let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+        inbox.post(text(1, 1)?, &sender)?;
+        inbox.retire(&[tansy_core::NodeId::new(1)?])?;
+        assert!(receiver.try_recv().is_err());
+        assert!(inbox.pop()?.is_none());
+        assert!(inbox.park()?);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "latest-value backstop reached")]
+    fn reaching_a_tail_backstop_asserts_in_debug_builds() {
+        let inbox = Inbox::with_budgets(
+            3,
+            crate::log::Budgets {
+                sealed_bytes: 1024,
+                tail_keys: 1,
+                tail_bytes: 1024,
+            },
+        );
+        let (sender, _receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+        let posted = text(1, 1)
+            .and_then(|first| Ok(inbox.post(first, &sender)?))
+            .and_then(|()| text(2, 1))
+            .map(|second| inbox.post(second, &sender));
+        // Reached only if the assertion did not fire.
+        assert!(posted.is_err(), "{posted:?}");
+    }
+
+    #[test]
+    fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::error::Error>> {
+        let (sender, receiver) = mpsc::channel();
+        let (resume, blocked) = mpsc::channel::<()>();
+        let blocked = Mutex::new(blocked);
+        let options = Options {
+            source: "console.log('blocked')".into(),
+            name: "stopped.js".into(),
+            startup: tansy_core::Startup {
+                version: tansy_core::PROTOCOL_VERSION,
+                roots: vec![],
+            },
+            limits: crate::Limits::default(),
+        };
+        let handle = spawn(options, move |output| {
+            let pause = matches!(&output, Output::Console { text, .. } if text == "blocked");
+            let _ = sender.send(output);
+            if pause {
+                let _ = blocked.lock().map(|receiver| receiver.recv());
+            }
+        })?;
+        // The JS thread is now held inside the sink, so nothing pops behind our back.
+        assert!(matches!(receiver.recv()?, Output::Console { .. }));
+        handle.event(text(1, 1)?)?;
+        handle.apply_error(ApplyError::Batch {
+            reason: tansy_core::Reason::Revision,
+        })?;
+        assert!(matches!(handle.event(text(1, 2)?), Err(Error::Stopped)));
+        assert!(matches!(handle.event(text(2, 1)?), Err(Error::Stopped)));
+        assert!(matches!(handle.event(event()?), Err(Error::Stopped)));
+        assert!(matches!(
+            handle.retire(&[tansy_core::NodeId::new(1)?]),
+            Err(Error::Stopped)
+        ));
+        handle.shutdown();
+        assert!(matches!(handle.event(text(3, 1)?), Err(Error::Stopped)));
+        assert!(matches!(handle.retire(&[]), Err(Error::Stopped)));
+        // Only the value posted before both latches was inserted.
+        assert_eq!(handle.shared.inbox.pop()?, Some(text(1, 1)?));
+        assert!(handle.shared.inbox.pop()?.is_none());
+        resume.send(())?;
+        handle.join()?;
+        Ok(())
+    }
+
     #[test]
     fn poisoned_log_returns_typed_errors() -> Result<(), Box<dyn std::error::Error>> {
         let inbox = Inbox::new(1);
@@ -273,6 +436,11 @@ mod tests {
         assert!(matches!(inbox.post(event()?, &sender), Err(Error::Thread)));
         assert!(matches!(inbox.pop(), Err(Error::Thread)));
         assert!(matches!(inbox.park(), Err(Error::Thread)));
+        assert!(matches!(inbox.retire(&[]), Err(Error::Thread)));
+        assert!(matches!(
+            inbox.post(text(1, 1)?, &sender),
+            Err(Error::Thread)
+        ));
         Ok(())
     }
 }

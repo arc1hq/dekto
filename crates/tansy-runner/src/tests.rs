@@ -216,7 +216,7 @@ fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
     };
     assert!(matches!(
         runtime.event(repeat.clone()),
-        Err(tansy_js::Error::QueueFull)
+        Err(tansy_js::Error::QueueFull { .. })
     ));
     forward_event(&runtime, repeat, &warning);
     assert!(warning.load(Ordering::Relaxed));
