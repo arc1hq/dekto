@@ -718,3 +718,63 @@ fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() ->
     cx.update(|_, cx| assert_eq!(view.read(cx).images.bookkeeping, before_reattach));
     Ok(())
 }
+
+#[test]
+fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut surface = surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        );
+        surface.controlled_images = Some(Vec::new());
+        surface
+    });
+    let mut ops = vec![super::fixtures::view(65536, Props::default())];
+    for node in 65537..70537 {
+        ops.push(super::fixtures::view(node, Props::default()));
+        ops.push(append(65536, node));
+    }
+    ops.push(append(0, 65536));
+    commit(cx, &view, ops)?;
+    cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 0));
+    assert!(take(cx, &view).is_empty());
+
+    // A transient Image must not schedule work or leave an identity to read.
+    commit(
+        cx,
+        &view,
+        vec![
+            create(70537, ImageSource::Bundle("transient.png".into()), true),
+            Op::Destroy { id: id(70537) },
+        ],
+    )?;
+    cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 0));
+    assert!(take(cx, &view).is_empty());
+    assert!(events.borrow().is_empty());
+
+    // The Image shares its commit with a large newly created subtree.
+    let mut ops = vec![super::fixtures::view(70538, Props::default())];
+    for node in 70539..75539 {
+        ops.push(super::fixtures::view(node, Props::default()));
+        ops.push(append(70538, node));
+    }
+    ops.extend([
+        create(75539, ImageSource::Bundle("live.png".into()), true),
+        append(75538, 75539),
+        append(0, 70538),
+    ]);
+    commit(cx, &view, ops)?;
+    let jobs = take(cx, &view);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs.first().ok_or("missing Image load")?.node, id(75539));
+    assert!(matches!(
+        events.borrow().last().map(|event| &event.kind),
+        Some(EventKind::ImageLoadStart { .. })
+    ));
+    cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 5002));
+    Ok(())
+}

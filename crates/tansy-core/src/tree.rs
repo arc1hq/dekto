@@ -325,6 +325,9 @@ pub struct ChangeSet {
     pub retired_channels: Vec<NodeId>,
     /// Controlled sync replies, then native range-patch snapshots in op order.
     pub slider_events: Vec<crate::Event>,
+    /// True if this commit created an Image, even if a later op destroyed it.
+    /// False guarantees consumers can skip kind reads for created Images.
+    pub created_images: bool,
 }
 
 /// Final-state invalidations for one live identity. Content and parent flags compare
@@ -691,10 +694,18 @@ impl Tree {
         limit(Resource::Ops, batch.ops.len(), MAX_OPS).map_err(fail)?;
         let mut bytes = 0usize;
         let mut creates = 0usize;
+        let mut created_images = false;
         let mut image_bytes = 0usize;
         for op in &batch.ops {
             charge_batch_image(op, &mut image_bytes).map_err(fail)?;
             creates += usize::from(matches!(op, Op::Create { .. }));
+            created_images |= matches!(
+                op,
+                Op::Create {
+                    kind: Kind::Image(_),
+                    ..
+                }
+            );
             let op_bytes = match op {
                 Op::Create {
                     kind: Kind::Raw(text),
@@ -763,7 +774,8 @@ impl Tree {
         }
         self.requested.clear();
         self.revision = revision;
-        let changes = self.changes(&journal, previous_high_water);
+        let mut changes = self.changes(&journal, previous_high_water);
+        changes.created_images = created_images;
         journal.clear();
         self.journal = journal;
         Ok(changes)
@@ -788,6 +800,7 @@ impl Tree {
                 destroyed: Vec::new(),
                 retired_channels: Vec::new(),
                 slider_events: Vec::new(),
+                created_images: false,
             };
         }
         let mut changes = ChangeSet::default();
@@ -2273,6 +2286,74 @@ mod tests {
             version: PROTOCOL_VERSION,
             ops: vec![],
         }
+    }
+
+    #[test]
+    fn created_images_reports_only_commits_with_image_creates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut tree = Tree::new();
+        let raw = NodeId::new(FIRST_NODE_ID)?;
+        let image = NodeId::new(FIRST_NODE_ID + 1)?;
+        let create_image = Op::Create {
+            id: image,
+            kind: Kind::Image(Box::new(crate::ImageProps {
+                props: Props::default(),
+                source: std::sync::Arc::new(crate::ImageRequest {
+                    request: crate::ImageRequestId::new(1)?,
+                    value: crate::ImageSource::Bundle("test.png".into()),
+                }),
+                resize_mode: crate::ResizeMode::Contain,
+                load_start: false,
+                load: false,
+                error: false,
+            })),
+        };
+        let apply = |tree: &mut Tree, ops| {
+            tree.apply(Batch {
+                version: crate::PROTOCOL_VERSION,
+                ops,
+            })
+        };
+        assert!(
+            !apply(
+                &mut tree,
+                vec![Op::Create {
+                    id: raw,
+                    kind: Kind::Raw("before".into()),
+                }]
+            )?
+            .created_images
+        );
+        assert!(
+            !apply(
+                &mut tree,
+                vec![Op::Text {
+                    id: raw,
+                    text: "after".into(),
+                }]
+            )?
+            .created_images
+        );
+        let mut ephemeral = tree.clone();
+        let changes = apply(
+            &mut ephemeral,
+            vec![create_image.clone(), Op::Destroy { id: image }],
+        )?;
+        assert!(changes.created_images);
+        assert!(changes.live.is_empty());
+        assert!(apply(&mut tree, vec![create_image])?.created_images);
+        assert!(!apply(&mut tree, vec![])?.created_images);
+        let before = tree.clone();
+        assert!(
+            apply(
+                &mut tree,
+                vec![Op::Destroy { id: image }, Op::Destroy { id: image }]
+            )
+            .is_err()
+        );
+        assert_eq!(tree, before);
+        assert!(!apply(&mut tree, vec![])?.created_images);
+        Ok(())
     }
 
     #[test]

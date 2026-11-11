@@ -17,6 +17,8 @@ pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 pub(crate) struct Surface {
     #[cfg(test)]
     pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
+    #[cfg(test)]
+    pub(crate) image_kind_reads: usize,
     pub(crate) images: crate::image_loading::Scheduler,
     pub(crate) image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
@@ -64,6 +66,8 @@ impl Surface {
         Self {
             #[cfg(test)]
             controlled_images: None,
+            #[cfg(test)]
+            image_kind_reads: 0,
             images: crate::image_loading::Scheduler::default(),
             image_roots: None,
             focus_handle,
@@ -240,16 +244,16 @@ impl Surface {
                     for change in changes
                         .live
                         .iter()
-                        .filter(|change| change.created || change.image)
+                        .filter(|change| (change.created && changes.created_images) || change.image)
                     {
+                        #[cfg(test)]
+                        {
+                            self.image_kind_reads += 1;
+                        }
                         if let NodeKind::Element(Kind::Image(props)) = self
                             .tree
                             .get(change.id)
-                            .unwrap_or_else(|| {
-                                unreachable!(
-                                    "change-set live identities exist in the published tree"
-                                )
-                            })
+                            .unwrap_or_else(|| unreachable!("live change identity must exist"))
                             .kind()
                             && let Some(job) = self.images.changed(change.id, props)
                         {
