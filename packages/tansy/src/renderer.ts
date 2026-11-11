@@ -68,7 +68,7 @@ export interface TextInputProps
   hidden?: boolean;
   onChangeText?: (
     text: string,
-    metadata: Omit<ChangeTextEvent, "text">,
+    metadata: Omit<ChangeTextEvent, "text" | "sync">,
   ) => void;
   onSubmit?: () => void;
 }

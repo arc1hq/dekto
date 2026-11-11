@@ -4,7 +4,7 @@ Each JSON file is an independent runtime session:
 `{ "roots": [nativeRootId, ...], "steps": [step, ...] }`.
 Register roots in order, then process steps in order on the same Tree.
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
-An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 12 stable codes);
+An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 13 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
 
 Snapshots include every retained node in ascending ID order, including detached
@@ -28,12 +28,29 @@ Startup and Acknowledgement messages. Native state semantics are tested in Rust,
 
 `hover.json` covers `hover_style` and `pressed_style` on Views, paragraphs and inline spans (set, replace, reset, keep, and an empty overlay equal to none), the `cursor` style field, `kind` apply errors for overlay patches on raw text and roots, and decode errors for null, unknown and invalid overlay values and cursors. Serde accepts a JSON array where a style object is expected (derived struct decoding takes sequences), while the live decoder and the schema reject it, so that case is tested per decoder instead.
 
-`keyboard-events.json` and `text-events.json` hold an `events` array instead of steps: each entry is `{ "event": Event }` or `{ "event": unknown, "decode_error": true }`. Rust decodes every event and re-encodes each valid one to the identical JSON, both with serde and with the live QuickJS encoder; TypeScript checks the decode outcome with `eventSchema`. `text-events.json` covers `change_text` selections and composing ranges (including empty ones and `null`) around multi-byte and surrogate-pair text, the largest revision, and rejected revisions, selections, composing values (booleans, arrays, reversed, out-of-range and pair-splitting ranges, a missing field), text types, unknown fields and contradictory priorities. Oversize text (more than 1 MiB) and unpaired surrogates (which serde_json refuses to parse, so the file would not load in Rust) are tested in each language's unit tests instead. Delivery order and coalescing are transport semantics, implemented and tested in Rust only.
+`keyboard-events.json` and `text-events.json` hold an `events` array instead of steps: each entry is `{ "event": Event }` or `{ "event": unknown, "decode_error": true }`. Rust decodes every event and re-encodes each valid one to the identical JSON, both with serde and with the live QuickJS encoder; TypeScript checks the decode outcome with `eventSchema`. `text-events.json` covers `change_text` selections and composing ranges (including empty ones and `null`) around multi-byte and surrogate-pair text, the largest revision, the required boolean `sync` (true and false accepted; missing, `null` and non-boolean rejected), and rejected revisions, selections, composing values (booleans, arrays, reversed, out-of-range and pair-splitting ranges, a missing field), text types, unknown fields and contradictory priorities. Oversize text (more than 1 MiB) and unpaired surrogates (which serde_json refuses to parse, so the file would not load in Rust) are tested in each language's unit tests instead. Delivery order and coalescing are transport semantics, implemented and tested in Rust only.
 
 `image.json` also declares compact `source_boundaries` cases. TypeScript schema and
 live-engine tests expand them to limit and limit+1 strings, avoiding checked-in
 eleven-megabyte data strings. Image transaction and batch/retained budget edges
 are covered by `crates/tansy-core/tests/image.rs`.
+
+`text-input-controlled.json` covers v13 controlled inputs: creation with `value`,
+`set_input_state` acknowledgements (text only, selection only and backward, both),
+a stale request's resync, an exact echo with no reply, a request on an input created
+in the same batch, a stale request beside a valid sibling, every apply error with
+rollback of an earlier op (`input_revision` for a future revision and a second request
+in one batch; `input_text` for pair-splitting, out-of-range, new-text-relative and
+multiline selections or text and `max_length_utf16`; `input_mode`, `kind`, `missing`),
+mode errors for `value` with `default_value` and for `value`/`default_value` patches,
+and decode errors for every malformed request shape (no text or selection, `null`,
+arrays, extra keys, fractional, negative, string and unsafe revisions or offsets). Its
+successful steps may carry two extra assertions, checked by Rust only: `inputs`, a list
+of `{id, text, revision, selection, composing}` live edit states in the `change_text`
+payload shape, and `replies`, the commit's `[{id, reply}]` with `reply` `"ack"` or
+`"resync"` in ascending ID order. Native editing between steps is not representable
+here, so composition and native-typing interleavings are covered by
+`crates/tansy-core/tests/controlled_input.rs`.
 
 `accessibility.json` covers the v12 `accessibility` prop on View, Text, inline spans,
 TextInput and Image: every role and state field, canonical storage (empty strings,

@@ -125,7 +125,7 @@ for (const field of ["item_extent", "overscan"]) {
     test(`list rejects ${field} ${value}`, () => {
       expect(
         isBatch({
-          version: 12,
+          version: 13,
           ops: [
             {
               op: "create",
@@ -152,6 +152,7 @@ describe("change_text event schema", () => {
     revision: 1,
     selection: { anchor: 0, head: 4 },
     composing: null,
+    sync: false,
   };
   const parses = (changes: Record<string, unknown>) =>
     eventSchema.safeParse({ ...event, ...changes }).success;
@@ -223,6 +224,14 @@ describe("change_text event schema", () => {
     expect(eventSchema.safeParse(missing).success).toBe(false);
   });
 
+  test("requires a boolean sync flag", () => {
+    expect(parses({ sync: true })).toBe(true);
+    for (const sync of [null, undefined, 0, 1, "true"])
+      expect(parses({ sync })).toBe(false);
+    const { sync: _, ...missing } = event;
+    expect(eventSchema.safeParse(missing).success).toBe(false);
+  });
+
   test("bounds revision to a safe integer", () => {
     expect(parses({ revision: Number.MAX_SAFE_INTEGER })).toBe(true);
     for (const revision of [
@@ -244,7 +253,7 @@ test("shared Image source byte boundaries", () => {
   for (const { variant, limit } of fixture.source_boundaries) {
     for (const excess of [0, 1]) {
       const batch = {
-        version: 12,
+        version: 13,
         ops: [
           {
             op: "create",
@@ -263,4 +272,96 @@ test("shared Image source byte boundaries", () => {
       expect(isBatch(batch)).toBe(excess === 0);
     }
   }
+});
+
+describe("set_input_state schema", () => {
+  const op = {
+    op: "set_input_state",
+    id: 65536,
+    expected_revision: 3,
+    text: "a\u{1F600}",
+    selection: { anchor: 3, head: 1 },
+  };
+  const accepts = (changes: Record<string, unknown>, remove: string[] = []) => {
+    const candidate: Record<string, unknown> = { ...op, ...changes };
+    for (const key of remove) delete candidate[key];
+    return isBatch({ version: 13, ops: [candidate] });
+  };
+
+  test("accepts text, selection or both", () => {
+    expect(accepts({})).toBe(true);
+    expect(accepts({}, ["selection"])).toBe(true);
+    expect(accepts({}, ["text"])).toBe(true);
+    expect(accepts({ expected_revision: Number.MAX_SAFE_INTEGER })).toBe(true);
+    // Scalar boundaries depend on the resulting text, which may be the native one,
+    // so the schema checks only integer shape; Rust applies the boundary rule.
+    expect(accepts({ selection: { anchor: 2, head: 2 } })).toBe(true);
+  });
+
+  test("rejects a request with neither text nor selection", () =>
+    expect(accepts({}, ["text", "selection"])).toBe(false));
+
+  test("rejects null, undefined and wrongly typed fields", () => {
+    for (const [field, value] of [
+      ["text", null],
+      ["text", undefined],
+      ["text", 1],
+      ["text", "\ud800"],
+      ["selection", null],
+      ["selection", undefined],
+      ["selection", [3, 1]],
+      ["selection", { anchor: 3 }],
+      ["selection", { anchor: 3, head: 1, direction: "backward" }],
+      ["selection", { anchor: 0.5, head: 0 }],
+      ["selection", { anchor: -1, head: 0 }],
+      ["selection", { anchor: Number.MAX_SAFE_INTEGER + 1, head: 0 }],
+      ["expected_revision", null],
+      ["expected_revision", "3"],
+      ["expected_revision", 1.5],
+      ["expected_revision", -1],
+      ["expected_revision", Number.MAX_SAFE_INTEGER + 1],
+      ["expected_revision", Number.NaN],
+      ["id", 1.5],
+    ] as const)
+      expect(accepts({ [field]: value }), `${field}: ${String(value)}`).toBe(
+        false,
+      );
+  });
+
+  test("rejects missing required fields and extra keys", () => {
+    expect(accepts({}, ["expected_revision"])).toBe(false);
+    expect(accepts({}, ["id"])).toBe(false);
+    expect(accepts({ value: "a" })).toBe(false);
+    expect(accepts({ revision: 3 })).toBe(false);
+  });
+
+  test("controlled value keeps the string rules of default_value", () => {
+    const create = (text_input: Record<string, unknown>) =>
+      isBatch({
+        version: 13,
+        ops: [{ op: "create", id: 65536, kind: { text_input } }],
+      });
+    expect(create({ value: "a\u{1F600}" })).toBe(true);
+    // Both together decode; Rust rejects the combination with `input_mode`.
+    expect(create({ value: "a", default_value: "b" })).toBe(true);
+    for (const value of [null, undefined, 1, "\udfff"])
+      expect(create({ value })).toBe(false);
+  });
+
+  test("input_revision is a stable op-level apply error", () => {
+    expect(
+      applyErrorSchema.safeParse({
+        level: "op",
+        op: 1,
+        reason: { code: "input_revision", id: 65536 },
+      }).success,
+    ).toBe(true);
+    expect(
+      applyErrorSchema.safeParse({
+        level: "op",
+        op: 1,
+        reason: { code: "input_revision" },
+      }).success,
+    ).toBe(false);
+  });
 });

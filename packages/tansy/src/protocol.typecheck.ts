@@ -382,3 +382,61 @@ export type ImageTypeChecks = [
       : false
   >,
 ];
+
+type SchemaOp = Exact<z.infer<typeof Schema.op>>;
+type SchemaEvent = Exact<z.infer<typeof Schema.eventSchema>>;
+/** The controlled-input op and `change_text` reply flag agree with the schema. */
+export type ControlledInputTypeChecks = [
+  Assert<
+    [Wire.SetInputStateOp] extends [
+      Extract<SchemaOp, { op: "set_input_state" }>,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [Wire.ChangeTextEvent] extends [
+      Omit<
+        Extract<SchemaEvent, { kind: "change_text" }>,
+        "node" | "kind" | "priority"
+      >,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [
+      Omit<
+        Extract<SchemaEvent, { kind: "change_text" }>,
+        "node" | "kind" | "priority"
+      >,
+    ] extends [Wire.ChangeTextEvent]
+      ? true
+      : false
+  >,
+  Reject<
+    { op: "set_input_state"; id: number; expected_revision: number } extends Op
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      op: "set_input_state";
+      id: number;
+      expected_revision: number;
+      text: null;
+    } extends Op
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      text: string;
+      revision: number;
+      selection: Wire.TextSelection;
+      composing: null;
+    } extends Wire.ChangeTextEvent
+      ? true
+      : false
+  >,
+];

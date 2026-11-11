@@ -13,6 +13,8 @@ import { MAX_LAYOUT_POINTS } from "./style.js";
 
 export { PROTOCOL_VERSION };
 export const id = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+/** A UTF-16 code-unit offset; scalar-boundary checks need the text it indexes. */
+const utf16Offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const nonnegative = z.number().min(0).max(MAX_LAYOUT_POINTS);
 export const finite = z.number().min(-MAX_LAYOUT_POINTS).max(MAX_LAYOUT_POINTS);
 export const color = z.tuple([
@@ -254,19 +256,54 @@ export const kind = z.union([
   z.strictObject({ text: textProps }),
   z.strictObject({ raw: z.string() }),
 ]);
-export const op = z.discriminatedUnion("op", [
-  z.strictObject({ op: z.literal("create"), id, kind }),
-  z.strictObject({ op: z.literal("patch"), id, props: propsPatch }),
-  z.strictObject({ op: z.literal("text"), id, text: z.string() }),
-  z.strictObject({ op: z.literal("append"), parent: id, child: id }),
-  z.strictObject({
-    op: z.literal("insert"),
-    parent: id,
-    child: id,
-    before: id,
-  }),
-  z.strictObject({ op: z.literal("remove"), parent: id, child: id }),
-  z.strictObject({ op: z.literal("destroy"), id }),
+const setInputStateFields = {
+  op: z.literal("set_input_state"),
+  id,
+  expected_revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+};
+const inputText = z.string().refine((value) => wellFormed(value));
+const inputSelection = z.strictObject({
+  anchor: utf16Offset,
+  head: utf16Offset,
+});
+/**
+ * `set_input_state` carries text, a selection or both; the two shapes keep the
+ * inferred type equal to the wire union. Scalar boundaries are checked by Rust,
+ * against the resulting text.
+ */
+const setInputState = z
+  .union([
+    z.strictObject({
+      ...setInputStateFields,
+      text: inputText,
+      selection: inputSelection.optional(),
+    }),
+    z.strictObject({
+      ...setInputStateFields,
+      text: inputText.optional(),
+      selection: inputSelection,
+    }),
+  ])
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+/** Every op; `set_input_state` has two shapes, so it sits beside the tagged union. */
+export const op = z.union([
+  z.discriminatedUnion("op", [
+    z.strictObject({ op: z.literal("create"), id, kind }),
+    z.strictObject({ op: z.literal("patch"), id, props: propsPatch }),
+    z.strictObject({ op: z.literal("text"), id, text: z.string() }),
+    z.strictObject({ op: z.literal("append"), parent: id, child: id }),
+    z.strictObject({
+      op: z.literal("insert"),
+      parent: id,
+      child: id,
+      before: id,
+    }),
+    z.strictObject({ op: z.literal("remove"), parent: id, child: id }),
+    z.strictObject({ op: z.literal("destroy"), id }),
+  ]),
+  setInputState,
 ]);
 /** Exact wire decoder; numeric validity is checked here, arena semantics in Rust. */
 export const batchSchema = z.strictObject({
@@ -321,7 +358,6 @@ const scalarBoundary = (text: string, offset: number) =>
     isHighSurrogate(text.charCodeAt(offset - 1)) &&
     isLowSurrogate(text.charCodeAt(offset))
   );
-const utf16Offset = z.number().int().min(0);
 const eventBase = { node: id, priority: z.literal("discrete") };
 const imageBase = { node: id, priority: z.literal("default"), request: id };
 export const eventSchema = z.union([
@@ -371,6 +407,7 @@ export const eventSchema = z.union([
       composing: z
         .strictObject({ start: utf16Offset, end: utf16Offset })
         .nullable(),
+      sync: z.boolean(),
     })
     .refine(
       (event) =>
@@ -411,7 +448,12 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("conflict"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({
-    code: z.enum(["input_text", "image_request", "image_source"]),
+    code: z.enum([
+      "input_text",
+      "input_revision",
+      "image_request",
+      "image_source",
+    ]),
     id,
   }),
   z.strictObject({ code: z.literal("attached"), id, parent: id }),

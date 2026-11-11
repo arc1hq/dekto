@@ -38,7 +38,7 @@ export interface HostProps
   maxLength?: number;
   onChangeText?: (
     text: string,
-    metadata: Omit<ChangeTextEvent, "text">,
+    metadata: Omit<ChangeTextEvent, "text" | "sync">,
   ) => void;
   onSubmit?: () => void;
 }

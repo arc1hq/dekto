@@ -51,11 +51,73 @@ fn shared_fixture_outcomes() {
                 assert_eq!(json!(result.unwrap_err()), *error, "{path:?}");
                 assert_eq!(tree, before);
             } else {
-                mirror.update(&tree, &result.unwrap());
+                let changes = result.unwrap();
+                mirror.update(&tree, &changes);
                 assert_eq!(snapshot(&tree), value["tree"], "{path:?}");
+                if let Some(expected) = value.get("inputs") {
+                    assert_eq!(input_states(&tree, expected), *expected, "{path:?}");
+                }
+                if let Some(expected) = value.get("replies") {
+                    assert_eq!(replies(&changes), *expected, "{path:?}");
+                }
             }
             mirror.assert_matches(&tree);
             invariants(&tree);
         }
     }
+}
+
+/// The live edit state of each input the fixture names, in the fixture's order and in
+/// the `change_text` payload shape (UTF-16 selection and composing range).
+fn input_states(tree: &Tree, expected: &Value) -> Value {
+    let utf16 = |text: &str, offset: tansy_core::editing::ByteOffset| {
+        tansy_core::editing::utf8_to_utf16(text, offset).0
+    };
+    json!(
+        expected
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                let node = id(entry["id"].as_u64().unwrap());
+                let state = tree.edit_state(node).unwrap();
+                let text = state.text();
+                json!({
+                    "id": node,
+                    "text": text,
+                    "revision": state.revision(),
+                    "selection": {
+                        "anchor": utf16(text, state.selection().anchor),
+                        "head": utf16(text, state.selection().head),
+                    },
+                    "composing": state.marked_range().map(|range| json!({
+                        "start": utf16(text, range.start),
+                        "end": utf16(text, range.end),
+                    })),
+                })
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
+/// `set_input_state` replies of one commit as `[{id, reply}]` in ascending ID order.
+fn replies(changes: &ChangeSet) -> Value {
+    let mut replies: Vec<_> = changes
+        .live
+        .iter()
+        .filter_map(|change| change.input_reply.map(|reply| (change.id, reply)))
+        .collect();
+    replies.sort_by_key(|(node, _)| *node);
+    json!(
+        replies
+            .into_iter()
+            .map(|(node, reply)| json!({
+                "id": node,
+                "reply": match reply {
+                    InputReply::Ack => "ack",
+                    InputReply::Resync => "resync",
+                },
+            }))
+            .collect::<Vec<_>>()
+    )
 }

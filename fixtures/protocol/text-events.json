@@ -6,6 +6,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "",
         "revision": 0,
@@ -20,6 +21,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "ab",
         "revision": 2,
@@ -34,6 +36,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 7,
@@ -48,8 +51,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "a\ud83d\ude00b",
+        "text": "a😀b",
         "revision": 3,
         "selection": {
           "anchor": 3,
@@ -65,8 +69,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "a\ud83d\ude00b",
+        "text": "a😀b",
         "revision": 4,
         "selection": {
           "anchor": 1,
@@ -82,8 +87,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "a\ud83d\ude00b",
+        "text": "a😀b",
         "revision": 5,
         "selection": {
           "anchor": 4,
@@ -99,8 +105,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "\u00e9",
+        "text": "é",
         "revision": 1,
         "selection": {
           "anchor": 1,
@@ -113,6 +120,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "x",
         "revision": 9007199254740991,
@@ -127,6 +135,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1.5,
@@ -142,6 +151,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": -1,
@@ -157,6 +167,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 9007199254740992,
@@ -172,6 +183,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": null,
@@ -187,6 +199,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": "1",
@@ -202,6 +215,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "selection": {
@@ -216,6 +230,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -231,6 +246,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -246,6 +262,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -261,6 +278,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -276,6 +294,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -291,6 +310,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -305,6 +325,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -321,6 +342,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -336,6 +358,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -348,6 +371,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -360,6 +384,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -371,8 +396,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "\ud83d\ude00",
+        "text": "😀",
         "revision": 1,
         "selection": {
           "anchor": 0,
@@ -386,8 +412,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "\ud83d\ude00",
+        "text": "😀",
         "revision": 1,
         "selection": {
           "anchor": 3,
@@ -401,8 +428,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "\u00e9",
+        "text": "é",
         "revision": 1,
         "selection": {
           "anchor": 0,
@@ -416,6 +444,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -431,6 +460,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -446,6 +476,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -461,6 +492,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -476,6 +508,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -494,6 +527,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -512,6 +546,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -530,6 +565,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -548,6 +584,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -566,6 +603,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -584,6 +622,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -601,6 +640,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -620,6 +660,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -638,8 +679,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "a\ud83d\ude00b",
+        "text": "a😀b",
         "revision": 1,
         "selection": {
           "anchor": 0,
@@ -656,8 +698,9 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
-        "text": "a\ud83d\ude00b",
+        "text": "a😀b",
         "revision": 1,
         "selection": {
           "anchor": 0,
@@ -674,6 +717,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -688,6 +732,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": null,
         "revision": 1,
@@ -703,6 +748,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": 5,
         "revision": 1,
@@ -718,6 +764,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "revision": 1,
         "selection": {
@@ -732,6 +779,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -748,6 +796,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "default",
         "text": "hello",
         "revision": 1,
@@ -763,6 +812,7 @@
       "event": {
         "node": 65536,
         "kind": "change_text",
+        "sync": false,
         "priority": "continuous",
         "text": "hello",
         "revision": 1,
@@ -784,7 +834,8 @@
           "anchor": 0,
           "head": 5
         },
-        "composing": null
+        "composing": null,
+        "sync": false
       },
       "decode_error": true
     },
@@ -792,6 +843,7 @@
       "event": {
         "node": null,
         "kind": "change_text",
+        "sync": false,
         "priority": "discrete",
         "text": "hello",
         "revision": 1,
@@ -815,6 +867,84 @@
           "head": 5
         },
         "composing": null
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "text": "a",
+        "revision": 1,
+        "selection": {
+          "anchor": 1,
+          "head": 1
+        },
+        "composing": null,
+        "sync": true,
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "text": "a",
+        "revision": 1,
+        "selection": {
+          "anchor": 1,
+          "head": 1
+        },
+        "composing": null,
+        "sync": null,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "text": "a",
+        "revision": 1,
+        "selection": {
+          "anchor": 1,
+          "head": 1
+        },
+        "composing": null,
+        "sync": "true",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "text": "a",
+        "revision": 1,
+        "selection": {
+          "anchor": 1,
+          "head": 1
+        },
+        "composing": null,
+        "sync": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "change_text",
+        "text": "a",
+        "revision": 1,
+        "selection": {
+          "anchor": 1,
+          "head": 1
+        },
+        "composing": null,
+        "priority": "discrete"
       },
       "decode_error": true
     }

@@ -61,16 +61,27 @@ pub enum Reason {
         /// Rejected node.
         id: NodeId,
     },
-    /// Controlled input mode is reserved for a later protocol stage.
-    #[error("controlled input is unsupported at {id:?}")]
+    /// The input's mode does not allow the operation: a create with both a controlled
+    /// `value` and a non-empty `default_value`, a `value` patch on a mounted input, or
+    /// `set_input_state` on an uncontrolled input.
+    #[error("input mode does not allow this operation at {id:?}")]
     InputMode {
         /// Input identity whose mode was rejected.
         id: NodeId,
     },
-    /// Single-line input declaration violates text or UTF-16 constraints.
-    #[error("invalid input declaration at {id:?}")]
+    /// Input text or selection violates single-line, UTF-16 length or scalar-boundary
+    /// constraints.
+    #[error("invalid input text or selection at {id:?}")]
     InputText {
-        /// Input identity whose declaration was rejected.
+        /// Input identity whose declaration or state request was rejected.
+        id: NodeId,
+    },
+    /// `set_input_state` names an edit revision the input has not reached, is the
+    /// second request for that input in one batch, or would advance an exhausted
+    /// edit revision.
+    #[error("invalid input edit revision at {id:?}")]
+    InputRevision {
+        /// Input identity whose request was rejected.
         id: NodeId,
     },
     /// Unsupported contract version.

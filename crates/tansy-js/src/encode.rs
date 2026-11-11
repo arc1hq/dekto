@@ -89,6 +89,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
                     None => Value::new_null(ctx.clone()),
                 };
                 object.set("composing", composing)?;
+                object.set("sync", change.sync())?;
                 "change_text"
             }
         },
@@ -153,6 +154,10 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::InputText { id } => {
             object.set("id", id.get())?;
             "input_text"
+        }
+        Reason::InputRevision { id } => {
+            object.set("id", id.get())?;
+            "input_revision"
         }
         Reason::Kind { id } => {
             object.set("id", id.get())?;

@@ -1,0 +1,1573 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "value": "a😀",
+                "placeholder": "Name",
+                "change_text": true
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "a😀",
+          "revision": 0,
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": []
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 0,
+            "text": "abc"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "abc",
+          "revision": 1,
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65536,
+          "reply": "ack"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 0,
+            "text": "zzz",
+            "selection": {
+              "anchor": 0,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "abc",
+          "revision": 1,
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65536,
+          "reply": "resync"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 1,
+            "text": "abc"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "abc",
+          "revision": 1,
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": []
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 1,
+            "selection": {
+              "anchor": 3,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "abc",
+          "revision": 2,
+          "selection": {
+            "anchor": 3,
+            "head": 0
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65536,
+          "reply": "ack"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 2,
+            "text": "x😀y",
+            "selection": {
+              "anchor": 1,
+              "head": 3
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "x😀y",
+          "revision": 3,
+          "selection": {
+            "anchor": 1,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65536,
+          "reply": "ack"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "text_input": {
+                "value": ""
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65537,
+            "expected_revision": 0,
+            "text": "new"
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65537
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "",
+              "editable": true,
+              "value": "",
+              "change_text": false,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "x😀y",
+          "revision": 3,
+          "selection": {
+            "anchor": 1,
+            "head": 3
+          },
+          "composing": null
+        },
+        {
+          "id": 65537,
+          "text": "new",
+          "revision": 1,
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65537,
+          "reply": "ack"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 0,
+            "text": "q"
+          },
+          {
+            "op": "set_input_state",
+            "id": 65537,
+            "expected_revision": 1,
+            "selection": {
+              "anchor": 0,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "",
+              "editable": true,
+              "value": "",
+              "change_text": false,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "x😀y",
+          "revision": 3,
+          "selection": {
+            "anchor": 1,
+            "head": 3
+          },
+          "composing": null
+        },
+        {
+          "id": 65537,
+          "text": "new",
+          "revision": 2,
+          "selection": {
+            "anchor": 0,
+            "head": 0
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65536,
+          "reply": "resync"
+        },
+        {
+          "id": 65537,
+          "reply": "ack"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 9,
+            "text": "f"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_revision",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 2,
+              "head": 2
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_text",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 5,
+              "head": 5
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_text",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "ab",
+            "selection": {
+              "anchor": 3,
+              "head": 3
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_text",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "a\nb"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_text",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "max_length_utf16": {
+                "set": 4
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "abcde"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 2,
+        "reason": {
+          "code": "input_text",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text_input": {}
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65538,
+            "expected_revision": 0,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 2,
+        "reason": {
+          "code": "input_mode",
+          "id": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65538,
+            "expected_revision": 0,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 2,
+        "reason": {
+          "code": "kind",
+          "id": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 99999,
+            "expected_revision": 0,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "missing",
+          "id": 99999
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "1"
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 4,
+            "text": "2"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 2,
+        "reason": {
+          "code": "input_revision",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "1"
+          },
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "2"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 2,
+        "reason": {
+          "code": "input_revision",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text_input": {
+                "value": "v",
+                "default_value": "d"
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_mode",
+          "id": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "value": {
+                "set": "v"
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_mode",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "placeholder": {
+                "set": "rollback"
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "default_value": {
+                "set": "d"
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "input_mode",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 1,
+              "head": 3
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "",
+              "editable": true,
+              "value": "",
+              "change_text": false,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "x😀y",
+          "revision": 3,
+          "selection": {
+            "anchor": 1,
+            "head": 3
+          },
+          "composing": null
+        },
+        {
+          "id": 65537,
+          "text": "new",
+          "revision": 2,
+          "selection": {
+            "anchor": 0,
+            "head": 0
+          },
+          "composing": null
+        }
+      ],
+      "replies": []
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "a",
+            "selection": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 0,
+              "head": 0,
+              "direction": "forward"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": [0, 0]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 0
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 0.5,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": -1,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": {
+              "anchor": 9007199254740992,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "selection": "0"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": 1
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 3,
+            "text": "a",
+            "value": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "expected_revision": 3,
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 1.5,
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": -1,
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 9007199254740992,
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": "3",
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": null,
+            "text": "a"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text_input": {
+                "value": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "value": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 13,
+        "ops": [
+          {
+            "op": "set_input_state",
+            "id": 65536,
+            "expected_revision": 0,
+            "selection": {
+              "anchor": 9007199254740991,
+              "head": 0
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "Name",
+              "editable": true,
+              "value": "a😀",
+              "change_text": true,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "",
+              "editable": true,
+              "value": "",
+              "change_text": false,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ],
+      "inputs": [
+        {
+          "id": 65536,
+          "text": "x😀y",
+          "revision": 3,
+          "selection": {
+            "anchor": 1,
+            "head": 3
+          },
+          "composing": null
+        }
+      ],
+      "replies": [
+        {
+          "id": 65536,
+          "reply": "resync"
+        }
+      ]
+    }
+  ]
+}

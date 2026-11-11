@@ -28,7 +28,7 @@ pub struct Selection {
 }
 
 impl Selection {
-    fn caret(offset: usize) -> Self {
+    pub(crate) fn caret(offset: usize) -> Self {
         Self {
             anchor: ByteOffset(offset),
             head: ByteOffset(offset),
@@ -255,6 +255,23 @@ pub fn utf8_to_utf16(text: &str, offset: ByteOffset) -> Utf16Offset {
     Utf16Offset(units)
 }
 
+/// Converts a UTF-16 offset that must already be a scalar boundary of `text`, without
+/// normalizing: returns `None` for an offset past the end or inside a surrogate pair.
+/// Linear in the text before the offset.
+#[must_use]
+pub fn utf16_boundary_to_utf8(text: &str, offset: Utf16Offset) -> Option<ByteOffset> {
+    let mut units = 0;
+    let mut bytes = 0;
+    for character in text.chars() {
+        if units >= offset.0 {
+            break;
+        }
+        units += character.len_utf16();
+        bytes += character.len_utf8();
+    }
+    (units == offset.0).then_some(ByteOffset(bytes))
+}
+
 /// Sorts endpoints, then converts each with [`utf16_to_utf8`], including empty ranges.
 #[must_use]
 pub fn utf16_range_to_utf8(text: &str, range: Range<Utf16Offset>) -> Range<ByteOffset> {
@@ -265,6 +282,16 @@ pub fn utf16_range_to_utf8(text: &str, range: Range<Utf16Offset>) -> Range<ByteO
 #[must_use]
 pub fn utf8_range_to_utf16(text: &str, range: Range<ByteOffset>) -> Range<Utf16Offset> {
     utf8_to_utf16(text, range.start.min(range.end))..utf8_to_utf16(text, range.start.max(range.end))
+}
+
+/// What [`EditState::replace_state`] overwrote, so a rejected batch can restore it.
+/// The old text is moved here only when the text changed, so a selection-only request
+/// never copies the buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReplacedState {
+    text: Option<String>,
+    selection: Selection,
+    revision: u64,
 }
 
 /// Owned single-line text; all mutations are atomic and revisioned.
@@ -450,6 +477,53 @@ impl EditState {
                     unreachable!("a selection change never edits text")
                 }
             })
+    }
+
+    /// Replaces the whole state for an accepted controlled-input request: `text` when
+    /// given (the caller validated it against every limit and it differs from the
+    /// current text), then `selection`, which must lie on scalar boundaries of the
+    /// resulting text. Requires no mark: composition defers such requests. Advances the
+    /// revision exactly once and returns what was replaced. An error changes nothing.
+    pub(crate) fn replace_state(
+        &mut self,
+        text: Option<String>,
+        selection: Selection,
+    ) -> Result<ReplacedState, EditError> {
+        debug_assert!(self.marked.is_none());
+        debug_assert!(text.as_ref().is_none_or(|text| *text != self.text
+            && validate_length(text, self.max_length_utf16).is_ok()
+            && !text.contains(['\r', '\n', '\u{2028}', '\u{2029}'])));
+        let resulting = text.as_deref().unwrap_or(&self.text);
+        debug_assert!(resulting.is_char_boundary(selection.anchor.0));
+        debug_assert!(resulting.is_char_boundary(selection.head.0));
+        debug_assert!(text.is_some() || selection != self.selection);
+        if self.revision >= MAX_EDIT_REVISION {
+            return Err(EditError::RevisionExhausted);
+        }
+        let replaced = ReplacedState {
+            text: text.map(|text| std::mem::replace(&mut self.text, text)),
+            selection: std::mem::replace(&mut self.selection, selection),
+            revision: self.revision,
+        };
+        self.revision += 1;
+        Ok(replaced)
+    }
+
+    /// Undoes [`Self::replace_state`] during batch rollback, restoring text, selection
+    /// and revision exactly. The mark was absent before and after the replacement.
+    pub(crate) fn restore_state(&mut self, replaced: ReplacedState) {
+        debug_assert!(self.marked.is_none());
+        if let Some(text) = replaced.text {
+            self.text = text;
+        }
+        self.selection = replaced.selection;
+        self.revision = replaced.revision;
+    }
+
+    /// Jumps to `revision`, to exercise exhaustion without 2^53 edits.
+    #[cfg(test)]
+    pub(crate) fn set_revision_for_test(&mut self, revision: u64) {
+        self.revision = revision;
     }
 
     /// Applies one native command; the resulting text may hold at most `max_bytes`

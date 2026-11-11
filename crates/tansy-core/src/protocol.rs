@@ -144,7 +144,8 @@ pub struct TextInputPatch {
     pub editable: Patch<bool>,
     /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`.
     pub max_length_utf16: Patch<usize>,
-    /// Reserved controlled value; application rejects anything but `Keep`.
+    /// Controlled value; the mode is fixed at creation, so application rejects
+    /// anything but `Keep`. Later values travel as `Op::SetInputState`.
     pub value: Patch<String>,
     /// Whether JS subscribes to text snapshots.
     pub change_text: Patch<bool>,
@@ -203,7 +204,8 @@ pub struct PropsPatch {
     pub accessibility: Option<Box<Patch<crate::Accessibility>>>,
 }
 
-/// Uncontrolled leaf input declaration. Live text belongs to the node's `EditState`.
+/// Leaf input declaration. Live text belongs to the node's `EditState`; `value` selects
+/// controlled mode once, at creation.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -221,7 +223,8 @@ pub struct TextInputProps {
     pub editable: bool,
     /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`.
     pub max_length_utf16: Option<usize>,
-    /// Reserved controlled value; application always rejects it.
+    /// Initial text of a controlled input; `None` creates an uncontrolled input. Like
+    /// `default_value` it initializes the live buffer once and is never the live text.
     pub value: Option<String>,
     /// Whether JS subscribes to text snapshots.
     pub change_text: bool,
@@ -329,6 +332,157 @@ pub enum Op {
         /// Detached non-root subtree root.
         id: NodeId,
     },
+    /// Conditionally replace a controlled input's live text and selection.
+    SetInputState(InputStateRequest),
+}
+
+/// A validated `set_input_state` request: replace the live text, the selection or both
+/// of controlled input `id`, but only if its edit revision still equals
+/// `expected_revision`. Construction guarantees that at least one of text and
+/// selection is present and that the revision is at most `MAX_EDIT_REVISION`; the
+/// text and selection rules that depend on the target are checked by `Tree::apply`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "InputStateWire", into = "InputStateWire")
+)]
+pub struct InputStateRequest {
+    id: NodeId,
+    expected_revision: u64,
+    text: Option<String>,
+    selection: Option<TextSelection>,
+}
+
+impl InputStateRequest {
+    /// Validates the target-independent shape of a request.
+    ///
+    /// # Errors
+    /// Returns `EditRevision` for a revision above `MAX_EDIT_REVISION`,
+    /// `SelectionOffset` for a selection offset above `MAX_ID` (no JavaScript number
+    /// can name it exactly) and `EmptyInputState` when both text and selection are
+    /// absent.
+    pub fn new(
+        id: NodeId,
+        expected_revision: u64,
+        text: Option<String>,
+        selection: Option<TextSelection>,
+    ) -> Result<Self, ValueError> {
+        if expected_revision > MAX_EDIT_REVISION {
+            return Err(ValueError::EditRevision {
+                value: expected_revision,
+                maximum: MAX_EDIT_REVISION,
+            });
+        }
+        if let Some(offset) = selection
+            .into_iter()
+            .flat_map(|selection| [selection.anchor, selection.head])
+            .find(|offset| u64::try_from(offset.0).is_ok_and(|offset| offset > crate::MAX_ID))
+        {
+            return Err(ValueError::SelectionOffset { offset: offset.0 });
+        }
+        if text.is_none() && selection.is_none() {
+            return Err(ValueError::EmptyInputState);
+        }
+        Ok(Self {
+            id,
+            expected_revision,
+            text,
+            selection,
+        })
+    }
+
+    /// The controlled input to update.
+    #[must_use]
+    pub const fn id(&self) -> NodeId {
+        self.id
+    }
+
+    /// The edit revision the request was computed against, at most `MAX_EDIT_REVISION`.
+    #[must_use]
+    pub const fn expected_revision(&self) -> u64 {
+        self.expected_revision
+    }
+
+    /// Replacement text, if any.
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+
+    /// Replacement selection in UTF-16 code units of the resulting text, if any.
+    #[must_use]
+    pub const fn selection(&self) -> Option<TextSelection> {
+        self.selection
+    }
+
+    /// Moves the text out without copying it, for application.
+    #[must_use]
+    pub fn into_text(self) -> Option<String> {
+        self.text
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputStateWire {
+    id: NodeId,
+    expected_revision: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    text: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    selection: Option<MapOnly<TextSelectionWire>>,
+}
+
+#[cfg(feature = "serde")]
+impl From<InputStateRequest> for InputStateWire {
+    fn from(request: InputStateRequest) -> Self {
+        Self {
+            id: request.id,
+            expected_revision: request.expected_revision,
+            text: request.text,
+            selection: request.selection.map(|selection| {
+                MapOnly(TextSelectionWire {
+                    anchor: selection.anchor.0,
+                    head: selection.head.0,
+                })
+            }),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<InputStateWire> for InputStateRequest {
+    type Error = ValueError;
+
+    fn try_from(wire: InputStateWire) -> Result<Self, Self::Error> {
+        Self::new(
+            wire.id,
+            wire.expected_revision,
+            wire.text,
+            wire.selection.map(|MapOnly(selection)| TextSelection {
+                anchor: Utf16Offset(selection.anchor),
+                head: Utf16Offset(selection.head),
+            }),
+        )
+    }
+}
+
+/// Decodes an optional field that, when present, must not be `null`.
+#[cfg(feature = "serde")]
+fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 /// All host mutations of one React commit, applied atomically. A commit that mutates
@@ -662,7 +816,7 @@ pub struct TextRange {
 /// `MAX_TEXT_BYTES` UTF-8 bytes, that `revision` is at most `MAX_EDIT_REVISION`
 /// (2^53 - 1), and that every selection and composing offset is a scalar boundary no
 /// greater than the text's UTF-16 length, so none splits a surrogate pair. A composing
-/// range also has `start <= end`.
+/// range also has `start <= end`. `sync` is false unless set by [`Self::with_sync`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -674,6 +828,7 @@ pub struct TextChange {
     revision: u64,
     selection: TextSelection,
     composing: Option<TextRange>,
+    sync: bool,
 }
 
 impl TextChange {
@@ -719,7 +874,34 @@ impl TextChange {
             revision,
             selection,
             composing,
+            sync: false,
         })
+    }
+
+    /// Marks this snapshot as a reply to `set_input_state` (an acknowledgement or a
+    /// resync) that carries no native edit JS has not already been sent. When one
+    /// snapshot coalesces another of the same node, the survivor is a sync reply only
+    /// if both were: see [`Self::coalesce`].
+    #[must_use]
+    pub const fn with_sync(mut self, sync: bool) -> Self {
+        self.sync = sync;
+        self
+    }
+
+    /// Whether this snapshot only replies to `set_input_state`; JS then updates its
+    /// revision bookkeeping without calling the user's change handler.
+    #[must_use]
+    pub const fn sync(&self) -> bool {
+        self.sync
+    }
+
+    /// Replaces `self` with the newer snapshot `next` of the same node, as latest-value
+    /// delivery does when `self` was never delivered. The result is `next`, except that
+    /// it is a sync reply only if both were, so coalescing never hides a native edit.
+    #[must_use]
+    pub fn coalesce(self, next: Self) -> Self {
+        let sync = self.sync && next.sync;
+        next.with_sync(sync)
     }
 
     /// Complete field text, at most `MAX_TEXT_BYTES` UTF-8 bytes.
@@ -833,6 +1015,7 @@ struct TextChangeWire {
     selection: MapOnly<TextSelectionWire>,
     #[serde(deserialize_with = "required_nullable")]
     composing: Option<MapOnly<TextRangeWire>>,
+    sync: bool,
 }
 
 #[cfg(feature = "serde")]
@@ -851,6 +1034,7 @@ impl From<TextChange> for TextChangeWire {
                     end: range.end.0,
                 })
             }),
+            sync: change.sync,
         }
     }
 }
@@ -873,6 +1057,7 @@ impl TryFrom<TextChangeWire> for TextChange {
                 end: Utf16Offset(range.end),
             }),
         )
+        .map(|change| change.with_sync(wire.sync))
     }
 }
 

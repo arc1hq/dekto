@@ -76,11 +76,13 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         list,
         input,
         image,
+        input_reply,
         text,
         parent,
         children,
     } = *change;
     accessibility
+        && input_reply.is_none()
         && !(created
             || style
             || hover_style

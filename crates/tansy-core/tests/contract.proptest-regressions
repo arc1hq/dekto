@@ -1,2 +1,3 @@
 # Seeds for failures discovered by the model-based transaction test.
 # Proptest appends minimized regressions here; keep this file in version control.
+cc 98c2b7fde70b2b143095aedcc29808c32725e303a0d5763b6d022c2e48c22667 # shrinks to width = 200, steps = [([(0, 0)], 0), ([(3, 0), (0, 0), (0, 0)], 0), ([(0, 0), (2, 0)], 2), ([(0, 0)], 2), ([(0, 0), (0, 0), (0, 0), (6, 39)], 2)]

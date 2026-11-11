@@ -97,6 +97,9 @@ pub enum ValueError {
         /// Rejected UTF-16 offset.
         offset: usize,
     },
+    /// A `set_input_state` request carries neither text nor a selection.
+    #[error("input state request needs text, a selection or both")]
+    EmptyInputState,
     /// Composing range is reversed, past the text's UTF-16 length or splits a
     /// surrogate pair.
     #[error("composing range {start}..{end} is not an ordered UTF-16 scalar range of the text")]

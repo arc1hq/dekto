@@ -96,7 +96,8 @@ fn change_text_encodes_exactly_through_the_live_engine() -> TestResult {
             start: Utf16Offset(0),
             end: Utf16Offset(2),
         }),
-    )?;
+    )?
+    .with_sync(true);
     let event = Event {
         node: NodeId::new(65_536)?,
         kind: EventKind::ChangeText(change),
@@ -108,6 +109,7 @@ fn change_text_encodes_exactly_through_the_live_engine() -> TestResult {
         "revision": 9_007_199_254_740_991_u64,
         "selection": {"anchor": 2, "head": 0},
         "composing": {"start": 0, "end": 2},
+        "sync": true,
         "priority": "discrete",
     });
     // Core's own wire form, priority included, must agree with the literal above.
@@ -124,7 +126,10 @@ fn change_text_encodes_exactly_through_the_live_engine() -> TestResult {
         let astral: u32 = ctx.eval("encoded.text.codePointAt(0)")?;
         assert_eq!(astral, 0x1F600);
         let keys: String = ctx.eval("Object.keys(encoded).sort().join()")?;
-        assert_eq!(keys, "composing,kind,node,priority,revision,selection,text");
+        assert_eq!(
+            keys,
+            "composing,kind,node,priority,revision,selection,sync,text"
+        );
         let composing: bool = ctx.eval("encoded.composing !== null")?;
         assert!(composing);
         Ok(())
@@ -148,6 +153,9 @@ fn change_text_encodes_exactly_through_the_live_engine() -> TestResult {
         ctx.globals().set("encoded", encode::event(&ctx, &event)?)?;
         let null: bool = ctx.eval("'composing' in encoded && encoded.composing === null")?;
         assert!(null);
+        // A native edit is never a sync reply, and the field is always present.
+        let native: bool = ctx.eval("encoded.sync === false")?;
+        assert!(native);
         Ok(())
     })?;
     Ok(())

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 12 as const;
+export const PROTOCOL_VERSION = 13 as const;
 export type NodeId = number;
 export type Direction = "row" | "column";
 export type Justify =
@@ -119,7 +119,10 @@ export interface Props {
 }
 /** Text props: the View shape without `scroll`. */
 export type TextNodeProps = Omit<Props, "scroll" | "list">;
-/** Uncontrolled single-line leaf declaration; controlled value is reserved. */
+/**
+ * Single-line leaf declaration. `value` on create makes the input controlled with
+ * that initial text; later values travel only as `set_input_state` ops.
+ */
 export interface TextInputNodeProps extends TextNodeProps {
   default_value?: string;
   placeholder?: string;
@@ -233,7 +236,21 @@ export type Op =
   | { op: "append"; parent: NodeId; child: NodeId }
   | { op: "insert"; parent: NodeId; child: NodeId; before: NodeId }
   | { op: "remove"; parent: NodeId; child: NodeId }
-  | { op: "destroy"; id: NodeId };
+  | { op: "destroy"; id: NodeId }
+  | SetInputStateOp;
+/**
+ * Conditional replacement of a controlled input's live state, applied only when the
+ * input's edit revision still equals `expected_revision`. At least one of `text` and
+ * `selection` is present; `selection` is in UTF-16 units of the resulting text.
+ */
+export type SetInputStateOp = {
+  op: "set_input_state";
+  id: NodeId;
+  expected_revision: number;
+} & (
+  | { text: string; selection?: TextSelection }
+  | { text?: string; selection: TextSelection }
+);
 export interface Batch {
   version: number;
   ops: Op[];
@@ -273,12 +290,16 @@ export interface TextRange {
  * Full snapshot of a native editable field. Delivery is latest-value: snapshots of
  * one node arrive in revision order, but intermediate revisions may be skipped.
  * `composing` is the marked input-method range, or null when none is in progress.
+ * `sync` is true only for a reply to `set_input_state` (acknowledgement or resync)
+ * that carries no native edit JS has not already received; such a snapshot updates
+ * revision bookkeeping and never calls the user's change handler.
  */
 export interface ChangeTextEvent {
   text: string;
   revision: number;
   selection: TextSelection;
   composing: TextRange | null;
+  sync: boolean;
 }
 export type Event =
   | ({ node: NodeId; priority: "default"; request: number } & (
@@ -318,6 +339,7 @@ export type Reason =
         | "conflict"
         | "input_mode"
         | "input_text"
+        | "input_revision"
         | "image_request"
         | "image_source";
       id: NodeId;

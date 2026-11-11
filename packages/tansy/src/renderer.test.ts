@@ -114,9 +114,9 @@ function realm(
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   let acknowledged = false;
   const host: Host = {
-    startup: { version: options.version ?? 12, roots: options.roots ?? [0] },
+    startup: { version: options.version ?? 13, roots: options.roots ?? [0] },
     acknowledge(ack) {
-      expect(ack.version).toBe(12);
+      expect(ack.version).toBe(13);
       expect(acknowledged).toBe(false);
       acknowledged = true;
     },
@@ -387,6 +387,7 @@ test.each([false, true])(
       revision: 7,
       selection: { anchor: 7, head: 5 },
       composing: null,
+      sync: false,
     });
     // No task drain between delivery and the assertions: native delivery must flush.
     expect(runtime.batches).toHaveLength(mountedBatches + 1);
@@ -428,6 +429,7 @@ test("TextInput dispatch uses committed handlers and passes metadata unchanged",
       revision: Number.MAX_SAFE_INTEGER,
       selection,
       composing,
+      sync: false,
     });
     expect(calls.at(-1)).toEqual([
       "a😀",
@@ -462,6 +464,7 @@ test("TextInput snapshots survive hiding while interactions and unmounted target
       revision: 1,
       selection: { anchor: 1, head: 1 },
       composing: null,
+      sync: false,
     });
     runtime.event({ node, kind: "submit", priority: "discrete" });
   }
@@ -516,6 +519,7 @@ test.each(["input", "ancestor", "activity"] as const)(
       revision: 1,
       selection: { anchor: 3, head: 3 },
       composing: { start: 0, end: 3 },
+      sync: false,
     };
     runtime.event(snapshot);
     calls.length = 0;
@@ -559,6 +563,7 @@ test("TextInput handler errors are contained and later events still dispatch", (
     revision: 0,
     selection: { anchor: 0, head: 0 },
     composing: null,
+    sync: false,
   });
   runtime.event({ node: 65536, kind: "submit", priority: "discrete" });
   expect(submits).toBe(1);

@@ -2,7 +2,7 @@ use crate::{
     ApplyError, Batch, FIRST_NODE_ID, Kind, NodeId, Op, PROTOCOL_VERSION, Patch, Props, Reason,
     Resource, Scroll,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Maximum ancestors of a node reachable from a native root.
 pub const MAX_DEPTH: usize = 256;
@@ -274,6 +274,16 @@ enum Undo {
         slot: Slot,
         node: Box<Node>,
     },
+    /// An accepted `set_input_state`; the replaced state is boxed like other payloads.
+    InputApplied {
+        slot: Slot,
+        replaced: Box<crate::editing::ReplacedState>,
+    },
+    /// A stale or composition-deferred `set_input_state`: nothing to undo, but the
+    /// commit report owes the input a resync.
+    InputResync {
+        slot: Slot,
+    },
 }
 
 /// Owned invalidations from one successful commit. IDs in each collection are unique;
@@ -333,6 +343,10 @@ pub struct NodeChange {
     pub image: bool,
     /// The accessibility declaration changed. It affects neither layout nor paint.
     pub accessibility: bool,
+    /// A `set_input_state` on this controlled input needs a reply snapshot. Unlike the
+    /// other flags it is reported for created nodes too, because JS cannot know the
+    /// revision an accepted request produced.
+    pub input_reply: Option<InputReply>,
     /// Raw text content changed.
     pub text: bool,
     /// Parent identity changed, including attachment and detachment.
@@ -358,11 +372,24 @@ impl NodeChange {
             input: false,
             image: false,
             accessibility: false,
+            input_reply: None,
             text: false,
             parent: false,
             children: false,
         }
     }
+}
+
+/// Why a controlled input needs a `sync` snapshot after a commit. At most one
+/// `set_input_state` per input is accepted per batch, so each input has one reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputReply {
+    /// The request replaced the live text or selection and advanced the edit revision
+    /// once. The live edit state changed, so derived text layout is stale.
+    Ack,
+    /// The request was stale, or arrived during composition and would have changed
+    /// the state, so nothing changed; JS learns the current state instead.
+    Resync,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -400,6 +427,9 @@ pub struct Tree {
     // Empty outside apply; retain the allocation so tiny commits avoid journal malloc.
     journal: Vec<Undo>,
     ids: HashMap<NodeId, Slot>,
+    // Inputs that received `set_input_state` in the batch being applied. Empty outside
+    // apply; the allocation is retained across commits like the journal's.
+    requested: HashSet<NodeId>,
     free: Vec<Slot>,
     roots: Vec<Slot>,
     high_water: Option<NodeId>,
@@ -618,6 +648,7 @@ impl Tree {
                         + input.placeholder.len()
                         + input.value.as_ref().map_or(0, String::len)
                 }
+                Op::SetInputState(request) => request.text().map_or(0, str::len),
                 Op::Patch { props, .. } => props.input.as_deref().map_or(0, |input| {
                     [&input.default_value, &input.placeholder, &input.value]
                         .iter()
@@ -657,8 +688,10 @@ impl Tree {
         let mut journal = std::mem::take(&mut self.journal);
         debug_assert!(journal.is_empty());
         journal.reserve(batch.ops.len());
+        debug_assert!(self.requested.is_empty());
         for (op, value) in batch.ops.into_iter().enumerate() {
             if let Err(reason) = self.apply_op(value, &mut journal) {
+                self.requested.clear();
                 self.rollback(&mut journal);
                 self.journal = journal;
                 self.high_water = previous_high_water;
@@ -667,6 +700,7 @@ impl Tree {
                 return Err(ApplyError::Op { op, reason });
             }
         }
+        self.requested.clear();
         self.revision = revision;
         let changes = self.changes(&journal, previous_high_water);
         journal.clear();
@@ -715,14 +749,12 @@ impl Tree {
                     }
                     self.marks.entry(*slot, self.revision).retired = Some(node.id);
                 }
-                Undo::Created { slot, .. } => {
-                    let mark = self.marks.entry(*slot, self.revision);
-                    if mark.retired.is_none() {
-                        let mut change = NodeChange::new(self.slots.get(*slot).id);
-                        change.created = true;
-                        changes.live.push(change);
-                    }
-                    mark.retired = None;
+                Undo::Created { slot, .. } => self.created_change(*slot, &mut changes),
+                Undo::InputApplied { slot, .. } => {
+                    self.reply_change(*slot, &mut changes, InputReply::Ack);
+                }
+                Undo::InputResync { slot } => {
+                    self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
                 Undo::Image { slot, props } => {
                     self.image_change(*slot, props, &mut changes, is_created);
@@ -777,11 +809,55 @@ impl Tree {
                 || change.input
                 || change.image
                 || change.accessibility
+                || change.input_reply.is_some()
                 || change.text
                 || change.parent
                 || change.children
         });
         changes
+    }
+
+    /// Reports a creation unless a later destruction in this commit retired it.
+    fn created_change(&mut self, slot: Slot, changes: &mut ChangeSet) {
+        let mark = self.marks.entry(slot, self.revision);
+        if mark.retired.is_none() {
+            let id = self.slots.get(slot).id;
+            // Only `reply_change` indexes a created node, for its reply.
+            if let Some(index) = mark.change {
+                // Only the update methods create indices, and retain runs after all edits.
+                #[allow(clippy::indexing_slicing)]
+                let change = &mut changes.live[index];
+                debug_assert_eq!(change.id, id);
+                change.created = true;
+            } else {
+                let mut change = NodeChange::new(id);
+                change.created = true;
+                changes.live.push(change);
+            }
+        }
+        mark.retired = None;
+    }
+
+    /// Records the reply a `set_input_state` owes its input, including a node created
+    /// in this commit; a node destroyed later in the commit gets none.
+    fn reply_change(&mut self, slot: Slot, changes: &mut ChangeSet, reply: InputReply) {
+        let mark = self.marks.entry(slot, self.revision);
+        if let Some(retired) = mark.retired {
+            debug_assert!(!self.ids.contains_key(&retired));
+            return;
+        }
+        let id = self.slots.get(slot).id;
+        let index = *mark.change.get_or_insert_with(|| {
+            let index = changes.live.len();
+            changes.live.push(NodeChange::new(id));
+            index
+        });
+        // Only the update methods create indices, and retain runs after all edits.
+        #[allow(clippy::indexing_slicing)]
+        let change = &mut changes.live[index];
+        // The batch accepts one request per input, so no reply is overwritten.
+        debug_assert!(change.input_reply.is_none());
+        change.input_reply = Some(reply);
     }
 
     fn update_change(
@@ -1126,11 +1202,9 @@ impl Tree {
                 }
                 let edit_state = if let Kind::TextInput(input) = &kind {
                     validate_input(id, input)?;
-                    let state = crate::editing::EditState::new(
-                        &input.default_value,
-                        input.max_length_utf16,
-                    )
-                    .map_err(|_| Reason::InputText { id })?;
+                    let initial = input.value.as_deref().unwrap_or(&input.default_value);
+                    let state = crate::editing::EditState::new(initial, input.max_length_utf16)
+                        .map_err(|_| Reason::InputText { id })?;
                     self.text_bytes = self.text_total(0, state.text().len())?;
                     self.text_bytes = self.text_total(0, input.placeholder.len())?;
                     Some(Box::new(state))
@@ -1192,7 +1266,111 @@ impl Tree {
             Op::Destroy { id } => {
                 self.destroy(id, journal)?;
             }
+            Op::SetInputState(request) => self.set_input_state(request, journal)?,
         }
+        Ok(())
+    }
+
+    /// Applies one conditional controlled-input request (see `docs/protocol.md`,
+    /// "Controlled `TextInput`"). Validation that depends only on the request and the
+    /// input's declaration runs before the revision comparison, so whether a batch
+    /// fails never depends on how far native editing has advanced; only the retained
+    /// budget, checked when the request actually replaces text, does.
+    fn set_input_state(
+        &mut self,
+        request: crate::InputStateRequest,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let id = request.id();
+        let slot = self.slot(id)?;
+        let NodeKind::Element(Kind::TextInput(input)) = &self.node(slot).kind else {
+            return Err(Reason::Kind { id });
+        };
+        if input.value.is_none() {
+            return Err(Reason::InputMode { id });
+        }
+        if let Some(text) = request.text() {
+            validate_input_text(id, text)?;
+            if input
+                .max_length_utf16
+                .is_some_and(|limit| text.encode_utf16().count() > limit)
+            {
+                return Err(Reason::InputText { id });
+            }
+        }
+        // A second request could only name a revision this batch produced, which JS has
+        // never observed; refusing it also bounds per-batch selection scans by the
+        // retained text budget.
+        if !self.requested.insert(id) {
+            return Err(Reason::InputRevision { id });
+        }
+        let state = self
+            .node(slot)
+            .edit_state
+            .as_deref()
+            .unwrap_or_else(|| unreachable!("input owns state"));
+        let expected = request.expected_revision();
+        if expected > state.revision() {
+            return Err(Reason::InputRevision { id });
+        }
+        if expected < state.revision() {
+            // Stale: JS computed this against text it no longer sees, so neither its
+            // selection nor its budget is checked against the current buffer.
+            journal.push(Undo::InputResync { slot });
+            return Ok(());
+        }
+        let resulting = request.text().unwrap_or(state.text());
+        let selection = match request.selection() {
+            Some(selection) => Some(crate::editing::Selection {
+                anchor: crate::editing::utf16_boundary_to_utf8(resulting, selection.anchor)
+                    .ok_or(Reason::InputText { id })?,
+                head: crate::editing::utf16_boundary_to_utf8(resulting, selection.head)
+                    .ok_or(Reason::InputText { id })?,
+            }),
+            None => None,
+        };
+        let text_changes = request.text().is_some_and(|text| text != state.text());
+        let selection = selection.unwrap_or_else(|| {
+            if text_changes {
+                crate::editing::Selection::caret(resulting.len())
+            } else {
+                state.selection()
+            }
+        });
+        if !text_changes && selection == state.selection() {
+            // Exact echo: nothing changes, not even the mark, and JS needs no reply.
+            return Ok(());
+        }
+        if state.marked_range().is_some() {
+            // Replacing text or moving the selection would tear down the preedit.
+            journal.push(Undo::InputResync { slot });
+            return Ok(());
+        }
+        let old_bytes = state.text().len();
+        let text = request.into_text().filter(|_| text_changes);
+        let text_bytes = match &text {
+            Some(text) => self.text_total(old_bytes, text.len())?,
+            None => self.text_bytes,
+        };
+        let replaced = self
+            .node_mut(slot)
+            .edit_state
+            .as_deref_mut()
+            .unwrap_or_else(|| unreachable!("input owns state"))
+            .replace_state(text, selection)
+            .map_err(|error| match error {
+                crate::editing::EditError::RevisionExhausted => Reason::InputRevision { id },
+                crate::editing::EditError::TextTooLong
+                | crate::editing::EditError::MaxLengthExceeded { .. }
+                | crate::editing::EditError::TreeTextBudget => {
+                    unreachable!("the tree validated the replacement text")
+                }
+            })?;
+        self.text_bytes = text_bytes;
+        journal.push(Undo::InputApplied {
+            slot,
+            replaced: Box::new(replaced),
+        });
         Ok(())
     }
 
@@ -1425,6 +1603,14 @@ impl Tree {
                     self.ids.insert(node.id, slot);
                     self.slots.restore(slot, *node);
                 }
+                Undo::InputApplied { slot, replaced } => {
+                    self.node_mut(slot)
+                        .edit_state
+                        .as_deref_mut()
+                        .unwrap_or_else(|| unreachable!("input journal owns state"))
+                        .restore_state(*replaced);
+                }
+                Undo::InputResync { .. } => {}
             }
         }
     }
@@ -1520,18 +1706,22 @@ fn validate_input_text(id: NodeId, text: &str) -> Result<(), Reason> {
     Ok(())
 }
 
+/// Create-time declaration rules. An empty `default_value` is its default, so it is
+/// indistinguishable from absence and does not conflict with a controlled `value`.
 fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Result<(), Reason> {
-    if input.value.is_some() {
+    if input.value.is_some() && !input.default_value.is_empty() {
         return Err(Reason::InputMode { id });
     }
     if input.props.scroll != Scroll::None || input.props.list.is_some() {
         return Err(Reason::Kind { id });
     }
-    validate_input_text(id, &input.default_value)?;
+    let initial = input.value.as_deref().unwrap_or(&input.default_value);
+    validate_input_text(id, initial)?;
     validate_input_text(id, &input.placeholder)?;
-    if input.max_length_utf16.is_some_and(|limit| {
-        limit > MAX_TEXT_BYTES || input.default_value.encode_utf16().count() > limit
-    }) {
+    if input
+        .max_length_utf16
+        .is_some_and(|limit| limit > MAX_TEXT_BYTES || initial.encode_utf16().count() > limit)
+    {
         return Err(Reason::InputText { id });
     }
     Ok(())
@@ -1705,6 +1895,63 @@ mod tests {
         assert_eq!(tree, before);
         assert_eq!(tree.add_root(NodeId::new(0)?), Err(Reason::Revision));
         assert_eq!(tree, before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_exhausted_edit_revision_rejects_only_changing_requests()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let mut tree = Tree::new();
+        tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![Op::Create {
+                id,
+                kind: Kind::TextInput(Box::new(crate::TextInputProps {
+                    value: Some("a".into()),
+                    ..crate::TextInputProps::default()
+                })),
+            }],
+        })?;
+        let slot = tree.slot(id)?;
+        let maximum = crate::editing::MAX_EDIT_REVISION;
+        tree.node_mut(slot)
+            .edit_state
+            .as_deref_mut()
+            .ok_or("input owns state")?
+            .set_revision_for_test(maximum);
+        let request = |text: &str| -> Result<Batch, crate::ValueError> {
+            Ok(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![
+                    Op::Create {
+                        id: NodeId::new(FIRST_NODE_ID + 1)?,
+                        kind: Kind::Raw("rolled back".into()),
+                    },
+                    Op::SetInputState(crate::InputStateRequest::new(
+                        id,
+                        maximum,
+                        Some(text.into()),
+                        None,
+                    )?),
+                ],
+            })
+        };
+        let before = tree.clone();
+        assert_eq!(
+            tree.apply(request("b")?),
+            Err(ApplyError::Op {
+                op: 1,
+                reason: Reason::InputRevision { id },
+            })
+        );
+        assert_eq!(tree, before);
+        // An exact echo needs no new revision, so exhaustion does not refuse it.
+        tree.apply(request("a")?)?;
+        assert_eq!(
+            tree.edit_state(id).map(crate::editing::EditState::text),
+            Some("a")
+        );
         Ok(())
     }
 

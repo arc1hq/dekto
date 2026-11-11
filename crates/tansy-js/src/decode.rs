@@ -5,7 +5,7 @@ use tansy_core::{
     Justify, Kind, Length, ListAxis, ListConfig, MAX_ACCESSIBILITY_TEXT_BYTES,
     MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId, NonNegative, Op, Opacity, Overflow,
     Overlay, Overscan, Patch, Props, PropsPatch, Scroll, Style, TextAlign, TextInputPatch,
-    ValueError,
+    TextSelection, ValueError, editing::Utf16Offset,
 };
 
 #[derive(Debug)]
@@ -146,6 +146,11 @@ pub(crate) struct Keys {
     insert: Persistent<Atom<'static>>,
     remove: Persistent<Atom<'static>>,
     destroy: Persistent<Atom<'static>>,
+    set_input_state: Persistent<Atom<'static>>,
+    expected_revision: Persistent<Atom<'static>>,
+    selection: Persistent<Atom<'static>>,
+    anchor: Persistent<Atom<'static>>,
+    head: Persistent<Atom<'static>>,
 
     version: Persistent<Atom<'static>>,
     ops: Persistent<Atom<'static>>,
@@ -213,102 +218,107 @@ pub(crate) struct Keys {
 }
 impl Keys {
     pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
+        let key = |name: &str| -> rquickjs::Result<Persistent<Atom<'static>>> {
+            Ok(Persistent::save(ctx, Atom::from_str(ctx.clone(), name)?))
+        };
         Ok(Self {
-            accessibility: Persistent::save(ctx, Atom::from_str(ctx.clone(), "accessibility")?),
-            role: Persistent::save(ctx, Atom::from_str(ctx.clone(), "role")?),
-            label: Persistent::save(ctx, Atom::from_str(ctx.clone(), "label")?),
-            hint: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hint")?),
-            state: Persistent::save(ctx, Atom::from_str(ctx.clone(), "state")?),
-            disabled: Persistent::save(ctx, Atom::from_str(ctx.clone(), "disabled")?),
-            selected: Persistent::save(ctx, Atom::from_str(ctx.clone(), "selected")?),
-            checked: Persistent::save(ctx, Atom::from_str(ctx.clone(), "checked")?),
-            expanded: Persistent::save(ctx, Atom::from_str(ctx.clone(), "expanded")?),
-            busy: Persistent::save(ctx, Atom::from_str(ctx.clone(), "busy")?),
+            accessibility: key("accessibility")?,
+            role: key("role")?,
+            label: key("label")?,
+            hint: key("hint")?,
+            state: key("state")?,
+            disabled: key("disabled")?,
+            selected: key("selected")?,
+            checked: key("checked")?,
+            expanded: key("expanded")?,
+            busy: key("busy")?,
 
-            image: Persistent::save(ctx, Atom::from_str(ctx.clone(), "image")?),
-            source: Persistent::save(ctx, Atom::from_str(ctx.clone(), "source")?),
-            request: Persistent::save(ctx, Atom::from_str(ctx.clone(), "request")?),
-            bundle: Persistent::save(ctx, Atom::from_str(ctx.clone(), "bundle")?),
-            file: Persistent::save(ctx, Atom::from_str(ctx.clone(), "file")?),
-            data: Persistent::save(ctx, Atom::from_str(ctx.clone(), "data")?),
-            resize_mode: Persistent::save(ctx, Atom::from_str(ctx.clone(), "resize_mode")?),
-            load_start: Persistent::save(ctx, Atom::from_str(ctx.clone(), "load_start")?),
-            load: Persistent::save(ctx, Atom::from_str(ctx.clone(), "load")?),
-            error: Persistent::save(ctx, Atom::from_str(ctx.clone(), "error")?),
+            image: key("image")?,
+            source: key("source")?,
+            request: key("request")?,
+            bundle: key("bundle")?,
+            file: key("file")?,
+            data: key("data")?,
+            resize_mode: key("resize_mode")?,
+            load_start: key("load_start")?,
+            load: key("load")?,
+            error: key("error")?,
 
-            create: Persistent::save(ctx, Atom::from_str(ctx.clone(), "create")?),
-            patch: Persistent::save(ctx, Atom::from_str(ctx.clone(), "patch")?),
-            append: Persistent::save(ctx, Atom::from_str(ctx.clone(), "append")?),
-            insert: Persistent::save(ctx, Atom::from_str(ctx.clone(), "insert")?),
-            remove: Persistent::save(ctx, Atom::from_str(ctx.clone(), "remove")?),
-            destroy: Persistent::save(ctx, Atom::from_str(ctx.clone(), "destroy")?),
+            create: key("create")?,
+            patch: key("patch")?,
+            append: key("append")?,
+            insert: key("insert")?,
+            remove: key("remove")?,
+            destroy: key("destroy")?,
+            set_input_state: key("set_input_state")?,
+            expected_revision: key("expected_revision")?,
+            selection: key("selection")?,
+            anchor: key("anchor")?,
+            head: key("head")?,
 
-            version: Persistent::save(ctx, Atom::from_str(ctx.clone(), "version")?),
-            ops: Persistent::save(ctx, Atom::from_str(ctx.clone(), "ops")?),
-            length: Persistent::save(ctx, Atom::from_str(ctx.clone(), "length")?),
-            op: Persistent::save(ctx, Atom::from_str(ctx.clone(), "op")?),
-            id: Persistent::save(ctx, Atom::from_str(ctx.clone(), "id")?),
-            kind: Persistent::save(ctx, Atom::from_str(ctx.clone(), "kind")?),
-            props: Persistent::save(ctx, Atom::from_str(ctx.clone(), "props")?),
-            text: Persistent::save(ctx, Atom::from_str(ctx.clone(), "text")?),
-            parent: Persistent::save(ctx, Atom::from_str(ctx.clone(), "parent")?),
-            child: Persistent::save(ctx, Atom::from_str(ctx.clone(), "child")?),
-            before: Persistent::save(ctx, Atom::from_str(ctx.clone(), "before")?),
-            view: Persistent::save(ctx, Atom::from_str(ctx.clone(), "view")?),
-            text_input: Persistent::save(ctx, Atom::from_str(ctx.clone(), "text_input")?),
-            default_value: Persistent::save(ctx, Atom::from_str(ctx.clone(), "default_value")?),
-            placeholder: Persistent::save(ctx, Atom::from_str(ctx.clone(), "placeholder")?),
-            editable: Persistent::save(ctx, Atom::from_str(ctx.clone(), "editable")?),
-            max_length_utf16: Persistent::save(
-                ctx,
-                Atom::from_str(ctx.clone(), "max_length_utf16")?,
-            ),
-            value: Persistent::save(ctx, Atom::from_str(ctx.clone(), "value")?),
-            change_text: Persistent::save(ctx, Atom::from_str(ctx.clone(), "change_text")?),
-            submit: Persistent::save(ctx, Atom::from_str(ctx.clone(), "submit")?),
-            raw: Persistent::save(ctx, Atom::from_str(ctx.clone(), "raw")?),
-            style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "style")?),
-            focus_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "focus_style")?),
-            focusable: Persistent::save(ctx, Atom::from_str(ctx.clone(), "focusable")?),
-            hover_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hover_style")?),
-            pressed_style: Persistent::save(ctx, Atom::from_str(ctx.clone(), "pressed_style")?),
-            hidden: Persistent::save(ctx, Atom::from_str(ctx.clone(), "hidden")?),
-            press: Persistent::save(ctx, Atom::from_str(ctx.clone(), "press")?),
-            list: Persistent::save(ctx, Atom::from_str(ctx.clone(), "list")?),
-            axis: Persistent::save(ctx, Atom::from_str(ctx.clone(), "axis")?),
-            item_extent: Persistent::save(ctx, Atom::from_str(ctx.clone(), "item_extent")?),
-            overscan: Persistent::save(ctx, Atom::from_str(ctx.clone(), "overscan")?),
-            scroll: Persistent::save(ctx, Atom::from_str(ctx.clone(), "scroll")?),
-            set: Persistent::save(ctx, Atom::from_str(ctx.clone(), "set")?),
-            points: Persistent::save(ctx, Atom::from_str(ctx.clone(), "points")?),
-            percent: Persistent::save(ctx, Atom::from_str(ctx.clone(), "percent")?),
-            direction: Persistent::save(ctx, Atom::from_str(ctx.clone(), "direction")?),
-            justify: Persistent::save(ctx, Atom::from_str(ctx.clone(), "justify")?),
-            align: Persistent::save(ctx, Atom::from_str(ctx.clone(), "align")?),
-            gap: Persistent::save(ctx, Atom::from_str(ctx.clone(), "gap")?),
-            padding: Persistent::save(ctx, Atom::from_str(ctx.clone(), "padding")?),
-            margin: Persistent::save(ctx, Atom::from_str(ctx.clone(), "margin")?),
-            width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "width")?),
-            height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "height")?),
-            min_width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "min_width")?),
-            min_height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "min_height")?),
-            max_width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "max_width")?),
-            max_height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "max_height")?),
-            basis: Persistent::save(ctx, Atom::from_str(ctx.clone(), "basis")?),
-            grow: Persistent::save(ctx, Atom::from_str(ctx.clone(), "grow")?),
-            shrink: Persistent::save(ctx, Atom::from_str(ctx.clone(), "shrink")?),
-            border_width: Persistent::save(ctx, Atom::from_str(ctx.clone(), "border_width")?),
-            border_radius: Persistent::save(ctx, Atom::from_str(ctx.clone(), "border_radius")?),
-            font_size: Persistent::save(ctx, Atom::from_str(ctx.clone(), "font_size")?),
-            line_height: Persistent::save(ctx, Atom::from_str(ctx.clone(), "line_height")?),
-            background: Persistent::save(ctx, Atom::from_str(ctx.clone(), "background")?),
-            border_color: Persistent::save(ctx, Atom::from_str(ctx.clone(), "border_color")?),
-            color: Persistent::save(ctx, Atom::from_str(ctx.clone(), "color")?),
-            opacity: Persistent::save(ctx, Atom::from_str(ctx.clone(), "opacity")?),
-            font_weight: Persistent::save(ctx, Atom::from_str(ctx.clone(), "font_weight")?),
-            text_align: Persistent::save(ctx, Atom::from_str(ctx.clone(), "text_align")?),
-            overflow: Persistent::save(ctx, Atom::from_str(ctx.clone(), "overflow")?),
-            cursor: Persistent::save(ctx, Atom::from_str(ctx.clone(), "cursor")?),
+            version: key("version")?,
+            ops: key("ops")?,
+            length: key("length")?,
+            op: key("op")?,
+            id: key("id")?,
+            kind: key("kind")?,
+            props: key("props")?,
+            text: key("text")?,
+            parent: key("parent")?,
+            child: key("child")?,
+            before: key("before")?,
+            view: key("view")?,
+            text_input: key("text_input")?,
+            default_value: key("default_value")?,
+            placeholder: key("placeholder")?,
+            editable: key("editable")?,
+            max_length_utf16: key("max_length_utf16")?,
+            value: key("value")?,
+            change_text: key("change_text")?,
+            submit: key("submit")?,
+            raw: key("raw")?,
+            style: key("style")?,
+            focus_style: key("focus_style")?,
+            focusable: key("focusable")?,
+            hover_style: key("hover_style")?,
+            pressed_style: key("pressed_style")?,
+            hidden: key("hidden")?,
+            press: key("press")?,
+            list: key("list")?,
+            axis: key("axis")?,
+            item_extent: key("item_extent")?,
+            overscan: key("overscan")?,
+            scroll: key("scroll")?,
+            set: key("set")?,
+            points: key("points")?,
+            percent: key("percent")?,
+            direction: key("direction")?,
+            justify: key("justify")?,
+            align: key("align")?,
+            gap: key("gap")?,
+            padding: key("padding")?,
+            margin: key("margin")?,
+            width: key("width")?,
+            height: key("height")?,
+            min_width: key("min_width")?,
+            min_height: key("min_height")?,
+            max_width: key("max_width")?,
+            max_height: key("max_height")?,
+            basis: key("basis")?,
+            grow: key("grow")?,
+            shrink: key("shrink")?,
+            border_width: key("border_width")?,
+            border_radius: key("border_radius")?,
+            font_size: key("font_size")?,
+            line_height: key("line_height")?,
+            background: key("background")?,
+            border_color: key("border_color")?,
+            color: key("color")?,
+            opacity: key("opacity")?,
+            font_weight: key("font_weight")?,
+            text_align: key("text_align")?,
+            overflow: key("overflow")?,
+            cursor: key("cursor")?,
         })
     }
 }
@@ -586,9 +596,73 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                 })
             }
+            tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
     }
+    /// Decodes `set_input_state`: `id` and `expected_revision` are required, `text` and
+    /// `selection` optional but not both absent, and `selection` is an exact object.
+    fn input_state(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.expected_revision,
+                &self.keys.text,
+                &self.keys.selection,
+            ],
+        )?;
+        let required = |bit: u32, name: &'static str| {
+            if present & (1 << bit) == 0 {
+                Err(fail(Reason::MissingField)).field(name)
+            } else {
+                Ok(())
+            }
+        };
+        required(1, "id")?;
+        required(2, "expected_revision")?;
+        let target = id(self.get(&object, &self.keys.id).field("id")?).field("id")?;
+        let expected_revision = integer(
+            self.get(&object, &self.keys.expected_revision)
+                .field("expected_revision")?,
+        )
+        .field("expected_revision")?;
+        let text = if present & (1 << 3) != 0 {
+            Some(
+                self.raw(self.get(&object, &self.keys.text).field("text")?)
+                    .field("text")?,
+            )
+        } else {
+            None
+        };
+        let selection = if present & (1 << 4) != 0 {
+            Some(
+                self.text_selection(self.get(&object, &self.keys.selection).field("selection")?)
+                    .field("selection")?,
+            )
+        } else {
+            None
+        };
+        tansy_core::InputStateRequest::new(target, expected_revision, text, selection)
+            .map(Op::SetInputState)
+            .map_err(|error| fail(error.into()))
+    }
+
+    fn text_selection(&self, value: Value<'_>) -> Result<TextSelection, DecodeError> {
+        let object = self.fields(value, &[&self.keys.anchor, &self.keys.head])?;
+        let offset = |value| -> Result<Utf16Offset, DecodeError> {
+            usize::try_from(integer(value)?)
+                .map(Utf16Offset)
+                .map_err(|_| fail(Reason::Integer))
+        };
+        Ok(TextSelection {
+            anchor: offset(self.get(&object, &self.keys.anchor).field("anchor")?)
+                .field("anchor")?,
+            head: offset(self.get(&object, &self.keys.head).field("head")?).field("head")?,
+        })
+    }
+
     fn kind(&mut self, value: Value<'_>) -> Result<Kind, DecodeError> {
         let (object, present) = self.scan(
             value,

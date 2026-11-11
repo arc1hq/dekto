@@ -439,7 +439,7 @@ fn composing(text: &str, start: usize, end: usize) -> Result<TextChange, ValueEr
 }
 
 fn text_wire() -> Value {
-    json!({"node":65536,"kind":"change_text","priority":"discrete","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3}})
+    json!({"node":65536,"kind":"change_text","priority":"discrete","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"sync":false})
 }
 
 #[test]
@@ -585,13 +585,26 @@ fn change_text_wire_is_exact_and_rejects_lone_surrogates() {
     // serde_json refuses unpaired surrogate escapes, so no Rust String can carry one.
     for text in [r"\ud800", r"\udc00", r"a\ude00\ud83d"] {
         let lone = format!(
-            r#"{{"node":65536,"kind":"change_text","text":"{text}","revision":1,"selection":{{"anchor":0,"head":0}},"composing":null,"priority":"discrete"}}"#
+            r#"{{"node":65536,"kind":"change_text","text":"{text}","revision":1,"selection":{{"anchor":0,"head":0}},"composing":null,"sync":false,"priority":"discrete"}}"#
         );
         assert!(serde_json::from_str::<Event>(&lone).is_err(), "{text}");
     }
-    let mut missing = wire.clone();
-    missing.as_object_mut().unwrap().remove("composing");
-    assert!(serde_json::from_value::<Event>(missing).is_err());
+    for field in ["composing", "sync"] {
+        let mut missing = wire.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<Event>(missing).is_err(), "{field}");
+    }
+    // `sync` is a required boolean; a reply survives the round trip.
+    for value in [json!(null), json!(1), json!("true")] {
+        let mut wrong = wire.clone();
+        wrong["sync"] = value;
+        assert!(serde_json::from_value::<Event>(wrong).is_err());
+    }
+    let mut reply = wire.clone();
+    reply["sync"] = json!(true);
+    let decoded = serde_json::from_value::<Event>(reply.clone()).unwrap();
+    assert!(matches!(&decoded.kind, EventKind::ChangeText(change) if change.sync()));
+    assert_eq!(json!(decoded), reply);
     // Derived struct decoding would accept sequences; the wire allows only objects.
     for (field, value) in [("selection", json!([3, 1])), ("composing", json!([1, 3]))] {
         let mut sequence = wire.clone();

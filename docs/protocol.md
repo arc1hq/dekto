@@ -1,4 +1,4 @@
-# Tansy protocol version 12
+# Tansy protocol version 13
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":12,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":12}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":13,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":13}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -62,7 +62,7 @@
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                      |
 | Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span       |
-| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Uncontrolled single-line leaf with core-owned live edit state  |
+| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state               |
 | Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                  |
 | View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`      |
 | Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll` or `list`; either key fails decode |
@@ -341,17 +341,18 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":12,"ops":[]}`. Both fields are required.
+A Batch is `{"version":13,"ops":[]}`. Both fields are required.
 
-| Op      | Exact example                                              | Semantics                                    |
-| ------- | ---------------------------------------------------------- | -------------------------------------------- |
-| create  | `{"op":"create","id":65536,"kind":{"text":{}}}`            | Allocate detached content                    |
-| patch   | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}` | Replace/reset/keep view or text props        |
-| text    | `{"op":"text","id":65537,"text":"1"}`                      | Replace a raw string                         |
-| append  | `{"op":"append","parent":0,"child":65536}`                 | Attach detached child at end                 |
-| insert  | `{"op":"insert","parent":0,"child":65536,"before":65538}`  | Attach before a current direct child         |
-| remove  | `{"op":"remove","parent":0,"child":65536}`                 | Detach a direct child, retaining descendants |
-| destroy | `{"op":"destroy","id":65536}`                              | Iteratively retire detached non-root subtree |
+| Op              | Exact example                                                                                              | Semantics                                                                                     |
+| --------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| create          | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                     |
+| patch           | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                         |
+| text            | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                          |
+| append          | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                  |
+| insert          | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
+| remove          | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
+| destroy         | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
+| set_input_state | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
 
 - Execute in array order; referenced nodes must already exist at that point.
 - Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
@@ -361,7 +362,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 12,
+  "version": 13,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -564,16 +565,17 @@ when the mounted Image's latest committed request matches the event. Destroyed,
 hidden, superseded requests and absent handlers are discarded. Handler changes
 alone emit nothing when event interest stays the same.
 
-### TextInput (uncontrolled, v10)
+### TextInput (v10; controlled mode v13)
 
 `{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip.
 
 - `default_value`: string, default empty. Initializes the core node's owned `editing::EditState` once, with a caret at EOF and edit revision zero. Later patches are validated but ignored, including reset. The prop is never the live buffer. Remount to reinitialize.
-- `placeholder`: string, default empty; patchable. Both initial text and placeholder reject CR, LF, U+2028 and U+2029, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
+- `value`: string, optional. Present on create, it makes the input **controlled** (see Controlled TextInput) and initializes the edit state exactly as `default_value` would: that text, a caret at EOF, edit revision zero. It obeys the same string rules as `default_value` and is retained, like it, as historical declaration data that is never the live buffer.
+- `placeholder`: string, default empty; patchable. Initial text (`default_value` or `value`) and placeholder reject CR, LF, U+2028 and U+2029, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
 - `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable.
 - `max_length_utf16`: optional integer in 0..=1,048,576. Bounds the live text in UTF-16 code units, including surrogate pairs as two. A smaller patch is rejected if live text exceeds it; reset removes the limit. Oversized limits or text exceeding the configured limit return `input_text`.
 - `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. JS dispatch wiring comes in D6.
-- Controlled `value` is reserved: create with value or any non-keep value patch returns typed `input_mode`, atomically. Controlled mode, expected revisions, set_input_state and acknowledgment/resync are coming in stage 4. No mode transition is supported on a mounted input.
+- **Mode is fixed at creation.** A create with `value` and a non-empty `default_value` returns `input_mode`; an empty `default_value` is its default and equals absence, so it never conflicts (serialized declarations always carry `default_value`, possibly empty). On a mounted input any `value` patch other than `"keep"` returns `input_mode`, in either mode, and so does a `default_value` set to a non-empty string on a controlled input. Later controlled values travel only as `set_input_state`. Remount to switch modes.
 - Input props use the normal keep/reset/set patch format. Input-only fields on other kinds return `kind`. Unknown multiline/secure fields are decode failures. A malformed later op restores input props, edit constraints, byte accounting and all earlier mutations.
 - `Tree::edit_state(id)` borrows the live native buffer for an input or returns None for other/missing nodes, including after destruction. `Tree::edit_input(id, EditCommand)` is the single native edit path (keys, the platform text handler and pointer selection all use it or `Tree::set_selection`); it is not reachable from the protocol and never changes the tree revision.
 - **Native editing:** the focused input takes text and input-method composition through the platform text handler. Backspace and Delete remove whole grapheme clusters; Left/Right move by grapheme (Shift extends); Home/End and Cmd+Left/Right go to the line ends; Cmd+A selects all; a primary press places the caret and a drag or Shift+press extends the selection. Enter posts `submit` (when subscribed) and never inserts a newline; Tab traverses focus and never inserts a tab. Control, Alt and Function combinations are left to the platform.
@@ -582,7 +584,27 @@ alone emit nothing when event interest stays the same.
 - **Composition (macOS):** one platform focus serves every input, so whenever the input holding marked text stops being the routed input (focus moves by Tab, pointer or a commit; the input is hidden, detached, destroyed or made non-focusable) or a primary press lands anywhere, its marked text is first committed as plain text in that input (its `change_text` with `composing: null` is posted, after the focus events of a commit that caused it), then the platform input-method session is discarded. Until that discard has run, input-method set/commit/unmark callbacks are dropped, so the old composition never reaches another input. A press then places the caret as usual; if the input method committed the text itself before the press, no discard is needed. Window deactivation leaves composition to the platform. On other platforms the commit happens and there is no session to discard.
 - **Platform text geometry:** between an edit and the next paint, range queries use the last painted shaping, map UTF-16 ranges onto that text and clamp the rectangle into its content box. The next focused paint invalidates character coordinates when shaping, scroll, placement or caret geometry changes. Before the first recording, an unknown content box yields no geometry.
 - **Marked text** is underlined: one logical pixel in the text colour along the bottom of the line box, exactly under the marked range.
-- `NodeChange::input` flags changes to the input declaration independently of common style/focus invalidations.
+- `NodeChange::input` flags changes to the input declaration independently of common style/focus invalidations. `NodeChange::input_reply` reports a `set_input_state` reply (see below); it is the only flag that marks a change of live edit state made by a batch.
+
+### Controlled TextInput (v13)
+
+A controlled input's live text is still native: Rust edits it, echoes keystrokes immediately and never waits for JS. JS's `value` is a _request_ computed against the last native state JS observed, identified by the field's edit revision (the `revision` of `change_text`, never the tree revision).
+
+`{"op":"set_input_state","id":ID,"expected_revision":N,"text":T,"selection":{"anchor":A,"head":H}}` is an ordered op in the normal commit batch, so it is atomic with the rest of the commit.
+
+- **Decode (both languages).** Exact object. `id` and `expected_revision` are required; `expected_revision` is an integer in 0..=2^53−1. `text` (string) and `selection` (exact `{anchor, head}` object of integers in 0..=2^53−1) are optional, absent never null, and at least one is present. `text` obeys the per-string, batch-text and lone-surrogate rules of raw strings.
+- **Target.** A live TextInput created with `value`. Missing → `missing`; another kind (root included) → `kind`; an uncontrolled input → `input_mode`.
+- **Request rules, checked before the revision comparison**, so whether a batch fails never depends on how far native editing has advanced: `text` rejects CR, LF, U+2028 and U+2029 and text over the input's current `max_length_utf16` (`input_text`), and text over `MAX_TEXT_BYTES` (`limit`, `text_bytes`). At most one `set_input_state` per input per batch: a second, even an echo or stale one, returns `input_revision`, because its expected revision could only name a state produced inside the batch, which JS has never observed. This also bounds the selection scans of one batch by the retained text budget.
+- **`expected_revision` ahead of the input's revision** → `input_revision`; the batch rolls back.
+- **Stale (`expected_revision` behind)** → a successful semantic no-op. Nothing changes and the selection is not validated (it was computed against text JS no longer sees). The input is flagged for a **resync** reply. Example: JS saw revision 10 `a`; native typing reached revision 12 `abc`; a request `A` expected 10 cannot erase `bc`; JS learns revision 12 and may request a transformation against it.
+- **Current (`expected_revision` equal):**
+  - The selection, when present, is validated against the _resulting_ text (`text` when present, else the current text): each endpoint at most its UTF-16 length and not inside a surrogate pair, else `input_text`. `head < anchor` is a valid backward selection. An absent selection with changed text becomes a caret at EOF; with unchanged text the selection is kept.
+  - **Exact echo** (resulting text and selection equal the current ones) → no-op: the revision does not advance, the mark is kept, no reply is owed.
+  - **Composition active** (marked text present) and the request would change text or selection → no-op flagged for a **resync**, so the preedit is never torn down. JS reasserts against the revision posted when composition ends.
+  - Otherwise the text and selection are replaced atomically (there is no mark to clear), live text bytes are charged to `total_text_bytes` (`limit` when exceeded), the edit revision advances exactly once, and the input is flagged for an **acknowledgement** reply. If the revision is already 2^53−1 the request returns `input_revision`. `editable: false` does not refuse requests: it governs native edits only.
+- **Atomicity.** Accepted requests are journaled: a later invalid op restores text, selection, revision, mark and byte accounting, and no reply is reported. A stale request does not invalidate sibling ops.
+- **Replies.** After an accepted batch each flagged live input has one `NodeChange::input_reply`: `Ack` or `Resync`. It is reported for inputs created in the same batch too (their `created` change carries it), and not for inputs destroyed later in the batch. For each reply native posts one `change_text` snapshot of the input's current state with `sync: true`, whether or not the input subscribes `change_text`. A controlled input also posts every native edit snapshot regardless of `change_text`, because JS needs each revision to compute requests. `Ack` also means the live edit state changed, so derived text layout must be refreshed.
+- **JS contract (wrapper).** A `sync: true` snapshot updates the wrapper's native text and revision and never calls `onChangeText`. After any snapshot the wrapper compares its `value` prop with the native text and, if they differ and no composition is reported, sends one `set_input_state` against the snapshot's revision. It never predicts a revision a snapshot has not reported.
 
 ## Events
 
@@ -594,21 +616,22 @@ alone emit nothing when event interest stays the same.
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
 | Key up      | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
-| Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"priority":"discrete"}`                         |
+| Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"sync":false,"priority":"discrete"}`            |
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
 - Priority classes are discrete, continuous and default; current press, focus, blur, key, submit and change_text events use discrete only.
 - Future event variants own their payload data; press has no payload field.
-- `change_text` is a full snapshot of a native editable field after a text, selection or composition change. All four payload fields are required:
+- `change_text` is a full snapshot of a native editable field after a text, selection or composition change, or a reply to `set_input_state`. All five payload fields are required:
   - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
   - `revision`: the field's edit-state revision, an integer in 0..=2^53−1 (`MAX_EDIT_REVISION`). It is not the tree revision. Snapshots of one node never arrive with a decreasing revision.
   - `selection`: `{anchor, head}` in UTF-16 code units of `text`. `anchor == head` is a caret; `head < anchor` is a backward selection. Each endpoint is an integer no greater than the UTF-16 length of `text` and never falls inside a surrogate pair.
   - `composing`: the marked (input-method composition) range `{start, end}` in UTF-16 code units of `text`, or `null` when no composition is in progress. The field is required even when `null`. `start <= end`, `start == end` is an empty mark, and both ends obey the selection endpoint rules.
-- Decoders in both languages reject a `change_text` with a missing or wrongly typed field, a `null` field other than `composing`, an extra field (including in `selection` or `composing`), an array in place of `selection` or `composing`, a fractional, negative or unsafe revision, oversize text, an unpaired surrogate, an out-of-range or pair-splitting selection endpoint, or a reversed, out-of-range or pair-splitting composing range.
+  - `sync`: boolean. `true` only for a `set_input_state` reply (acknowledgement or resync) that carries no native edit JS has not already been sent; JS then updates its revision bookkeeping and never calls the user's handler. Every native edit snapshot is `false`. A field is needed because JS cannot tell a reply from an edit by revision alone: a resync re-publishes a revision that may also be an undelivered native edit, and latest-value delivery may merge the two (see Event delivery).
+- Decoders in both languages reject a `change_text` with a missing or wrongly typed field (including a non-boolean `sync`), a `null` field other than `composing`, an extra field (including in `selection` or `composing`), an array in place of `selection` or `composing`, a fractional, negative or unsafe revision, oversize text, an unpaired surrogate, an out-of-range or pair-splitting selection endpoint, or a reversed, out-of-range or pair-splitting composing range.
 - `change_text` is latest-value (see Event delivery), so a handler may see revision 3 and then revision 7. The skipped states are not recoverable and need not be, because each snapshot is complete.
 - Native emits press for a live interested View/Text on keyboard/pointer activation, and for a live interested TextInput on pointer activation only; no native bubbling.
-- JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers. TextInput `change_text` calls `onChangeText(text, {revision, selection, composing})` with the received metadata unchanged; `submit` calls `onSubmit()`. Discrete handlers run with `flushSync` semantics, so their state updates commit before any later discrete handler runs, including when default-priority work is pending.
+- JS maps priority classes to its pinned reconciler constants and looks up latest committed handlers. TextInput `change_text` calls `onChangeText(text, {revision, selection, composing})` with the received metadata unchanged (from v13 the controlled-input wrapper skips the call for `sync: true`); `submit` calls `onSubmit()`. Discrete handlers run with `flushSync` semantics, so their state updates commit before any later discrete handler runs, including when default-priority work is pending.
 - JS discards events for destroyed/unmounted targets or absent handlers.
 - Hover, pressed/focus style, animations, scrolling and virtualisation execute in Rust from declarative data. Hover and press-down produce no events (see Hover, pressed and cursor).
 - Wheel and trackpad input scrolls on the main thread with no JS involvement: the innermost scroll container under the pointer that can still move along an axis takes the delta on that axis and passes the remainder to the next one out. Axes are independent. Line deltas are converted with GPUI's own `Window::line_height()`. Offsets stop at the edges; there is no rubber-banding (it needs animation, a later stage). A static indicator bar is drawn along each scroll axis whose content overflows; it does not fade and cannot be dragged yet.
@@ -626,6 +649,7 @@ alone emit nothing when event interest stays the same.
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
 - **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.
+- **Coalescing `sync`.** When a newer `change_text` replaces an undelivered older one of the same node, the survivor carries the newer payload and `sync` true only if both were (`TextChange::coalesce`). A reply therefore never hides a native edit: a resync merged over an undelivered edit still calls `onChangeText`, with the latest text.
 
 The following rules are normative for every transport between native and JS. Here a key's value is the payload of the latest event posted for that key.
 
@@ -653,17 +677,17 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name       | Limit                     | Includes                                                                                                                                        |
-| ----------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| depth             | 256                       | Ancestors between a reachable node and its window root                                                                                          |
-| nodes             | 100000                    | Roots, attached and detached nodes                                                                                                              |
-| ops               | 100000                    | All operations in one batch                                                                                                                     |
-| text_bytes        | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                |
-| total_text_bytes  | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels and hints                                                      |
-| image_bytes       | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                |
-| batch_image_bytes | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                      |
-| total_image_bytes | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                        |
-| batch_text_bytes  | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, and accessibility label and hint in creates/patches, once per op |
+| Budget name       | Limit                     | Includes                                                                                                                                                              |
+| ----------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| depth             | 256                       | Ancestors between a reachable node and its window root                                                                                                                |
+| nodes             | 100000                    | Roots, attached and detached nodes                                                                                                                                    |
+| ops               | 100000                    | All operations in one batch                                                                                                                                           |
+| text_bytes        | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                      |
+| total_text_bytes  | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels and hints                                                                            |
+| image_bytes       | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                      |
+| batch_image_bytes | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                            |
+| total_image_bytes | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                              |
+| batch_text_bytes  | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label and hint in creates/patches, once per op |
 
 - Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
@@ -674,30 +698,31 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":12}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":13}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code          | Level           | Additional reason payload                                                                                                                       | Trigger                                                                            |
-| ------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| image_request | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                             |
-| image_source  | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                              |
-| version       | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                          |
-| limit         | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                         |
-| revision      | batch/native    | none                                                                                                                                            | Revision cannot increment                                                          |
-| id            | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate               |
-| missing       | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                             |
-| kind          | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child |
-| input_mode    | op              | id:ID                                                                                                                                           | Controlled value or mounted mode change is unsupported                             |
-| input_text    | op              | id:ID                                                                                                                                           | Input violates single-line or UTF-16 length constraints                            |
-| conflict      | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                     |
-| attached      | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                            |
-| child_kind    | op              | parent:ID, child:ID                                                                                                                             | Matrix violation                                                                   |
-| cycle         | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                           |
-| not_child     | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)            |
+| code           | Level           | Additional reason payload                                                                                                                       | Trigger                                                                                               |
+| -------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| image_request  | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                                                |
+| image_source   | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                                                 |
+| version        | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                                             |
+| limit          | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
+| revision       | batch/native    | none                                                                                                                                            | Revision cannot increment                                                                             |
+| id             | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate                                  |
+| missing        | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                                                |
+| kind           | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, text non-raw, destroy root, attach root child                    |
+| input_mode     | op              | id:ID                                                                                                                                           | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
+| input_text     | op              | id:ID                                                                                                                                           | Input text or selection violates single-line, UTF-16 length or scalar-boundary constraints            |
+| input_revision | op              | id:ID                                                                                                                                           | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
+| conflict       | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                                        |
+| attached       | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                                               |
+| child_kind     | op              | parent:ID, child:ID                                                                                                                             | Matrix violation                                                                                      |
+| cycle          | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                                              |
+| not_child      | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
-`input_mode` (op, id) rejects controlled input or a value-mode patch; `input_text` (op, id) rejects single-line or UTF-16 length constraints. Per-string/aggregate byte excesses retain the standard `limit` code.
+`input_mode` (op, id) rejects mixed or changed input modes; `input_text` (op, id) rejects single-line, UTF-16 length or selection-boundary constraints; `input_revision` (op, id) rejects a `set_input_state` revision JS cannot have observed. Per-string/aggregate byte excesses retain the standard `limit` code.
 
 Invalid scalar/style values are decode/construction failures, never ApplyError.
 
@@ -705,8 +730,9 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 - Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops.
 - Create: ID/range/high-water → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
-- TextInput create: ID → node cap → controlled `value` (`input_mode`) → scroll/list (`kind`) → default_value then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
-- TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
+- TextInput create: ID → node cap → `value` with non-empty `default_value` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/single-line checks → configured UTF-16 bounds (`input_text`) → retained text budget.
+- TextInput patch: target existence → value mode (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
+- set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text single-line, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
 - Patch: target existence → target kind, including a non-keep scroll/list patch on Text (values already valid) → apply all fields → list with non-none scroll (`conflict`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix → cycle → insertion anchor → depth.
@@ -746,3 +772,5 @@ Version 10 adds uncontrolled leaf TextInput, core-owned EditState and text accou
 Version 11 adds the Image leaf, dedicated source budgets, atomic source/request patches, image declaration invalidations and reserved ordered/default-priority image lifecycle events. Pixel loading and event production are later stages.
 
 Version 12 adds the retained, patchable `accessibility` declaration on View, Text, TextInput and Image, with a closed role catalogue, 4096-byte labels and hints charged to the text budgets, and the `accessibility` change-set flag. Native assistive-technology mapping is a later stage.
+
+Version 13 adds controlled TextInput: `value` on create selects controlled mode; the conditional `set_input_state` op with stale/echo/composition rules; the `input_revision` error; the required `sync` field of `change_text` with its coalescing rule; and the `NodeChange::input_reply` (ack/resync) change-set field. Native reply posting and the JS controlled wrapper are the next stage.
