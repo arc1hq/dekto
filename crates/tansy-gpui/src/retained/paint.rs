@@ -35,7 +35,7 @@
 use super::{
     Counters, Renderer,
     hit::{HitIndex, RegionKind, ScrollerIndex},
-    layout::{self, Extent, LayoutTree},
+    layout::{self, Extent, LayoutTree, Origin},
     nodes::{ChildOrder, Content, Decoration, Nodes, Painted, Slot},
     scroll,
 };
@@ -162,13 +162,6 @@ impl Scratch {
         let quad = self.deferred[id.0 as usize].clone();
         self.quad(quad);
     }
-}
-
-/// Device-pixel absolute origin, unsnapped, as GPUI accumulated it through parents.
-#[derive(Clone, Copy)]
-struct Origin {
-    x: f32,
-    y: f32,
 }
 
 /// What a visited node inherits from the ancestors already painted.
@@ -533,11 +526,7 @@ fn record<const OVERRIDES: bool>(
         traversal.counters.painted += 1;
         let state = traversal.nodes.get_mut(slot);
         let placement = traversal.layout.placed::<OVERRIDES>(state.layout);
-        let absolute = Origin {
-            x: context.parent.x + placement.x,
-            y: context.parent.y + placement.y,
-        };
-        let bounds = layout::snapped(absolute.x, absolute.y, placement, scale);
+        let (absolute, bounds) = context.parent.place(placement, scale);
         state.painted = Some(Painted {
             frame: traversal.frame,
             bounds,
@@ -705,8 +694,7 @@ fn visit_clipping<const OVERRIDES: bool>(
             context.scroller,
         ));
         let offset = scroll.offset();
-        children.parent.x -= offset.x * scale;
-        children.parent.y -= offset.y * scale;
+        children.parent = children.parent.scrolled(offset, scale);
         for bar in scroll.indicators(own).into_iter().flatten() {
             stack.push(scratch.defer(ClippedQuad {
                 quad: indicator(bar, opacity),

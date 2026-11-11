@@ -78,7 +78,7 @@ impl Element for SurfaceElement {
             if window.is_a11y_active()
                 && let Some(snapshot) = &self.snapshot
             {
-                snapshot.build(tree, renderer);
+                snapshot.build(tree, renderer, bounds, window.scale_factor());
             }
         });
         // GPUI resolves cursor requests against hitboxes, and only prepaint inserts them.

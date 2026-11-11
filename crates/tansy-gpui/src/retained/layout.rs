@@ -30,6 +30,30 @@ pub(super) struct Placement {
     pub(super) height: f32,
 }
 
+/// Unsnapped device-pixel origin shared by paint, hit testing and accessibility.
+#[derive(Clone, Copy)]
+pub(super) struct Origin {
+    pub(super) x: f32,
+    pub(super) y: f32,
+}
+
+impl Origin {
+    pub(super) fn place(self, placement: Placement, scale: f32) -> (Self, Bounds<Pixels>) {
+        let absolute = Self {
+            x: self.x + placement.x,
+            y: self.y + placement.y,
+        };
+        (absolute, snapped(absolute.x, absolute.y, placement, scale))
+    }
+
+    pub(super) fn scrolled(self, offset: super::scroll::Axes, scale: f32) -> Self {
+        Self {
+            x: self.x - offset.x * scale,
+            y: self.y - offset.y * scale,
+        }
+    }
+}
+
 /// Device-pixel box of everything a node's subtree paints, relative to the node's own
 /// border-box origin: its border box united with the scrollable overflow Taffy reports
 /// for it, which covers every descendant box that no clipping container cuts off.

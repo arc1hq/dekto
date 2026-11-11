@@ -1,8 +1,8 @@
-//! Synthetic semantics built only for an active platform adapter. Geometry and
-//! action routing belong to later stages; all input here is Rust-owned state.
-use super::{Renderer, nodes::Content, props};
+//! Synthetic semantics and physical window geometry built only for an active
+//! platform adapter. All input here is Rust-owned state.
+use super::{Renderer, layout::Origin, nodes::Content, props};
 use gpui::{
-    A11ySubtreeBuilder,
+    A11ySubtreeBuilder, Bounds, Pixels,
     accesskit::{self, Node, Role},
 };
 #[cfg(debug_assertions)]
@@ -16,9 +16,15 @@ use tansy_core::{NodeId, Tree};
 pub(crate) struct SharedSnapshot(Rc<RefCell<Option<Snapshot>>>);
 
 impl SharedSnapshot {
-    pub(crate) fn build(&self, tree: &Tree, renderer: &mut Renderer) {
+    pub(crate) fn build(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+    ) {
         renderer.counters.a11y_builds += 1;
-        *self.0.borrow_mut() = Some(Snapshot::build(tree, renderer));
+        *self.0.borrow_mut() = Some(Snapshot::build(tree, renderer, bounds, scale));
     }
 
     pub(crate) fn emit(&self, builder: &mut A11ySubtreeBuilder<'_>) {
@@ -86,10 +92,14 @@ impl Snapshot {
         &mut self.entries[index.0]
     }
 
-    fn build(tree: &Tree, renderer: &Renderer) -> Self {
+    fn build(tree: &Tree, renderer: &Renderer, bounds: Bounds<Pixels>, scale: f32) -> Self {
         let mut snapshot = Self::default();
-        let mut pending = vec![(renderer.root, None)];
-        while let Some((slot, parent)) = pending.pop() {
+        let origin = Origin {
+            x: f32::from(bounds.origin.x) * scale,
+            y: f32::from(bounds.origin.y) * scale,
+        };
+        let mut pending = vec![(renderer.root, None, origin)];
+        while let Some((slot, parent, origin)) = pending.pop() {
             let state = renderer.nodes.get(slot);
             if state.hidden {
                 continue;
@@ -97,6 +107,11 @@ impl Snapshot {
             let node = tree
                 .get(state.id)
                 .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
+            let placement = renderer.layout.row_placement(state.layout);
+            let (absolute, bounds) = origin.place(placement, scale);
+            let child_origin = state
+                .scroll
+                .map_or(absolute, |scroll| absolute.scrolled(scroll.offset(), scale));
             let properties = props(node);
             let semantic = match &state.content {
                 Content::Paragraph(paragraph) => {
@@ -110,9 +125,16 @@ impl Snapshot {
                 Content::View if properties.is_some_and(|props| props.focusable) => {
                     Some(Node::new(Role::Group))
                 }
+                // common_filter skips GenericContainer parents, so even a purely
+                // structural clip needs a Group to retain its clipping boundary.
+                Content::View if state.clips => Some(Node::new(Role::Group)),
                 Content::Root | Content::View => None,
             };
-            let parent = if let Some(node) = semantic {
+            let parent = if let Some(mut node) = semantic {
+                node.set_bounds(physical_bounds(bounds, scale));
+                if state.clips {
+                    node.set_clips_children();
+                }
                 let index = snapshot.append(state.id, node, parent);
                 if renderer.focus.target == Some(state.id) {
                     snapshot.focus = Some(index);
@@ -122,7 +144,13 @@ impl Snapshot {
                 parent
             };
             // Unlike core child lists, these links contain only realised rows.
-            pending.extend(state.children.iter().rev().map(|&child| (child, parent)));
+            pending.extend(
+                state
+                    .children
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, parent, child_origin)),
+            );
         }
         snapshot
     }
@@ -153,6 +181,17 @@ impl Snapshot {
     }
 }
 
+// GPUI synthetic nodes pass through unchanged. Bounds do not translate children;
+// keep every node in physical window space and leave transforms unset.
+fn physical_bounds(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: f64::from(f32::from(bounds.left()) * scale),
+        y0: f64::from(f32::from(bounds.top()) * scale),
+        x1: f64::from(f32::from(bounds.right()) * scale),
+        y1: f64::from(f32::from(bounds.bottom()) * scale),
+    }
+}
+
 struct Publication {
     nodes: Vec<(accesskit::NodeId, Node)>,
     roots: Vec<accesskit::NodeId>,
@@ -175,11 +214,11 @@ mod tests {
     use super::*;
     use tansy_core::{Batch, Kind, Op, PROTOCOL_VERSION, Props};
 
-    fn id(value: u64) -> NodeId {
+    pub(super) fn id(value: u64) -> NodeId {
         NodeId::new(value).unwrap_or_else(|error| unreachable!("test identity: {error}"))
     }
 
-    fn tree(ops: Vec<Op>) -> Tree {
+    pub(super) fn tree(ops: Vec<Op>) -> Tree {
         let mut tree = Tree::default();
         tree.add_root(id(0))
             .unwrap_or_else(|error| unreachable!("test root: {error}"));
@@ -191,7 +230,7 @@ mod tests {
         tree
     }
 
-    fn create(value: u64, kind: Kind, parent: u64) -> Vec<Op> {
+    pub(super) fn create(value: u64, kind: Kind, parent: u64) -> Vec<Op> {
         vec![
             Op::Create {
                 id: id(value),
@@ -279,8 +318,8 @@ mod tests {
         let tree = tree(ops);
         let mut renderer = Renderer::new(&tree, id(0));
         renderer.focus.target = Some(id(65_537));
-        let first = update(Snapshot::build(&tree, &renderer));
-        let second = update(Snapshot::build(&tree, &renderer));
+        let first = update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0));
+        let second = update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0));
         assert_eq!(
             first.nodes, second.nodes,
             "stable identities and semantic data"
@@ -408,8 +447,10 @@ mod tests {
         let tree = tree(Vec::new());
         let mut renderer = Renderer::new(&tree, id(0));
         renderer.focus.target = Some(id(65_536));
-        let consumer =
-            accesskit_consumer::Tree::new(update(Snapshot::build(&tree, &renderer)), true);
+        let consumer = accesskit_consumer::Tree::new(
+            update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0)),
+            true,
+        );
         assert_eq!(
             consumer
                 .state()
@@ -516,11 +557,13 @@ mod frame_tests {
             assert_eq!(surface.renderer.counters().a11y_builds, 0);
             let realised = surface.renderer.list_window(list);
             assert_eq!(realised.len(), 5);
-            let snapshot = Snapshot::build(&surface.tree, &surface.renderer);
+            let snapshot =
+                Snapshot::build(&surface.tree, &surface.renderer, Bounds::default(), 2.0);
             assert_eq!(
                 snapshot
                     .entries
                     .iter()
+                    .filter(|entry| entry.id != list)
                     .map(|entry| entry.id)
                     .collect::<Vec<_>>(),
                 realised
@@ -528,6 +571,264 @@ mod frame_tests {
             let _consumer = accesskit_consumer::Tree::new(tests_update(snapshot), true);
         });
         Ok(())
+    }
+
+    fn geometry_tree() -> Result<Tree, Box<dyn std::error::Error>> {
+        use tansy_core::Scroll;
+        let points = |value| NonNegative::new(value).map(Length::Points);
+        let view = |height, scroll, press| -> Result<Kind, Box<dyn std::error::Error>> {
+            Ok(Kind::View(Props {
+                scroll,
+                press,
+                style: Style {
+                    width: Some(points(180.0)?),
+                    height: Some(points(height)?),
+                    shrink: Some(NonNegative::new(0.0)?),
+                    ..Style::default()
+                },
+                ..Props::default()
+            }))
+        };
+        let Kind::View(mut outer_props) = view(100.0, Scroll::Vertical, false)? else {
+            unreachable!("view fixture")
+        };
+        outer_props.style.width = Some(points(200.0)?);
+        let mut ops = tests::create(65_536, Kind::View(outer_props), 0);
+        // An unlabelled nested scroller must still be published as a clipping parent.
+        ops.extend(tests::create(
+            65_537,
+            view(60.0, Scroll::Vertical, false)?,
+            65_536,
+        ));
+        for index in 0..12 {
+            ops.extend(tests::create(
+                65_540 + index,
+                view(20.0, Scroll::None, true)?,
+                65_537,
+            ));
+        }
+        let Kind::View(mut list_props) = view(60.0, Scroll::None, false)? else {
+            unreachable!("view fixture")
+        };
+        list_props.list = Some(Box::new(ListConfig {
+            axis: ListAxis::Vertical,
+            item_extent: ItemExtent::new(20.0)?,
+            overscan: Some(Overscan::new(80.0)?),
+        }));
+        ops.extend(tests::create(65_552, Kind::View(list_props), 65_536));
+        for index in 0..20 {
+            ops.extend(tests::create(
+                65_560 + index,
+                view(20.0, Scroll::None, true)?,
+                65_552,
+            ));
+        }
+        ops.extend(tests::create(
+            65_580,
+            view(200.0, Scroll::None, false)?,
+            65_536,
+        ));
+        Ok(tests::tree(ops))
+    }
+
+    struct GeometryState {
+        tree: Tree,
+        renderer: Renderer,
+        snapshot: Option<Snapshot>,
+    }
+
+    struct GeometryView(Rc<RefCell<GeometryState>>);
+
+    impl gpui::Render for GeometryView {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::Styled;
+            let prepaint = self.0.clone();
+            let paint = self.0.clone();
+            gpui::canvas(
+                move |bounds, window, _| {
+                    // Nonzero fractional origin catches host-relative coordinates
+                    // and verifies that absolute edges use the paint snapping rule.
+                    let bounds = Bounds {
+                        origin: bounds.origin + gpui::point(gpui::px(13.25), gpui::px(9.75)),
+                        size: bounds.size,
+                    };
+                    let mut state = prepaint.borrow_mut();
+                    let GeometryState {
+                        tree,
+                        renderer,
+                        snapshot,
+                    } = &mut *state;
+                    renderer.layout(tree, bounds, window);
+                    *snapshot = Some(Snapshot::build(
+                        tree,
+                        renderer,
+                        bounds,
+                        window.scale_factor(),
+                    ));
+                    bounds
+                },
+                move |_, bounds, window, cx| {
+                    let mut state = paint.borrow_mut();
+                    let GeometryState {
+                        tree,
+                        renderer,
+                        snapshot,
+                    } = &mut *state;
+                    renderer.paint(
+                        tree,
+                        crate::style::color(Options::default().background),
+                        bounds,
+                        window,
+                        cx,
+                    );
+                    assert_painted_geometry(
+                        snapshot
+                            .as_ref()
+                            .unwrap_or_else(|| unreachable!("prepaint snapshot")),
+                        renderer,
+                        window.scale_factor(),
+                    );
+                },
+            )
+            .size_full()
+        }
+    }
+
+    fn assert_painted_geometry(snapshot: &Snapshot, renderer: &Renderer, scale: f32) {
+        let mut compared = 0;
+        for entry in &snapshot.entries {
+            assert!(entry.node.transform().is_none());
+            if let Some(painted) = renderer.painted_bounds(entry.id) {
+                let expected = accesskit::Rect {
+                    x0: f64::from(f32::from(painted.left()) * scale),
+                    y0: f64::from(f32::from(painted.top()) * scale),
+                    x1: f64::from(f32::from(painted.right()) * scale),
+                    y1: f64::from(f32::from(painted.bottom()) * scale),
+                };
+                assert_eq!(entry.node.bounds(), Some(expected), "node {:?}", entry.id);
+                compared += 1;
+            }
+        }
+        assert!(compared >= 5);
+    }
+
+    fn geometry_scroll(
+        state: &Rc<RefCell<GeometryState>>,
+        cx: &mut gpui::VisualTestContext,
+        entity: &gpui::Entity<GeometryView>,
+        target: u64,
+        amount: f32,
+        outer: bool,
+    ) {
+        let mut state = state.borrow_mut();
+        let bounds = state
+            .renderer
+            .painted_bounds(tests::id(target))
+            .unwrap_or_else(|| unreachable!("painted target"));
+        let position = if outer {
+            bounds.origin + gpui::point(gpui::px(190.0), gpui::px(95.0))
+        } else {
+            bounds.center()
+        };
+        assert!(
+            state
+                .renderer
+                .scroll(position, gpui::point(gpui::px(0.0), gpui::px(-amount)))
+        );
+        drop(state);
+        cx.update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
+    }
+
+    fn geometry_at_scale(scale: f32) -> Result<(), Box<dyn std::error::Error>> {
+        use accesskit_consumer::{FilterResult, common_filter};
+        let tree = geometry_tree()?;
+        let root = NodeId::new(0)?;
+        let state = Rc::new(RefCell::new(GeometryState {
+            renderer: Renderer::new(&tree, root),
+            tree,
+            snapshot: None,
+        }));
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|_, _| GeometryView(state.clone()));
+        cx.simulate_scale_factor_change(scale);
+        let initial = state
+            .borrow()
+            .snapshot
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("frame snapshot"))
+            .entries
+            .iter()
+            .find(|entry| entry.id.get() == 65_540)
+            .unwrap_or_else(|| unreachable!("first row"))
+            .node
+            .bounds();
+        geometry_scroll(&state, cx, &entity, 65_540, 80.0, false);
+        geometry_scroll(&state, cx, &entity, 65_552, 40.0, false);
+        geometry_scroll(&state, cx, &entity, 65_536, 20.0, true);
+        cx.update(|window, _| {
+            assert_eq!(window.scale_factor().to_bits(), scale.to_bits());
+            let second = state
+                .borrow_mut()
+                .snapshot
+                .take()
+                .unwrap_or_else(|| unreachable!("frame snapshot"));
+            let moved = second
+                .entries
+                .iter()
+                .find(|entry| entry.id.get() == 65_540)
+                .unwrap_or_else(|| unreachable!("first row"));
+            assert_ne!(moved.node.bounds(), initial);
+            // At scale 2, the half-pixel tie crosses zero; snap the final
+            // absolute edge, rather than translating an already snapped edge.
+            assert_eq!(
+                moved.node.bounds().map(|bounds| bounds.y0.to_bits()),
+                Some((-90.0 * f64::from(scale)).to_bits())
+            );
+            let consumer = accesskit_consumer::Tree::new(tests_update(second), true);
+            let lookup = |id| {
+                consumer
+                    .state()
+                    .node_by_tree_local_id(accesskit::NodeId(id), accesskit::TreeId::ROOT)
+                    .unwrap_or_else(|| unreachable!("published geometry node"))
+            };
+            for id in [65_536, 65_537, 65_552] {
+                assert!(lookup(id).clips_children());
+            }
+            assert_eq!(common_filter(&lookup(65_540)), FilterResult::ExcludeSubtree);
+            assert_eq!(common_filter(&lookup(65_544)), FilterResult::Include);
+            // Row 2 was placed by the List override at y=40, then scrolled by
+            // 40 inside a List at y=60, itself moved by the outer scroll of 20.
+            assert_eq!(
+                lookup(65_562)
+                    .bounding_box()
+                    .unwrap_or_else(|| unreachable!("published geometry node"))
+                    .y0
+                    .to_bits(),
+                ((if scale.to_bits() == 1.0_f32.to_bits() {
+                    10.0
+                } else {
+                    19.0
+                }) + 40.0 * f64::from(scale))
+                .to_bits()
+            );
+        });
+        Ok(())
+    }
+
+    #[test]
+    fn prepaint_bounds_match_paint_and_clipping_after_nested_scroll_at_scale_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        geometry_at_scale(1.0)
+    }
+
+    #[test]
+    fn prepaint_bounds_match_paint_and_clipping_after_nested_scroll_at_scale_two()
+    -> Result<(), Box<dyn std::error::Error>> {
+        geometry_at_scale(2.0)
     }
 
     fn tests_update(snapshot: Snapshot) -> accesskit::TreeUpdate {
