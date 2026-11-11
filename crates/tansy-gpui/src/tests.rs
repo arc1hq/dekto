@@ -133,3 +133,5 @@ mod image_layout;
 mod diagnostics;
 
 mod animation;
+
+mod slider_events;

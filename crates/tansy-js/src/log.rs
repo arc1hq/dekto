@@ -9,8 +9,8 @@
 //!   newest admitted ordered entry. A latest post whose key's newest entry lies after the
 //!   seal line replaces that value in place; otherwise it appends. So every ordered entry
 //!   pops after the value each key had when it was posted, and between two ordered entries
-//!   each key holds at most one entry. A replaced `change_text` keeps `sync` only if both
-//!   values had it, so a reply never hides a native edit.
+//!   each key holds at most one entry. A replaced `change_text` or `value_change` keeps
+//!   `sync` only if both values had it, so a reply never hides a native edit.
 //!
 //! Latest entries after the seal line form the *tail*; those before it are *sealed*. Sealed
 //! bytes are capped by refusing the ordered post that would seal past the budget, so state
@@ -28,16 +28,18 @@ use tansy_core::{Channel, Delivery, Event, EventKind, MAX_NODES, MAX_TOTAL_TEXT_
 pub const ENTRY_OVERHEAD_BYTES: usize = 128;
 
 /// Largest payload of a latest channel other than text. Text is bounded by the tree's text
-/// budget instead. Image lifecycle uses fixed-size fields; the constant reserves headroom in
-/// [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the budget valid.
+/// budget instead. Image lifecycle and slider values use fixed-size fields; the constant
+/// reserves headroom in [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the
+/// budget valid.
 pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 
 /// Most bytes of latest values held before the seal line. The ordered post that would seal
 /// past it is refused with [`QueueFullReason::StateBudget`].
 pub const SEALED_STATE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Most keys held after the seal line. A live node is either a `TextInput` or an Image and owns at most one key,
-/// so only a producer that posts for destroyed nodes without retiring them reaches it.
+/// Most keys held after the seal line. A live node is a `TextInput`, an Image or a Slider,
+/// or owns no latest channel, so it owns at most one key; only a producer that posts for
+/// destroyed nodes without retiring them reaches this cap.
 pub const MAX_TAIL_KEYS: usize = MAX_NODES;
 
 /// Most bytes of latest values held after the seal line: a backstop like
@@ -55,10 +57,10 @@ const _: () = assert!(
 const _: () = assert!(SEALED_STATE_BYTES >= tansy_core::MAX_TEXT_BYTES + ENTRY_OVERHEAD_BYTES);
 
 /// Every latest channel, for retiring all of a node's keys.
-const CHANNELS: [Channel; 2] = [Channel::Text, Channel::Image];
+const CHANNELS: [Channel; 3] = [Channel::Text, Channel::Image, Channel::Value];
 
-// Exhaustive core catalogue. SL1b must add Value to CHANNELS and its transport slots;
-// SL1a declares its wire shape only, so Value is intentionally absent there.
+// A channel added to core fails this match; add it to `CHANNELS` too, or `retire` would
+// leave that channel's values of destroyed nodes behind.
 const _: fn(Channel) = |channel| match channel {
     Channel::Text | Channel::Image | Channel::Value => {}
 };
@@ -571,18 +573,24 @@ impl EventLog {
 }
 
 /// The value a latest post stores when it replaces the undelivered `older` value of the
-/// same key: `newer`, except that a `change_text` survivor is a sync reply only if both
-/// were (the rule of [`TextChange::coalesce`](tansy_core::TextChange::coalesce)), so a
-/// reply never hides a native edit. It reads `older` by reference instead of calling
-/// `coalesce`, which consumes the older snapshot and would free its text under the log
-/// lock; the caller frees it after releasing the lock. The test
-/// `replacement_applies_text_change_coalesce` ties the two together.
+/// same key: `newer`, except that a `change_text` or `value_change` survivor is a sync
+/// reply only if both were, so a reply never hides a native edit.
+///
+/// Text follows the rule of [`TextChange::coalesce`](tansy_core::TextChange::coalesce)
+/// but reads `older` by reference instead of calling it, because `coalesce` consumes the
+/// older snapshot and would free its text under the log lock; the caller frees it after
+/// releasing the lock. The test `replacement_applies_text_change_coalesce` ties the two
+/// together. A [`ValueChange`](tansy_core::ValueChange) owns no heap data, so its own
+/// `coalesce` is called directly.
 fn coalesced(older: &EventKind, newer: Event) -> Event {
     let Event { node, kind } = newer;
     let kind = match (older, kind) {
         (EventKind::ChangeText(older), EventKind::ChangeText(next)) => {
             let sync = older.sync() && next.sync();
             EventKind::ChangeText(next.with_sync(sync))
+        }
+        (EventKind::ValueChange(older), EventKind::ValueChange(next)) => {
+            EventKind::ValueChange(older.coalesce(next))
         }
         (_, kind) => kind,
     };

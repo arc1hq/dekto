@@ -111,6 +111,12 @@ impl Handle {
     /// that value, in which case it is queued behind that event. Either kind wakes an
     /// idle JS thread. The ordering rules are in `docs/protocol.md`, Event delivery.
     ///
+    /// This is the one posting surface for every native producer, sliders included: a
+    /// `value_change` snapshot ([`tansy_core::ValueChange`]) is latest on the node's
+    /// `value` channel, and a replacement keeps `sync` only if both snapshots had it;
+    /// `slide_start` and `slide_end` are ordered, so a `slide_end` posted after a
+    /// `value_change` pops after that value.
+    ///
     /// # Errors
     /// Returns `QueueFull` without queuing an ordered event, `StateFull` without queuing
     /// a latest event, `Stopped` after shutdown or a fatal, or `Thread` if an unexpected

@@ -1116,6 +1116,33 @@ test("latest handler, contained errors, fatal session", () => {
   runtime.press(65536);
   expect(calls).toBe(3);
 });
+test("slider events are accepted and reach no other handler before Slider exists", () => {
+  const runtime = realm(script);
+  let calls = 0;
+  runtime.api.props({}, () => {
+    calls++;
+  });
+  runtime.drain();
+  const batches = runtime.batches.length;
+  for (const sync of [false, true])
+    runtime.event({
+      node: 65536,
+      kind: "value_change",
+      value: -0.5,
+      revision: 9_007_199_254_740_991,
+      sync,
+      priority: "discrete",
+    });
+  runtime.event({ node: 65536, kind: "slide_start", priority: "discrete" });
+  runtime.event({ node: 65536, kind: "slide_end", priority: "discrete" });
+  runtime.drain();
+  expect(calls).toBe(0);
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(batches);
+  // The session is unaffected: a later press still dispatches.
+  runtime.press(65536);
+  expect(calls).toBe(1);
+});
 test("raw text gets a component-specific developer error", () => {
   const runtime = realm(script);
   runtime.api.invalid();

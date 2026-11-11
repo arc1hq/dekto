@@ -36,11 +36,11 @@ pub use transport::{Handle, spawn};
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
-/// Latest-value events (`change_text`) are not counted against `message_capacity`. They
-/// are bounded by fixed budgets: at most [`SEALED_STATE_BYTES`] of values waiting in
-/// front of ordered events, and at most [`MAX_TAIL_KEYS`] keys and [`MAX_TAIL_BYTES`]
-/// bytes after the newest one. Each value is charged its payload plus
-/// [`ENTRY_OVERHEAD_BYTES`].
+/// Latest-value events (`change_text`, image lifecycle and `value_change`) are not counted
+/// against `message_capacity`. They are bounded by fixed budgets: at most
+/// [`SEALED_STATE_BYTES`] of values waiting in front of ordered events, and at most
+/// [`MAX_TAIL_KEYS`] keys and [`MAX_TAIL_BYTES`] bytes after the newest one. Each value is
+/// charged its payload plus [`ENTRY_OVERHEAD_BYTES`].
 #[derive(Debug, Clone)]
 pub struct Limits {
     /// `QuickJS` heap ceiling; host-side batches are governed by protocol budgets.

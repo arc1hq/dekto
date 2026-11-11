@@ -351,6 +351,17 @@ impl Renderer {
     pub(crate) fn focus_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.focus.events)
     }
+
+    /// Queues the native snapshots commit `changes` caused itself: one `value_change`
+    /// (`sync: false`) per subscribed slider whose range patch re-snapped its value, in op
+    /// order. Call once per accepted batch, after its input replies and before anything
+    /// the renderer derives from it, so they keep their place ahead of its focus events.
+    pub(crate) fn post_slider_events(&mut self, changes: &tansy_core::ChangeSet) {
+        for event in &changes.slider_events {
+            // A snapshot owns no heap data; the clone copies a few words.
+            self.focus.post(event.clone());
+        }
+    }
 }
 
 fn next<'tree>(mut node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree> {

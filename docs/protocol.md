@@ -763,7 +763,7 @@ accessibility changes produce only value snapshots. Missing/extra fields and a
 contradictory priority fail decode. Slide events require the `slide` subscription;
 value changes require `value_change`. The transport must deliver the newest value
 before a later slide_end, allowing completion callbacks to use that value.
-Transport routing and event posting are SL1b/SL2 work; v18 adds controlled requests.
+Events reach JS over each slider's `value` channel (docs/host.md); pointer, keyboard and accessibility changes are not posted yet. A later version adds controlled requests.
 There is no `set_slider_value` wire op in v17.
 
 ### TextInput (v10; controlled mode v13)

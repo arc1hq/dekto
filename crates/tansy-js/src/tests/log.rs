@@ -493,10 +493,10 @@ fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
     assert!(log.retire(&nodes).is_empty());
     assert_eq!(log.retire_lookups(), 0);
 
-    // With one key held, the same call looks up every node.
+    // With one key held, the same call looks up every node on each of the three channels.
     log.post(text(5, 1, "x")?)?;
     assert_eq!(log.retire(&nodes).len(), 1);
-    assert_eq!(log.retire_lookups(), 2_000);
+    assert_eq!(log.retire_lookups(), 3_000);
     log.audit()?;
     Ok(())
 }

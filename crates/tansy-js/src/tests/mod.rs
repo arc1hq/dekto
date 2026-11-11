@@ -175,4 +175,5 @@ mod log;
 mod log_fuzz;
 mod memory;
 mod regression;
+mod slider;
 mod tasks;
