@@ -781,13 +781,7 @@ fn record_paragraph(
     let wrap_width = gpui::px(leaf.width / scale);
     let clip = visited.context.clip;
     if hoverable || paragraph.interactive() {
-        let text = paragraph.hit(
-            wrap_width,
-            visited.opacity,
-            scale,
-            traversal.text,
-            traversal.counters,
-        );
+        let text = paragraph.hit(wrap_width, scale, traversal.text, traversal.counters);
         let press = paragraph.pressable();
         traversal.hits.push(
             id,
@@ -1004,16 +998,7 @@ fn emit(
                     .get(..*count)
                     .unwrap_or_else(|| unreachable!("runs count quads recorded in the same frame"));
                 quads.nth(count - 1);
-                let union = run
-                    .iter()
-                    .map(|quad| quad.visible(&scratch.clips))
-                    .reduce(|union, bounds| union.union(&bounds))
-                    .unwrap_or_default();
-                window.paint_layer(union, |window| {
-                    for quad in run {
-                        quad.paint(&scratch.clips, window);
-                    }
-                });
+                paint_quad_run(run, &scratch.clips, window);
             }
             PaintOp::Text {
                 slot,
@@ -1030,7 +1015,18 @@ fn emit(
                     .bounds(*clip)
                     .map(|bounds| ContentMask { bounds });
                 window.with_content_mask(mask, |window| {
-                    paragraph.paint(*bounds, *wrap_width, *opacity, scale, window, cx, counters);
+                    if *opacity >= 1.0 {
+                        paragraph.paint(*bounds, *wrap_width, scale, window, cx, counters);
+                        return;
+                    }
+                    #[cfg(test)]
+                    crate::tests::probe::record_text_opacity_scope();
+                    // Reuse the image scope only when text needs ancestor alpha.
+                    let adapter = &mut scratch.adapter;
+                    adapter.base_style.opacity = Some(*opacity);
+                    adapter.paint(None, None, *bounds, None, window, cx, |_, window, cx| {
+                        paragraph.paint(*bounds, *wrap_width, scale, window, cx, counters);
+                    });
                 });
             }
             PaintOp::Image {
@@ -1080,4 +1076,18 @@ fn emit(
         }
     }
     debug_assert!(quads.next().is_none(), "every recorded quad is emitted");
+}
+
+/// A layer shares scene order only among consecutive primitives of the same kind.
+fn paint_quad_run(run: &[ClippedQuad], clips: &Clips, window: &mut Window) {
+    let union = run
+        .iter()
+        .map(|quad| quad.visible(clips))
+        .reduce(|union, bounds| union.union(&bounds))
+        .unwrap_or_default();
+    window.paint_layer(union, |window| {
+        for quad in run {
+            quad.paint(clips, window);
+        }
+    });
 }

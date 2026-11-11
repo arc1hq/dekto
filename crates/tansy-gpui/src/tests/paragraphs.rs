@@ -119,3 +119,154 @@ fn a_row_label_wraps_only_without_its_min_content_floor() -> TestResult {
     }
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn opacity_patches_reuse_shapes_and_preserve_span_colours() -> TestResult {
+    use fixtures::{append, raw, styled, text, view};
+    use tansy_core::{Color, Opacity, Patch, PropsPatch};
+
+    let _probe = probe::enable();
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let parent_style = |alpha| -> Result<Style, Box<dyn Error>> {
+        Ok(Style {
+            opacity: Some(Opacity::new(alpha)?),
+            ..Style::default()
+        })
+    };
+    let span_style = |color| -> Result<Style, Box<dyn Error>> {
+        Ok(Style {
+            color: Some(Color::from(color)),
+            opacity: Some(Opacity::new(0.5)?),
+            ..Style::default()
+        })
+    };
+    let patch = |node, style| Op::Patch {
+        id: id(node),
+        props: PropsPatch {
+            style: Patch::Set(style),
+            ..PropsPatch::default()
+        },
+    };
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(65536, styled(parent_style(1.0)?)),
+            text(65537, styled(parent_style(0.5)?)),
+            raw(65538, "a"),
+            text(65539, styled(span_style([255, 0, 0, 128])?)),
+            raw(65540, "猫"),
+            text(65541, Props::default()),
+            raw(65542, "sibling"),
+            append(65539, 65540),
+            append(65537, 65538),
+            append(65537, 65539),
+            append(65536, 65537),
+            append(0, 65536),
+            append(65541, 65542),
+            append(0, 65541),
+        ],
+    )?;
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    for alpha in [0.75_f32, 0.25, 1.0, 0.5] {
+        commit(
+            cx,
+            &entity,
+            vec![patch(65536, parent_style(f64::from(alpha))?)],
+        )?;
+        let underlines = cx.update(|window, _| window.painted_underlines());
+        let colors: Vec<_> = underlines.iter().map(|underline| underline.color).collect();
+        // The last paragraph is outside the opacity scope, proving scope restoration.
+        assert_eq!(
+            colors,
+            [
+                gpui::black().opacity(alpha * 0.5),
+                gpui::red().opacity(128.0 / 255.0 * alpha * 0.25),
+                gpui::black(),
+            ]
+        );
+    }
+    let work = cx.update(|_, cx| entity.read(cx).renderer.counters()) - before;
+    assert_eq!(work.shapes, 0);
+    assert_eq!(work.measures, 0);
+    assert_eq!(work.layout_writes, 0);
+
+    // Real colour changes still refresh decoration runs without measuring again.
+    commit(
+        cx,
+        &entity,
+        vec![patch(65539, span_style([0, 0, 255, 128])?)],
+    )?;
+    let work = cx.update(|_, cx| entity.read(cx).renderer.counters()) - before;
+    assert_eq!(work.shapes, 1);
+    assert_eq!(work.measures, 0);
+    let underlines = cx.update(|window, _| window.painted_underlines());
+    assert_eq!(
+        underlines.get(1).ok_or("span underline")?.color,
+        gpui::blue().opacity(128.0 / 255.0 * 0.125)
+    );
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn opaque_paragraphs_bypass_adapter_including_after_a_fade() -> TestResult {
+    use fixtures::{append, raw, text};
+    use tansy_core::{Opacity, Patch, PropsPatch};
+
+    let _probe = probe::enable();
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let scopes = probe::text_opacity_scopes();
+    commit(
+        cx,
+        &entity,
+        vec![
+            text(65536, Props::default()),
+            raw(65537, "opaque"),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+    )?;
+    assert_eq!(probe::text_opacity_scopes(), scopes);
+    let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+    for alpha in [0.5_f32, 1.0, 0.25, 1.0] {
+        let scopes = probe::text_opacity_scopes();
+        let style = Style {
+            opacity: Some(Opacity::new(f64::from(alpha))?),
+            ..Style::default()
+        };
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(65536),
+                props: PropsPatch {
+                    style: Patch::Set(style),
+                    ..PropsPatch::default()
+                },
+            }],
+        )?;
+        assert_eq!(
+            probe::text_opacity_scopes() - scopes,
+            usize::from(alpha < 1.0)
+        );
+        let underlines = cx.update(|window, _| window.painted_underlines());
+        assert_eq!(underlines.len(), 1);
+        assert_eq!(
+            underlines.first().ok_or("paragraph underline")?.color,
+            gpui::black().opacity(alpha)
+        );
+        let scopes = probe::text_opacity_scopes();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            probe::text_opacity_scopes() - scopes,
+            usize::from(alpha < 1.0)
+        );
+    }
+    let work = cx.update(|_, cx| entity.read(cx).renderer.counters()) - before;
+    assert_eq!(work.shapes, 0);
+    assert_eq!(work.measures, 0);
+    assert_eq!(work.layout_writes, 0);
+    Ok(())
+}

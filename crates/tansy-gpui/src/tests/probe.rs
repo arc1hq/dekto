@@ -4,6 +4,8 @@
 use std::cell::Cell;
 
 thread_local! {
+    static TEXT_OPACITY_SCOPES: Cell<usize> = const { Cell::new(0) };
+
     static ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -27,4 +29,14 @@ impl Drop for Guard {
     fn drop(&mut self) {
         ENABLED.set(false);
     }
+}
+
+/// Records entry into the paragraph opacity adapter on this test thread.
+pub(crate) fn record_text_opacity_scope() {
+    TEXT_OPACITY_SCOPES.set(TEXT_OPACITY_SCOPES.get() + 1);
+}
+
+/// Returns the cumulative paragraph adapter entries on this test thread.
+pub(crate) fn text_opacity_scopes() -> usize {
+    TEXT_OPACITY_SCOPES.get()
 }

@@ -223,23 +223,50 @@ reentrancy-safe platform composition reset that can run outside an app lease.
 Non-macOS currently installs no reset hook
 (crates/tansy-gpui/src/input_method.rs:31); platform IME equivalence was not verified.
 
-### 2. Public opacity scope around images; baked opacity for text
+### 2. Public opacity scope around images and cached text
 
 `Window::with_element_opacity` is pub(crate)
-(crates/gpui/src/window.rs:4461); `paint_image` reads that scope for sprite opacity
-(crates/gpui/src/window.rs:5388). Tansy retains an otherwise empty `Interactivity`,
-sets `base_style.opacity`, and calls its public `paint` without element identity or
-hitbox (crates/tansy-gpui/src/retained/image.rs:102;
-crates/gpui/src/elements/div.rs:2605). Paragraphs instead multiply ancestor opacity
-into run colors and refresh shaping colors as needed
-(crates/tansy-gpui/src/retained/text.rs:226;
-crates/tansy-gpui/src/retained/text.rs:539). New Interactivity side effects, changed
-opacity multiplication, or paint_image taking explicit opacity could invalidate this.
-Catch with `public_opacity_adapter_reaches_sprite`
-(crates/tansy-gpui/src/retained/image.rs:140), image scene tests
-(crates/tansy-gpui/src/tests/images.rs:56), and paragraph alpha differential tests
-(crates/tansy-gpui/src/tests/paragraphs.rs:43). Upstream ask: public scoped opacity or
-explicit opacity parameters for primitive/text painters.
+(crates/gpui/src/window.rs:4461), as is its getter (window.rs:4554).
+The public alternative is `Interactivity::paint`
+(crates/gpui/src/elements/div.rs:2605): its public `base_style` field
+(div.rs:2247) accepts opacity, and paint wraps its callback in
+`with_element_opacity` (div.rs:2642). With a default adapter, no element identity
+and no hitbox, this supplies a style scope without registering interaction state.
+Images and paragraphs reuse the same retained adapter in paint scratch storage;
+paragraph cache storage does not grow and each paint avoids allocating an adapter.
+Opaque paragraphs paint cached lines directly; only accumulated opacity below 1
+enters the adapter, avoiding its style computation on ordinary text-heavy frames.
+Static translucent paragraphs still pay that scope cost each frame. Crossing 1
+changes only the paint path and never invalidates shaping. Only accumulated ancestor/paragraph opacity enters
+this scope; nested span opacity and span colours remain in the cached runs.
+
+Candidates audited at this pin:
+
+| Candidate                                                                                                                                      | Visibility and decision                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ShapedLine::paint`, `paint_with_underline_handler`, `WrappedLine::paint` (text_system/line.rs:108,129,466)                                    | Public, but no colour/alpha override. `ShapedLine::decoration_runs` and `WrappedLine::decoration_runs` are pub(crate) (line.rs:49,455), so direct recolouring is unavailable.                           |
+| `Window::with_element_opacity` / `element_opacity` (window.rs:4461,4554)                                                                       | Both pub(crate); use the public style scope above.                                                                                                                                                      |
+| `Window::paint_layer` (window.rs:4783)                                                                                                         | Public ordering/batching scope; has no opacity argument and does not composite an alpha layer.                                                                                                          |
+| `LineLayout::runs`, `WrappedLineLayout::runs` (text_system/line_layout.rs:30,361), `Window::paint_glyph` / `paint_emoji` (window.rs:5071,5178) | Public geometry and painters, but manually reproducing wrapping, alignment and decorations is unnecessary. Glyph paint accepts colour; emoji paint takes alpha from the element scope (window.rs:5216). |
+| `Interactivity::paint` (elements/div.rs:2605,2642)                                                                                             | Public; selected. Scopes GPUI's existing line painter, including glyphs, colour emoji and decorations.                                                                                                  |
+
+Paragraph shapes now contain colours independent of ancestor opacity. Opacity-only
+patches and transition frames reuse them without `shape_text`; actual span colour
+changes retain the existing recolour path. `WrappedLine::paint` delegates wrapping,
+alignment and decorations to `paint_line` (text_system/line.rs:481), which dispatches
+emoji and monochrome glyphs separately (line.rs:744,751). The scope therefore also
+fixes ancestor alpha for colour emoji, whose painter ignores run colour.
+
+New Interactivity side effects or changed opacity multiplication could invalidate
+this adapter. Catch with `public_opacity_adapter_reaches_sprite`
+(crates/tansy-gpui/src/retained/image.rs:140), image scene tests,
+`ancestor_opacity_multiplies_text_paint`,
+`opacity_patches_reuse_shapes_and_preserve_span_colours`,
+`opaque_paragraphs_bypass_adapter_including_after_a_fade`, and
+`border_color_and_opacity_ease_without_reshaping_text`. Headless text uses underline
+probes, so actual emoji rasterization and GPU output still require a live check.
+A public lightweight `Window::with_element_opacity` remains a useful upstream API
+to avoid depending on the broader Interactivity style/paint contract.
 
 ### 3. closest_index_for_x is not sufficient for grapheme caret placement
 
@@ -360,9 +387,8 @@ row descendants animate within the unchanged row extent. Edges interpolate linea
 in points; only point-to-point edges animate. v17 accepts no auto or percentage margin
 edges, so there are no mixed-unit margin transitions. Switch declares 150 ms ease-out
 on its track background and thumb margin; all frames run natively and reduce motion snaps.
-Opacity over text recolours each visible paragraph once per frame through
-`shape_text`, because §2 bakes opacity into run colours. Its glyph layout is a
-`LineLayoutCache` hit (text_system/line_layout.rs:597), and nothing is measured.
+Opacity over text uses the public paint scope in §2: animation frames reuse cached
+shapes, without `shape_text`, paragraph rebuilds or measurement.
 
 Arc geometry uses `PathBuilder::stroke`, `arc_to` and `build`
 (path_builder.rs:88,155,244), then `Window::paint_path` (window.rs:5005), which applies

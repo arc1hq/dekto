@@ -629,7 +629,8 @@ fn background_steps_from_start_to_target_on_a_js_free_surface() -> TestResult {
 }
 
 #[test]
-fn border_color_and_opacity_ease_and_recolour_text_without_layout() -> TestResult {
+fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
+    let _probe = probe::enable();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let style = |border: [u8; 4], opacity: f64| -> Result<Style, Box<dyn Error>> {
@@ -662,10 +663,15 @@ fn border_color_and_opacity_ease_and_recolour_text_without_layout() -> TestResul
     let border = border.unwrap_or_else(|| unreachable!("border"));
     assert_rgba(fill, [1.0, 1.0, 1.0, 0.8]);
     assert_rgba(border, [0.75, 0.25, 0.0, 0.8]);
+    let underlines = cx.update(|window, _| window.painted_underlines());
+    assert_eq!(underlines.len(), 2);
+    assert!(
+        underlines
+            .iter()
+            .all(|line| (line.color.a - 0.8).abs() < 0.001)
+    );
     let work = counters(cx, &view) - before;
-    // Paragraphs bake ancestor opacity into run colours (docs/gpui.md §2): each frame
-    // recolours the one paragraph through GPUI's cached line layout, measuring nothing.
-    assert_eq!(work.shapes, 1);
+    assert_eq!(work.shapes, 0);
     assert_eq!(work.measures, 0);
     assert_eq!(work.paragraphs, 0);
     assert_eq!(work.layout_writes, 0);
@@ -680,6 +686,14 @@ fn border_color_and_opacity_ease_and_recolour_text_without_layout() -> TestResul
         border.unwrap_or_else(|| unreachable!("border")),
         [0.0, 1.0, 0.0, 0.2],
     );
+    let underlines = cx.update(|window, _| window.painted_underlines());
+    assert_eq!(underlines.len(), 2);
+    assert!(
+        underlines
+            .iter()
+            .all(|line| (line.color.a - 0.2).abs() < 0.001)
+    );
+    assert_eq!((counters(cx, &view) - before).shapes, 0);
     assert_eq!(next(cx), 0);
     Ok(())
 }

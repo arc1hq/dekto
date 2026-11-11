@@ -199,8 +199,6 @@ struct Shaped {
     /// Logical size exactly as GPUI's text element measured it, before device snapping.
     size: gpui::Size<Pixels>,
     lines: Vec<WrappedLine>,
-    /// Opacity multiplied into the run colours of `lines`.
-    opacity: f32,
     /// Whether `lines` carry the current run colours (layout is colour-independent).
     colours_current: bool,
     hit: Option<Rc<TextHit>>,
@@ -217,14 +215,11 @@ impl Shaped {
 pub(super) struct ParagraphState {
     pub(super) leaf: layout::LayoutNode,
     content: SharedString,
-    /// Span colours times nested span opacity; ancestor opacity is applied when shaping.
+    /// Span colours times nested span opacity; ancestor opacity is applied when painting.
     runs: Vec<TextRun>,
     targets: Rc<Targets>,
     metrics: Metrics,
     align: TextAlign,
-    /// Ancestor opacity of the last paint; shaping bakes it into run colours, because
-    /// GPUI keeps the element opacity setter crate-private.
-    opacity: f32,
     /// Max-content shaping, also reused for every width it fits in.
     unwrapped: Option<Shaped>,
     /// The most recent shaping at a definite wrap width.
@@ -283,7 +278,6 @@ impl ParagraphState {
             }),
             metrics: Metrics::of(&tansy_core::Style::default()),
             align: TextAlign::Left,
-            opacity: 1.0,
             unwrapped: None,
             wrapped: None,
             #[cfg(test)]
@@ -368,17 +362,14 @@ impl ParagraphState {
     /// Hit geometry of the lines this paragraph paints at `wrap_width` (its leaf's
     /// unsnapped logical width), for hit regions recorded before the frame is emitted.
     /// Shapes only on a memo miss, exactly as `paint` would; colour never moves glyphs,
-    /// so a recolour at paint keeps this geometry valid. `opacity` is the ancestor
-    /// opacity `paint` will use, stored first so a miss shapes with it.
+    /// so a recolour at paint keeps this geometry valid.
     pub(super) fn hit(
         &mut self,
         wrap_width: Pixels,
-        opacity: f32,
         scale: f32,
         text: &WindowTextSystem,
         counters: &mut Counters,
     ) -> Rc<TextHit> {
-        self.opacity = opacity;
         let which = self.shaped(Some(wrap_width), text, scale, counters);
         let line_height = self.metrics.snapped_line_height(scale);
         let align = self.align;
@@ -431,24 +422,20 @@ impl ParagraphState {
 
     /// Paints with GPUI's line painter at the text leaf's `bounds`. `wrap_width` is the
     /// leaf's unsnapped logical width, which GPUI's final measure pass wrapped at.
-    // Painting needs the frame's window, app and counters together with the geometry.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint(
         &mut self,
         bounds: Bounds<Pixels>,
         wrap_width: Pixels,
-        opacity: f32,
         scale: f32,
         window: &mut Window,
         cx: &mut App,
         counters: &mut Counters,
     ) {
-        self.opacity = opacity;
         let text = window.text_system().clone();
         let which = self.shaped(Some(wrap_width), &text, scale, counters);
         let recolour = {
             let shaped = self.entry(which);
-            !shaped.colours_current || shaped.opacity.to_bits() != opacity.to_bits()
+            !shaped.colours_current
         };
         if recolour {
             // Colour never moves glyphs, so the size layout used stays authoritative.
@@ -544,20 +531,12 @@ impl ParagraphState {
         counters: &mut Counters,
     ) -> Shaped {
         counters.shapes += 1;
-        let runs: Vec<TextRun> = self
-            .runs
-            .iter()
-            .map(|run| TextRun {
-                color: run.color.opacity(self.opacity),
-                ..run.clone()
-            })
-            .collect();
         // GPUI's text element treats a shaping failure as empty text of zero size.
         let lines = text
             .shape_text(
                 self.content.clone(),
                 self.metrics.font_size,
-                &runs,
+                &self.runs,
                 wrap_width,
                 None,
             )
@@ -574,7 +553,6 @@ impl ParagraphState {
             wrap_width,
             size,
             lines,
-            opacity: self.opacity,
             colours_current: true,
             hit: None,
         }
