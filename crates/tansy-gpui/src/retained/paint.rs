@@ -1445,3 +1445,15 @@ fn paint_quad_run(run: &[ClippedQuad], clips: &Clips, window: &mut Window) {
 #[cfg(test)]
 #[path = "../tests/sticky_paint.rs"]
 mod sticky_paint;
+
+#[test]
+fn sticky_optimization_preserves_hot_record_sizes() {
+    assert_eq!(size_of::<Context>(), 28);
+    assert_eq!(size_of::<Visit>(), 40);
+    assert_eq!(size_of::<super::NodeState>(), 200);
+    assert_eq!(size_of::<tansy_core::Op>(), 128);
+    assert_eq!(size_of::<tansy_core::Props>(), 64);
+    assert_eq!(size_of::<tansy_core::PropsPatch>(), 120);
+    assert_eq!(size_of::<tansy_core::NodeChange>(), 32);
+    assert_eq!(size_of::<tansy_core::ListRowMetadata>(), 8);
+}

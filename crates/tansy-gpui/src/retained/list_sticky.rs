@@ -81,6 +81,12 @@ struct Boundary {
     drawable: bool,
 }
 
+/// A governing marker and the boundary that pushes it, independent of visibility.
+pub(super) struct StickyInterval {
+    pub(super) row: LogicalRow,
+    pub(super) next: Option<LogicalRow>,
+}
+
 /// O(H) storage built in one pass from core's validated sorted metadata.
 /// Queries and visibility updates cost O(log H), irrespective of hidden runs.
 #[derive(Debug, Default)]
@@ -120,9 +126,21 @@ impl StickyIndex {
             .map(|boundary| boundary.row)
     }
 
+    /// Resolves the governing sticky row and its strict successor in one search.
+    /// Visibility is deliberately refreshed by the caller before drawing.
+    pub(super) fn interval(&self, row: LogicalRow) -> Option<StickyInterval> {
+        let end = partition(&self.boundaries, |boundary| boundary.row <= row);
+        let boundary = self.boundaries.get(end.checked_sub(1)?)?;
+        boundary.sticky.then(|| StickyInterval {
+            row: boundary.row,
+            next: self.boundaries.get(end).map(|next| next.row),
+        })
+    }
+
     /// Drawable governing marker, with no fallback across a hidden/empty boundary.
     /// One binary search and one visibility probe suffice even for 10,000 hidden
     /// markers. Callers must update visibility when collapse or extent changes.
+    #[cfg(test)]
     pub(super) fn drawable_active(&self, row: LogicalRow) -> Option<LogicalRow> {
         self.governing(row)
             .filter(|boundary| boundary.sticky && boundary.drawable)
@@ -137,6 +155,7 @@ impl StickyIndex {
 
     /// First header boundary or sticky item strictly after `row`. Decorations
     /// never push a marker. Hidden and zero-extent boundaries still do.
+    #[cfg(test)]
     pub(super) fn next_boundary(&self, row: LogicalRow) -> Option<LogicalRow> {
         let position = partition(&self.boundaries, |boundary| boundary.row <= row);
         self.boundaries.get(position).map(|boundary| boundary.row)

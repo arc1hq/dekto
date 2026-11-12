@@ -5,13 +5,16 @@
 //!
 //! `-- --sticky-only` runs fixed/measured sectioned List C scripts at 10k/100k/1M
 //! rows, 100/1k/10k headers, both backing scales and horizontal 10k controls.
-//! Three rounds alternate metadata-free and sticky runs with identical scripted
+//! Four rounds alternate metadata-free and sticky runs with identical scripted
 //! reservoir pins. CSV includes median/p95 whole frames, isolated a11y publication,
 //! selection comparisons, mounted/logical prefix queries, budgets and requests.
 //! Gates fail on repeated identical requests, more than three reservoir runs,
 //! more than 32 intrinsic computations or 512 admissions, logarithmic selection
 //! work, or a stalled responder that does not answer exactly once on release.
 //! Timings exclude GPU presentation and remain observational, with no timing gate.
+//! `-- --sticky-extra-row` restricts this to ordinary vertical scale-1 shapes and
+//! paints an equivalent absolute row in metadata-free controls. Measured controls
+//! retain the initial 35pt height; subtree and quad counts match later headers.
 //!
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
@@ -1020,7 +1023,9 @@ fn main() -> Result<()> {
     if std::env::args().any(|argument| argument == "--sticky-focus-only") {
         return report_sticky_focus();
     }
-    if std::env::args().any(|argument| argument == "--sticky-only") {
+    if std::env::args()
+        .any(|argument| matches!(argument.as_str(), "--sticky-only" | "--sticky-extra-row"))
+    {
         return report_sticky_lists();
     }
     if std::env::args().any(|argument| argument == "--position-only") {
@@ -2839,7 +2844,9 @@ impl StickyBench {
             shape.rows,
             1,
             window.root(),
-            0,
+            usize::from(
+                !sticky && std::env::args().any(|argument| argument == "--sticky-extra-row"),
+            ),
             windowed_extent(shape.measured),
         )?;
         let list = lists.first_mut().ok_or("missing scripted list")?;
@@ -2852,6 +2859,9 @@ impl StickyBench {
             {
                 props.list = Some(Box::new(shape.config(sticky, &headers)?));
             }
+        }
+        if !sticky && std::env::args().any(|argument| argument == "--sticky-extra-row") {
+            add_sticky_probe_row(&mut list.batch, window.root(), shape)?;
         }
         let work = window.sticky_work();
         window.handle().submit(list.batch.clone())?;
@@ -2884,11 +2894,8 @@ impl StickyBench {
     fn gates(&mut self) -> Result<()> {
         let work = self.bench.window.sticky_work();
         let logarithm = (self.headers.len() + 1).next_power_of_two().ilog2() as usize;
-        // Selection currently performs four binary searches. The fixed slack
-        // covers the two visibility lookups at the protocol's bounded H sizes.
-        if work.max_comparisons > 2 * logarithm + 32
-            || work.computations > 32
-            || work.admitted > 512
+        // Two partition_point calls, each at most ceil(log2(H + 1)) + 1.
+        if work.max_comparisons > 2 * logarithm + 2 || work.computations > 32 || work.admitted > 512
         {
             return Err(format!(
                 "sticky work gate failed: {work:?}, H={}",
@@ -3363,7 +3370,52 @@ fn sticky_config_patch(id: tansy_core::NodeId, config: tansy_core::ListConfig) -
     }
 }
 
+/// Adds the same one-node colored subtree as a ready header, independently of
+/// metadata. This isolates painting an extra row from native sticky bookkeeping.
+/// Measured controls use the initial 35pt header; later headers vary 35–61pt but
+/// retain exactly the same subtree and quad count.
+fn add_sticky_probe_row(
+    batch: &mut tansy_core::Batch,
+    root: tansy_core::NodeId,
+    shape: StickyShape,
+) -> Result<()> {
+    use tansy_core::{Edges, Kind, Length, NonNegative, Op, Position, Props, SignedLength, Style};
+    let id = shapes::node(0)?;
+    let extent = Length::Points(NonNegative::new(if shape.measured { 35.0 } else { 25.0 })?);
+    let cross = Length::Percent(NonNegative::new(100.0)?);
+    let zero = SignedLength::Points(tansy_core::Finite::new(0.0)?);
+    batch.ops.insert(
+        0,
+        Op::Create {
+            id,
+            kind: Kind::View(Props {
+                style: Style {
+                    position: Some(Position::Absolute),
+                    inset: Some(Edges {
+                        top: zero,
+                        left: zero,
+                        right: SignedLength::Auto,
+                        bottom: SignedLength::Auto,
+                    }),
+                    width: Some(if shape.horizontal { extent } else { cross }),
+                    height: Some(if shape.horizontal { cross } else { extent }),
+                    background: Some(tansy_core::Color::from([220, 230, 245, 255])),
+                    ..Style::default()
+                }
+                .into(),
+                ..Props::default()
+            }),
+        },
+    );
+    batch.ops.push(Op::Append {
+        parent: root,
+        child: id,
+    });
+    Ok(())
+}
+
 fn report_sticky_lists() -> Result<()> {
+    let extra_row = std::env::args().any(|argument| argument == "--sticky-extra-row");
     println!(
         "sticky,round,rows,measured,horizontal,scale,shape,enabled,metric,median_ms,p95_ms,samples"
     );
@@ -3385,6 +3437,9 @@ fn report_sticky_lists() -> Result<()> {
                     "nested",
                     "delete_active",
                 ] {
+                    if extra_row && (variant != "ordinary" || horizontal) {
+                        continue;
+                    }
                     if horizontal && variant != "ordinary" {
                         continue;
                     }
@@ -3392,6 +3447,9 @@ fn report_sticky_lists() -> Result<()> {
                         continue;
                     }
                     for scale in [1, 2] {
+                        if extra_row && scale != 1 {
+                            continue;
+                        }
                         let shape = StickyShape {
                             rows,
                             measured,
@@ -3399,7 +3457,7 @@ fn report_sticky_lists() -> Result<()> {
                             variant,
                             scale,
                         };
-                        for round in 0..3 {
+                        for round in 0..4 {
                             let load = std::process::Command::new("sysctl")
                                 .args(["-n", "vm.loadavg"])
                                 .output()?;
@@ -3507,6 +3565,45 @@ fn sticky_accessibility(shape: StickyShape, sticky: bool, round: usize) -> Resul
 #[cfg(test)]
 mod sticky_benchmark_tests {
     use super::*;
+
+    #[test]
+    fn extra_row_probe_paints_one_header_sized_subtree() -> Result<()> {
+        for measured in [false, true] {
+            for horizontal in [false, true] {
+                let mut window = Headless::new()?;
+                let mut batch = tansy_core::Batch {
+                    version: tansy_core::PROTOCOL_VERSION,
+                    ops: Vec::new(),
+                };
+                add_sticky_probe_row(
+                    &mut batch,
+                    window.root(),
+                    StickyShape {
+                        rows: 10_000,
+                        measured,
+                        horizontal,
+                        variant: "ordinary",
+                        scale: 1,
+                    },
+                )?;
+                window.handle().submit(batch)?;
+                frame(&mut window)?;
+                let bounds = window
+                    .painted_bounds(shapes::node(0)?)
+                    .ok_or("probe row was not painted")?;
+                assert_eq!(
+                    if horizontal {
+                        bounds.width
+                    } else {
+                        bounds.height
+                    },
+                    if measured { 35.0 } else { 25.0 }
+                );
+                assert_eq!((bounds.x, bounds.y), (0.0, 0.0));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn section_shapes_keep_bounded_work_and_coalesce_stalled_replies() -> Result<()> {

@@ -305,3 +305,26 @@ fn pushed_header_clips_at_the_list_border_including_padding() {
         assert_eq!(placement.occupied, expected);
     }
 }
+
+#[test]
+fn interval_resolves_terminators_and_successors_with_two_search_selection_bound()
+-> Result<(), ValueError> {
+    let entries = (0..10_000)
+        .map(|row| (row * 100, ListRowKind::Header, row % 3 != 0))
+        .collect::<Vec<_>>();
+    let index = StickyIndex::new(&metadata(&entries)?);
+    for row in [0, 100, 199, 200, 300, 999_900, 1_000_000] {
+        let before = comparison_count();
+        let interval = index.interval(LogicalRow(row));
+        let comparisons = comparison_count() - before;
+        assert!(comparisons <= 15);
+        assert_eq!(
+            interval.as_ref().map(|interval| interval.row),
+            index.active(LogicalRow(row))
+        );
+        if let Some(interval) = interval {
+            assert_eq!(interval.next, index.next_boundary(interval.row));
+        }
+    }
+    Ok(())
+}

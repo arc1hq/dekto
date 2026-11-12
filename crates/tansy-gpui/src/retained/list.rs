@@ -150,6 +150,14 @@ pub(super) struct PlacementMemo {
     /// Placements skipped (and verified as no-ops) so far.
     #[cfg(test)]
     skipped: usize,
+    #[cfg(test)]
+    sticky_skipped: usize,
+    #[cfg(test)]
+    measurement_skipped: usize,
+    #[cfg(test)]
+    fast_admissions: usize,
+    #[cfg(test)]
+    reused_admissions: usize,
 }
 
 impl PlacementMemo {
@@ -2574,12 +2582,9 @@ impl Renderer {
             .get(&id)
             .is_some_and(|index| index.sticky.is_some());
         if sticky
+            && let Some(placed) = self.placements.placed.get(&id)
             && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset)
-            && self
-                .placements
-                .placed
-                .get(&id)
-                .is_some_and(|placed| placed.inputs == inputs)
+            && placed.inputs == inputs
         {
             #[cfg(test)]
             self.verify_skipped_placement(tree, slot, geometry, window);
@@ -2604,24 +2609,69 @@ impl Renderer {
             .list_indices
             .get(&id)
             .is_some_and(|index| index.sticky.is_some());
+        let fresh_admission = sticky
+            && self
+                .row_work
+                .admitted
+                .get(&id)
+                .is_none_or(HashSet::is_empty);
         let desired = if sticky {
-            let mut visible_geometry = geometry;
-            visible_geometry.overscan = 0.0;
-            let mut desired =
-                self.fixed_desired(id, visible_geometry, offset, scale, MAX_ADMITTED_ROWS);
-            desired.extend(self.fixed_desired(id, geometry, offset, scale, MAX_ADMITTED_ROWS));
+            let mut desired = self.fixed_desired(id, geometry, offset, scale, MAX_ADMITTED_ROWS);
+            // With room for both pins, every candidate fits: viewport-first
+            // gathering would only repeat the same prefix queries and rows.
+            let already_admitted = self.row_work.admitted.get(&id).map_or(0, HashSet::len);
+            if desired.len() + already_admitted > MAX_ADMITTED_ROWS - 2 {
+                let mut visible_geometry = geometry;
+                visible_geometry.overscan = 0.0;
+                let mut visible =
+                    self.fixed_desired(id, visible_geometry, offset, scale, MAX_ADMITTED_ROWS);
+                visible.append(&mut desired);
+                desired = visible;
+            }
             desired
         } else {
             self.fixed_desired(id, geometry, offset, scale, usize::MAX)
         };
         let desired = self.admit_fixed_sticky(tree, id, geometry, offset, scale, desired);
-        let wanted: HashSet<NodeId> = desired.iter().map(|&(id, _)| id).collect();
-        let previous = std::mem::take(&mut self.nodes.get_mut(slot).children);
+        let pin = if sticky {
+            self.list_indices
+                .get(&id)
+                .and_then(RowIndex::sticky_placement)
+                .and_then(|placement| placement.node)
+        } else {
+            None
+        };
+        let mut previous = std::mem::take(&mut self.nodes.get_mut(slot).children);
+        let pin_ready;
         // Rows are independent Taffy roots: the list has no attached children to
         // detach here. Writing its empty child list would dirty ordinary ancestors.
-        for row in previous {
-            if !wanted.contains(&self.nodes.get(row).id) {
+        if sticky && fresh_admission {
+            let wanted = self
+                .row_work
+                .admitted
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("sticky admission records its accepted rows"));
+            // Before this first admission the set was empty, so it is exactly the
+            // desired set, including pins. Later phases may retain older admissions
+            // and must build their own wanted set instead.
+            #[cfg(test)]
+            {
+                self.placements.reused_admissions += 1;
+                assert_eq!(wanted.len(), desired.len());
+                assert!(desired.iter().all(|&(row, _)| wanted.contains(&row)));
+            }
+            previous.retain(|&row| !wanted.contains(&self.nodes.get(row).id));
+            pin_ready = pin.is_some_and(|node| wanted.contains(&node));
+            for row in previous {
                 self.release_row(tree, row);
+            }
+        } else {
+            let wanted: HashSet<NodeId> = desired.iter().map(|&(id, _)| id).collect();
+            pin_ready = pin.is_some_and(|node| wanted.contains(&node));
+            for row in previous {
+                if !wanted.contains(&self.nodes.get(row).id) {
+                    self.release_row(tree, row);
+                }
             }
         }
         for (id, position) in desired {
@@ -2636,7 +2686,7 @@ impl Renderer {
             .and_then(|index| index.sticky.as_mut())
             && let Some(placement) = state.placement.as_mut()
         {
-            placement.ready = placement.node.is_some_and(|node| wanted.contains(&node));
+            placement.ready = pin_ready;
         }
         if sticky && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
             self.placements.placed.insert(
@@ -2843,9 +2893,75 @@ impl Renderer {
     /// screen position. Validity lives in the mounted-only `RowIndex`; a mounted row
     /// whose remembered extent is gone (evicted, or a kept node JS bound to an inserted
     /// row) is invalidated there, so it remeasures before it is placed again.
+    /// Once every candidate is ready, a later measurement phase cannot change
+    /// this sticky list unless row work or geometry invalidates its placement.
+    fn layout_windowed_measured(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        window: &Window,
+    ) {
+        let id = self.nodes.get(slot).id;
+        let offset = main_axis(self.list_offset(id), geometry.axis);
+        if self.row_phase > 0
+            && self
+                .list_indices
+                .get(&id)
+                .is_some_and(|index| index.sticky.is_some())
+            && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset)
+            && self
+                .placements
+                .placed
+                .get(&id)
+                .is_some_and(|placed| placed.settled && placed.inputs == inputs)
+        {
+            #[cfg(test)]
+            {
+                self.placements.measurement_skipped += 1;
+                let snapshot = |renderer: &Self| {
+                    (
+                        renderer.placement_inputs(tree, id, geometry, offset),
+                        renderer
+                            .nodes
+                            .get(slot)
+                            .children
+                            .iter()
+                            .map(|&row| {
+                                (
+                                    row,
+                                    renderer
+                                        .layout
+                                        .forced_row_bounds(renderer.nodes.get(row).layout),
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                        renderer.row_work.admitted.clone(),
+                        renderer.row_work.remaining,
+                        renderer.counters,
+                        renderer.measurement_pending,
+                        renderer.list_offset(id),
+                        renderer
+                            .windowed_lists
+                            .get(&id)
+                            .map(|state| state.rows.remembered_bytes()),
+                    )
+                };
+                let before = snapshot(self);
+                self.measure_windowed_phase(tree, slot, geometry, window);
+                assert!(
+                    before == snapshot(self),
+                    "a skipped sticky measurement phase must be a no-op"
+                );
+            }
+            return;
+        }
+        self.measure_windowed_phase(tree, slot, geometry, window);
+    }
+
     // Keep token acquisition, measurement, anchoring and publication in one ordered transaction.
     #[allow(clippy::too_many_lines)]
-    fn layout_windowed_measured(
+    fn measure_windowed_phase(
         &mut self,
         tree: &Tree,
         slot: Slot,
@@ -4728,6 +4844,46 @@ impl Renderer {
         offset: f64,
         scale: f32,
     ) {
+        if let Some(placed) = self.placements.placed.get(&id)
+            && self
+                .list_indices
+                .get(&id)
+                .is_some_and(|index| index.sticky.is_some())
+            && let Some(inputs) = self.placement_inputs(tree, id, geometry, offset)
+            && placed.inputs == inputs
+        {
+            // Row work and remembered-extent eviction invalidate this same memo.
+            // Reuse only within its pass; geometry, metadata, offset and revision
+            // are all part of the inputs, including changes hidden by clipping.
+            #[cfg(test)]
+            {
+                self.placements.sticky_skipped += 1;
+                let previous = self
+                    .list_indices
+                    .get(&id)
+                    .and_then(RowIndex::sticky_placement);
+                self.compute_sticky(tree, id, geometry, offset, scale);
+                assert_eq!(
+                    previous,
+                    self.list_indices
+                        .get(&id)
+                        .and_then(RowIndex::sticky_placement),
+                    "a skipped sticky selection must be a no-op"
+                );
+            }
+            return;
+        }
+        self.compute_sticky(tree, id, geometry, offset, scale);
+    }
+
+    fn compute_sticky(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+        scale: f32,
+    ) {
         let metadata = &props(live(tree, id))
             .and_then(|props| props.list.as_deref())
             .unwrap_or_else(|| unreachable!("realized list config"))
@@ -4836,6 +4992,74 @@ impl Renderer {
             .sticky_placement()
             .and_then(|placement| placement.node);
         let focus = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed));
+        let already_admitted = self.row_work.admitted.get(&id).map_or(0, HashSet::len);
+        if desired.len() + already_admitted <= MAX_ADMITTED_ROWS - 2 {
+            // fixed_desired is already unique and in core order. Only the two
+            // priority pins can duplicate it; avoid a second deduplication set
+            // and sorting all rows.
+            #[cfg(test)]
+            let reference = {
+                self.placements.fast_admissions += 1;
+                let budget = self.row_work.admitted.clone();
+                let mut visible_geometry = geometry;
+                visible_geometry.overscan = 0.0;
+                let mut candidates =
+                    self.fixed_desired(id, visible_geometry, offset, scale, MAX_ADMITTED_ROWS);
+                candidates.extend(desired.iter().copied());
+                let expected = self
+                    .admit_fixed_sticky_prioritized(tree, id, geometry, offset, scale, candidates);
+                self.row_work.admitted = budget;
+                expected
+            };
+            let index = self
+                .list_indices
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("list index"));
+            let mut admitted = desired;
+            for row in focus.into_iter().chain(pin) {
+                let position = admitted
+                    .binary_search_by_key(&index.core_position(row), |&(node, _)| {
+                        index.core_position(node)
+                    });
+                if let Err(position) = position {
+                    let start = self.mounted_row_start(id, row, index, geometry);
+                    admitted.insert(position, (row, device_position(start, offset, scale)));
+                }
+            }
+            // The conservative fit check includes every previously admitted row,
+            // so the union cannot hit the cap, regardless of overlap or priority.
+            self.row_work
+                .admitted
+                .entry(id)
+                .or_default()
+                .extend(admitted.iter().map(|&(row, _)| row));
+            #[cfg(test)]
+            assert_eq!(
+                admitted, reference,
+                "fast admission must match viewport-first admission"
+            );
+            return admitted;
+        }
+        self.admit_fixed_sticky_prioritized(tree, id, geometry, offset, scale, desired)
+    }
+
+    fn admit_fixed_sticky_prioritized(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+        scale: f32,
+        desired: Vec<(NodeId, f32)>,
+    ) -> Vec<(NodeId, f32)> {
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let pin = index
+            .sticky_placement()
+            .and_then(|placement| placement.node);
+        let focus = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed));
         let mut admitted = Vec::new();
         let mut seen = HashSet::new();
         for row in focus.into_iter().chain(pin) {
@@ -4931,7 +5155,8 @@ fn sticky_placement(
     }
     let edge = offset + f64::from(geometry.start);
     let leading = sticky_leading_row(index, windowed, geometry, edge)?;
-    let row = sticky.active(leading)?;
+    let interval = sticky.interval(leading)?;
+    let row = interval.row;
     let node = windowed.map_or_else(
         || index.logical_node(row),
         |state| {
@@ -4964,10 +5189,10 @@ fn sticky_placement(
         },
     );
     sticky.set_drawable(row, visible && extent > 0.0);
-    if sticky.drawable_active(leading).is_none() || natural > edge {
+    if !visible || extent <= 0.0 || natural > edge {
         return None;
     }
-    let next = sticky.next_boundary(row).map(|next| {
+    let next = interval.next.map(|next| {
         windowed.map_or_else(
             || {
                 row_start(
@@ -7091,6 +7316,94 @@ mod placement_memo_tests {
             }
         }
         ops
+    }
+
+    #[test]
+    fn small_fixed_sticky_windows_use_ordered_admission() -> TestResult {
+        for windowed in [false, true] {
+            with_surface(fixed_sticky_list(windowed), |cx, entity| {
+                cx.update(|window, _| window.refresh());
+                cx.update(|_, cx| {
+                    assert!(entity.read(cx).renderer.placements.fast_admissions > 0);
+                    assert!(entity.read(cx).renderer.placements.reused_admissions > 0);
+                });
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn settled_sticky_measurement_phases_are_skipped() -> TestResult {
+        let mut ops = fixed_sticky_list(true);
+        for operation in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = operation
+                && *node == id(FIRST_LIST)
+            {
+                props
+                    .list
+                    .as_mut()
+                    .unwrap_or_else(|| unreachable!("test list"))
+                    .extent = ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(20.0)?);
+            }
+        }
+        with_surface(ops, |cx, entity| {
+            cx.update(|window, _| window.refresh());
+            cx.update(|_, cx| assert!(entity.read(cx).renderer.placements.measurement_skipped > 0));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() -> TestResult {
+        for windowed in [false, true] {
+            with_surface(fixed_sticky_list(windowed), |cx, entity| {
+                cx.update(|window, cx| {
+                    entity.update(cx, |surface, _| {
+                        let renderer = &mut surface.renderer;
+                        let slot = renderer
+                            .nodes
+                            .slot(id(FIRST_LIST))
+                            .unwrap_or_else(|| unreachable!("test list"));
+                        let geometry =
+                            renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                        let offset = main_axis(renderer.list_offset(id(FIRST_LIST)), geometry.axis);
+                        let before = renderer.placements.sticky_skipped;
+                        renderer.update_sticky(
+                            &surface.tree,
+                            id(FIRST_LIST),
+                            geometry,
+                            offset,
+                            window.scale_factor(),
+                        );
+                        assert_eq!(renderer.placements.sticky_skipped, before + 1);
+                        renderer.update_sticky(
+                            &surface.tree,
+                            id(FIRST_LIST),
+                            geometry,
+                            offset + 1.0,
+                            window.scale_factor(),
+                        );
+                        assert_eq!(renderer.placements.sticky_skipped, before + 1);
+                        renderer.placements.in_pass = true;
+                        renderer.invalidate_placements(|_| slot);
+                        renderer.update_sticky(
+                            &surface.tree,
+                            id(FIRST_LIST),
+                            geometry,
+                            offset,
+                            window.scale_factor(),
+                        );
+                        assert_eq!(renderer.placements.sticky_skipped, before + 1);
+                    });
+                });
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     #[test]

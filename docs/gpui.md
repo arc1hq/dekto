@@ -1367,7 +1367,7 @@ header come from the paint path, not from the reveal.
 100/1k/10k headers, fixed/measured extents, scales 1/2, horizontal 10k controls,
 empty/hidden/zero/tall headers, flings, section edits, measurement corrections,
 stalled replies, nested placeholders and isolated accessibility publication.
-Three alternating metadata-free/sticky rounds assert logarithmic selection work,
+Four alternating metadata-free/sticky rounds assert logarithmic selection work,
 32 intrinsic computations, 512 admissions/realizations, three reservoir runs,
 nonrepeated requests and exactly one newest-range answer after a stall. On the
 SEC-12 base (`a5beac0`), 1M-row vertical scale-1 quiet frames were 0.0267–0.0269 ms
@@ -1390,3 +1390,22 @@ Whole reveal-frame selection maxima are 5 fixed and 23 measured, including layou
 and ordinary sticky updates; they do not isolate the three-evaluations-per-reveal
 bound. The AT placeholder probe and that isolated deterministic gate remain gaps.
 Live desktop/VoiceOver acceptance awaits SEC-14.
+
+SEC-13d removes the duplicate viewport gather and full-row deduplication/sort for
+fixed windows that fit the admission cap, resolves a marker and successor together,
+and reuses the per-pass placement memo for selection and settled sticky measurement
+phases. Test builds replay skipped work and compare native state. Selection now
+uses two binary searches, bounded by `2*ceil(log2(H+1))+2`; the old `+32` accommodated
+two additional searches for drawable refresh and successor lookup at benchmark sizes.
+`--sticky-extra-row` adds a metadata-free absolute row with the same one-node colored
+subtree, isolating extra drawing from bookkeeping. It covers ordinary vertical
+fixed/measured shapes at scale 1; measured controls keep the initial 35pt height
+while later headers vary 35–61pt with the same quad count. Release A/B results are
+recorded in the SEC-13d report. A quiet 1M/scale-1 A/B round measured fixed
+quiet/boundary frames at 0.0189/0.0188 ms versus 0.0181/0.0180 ms extra-row
+controls (1.049/1.043×); measured frames were 0.0270/0.0297 ms versus
+0.0399/0.0425 ms (0.677/0.697×). Settled-phase reuse saves measured work that the
+metadata-free control still performs, so those ratios describe net frame cost.
+Four steady rounds met the 10% target for every ordinary extra-row pair; a disturbed
+round and its misses remain in the report. These remain CPU frame probes, not GPU
+or desktop acceptance measurements.
