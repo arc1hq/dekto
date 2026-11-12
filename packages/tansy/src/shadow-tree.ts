@@ -11,6 +11,7 @@ import type {
   Layer,
   ListConfig,
   ListRun,
+  Multiline,
   Scroll,
   Style,
   TextSelection,
@@ -85,6 +86,11 @@ export interface HostProps
    */
   reconcileInput?: () => void;
   placeholder?: string;
+  /**
+   * Set by TextInput: the complete wire config of a multiline input, absent for a
+   * single-line one. Presence is fixed for the node's lifetime.
+   */
+  multiline?: Multiline;
   editable?: boolean;
   maxLength?: number;
   onChangeText?: (
@@ -168,6 +174,11 @@ export interface TextInputNode extends ChildLinks, Children, Styles, Semantics {
   requested: number | null;
   /** Whether the value/defaultValue mode-switch warning was shown for this input. */
   modeWarned: boolean;
+  /**
+   * The last multiline `value` and its line-separator normalization, so a commit
+   * that keeps the same value does not normalize it again.
+   */
+  normalizedValue: { raw: string; text: string } | null;
 }
 export interface ImageNode extends ChildLinks, Children, Styles, Semantics {
   type: "Image";
@@ -302,6 +313,7 @@ export function makeElement(
       native: initialNative(props.value ?? ""),
       requested: null,
       modeWarned: false,
+      normalizedValue: null,
     };
   return { ...fields, type };
 }

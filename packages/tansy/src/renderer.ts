@@ -10,7 +10,11 @@ import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { type RootPortal, RootPortalContext } from "./modal.js";
 import { createEmitter, owesInputRequest } from "./op-emitter.js";
-import { type ChangeTextEvent, PROTOCOL_VERSION } from "./protocol.js";
+import {
+  type ChangeTextEvent,
+  type Multiline,
+  PROTOCOL_VERSION,
+} from "./protocol.js";
 import type { ChildNode, Node, RootNode } from "./shadow-tree.js";
 import {
   type StyleInput,
@@ -80,10 +84,16 @@ export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
 export function Image(props: ImageProps): ReactNode {
   return hostElement("Image", props);
 }
-export interface TextInputProps
+/** Props shared by single-line and multiline inputs. */
+interface TextInputCommonProps
   extends FocusProps<TextStyle>,
     AccessibilityProps {
-  /** Initial text of an uncontrolled input, never the live edit buffer. */
+  /**
+   * Initial text of an uncontrolled input, never the live edit buffer. A multiline
+   * input stores LF as its only line separator: CRLF becomes one LF, and CR, U+2028
+   * and U+2029 each become LF, here and in `placeholder` and `value`. A single-line
+   * input admits none of them.
+   */
   defaultValue?: string;
   /**
    * Makes the input controlled: native editing still echoes every keystroke at once,
@@ -113,17 +123,106 @@ export interface TextInputProps
   ) => void;
   onSubmit?: () => void;
 }
+/** A single-line input: Enter submits and never inserts a newline. */
+export interface SingleLineTextInputProps extends TextInputCommonProps {
+  multiline?: false;
+  numberOfLines?: never;
+  maxNumberOfLines?: never;
+  /** Enter always submits on a single-line input; `"submit"` is accepted for parity. */
+  submitBehavior?: "submit";
+}
+/** A wrapping input whose text may hold LF line breaks. */
+export interface MultilineTextInputProps extends TextInputCommonProps {
+  /**
+   * Selects a wrapping, multi-row input. The mode is fixed when the native input is
+   * created: toggling it remounts the input, so an uncontrolled one restarts from
+   * `defaultValue`, and selection and undo history are lost.
+   */
+  multiline: true;
+  /**
+   * Fixed visible row count, an integer from 1 to 10,000: the input is exactly this
+   * many lines tall and scrolls when the text has more. It wins over
+   * `maxNumberOfLines` when both are set.
+   */
+  numberOfLines?: number;
+  /**
+   * Grows with its text from one line up to this many, an integer from 1 to 10,000,
+   * then scrolls. Without it, and without `numberOfLines`, the input grows unbounded.
+   */
+  maxNumberOfLines?: number;
+  /**
+   * What Enter does: `"newline"` (the default) inserts a line break, and Cmd+Enter
+   * submits; `"submit"` posts `onSubmit`, and Shift+Enter or Option+Enter inserts a
+   * line break. Both key conventions are native.
+   */
+  submitBehavior?: "newline" | "submit";
+}
+/**
+ * TextInput props. The `multiline` discriminant keeps line counts and
+ * `submitBehavior="newline"` off a single-line input.
+ */
+export type TextInputProps = SingleLineTextInputProps | MultilineTextInputProps;
+/** The wire bound on both visible line counts. */
+const MAX_VISIBLE_LINES = 10_000;
+function visibleLines(
+  name: "numberOfLines" | "maxNumberOfLines",
+  count: number | undefined,
+): number | undefined {
+  if (
+    count !== undefined &&
+    !(Number.isInteger(count) && count >= 1 && count <= MAX_VISIBLE_LINES)
+  )
+    throw new TypeError(
+      `TextInput ${name} must be an integer from 1 to ${MAX_VISIBLE_LINES}`,
+    );
+  return count;
+}
+/**
+ * The complete wire config of a multiline input. Validation runs during render, so
+ * an invalid count throws before any batch is emitted; native would otherwise
+ * reject the whole batch.
+ */
+function multilineConfig(props: MultilineTextInputProps): Multiline {
+  const fixed = visibleLines("numberOfLines", props.numberOfLines);
+  const maximum = visibleLines("maxNumberOfLines", props.maxNumberOfLines);
+  const behavior = props.submitBehavior ?? "newline";
+  if (behavior !== "newline" && behavior !== "submit")
+    throw new TypeError(
+      'TextInput submitBehavior must be "newline" or "submit"',
+    );
+  const bound = fixed ?? maximum;
+  return {
+    enter: behavior,
+    min_lines: fixed ?? 1,
+    ...(bound === undefined ? {} : { max_lines: bound }),
+  };
+}
 /** A fresh state object, so every dispatch re-renders. */
 const renew = (_: object) => ({});
-/** A focusable single-line leaf edited natively; see `TextInputProps.value`. */
+/**
+ * A focusable leaf edited natively, single-line unless `multiline`; see
+ * `TextInputCommonProps.value`.
+ */
 export function TextInput(props: TextInputProps): ReactNode {
   // Lets a native snapshot start a commit for this input alone, so a controlled
   // value is reasserted even when the application's state did not change.
   const [, reconcileInput] = useReducer(renew, {});
+  // Single-line inputs ignore the multiline-only props at runtime as well, so a
+  // caller that bypasses the types cannot produce a wire error with them.
+  const {
+    multiline: _multiline,
+    numberOfLines: _numberOfLines,
+    maxNumberOfLines: _maxNumberOfLines,
+    submitBehavior: _submitBehavior,
+    ...common
+  } = props;
   return createElement("TextInput", {
-    ...props,
+    ...common,
+    // The mode is fixed at native creation, so a new mode is a new host element.
+    key: props.multiline ? "multiline" : "single-line",
     focusable: props.focusable ?? true,
     reconcileInput,
+    ...(props.multiline ? { multiline: multilineConfig(props) } : {}),
   });
 }
 export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {

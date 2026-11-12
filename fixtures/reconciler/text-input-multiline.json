@@ -1,0 +1,116 @@
+{
+  "scenario": "text-input-multiline",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "default_value": "first\nsecond",
+              "placeholder": "Notes",
+              "multiline": {
+                "enter": "newline",
+                "min_lines": 1,
+                "max_lines": 5
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "raw": "after"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "multiline": {
+              "set": {
+                "enter": "submit",
+                "min_lines": 3,
+                "max_lines": 3
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "destroy",
+          "id": 65537
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "default_value": "single"
+            }
+          }
+        },
+        {
+          "op": "insert",
+          "parent": 65536,
+          "child": 65540,
+          "before": 65538
+        }
+      ]
+    }
+  ]
+}

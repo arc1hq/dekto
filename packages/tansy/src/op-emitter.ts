@@ -5,6 +5,7 @@ import {
 import type { Host } from "./host.js";
 import {
   type Kind,
+  type Multiline,
   type Op,
   PROTOCOL_VERSION,
   type Props,
@@ -31,6 +32,44 @@ import {
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
 
+// The wire stores LF as the only line separator and rejects CR, U+2028 and U+2029.
+const LINE_SEPARATORS = /\r\n?|[\u2028\u2029]/g;
+
+/**
+ * A multiline input's text as native stores it: CRLF becomes one LF; CR, U+2028 and
+ * U+2029 each become LF. Single-line text is sent unchanged, so the wire still rejects
+ * a separator in it.
+ */
+function inputText(instance: TextInputNode, text: string): string {
+  return instance.props.multiline === undefined
+    ? text
+    : text.replace(LINE_SEPARATORS, "\n");
+}
+
+/**
+ * The controlled text native must hold, normalized as `inputText`. A multiline value
+ * is normalized once per distinct string: an app keeping `\r\n` in its state then
+ * compares equal to native's LF text, instead of requesting it again after every ack.
+ */
+function inputValue(instance: TextInputNode): string | undefined {
+  const value = instance.props.value;
+  if (value === undefined || instance.props.multiline === undefined)
+    return value;
+  const memo = instance.normalizedValue;
+  if (memo !== null && memo.raw === value) return memo.text;
+  const text = inputText(instance, value);
+  instance.normalizedValue = { raw: value, text };
+  return text;
+}
+
+function multilineEqual(left: Multiline, right: Multiline): boolean {
+  return (
+    left.enter === right.enter &&
+    left.min_lines === right.min_lines &&
+    left.max_lines === right.max_lines
+  );
+}
+
 /**
  * Whether a controlled input or slider differs from the latest native snapshot
  * and has not requested that revision. Text composition defers reconciliation;
@@ -49,7 +88,7 @@ export function owesInputRequest(
       instance.requested !== instance.native.revision
     );
   }
-  const value = instance.props.value;
+  const value = inputValue(instance);
   return (
     instance.controlled &&
     value !== undefined &&
@@ -112,7 +151,7 @@ function mapSelection(
 }
 /** The request an input owes, against the observed revision, never a predicted one. */
 function inputRequest(instance: TextInputNode): SetInputStateOp | undefined {
-  const value = instance.props.value;
+  const value = inputValue(instance);
   if (
     instance.id === null ||
     value === undefined ||
@@ -288,7 +327,7 @@ export function createEmitter(
           props.focusable = current.props.focusable ?? true;
           if (current.controlled) {
             // Mode is fixed by the props the instance was created with.
-            const value = current.props.value ?? current.native.text;
+            const value = inputValue(current) ?? current.native.text;
             props.value = value;
             current.native = initialNative(value);
             if (
@@ -299,9 +338,14 @@ export function createEmitter(
                 "TextInput: defaultValue is ignored when value is set",
               );
           } else if (current.props.defaultValue !== undefined)
-            props.default_value = current.props.defaultValue;
+            props.default_value = inputText(
+              current,
+              current.props.defaultValue,
+            );
           if (current.props.placeholder !== undefined)
-            props.placeholder = current.props.placeholder;
+            props.placeholder = inputText(current, current.props.placeholder);
+          if (current.props.multiline)
+            props.multiline = current.props.multiline;
           if (current.props.editable !== undefined)
             props.editable = current.props.editable;
           if (current.props.maxLength !== undefined)
@@ -582,11 +626,26 @@ export function createEmitter(
         props.maxLength !== undefined &&
         (instance.props.maxLength === undefined ||
           props.maxLength < instance.props.maxLength);
+      // TextInput keys its host element on the mode, so only a host element used
+      // directly can get here; native would reject the patch as `input_mode`.
+      if (
+        (props.multiline === undefined) !==
+        (instance.props.multiline === undefined)
+      )
+        throw new TypeError(
+          "TextInput cannot switch multiline mode; change its key to remount it",
+        );
+      if (
+        props.multiline &&
+        instance.props.multiline &&
+        !multilineEqual(props.multiline, instance.props.multiline)
+      )
+        inputPatch.multiline = { set: props.multiline };
       if (props.placeholder !== instance.props.placeholder)
         inputPatch.placeholder =
           props.placeholder === undefined
             ? "reset"
-            : { set: props.placeholder };
+            : { set: inputText(instance, props.placeholder) };
       if (props.editable !== instance.props.editable)
         inputPatch.editable =
           props.editable === undefined ? "reset" : { set: props.editable };

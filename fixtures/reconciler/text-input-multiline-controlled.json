@@ -1,0 +1,92 @@
+{
+  "scenario": "text-input-multiline-controlled",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "value": "a\nb",
+              "multiline": {
+                "enter": "newline",
+                "min_lines": 1
+              },
+              "change_text": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "raw": "label"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "set_input_state",
+          "id": 65537,
+          "expected_revision": 0,
+          "text": "x\ny",
+          "selection": {
+            "anchor": 3,
+            "head": 3
+          }
+        }
+      ]
+    },
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65539,
+          "text": "relabelled"
+        }
+      ]
+    }
+  ]
+}

@@ -16,8 +16,10 @@ export { List, type ListProps } from "./list.js";
 export { Modal, type ModalProps } from "./modal.js";
 export * from "./protocol.js";
 export type {
+  MultilineTextInputProps,
   PressableProps,
   ScrollViewProps,
+  SingleLineTextInputProps,
   TextInputProps,
   TextProps,
   ViewProps,
