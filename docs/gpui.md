@@ -1063,7 +1063,8 @@ uses declared extents and consumes no intrinsic computations, preserving the sha
 32-token surface budget for measured lists. Ordinary tree order and natural Taffy
 row placements are retained. Nonmetadata lists keep their previous realization path.
 The fixed placement memo includes metadata identity, active logical marker and extent,
-index revision, geometry, focus and surface placement epoch. Quiet later phases skip;
+index revision, geometry and focus, and is dropped by row work on that list (see
+LBP-4 below). Quiet later phases skip;
 metadata, interval, collapse, extent and row readiness changes invalidate reuse.
 
 This stage deliberately publishes state only. Paint, hit testing, focus/reveal and
@@ -1107,10 +1108,10 @@ continuations. Remembered geometry survives reservoir removal, with the ordinary
 per-list and per-surface remembered-extent caps unchanged.
 
 Window keys and placement memos include metadata identity, active marker/occupied
-extent, mounted-index revision, geometry, offset, focus and surface placement epoch.
+extent, mounted-index revision, geometry, offset and focus; row work drops them.
 Index revision also invalidates on an extent change that clipping could hide from
 the occupied rectangle. Windowed measured placement now shares quiet-phase memo
-skips; surface-cap eviction advances the placement epoch because logical prefixes
+skips; surface-cap eviction drops the evicted list's entry because logical prefixes
 can change independently of the mounted index. Readiness is refreshed after normal
 placement and is not written into natural Taffy geometry.
 
@@ -1121,3 +1122,40 @@ S8 must preserve the natural anchor contract, then apply explicit focus reveal;
 header growth alone does not move an item to the bottom of the overlay. Paint,
 hit testing, focus/reveal and accessibility presentation remain integration work in
 their respective stages. No new GPUI, Taffy or JS API is used here.
+
+## Per-list placement invalidation (LBP-4)
+
+`PlacementMemo` no longer keeps a surface-wide epoch. Invalidation drops memo
+entries instead, and only the entries that could have read the changed state. A
+placement of list L reads only L's rows (slots, Taffy dirtiness, forced bounds),
+L's children and admission, and L's remembered extents when L is windowed. The tree
+is immutable during a `layout_list_set` pass, and `convert_styles` runs before the
+pass, so inside a pass that state changes only through these events:
+
+- Realizing, laying out or releasing a row of L, or running L's placement, drops L's
+  entry and the entry of every list that encloses L. A realization stops at nested
+  lists and every row is its own Taffy root, so no other list's rows change. The
+  enclosing lists are dropped because L's rows sit inside one of their rows. Each
+  list's nearest enclosing list is cached per pass, so this costs O(1) per enclosing
+  list.
+- Releasing a row also drops the entry of every list nested in it, because the
+  release retires those lists and their rows.
+- Surface-cap eviction from L drops L's entry only, since no other placement reads
+  L's remembered extents.
+- Outside a pass (commit-time releases), row work drops every entry. Those releases
+  may run after a moved row's former parent is retired, so no parent chain is read
+  there. Entries stay readable after a pass ends and the next pass clears them.
+
+Sibling lists therefore skip each other's later phases. The windowed skip path now
+runs the same test-build check as the mounted path: it places anyway, asserts that
+nothing changed, and restores the memo so that test builds skip exactly as release
+builds do. The fixed sticky skip in `layout_fixed_list` still has no such check.
+
+**Release A/B (base d316eac, 4 alternating rounds, high machine load).**
+`two_windowed_lists` at 10k rows went from 0.100 to 0.072 ms for `mount_frame`
+(4/4 rounds), from 0.102 to 0.081 ms for `fling_frame` and from 0.083 to 0.049 ms
+for `continuation_frame`; 100k and 1M rows match. Single-list windowed and mounted
+measured shapes are level: in the quietest round `list_windowed_measured`
+`mount_frame` was 0.082/0.082 ms, and the fixed control shapes, which never reach
+the memo, move with them by the same few percent in every round. All `counters` and
+`wcounters` rows are identical to base.

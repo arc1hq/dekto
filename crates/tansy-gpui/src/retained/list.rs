@@ -109,33 +109,61 @@ impl RowWorkBudget {
 /// previous placement in the pass, so a quiet frame places each window once
 /// instead of once per phase.
 ///
-/// Invalidation: an entry is reused only while (1) the surface `epoch` is unchanged,
-/// which every row realization, release and layout and every executed placement
-/// bumps, so slots, Taffy dirtiness and forced row bounds are as recorded; (2) the
-/// index `revision` is unchanged, so visibility, extents and measurement validity
-/// are; (3) the window key and list geometry bits are equal; and (4) admission is
-/// not full, since full admission changes the candidate order. Entries live for one
-/// pass. The final phase also releases rows and requests continuations, so it skips
-/// only after a placement that kept no stale row and found every admitted row ready.
+/// Invalidation: an entry is reused only while (1) it is still present: the rules
+/// below drop it whenever the slots, Taffy dirtiness, forced row bounds or
+/// remembered extents it read may have changed; (2) the index `revision` is
+/// unchanged, so visibility, extents and measurement validity are; (3) the window
+/// key and list geometry bits are equal; and (4) admission is not full, since full
+/// admission changes the candidate order. Entries live for one pass. The final phase
+/// also releases rows and requests continuations, so it skips only after a placement
+/// that kept no stale row and found every admitted row ready.
+///
+/// A placement of list L reads only L's own rows (their slots, dirtiness and forced
+/// bounds), L's children and admission, and, when windowed, L's remembered extents.
+/// The tree is immutable during a pass and `convert_styles` runs before it, so inside
+/// a pass these change only through the events below, each of which drops exactly the
+/// entries that can read what it changed:
+///
+/// - Realizing, laying out or releasing a row of L, and executing L's placement
+///   (which forces its rows' bounds), change derived state of L's rows only: a
+///   realization stops at nested lists and every row is its own Taffy root, so no
+///   other list's row is created, dirtied or cleaned. They drop L's entry, and the
+///   entry of every list enclosing L, because L's rows are derived descendants of an
+///   enclosing list's row; that keeps the enclosing placement from trusting a row
+///   whose subtree just changed.
+/// - Releasing a row also retires every list nested inside it together with that
+///   list's rows, so it drops the entry of each list it retires as well.
+/// - Surface-cap eviction from list L changes only L's remembered extents, which no
+///   other placement reads, so it drops L's entry alone.
+///
+/// Placing two sibling lists therefore leaves each other's entries in place. Outside
+/// a pass, row work drops every entry instead: commit-time releases may run while a
+/// moved row's former parent is already retired, so no parent chain is read there.
 #[derive(Default)]
 pub(super) struct PlacementMemo {
-    epoch: u64,
     placed: HashMap<NodeId, Placed>,
+    /// A `layout_list_set` pass is running.
+    in_pass: bool,
+    /// Nearest enclosing list of each list that row work touched in this pass. The
+    /// tree is immutable during a pass, so a list's enclosing list is too.
+    enclosing: HashMap<NodeId, Option<NodeId>>,
     /// Placements skipped (and verified as no-ops) so far.
     #[cfg(test)]
     skipped: usize,
 }
 
 impl PlacementMemo {
-    fn touch(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
+    /// Starts a pass: no list has been placed in it yet.
+    fn begin_pass(&mut self) {
+        self.placed.clear();
+        self.enclosing.clear();
+        self.in_pass = true;
     }
 }
 
 /// Inputs of one executed placement; see `PlacementMemo`.
 #[derive(Clone, Copy, PartialEq)]
 struct PlacementInputs {
-    epoch: u64,
     revision: u64,
     key: WindowKey,
     geometry: [u64; GEOMETRY_BITS],
@@ -1618,7 +1646,7 @@ impl Renderer {
     /// nonzero scroll offsets dormant for re-entry. A nested list costs its realized
     /// window, never its row count.
     pub(super) fn release_row(&mut self, tree: &Tree, root: Slot) {
-        self.placements.touch();
+        self.invalidate_placements(|renderer| renderer.row_list(root));
         let mut slots = Vec::new();
         let mut stack = vec![self.nodes.get(root).id];
         let mut seen = HashSet::new();
@@ -1628,6 +1656,10 @@ impl Renderer {
             }
             if let Some(slot) = self.nodes.slot(id) {
                 slots.push(slot);
+                // Retires any list nested in the row; ids of other nodes have no entry.
+                if !self.placements.placed.is_empty() {
+                    self.placements.placed.remove(&id);
+                }
                 // Stored children include nodes destroyed or moved by this commit.
                 let state = self.nodes.get(slot);
                 stack.extend(state.children.iter().map(|&child| self.nodes.get(child).id));
@@ -1658,7 +1690,7 @@ impl Renderer {
     }
 
     pub(super) fn realize_row(&mut self, tree: &Tree, id: NodeId, parent: Slot) -> Slot {
-        self.placements.touch();
+        self.invalidate_placements(|_| parent);
         let mut pending = Pending::default();
         let root = self.queue_realize_row(tree, id, parent, &mut pending);
         self.finish(tree, pending, &[]);
@@ -1741,7 +1773,7 @@ impl Renderer {
         window: &Window,
     ) {
         let initial: Vec<_> = lists.iter().map(|&slot| self.nodes.ticket(slot)).collect();
-        self.placements.placed.clear();
+        self.placements.begin_pass();
         self.row_work.sticky_phase = self.estimated_lists.iter().any(|id| {
             props(live(tree, *id))
                 .and_then(|props| props.list.as_deref())
@@ -1831,6 +1863,8 @@ impl Renderer {
                     .collect();
             }
         }
+        // Entries stay readable until the next pass clears them.
+        self.placements.in_pass = false;
     }
 
     fn list_depth(&self, tree: &Tree, slot: Slot) -> usize {
@@ -2657,7 +2691,7 @@ impl Renderer {
                 .enforce_cap(other.leading, bytes.saturating_sub(excess));
             if freed > 0 {
                 // Eviction can change prefixes without changing the mounted index.
-                self.placements.touch();
+                self.placements.placed.remove(&id);
             }
             excess = excess.saturating_sub(freed);
             if excess == 0 {
@@ -2666,9 +2700,10 @@ impl Renderer {
         }
     }
 
-    /// Places the ready rows of measured windowed list `slot`: mounted candidates
-    /// whose measurement is valid, remembered and laid out. In the final phase the
-    /// rest are released and a missing ready row asks for another frame.
+    /// Places the ready rows of measured windowed list `slot` (see
+    /// `place_windowed_rows`), unless `PlacementMemo` shows that this pass already
+    /// placed them from the same inputs. Test builds place anyway and assert that the
+    /// skipped placement would have changed nothing.
     fn place_windowed_measured(
         &mut self,
         tree: &Tree,
@@ -2684,11 +2719,31 @@ impl Renderer {
                 && (self.row_phase < self.row_work.final_phase() || placed.settled)
         }) {
             #[cfg(test)]
-            {
-                self.placements.skipped += 1;
-            }
+            self.verify_skipped_placement(tree, slot, geometry, window);
             return;
         }
+        let settled = self.place_windowed_rows(tree, slot, geometry, offset, window);
+        self.invalidate_placements(|_| slot);
+        if let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
+            self.placements
+                .placed
+                .insert(id, Placed { inputs, settled });
+        }
+    }
+
+    /// Places the ready rows of measured windowed list `slot` at `offset`: mounted
+    /// candidates whose measurement is valid, remembered and laid out. In the final
+    /// phase the rest are released and a missing ready row asks for another frame.
+    /// Returns whether the window is settled (see `Placed`).
+    fn place_windowed_rows(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        offset: f64,
+        window: &Window,
+    ) -> bool {
+        let id = self.nodes.get(slot).id;
         let state = self
             .windowed_lists
             .get(&id)
@@ -2732,13 +2787,7 @@ impl Renderer {
                 }
             }
         }
-        settled &= self.publish_ready_rows(tree, slot, ready, geometry, offset, window);
-        self.placements.touch();
-        if let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
-            self.placements
-                .placed
-                .insert(id, Placed { inputs, settled });
-        }
+        self.publish_ready_rows(tree, slot, ready, geometry, offset, window) && settled
     }
 
     /// `measured_candidates`, reused while its inputs are unchanged. Every layout phase
@@ -3060,8 +3109,8 @@ impl Renderer {
             return;
         }
         let settled = self.place_window_rows(tree, slot, geometry, offset, window);
-        self.placements.touch();
-        // Recomputed after the bump, so the next phase compares against this state.
+        self.invalidate_placements(|_| slot);
+        // Recorded after the invalidation, so the next phase compares against this state.
         match self.placement_inputs(tree, id, geometry, offset) {
             Some(inputs) => {
                 self.placements
@@ -3096,7 +3145,6 @@ impl Renderer {
             .get(&id)
             .unwrap_or_else(|| unreachable!("list index"));
         Some(PlacementInputs {
-            epoch: self.placements.epoch,
             revision: index.revision(),
             key: window_key(
                 self.row_work.sticky_phase,
@@ -3141,13 +3189,75 @@ impl Renderer {
             )
         };
         let before = snapshot(self);
+        // Release builds run nothing here, so the memo they keep is the one restored
+        // below once the run is shown to have changed nothing.
+        let memo = self.placements.placed.clone();
         let offset = main_axis(self.list_offset(id), geometry.axis);
-        self.place_window_rows(tree, slot, geometry, offset, window);
+        if self.windowed_lists.contains_key(&id) {
+            self.place_windowed_rows(tree, slot, geometry, offset, window);
+        } else {
+            self.place_window_rows(tree, slot, geometry, offset, window);
+        }
         assert!(
             before == snapshot(self),
             "a skipped placement must be a no-op"
         );
+        self.placements.placed = memo;
         self.placements.skipped += 1;
+    }
+
+    /// Drops the memo entries of `list` and of every list enclosing it, after row work
+    /// under `list` (see `PlacementMemo`); outside a pass `list` is not evaluated and
+    /// every entry is dropped. O(1) per list on the enclosing chain; the chain itself
+    /// is walked once per list per pass.
+    fn invalidate_placements(&mut self, list: impl FnOnce(&Self) -> Slot) {
+        if self.placements.placed.is_empty() {
+            return;
+        }
+        if !self.placements.in_pass {
+            self.placements.placed.clear();
+            return;
+        }
+        let mut current = self.nodes.get(list(self)).id;
+        loop {
+            self.placements.placed.remove(&current);
+            // A lone list's own row work ends here, at one map operation.
+            if self.placements.placed.is_empty() {
+                return;
+            }
+            let enclosing = if let Some(&enclosing) = self.placements.enclosing.get(&current) {
+                enclosing
+            } else {
+                let enclosing = self.enclosing_list(current);
+                self.placements.enclosing.insert(current, enclosing);
+                enclosing
+            };
+            match enclosing {
+                Some(next) => current = next,
+                None => return,
+            }
+        }
+    }
+
+    /// The list a realized row `row` was realized under.
+    fn row_list(&self, row: Slot) -> Slot {
+        self.nodes
+            .get(row)
+            .parent
+            .unwrap_or_else(|| unreachable!("inside a pass a row's parent is its list"))
+    }
+
+    /// The nearest list above list `id` on its layout-parent chain.
+    fn enclosing_list(&self, id: NodeId) -> Option<NodeId> {
+        let slot = self
+            .nodes
+            .slot(id)
+            .unwrap_or_else(|| unreachable!("row work happens under a realized list"));
+        std::iter::successors(self.nodes.get(slot).parent, |&slot| {
+            self.nodes.get(slot).parent
+        })
+        .find(|&slot| self.is_list(slot))
+        .map(|slot| self.nodes.get(slot).id)
     }
 
     /// Places the ready rows of list `slot` at `offset` and, in the final phase,
@@ -3535,7 +3645,7 @@ impl Renderer {
         geometry: ListGeometry,
         window: &Window,
     ) -> Option<f64> {
-        self.placements.touch();
+        self.invalidate_placements(|renderer| renderer.row_list(row));
         self.counters.list_rows += 1;
         let scale = window.scale_factor();
         let id = self.nodes.get(row).id;
@@ -6177,5 +6287,403 @@ mod sticky_tests {
                 Ok(())
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod placement_memo_tests {
+    use super::*;
+    use crate::application::Surface;
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use std::{error::Error, rc::Rc};
+    use tansy_core::{
+        Batch, EstimatedItemExtent, Kind, Length, ListConfig, ListExtent, ListMetadata,
+        ListRowsRequest, ListRun, ListSplice, NonNegative, Op, Props, Style,
+    };
+
+    type TestResult = Result<(), Box<dyn Error>>;
+
+    /// Rows per list; every row is mounted.
+    const ROWS: u32 = 40;
+    /// Phases of a pass with an estimated list and no sticky metadata.
+    const PHASES: usize = 4;
+
+    /// List `list` holds rows `list + 1 ..= list + ROWS`.
+    const FIRST_LIST: u64 = 70_000;
+    const SECOND_LIST: u64 = 80_000;
+    const NESTED_LIST: u64 = 75_000;
+
+    fn id(value: u64) -> NodeId {
+        NodeId::new(value).unwrap_or_else(|error| unreachable!("valid test fixture: {error}"))
+    }
+
+    fn row(list: u64, index: u32) -> NodeId {
+        id(list + 1 + u64::from(index))
+    }
+
+    fn points(value: f64) -> Length {
+        Length::Points(
+            NonNegative::new(value).unwrap_or_else(|error| unreachable!("test length: {error}")),
+        )
+    }
+
+    fn sized(width: f64, height: f64) -> Style {
+        Style {
+            width: Some(points(width)),
+            height: Some(points(height)),
+            ..Style::default()
+        }
+    }
+
+    /// Ops that create measured list `list` under `parent`, with `ROWS` mounted rows of
+    /// 20 points; row 0 is 100 points tall and holds `nested` when given.
+    fn measured_list(list: u64, parent: NodeId, windowed: bool, nested: Option<u64>) -> Vec<Op> {
+        let config = ListConfig {
+            axis: ListAxis::Vertical,
+            extent: ListExtent::Estimated(
+                EstimatedItemExtent::new(20.0).unwrap_or_else(|_| unreachable!("test estimate")),
+            ),
+            overscan: None,
+            row_metadata: ListMetadata::default(),
+            windowed,
+        };
+        let mut ops = vec![
+            Op::Create {
+                id: id(list),
+                kind: Kind::View(Props {
+                    style: sized(100.0, 100.0).into(),
+                    list: Some(Box::new(config)),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent,
+                child: id(list),
+            },
+        ];
+        for index in 0..ROWS {
+            let height = if index == 0 && nested.is_some() {
+                100.0
+            } else {
+                20.0
+            };
+            ops.extend([
+                Op::Create {
+                    id: row(list, index),
+                    kind: Kind::View(Props {
+                        style: Style {
+                            height: Some(points(height)),
+                            ..Style::default()
+                        }
+                        .into(),
+                        ..Props::default()
+                    }),
+                },
+                Op::Append {
+                    parent: id(list),
+                    child: row(list, index),
+                },
+            ]);
+        }
+        if let Some(inner) = nested {
+            ops.extend(measured_list(inner, row(list, 0), false, None));
+        }
+        if windowed {
+            let runs = [ListRun {
+                start: 0,
+                count: ROWS,
+            }];
+            ops.push(Op::ListRows(Box::new(
+                ListRowsRequest::new(
+                    id(list),
+                    1,
+                    ROWS,
+                    Box::new(runs),
+                    Box::new([ListSplice {
+                        at: 0,
+                        remove: 0,
+                        insert: ROWS,
+                    }]),
+                )
+                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}")),
+            )));
+        }
+        ops
+    }
+
+    /// Mounts `ops` under a 400-point root and draws until measurement settles.
+    fn with_surface(
+        ops: Vec<Op>,
+        test: impl FnOnce(&mut VisualTestContext, &Entity<Surface>) -> TestResult,
+    ) -> TestResult {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| {
+            let mut tree = Tree::default();
+            tree.add_root(id(0))
+                .unwrap_or_else(|error| unreachable!("valid test fixture: {error}"));
+            Surface::new(
+                tree,
+                id(0),
+                crate::Options::default().background,
+                Rc::new(|_| {}),
+                window,
+                cx,
+            )
+        });
+        let mut all = vec![
+            Op::Create {
+                id: container(),
+                kind: Kind::View(Props {
+                    style: sized(400.0, 400.0).into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: id(0),
+                child: container(),
+            },
+        ];
+        all.extend(ops);
+        cx.update(|_, cx| {
+            entity.update(cx, |surface, cx| {
+                surface.apply(
+                    Batch {
+                        version: tansy_core::PROTOCOL_VERSION,
+                        ops: all,
+                    },
+                    cx,
+                )
+            })
+        })?;
+        for _ in 0..8 {
+            cx.update(|window, _| window.refresh());
+        }
+        cx.update(|_, cx| {
+            let renderer = &entity.read(cx).renderer;
+            assert!(!renderer.measurement_pending, "the fixture settles");
+            assert!(renderer.row_work.computations.is_empty());
+        });
+        test(cx, &entity)
+    }
+
+    fn container() -> NodeId {
+        id(65_536)
+    }
+
+    fn skipped(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> usize {
+        cx.update(|_, cx| entity.read(cx).renderer.placements.skipped)
+    }
+
+    fn placed(cx: &mut VisualTestContext, entity: &Entity<Surface>, list: u64) -> bool {
+        cx.update(|_, cx| {
+            entity
+                .read(cx)
+                .renderer
+                .placements
+                .placed
+                .contains_key(&id(list))
+        })
+    }
+
+    /// Runs `work` on the renderer as if inside a pass, after the last pass's entries.
+    fn in_pass(
+        cx: &mut VisualTestContext,
+        entity: &Entity<Surface>,
+        work: impl FnOnce(&mut Renderer, &Tree),
+    ) {
+        cx.update(|_, cx| {
+            entity.update(cx, |surface, _| {
+                surface.renderer.placements.in_pass = true;
+                work(&mut surface.renderer, &surface.tree);
+                surface.renderer.placements.in_pass = false;
+            });
+        });
+    }
+
+    fn realize_existing(renderer: &mut Renderer, tree: &Tree, list: u64) {
+        let parent = renderer
+            .nodes
+            .slot(id(list))
+            .unwrap_or_else(|| unreachable!("realized test list"));
+        renderer.realize_row(tree, row(list, 1), parent);
+    }
+
+    #[test]
+    fn sibling_measured_lists_skip_every_later_phase() -> TestResult {
+        for (first_windowed, second_windowed) in [(false, false), (true, true), (false, true)] {
+            let mut ops = measured_list(FIRST_LIST, container(), first_windowed, None);
+            ops.extend(measured_list(
+                SECOND_LIST,
+                container(),
+                second_windowed,
+                None,
+            ));
+            with_surface(ops, |cx, entity| {
+                let before = skipped(cx, entity);
+                cx.update(|window, _| window.refresh());
+                // A surface-wide epoch made each list's placement invalidate the
+                // other's entry, so a quiet frame skipped nothing.
+                assert_eq!(
+                    skipped(cx, entity) - before,
+                    2 * (PHASES - 1),
+                    "windowed: {first_windowed}, {second_windowed}"
+                );
+                assert!(placed(cx, entity, FIRST_LIST) && placed(cx, entity, SECOND_LIST));
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn row_work_invalidates_its_list_and_enclosing_lists_only() -> TestResult {
+        let mut ops = measured_list(FIRST_LIST, container(), false, Some(NESTED_LIST));
+        ops.extend(measured_list(SECOND_LIST, container(), true, None));
+        with_surface(ops, |cx, entity| {
+            for list in [FIRST_LIST, NESTED_LIST, SECOND_LIST] {
+                assert!(placed(cx, entity, list), "list {list} was placed");
+            }
+            in_pass(cx, entity, |renderer, tree| {
+                realize_existing(renderer, tree, NESTED_LIST);
+            });
+            assert!(!placed(cx, entity, NESTED_LIST));
+            assert!(
+                !placed(cx, entity, FIRST_LIST),
+                "nested row work invalidates the enclosing list"
+            );
+            assert!(placed(cx, entity, SECOND_LIST));
+
+            cx.update(|window, _| window.refresh());
+            in_pass(cx, entity, |renderer, tree| {
+                realize_existing(renderer, tree, FIRST_LIST);
+            });
+            assert!(!placed(cx, entity, FIRST_LIST));
+            assert!(placed(cx, entity, NESTED_LIST) && placed(cx, entity, SECOND_LIST));
+
+            cx.update(|window, _| window.refresh());
+            in_pass(cx, entity, |renderer, tree| {
+                let slot = renderer
+                    .nodes
+                    .slot(row(SECOND_LIST, 1))
+                    .unwrap_or_else(|| unreachable!("realized test row"));
+                let list = renderer
+                    .nodes
+                    .slot(id(SECOND_LIST))
+                    .unwrap_or_else(|| unreachable!("realized test list"));
+                renderer
+                    .nodes
+                    .get_mut(list)
+                    .children
+                    .retain(|&child| child != slot);
+                renderer.release_row(tree, slot);
+            });
+            assert!(!placed(cx, entity, SECOND_LIST));
+            assert!(placed(cx, entity, FIRST_LIST) && placed(cx, entity, NESTED_LIST));
+
+            cx.update(|window, _| window.refresh());
+            in_pass(cx, entity, |renderer, tree| {
+                let slot = renderer
+                    .nodes
+                    .slot(row(FIRST_LIST, 0))
+                    .unwrap_or_else(|| unreachable!("realized test row"));
+                let list = renderer
+                    .nodes
+                    .slot(id(FIRST_LIST))
+                    .unwrap_or_else(|| unreachable!("realized test list"));
+                renderer
+                    .nodes
+                    .get_mut(list)
+                    .children
+                    .retain(|&child| child != slot);
+                renderer.release_row(tree, slot);
+            });
+            assert!(!placed(cx, entity, FIRST_LIST));
+            assert!(
+                !placed(cx, entity, NESTED_LIST),
+                "releasing a row retires the list nested in it"
+            );
+            assert!(placed(cx, entity, SECOND_LIST));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn row_work_outside_a_pass_drops_every_entry() -> TestResult {
+        let mut ops = measured_list(FIRST_LIST, container(), false, None);
+        ops.extend(measured_list(SECOND_LIST, container(), false, None));
+        with_surface(ops, |cx, entity| {
+            cx.update(|_, cx| {
+                entity.update(cx, |surface, _| {
+                    assert!(!surface.renderer.placements.in_pass);
+                    realize_existing(&mut surface.renderer, &surface.tree, FIRST_LIST);
+                });
+            });
+            assert!(!placed(cx, entity, FIRST_LIST) && !placed(cx, entity, SECOND_LIST));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn surface_cap_eviction_invalidates_the_evicted_list_only() -> TestResult {
+        let mut ops = measured_list(FIRST_LIST, container(), true, None);
+        ops.extend(measured_list(SECOND_LIST, container(), true, None));
+        with_surface(ops, |cx, entity| {
+            in_pass(cx, entity, |renderer, _| {
+                let held: usize = renderer
+                    .windowed_lists
+                    .values()
+                    .map(|state| state.rows.remembered_bytes())
+                    .sum();
+                assert!(held > 0);
+                // One byte over the cap: eviction trims the lowest list id only.
+                renderer.enforce_surface_cap(surface_remembered_bytes() - held + 1);
+            });
+            assert!(!placed(cx, entity, FIRST_LIST), "evicted list is replaced");
+            assert!(placed(cx, entity, SECOND_LIST));
+            cx.update(|window, _| window.refresh());
+            cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[should_panic(expected = "a skipped placement must be a no-op")]
+    fn windowed_skip_is_verified_in_tests() {
+        let ops = measured_list(FIRST_LIST, container(), true, None);
+        let result = with_surface(ops, |cx, entity| {
+            cx.update(|window, cx| {
+                entity.update(cx, |surface, _| {
+                    let renderer = &mut surface.renderer;
+                    let slot = renderer
+                        .nodes
+                        .slot(id(FIRST_LIST))
+                        .unwrap_or_else(|| unreachable!("realized test list"));
+                    let geometry =
+                        renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                    let length = renderer
+                        .windowed_lists
+                        .get(&id(FIRST_LIST))
+                        .unwrap_or_else(|| unreachable!("windowed test list"))
+                        .rows
+                        .total(
+                            geometry.gap,
+                            f64::from(geometry.start),
+                            f64::from(geometry.end),
+                        );
+                    // State the memo inputs do not cover: a skip that trusted the entry
+                    // would leave the window empty, and the verification must catch it.
+                    renderer.nodes.get_mut(slot).children.clear();
+                    renderer.placements.in_pass = true;
+                    renderer.place_windowed_measured(
+                        &surface.tree,
+                        slot,
+                        ListGeometry { length, ..geometry },
+                        window,
+                    );
+                });
+            });
+            Ok(())
+        });
+        assert!(result.is_ok());
     }
 }
