@@ -1304,6 +1304,10 @@ continuation can wait again at the next gap or edge. Headers stay unfocusable;
 their descendants use normal focusability. There is one tree node per header, so
 each header is visited once, in logical order. No overlay node enters focus order.
 As with the edge rule, entering a windowed list from outside does not wait.
+Nested lists (SEC-8N): a step that leaves an inner list at its real edge (no
+logical row beyond its mounted run in that direction) defers to the enclosing
+lists, so an outer gap or mounted edge still waits; the innermost list with a row
+to wait on wins.
 `docs/protocol.md` "Tab at the mounted edge" describes only edges; it needs one
 sentence for gaps (shared file, not edited here).
 

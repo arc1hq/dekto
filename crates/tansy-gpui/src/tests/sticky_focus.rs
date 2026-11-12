@@ -1038,3 +1038,207 @@ fn padded_pinned_descendant_reveals_its_painted_position_to_an_outer_scroller() 
     }
     Ok(())
 }
+
+/// A windowed list committed inside a row of the outer list by [`nest`].
+struct Nested {
+    list: NodeId,
+    rows: HashMap<u32, NodeId>,
+}
+
+impl Nested {
+    fn row(&self, row: u32) -> NodeId {
+        *self
+            .rows
+            .get(&row)
+            .unwrap_or_else(|| unreachable!("nested row {row} was mounted"))
+    }
+}
+
+/// Commits a fixed windowed list of `count` focusable rows, `mounted` of them
+/// mounted, inside `parent` (a mounted row of the outer list): before child
+/// `before`, or last. Identities come from the harness so later mounts stay ordered.
+fn nest(
+    harness: &mut Harness<'_>,
+    parent: NodeId,
+    before: Option<NodeId>,
+    count: u32,
+    mounted: &BTreeSet<u32>,
+) -> Result<Nested, Box<dyn Error>> {
+    let mut config = Shape::fixed(count, &[]).config()?;
+    config.windowed = true;
+    let list = harness.ids.allocate();
+    let mut rows = HashMap::new();
+    let mut ops = vec![
+        view(
+            list,
+            Props {
+                list: Some(Box::new(config)),
+                style: sized(100.0, 10.0).into(),
+                ..Props::default()
+            },
+        ),
+        match before {
+            Some(before) => Op::Insert {
+                parent,
+                child: id(list),
+                before,
+            },
+            None => Op::Append {
+                parent,
+                child: id(list),
+            },
+        },
+    ];
+    for &row in mounted {
+        let node = harness.ids.allocate();
+        rows.insert(row, id(node));
+        ops.push(view(
+            node,
+            Props {
+                focusable: true,
+                ..Props::default()
+            },
+        ));
+        ops.push(append(list, node));
+    }
+    ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+        id(list),
+        1,
+        count,
+        runs(mounted).into(),
+        vec![ListSplice {
+            at: 0,
+            remove: 0,
+            insert: count,
+        }]
+        .into(),
+    )?)));
+    commit(harness.cx, &harness.entity, ops)?;
+    Ok(Nested {
+        list: id(list),
+        rows,
+    })
+}
+
+/// The list whose range was requested since `events` was last cleared, and the range.
+fn requested_by(events: &Recorded) -> Option<(NodeId, u32, u32)> {
+    events
+        .borrow()
+        .iter()
+        .rev()
+        .find_map(|event| match event.kind {
+            EventKind::ListRange(range) => Some((event.node, range.start(), range.end())),
+            _ => None,
+        })
+}
+
+#[::core::prelude::v1::test]
+fn tab_out_of_a_complete_nested_list_waits_at_the_outer_sticky_gap() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = distant_pin(&mut app)?;
+    // A one-row list, fully mounted, after the button of the pinned header 50.
+    let header = harness.ids.row(50);
+    let nested = nest(&mut harness, header, None, 1, &BTreeSet::from([0]))?;
+    harness.focus(nested.row(0));
+    assert_eq!(harness.target(), Some(nested.row(0)));
+    harness.events.borrow_mut().clear();
+    let down = harness.tab(false, true, false);
+    assert_eq!(
+        harness.target(),
+        Some(nested.row(0)),
+        "focus waits on outer row 51 rather than skipping to mounted row 80"
+    );
+    assert!(!down.iter().any(|event| event.kind == EventKind::Blur));
+    let (list, start, end) =
+        requested_by(&harness.events).ok_or("the outer gap destination is requested")?;
+    assert_eq!(list, id(LIST));
+    assert!(start <= 51 && end > 51, "request {start}..{end} holds 51");
+    harness.tab(false, false, false);
+    harness.mount([51])?;
+    assert_eq!(harness.target(), Some(harness.ids.row(51)));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn tab_out_of_a_complete_nested_list_waits_at_the_outer_mounted_edge() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = distant_pin(&mut app)?;
+    // The last mounted outer row holds the list; the node after the outer list follows.
+    let final_row = harness.ids.row(84);
+    let nested = nest(&mut harness, final_row, None, 1, &BTreeSet::from([0]))?;
+    harness.focus(nested.row(0));
+    harness.events.borrow_mut().clear();
+    harness.tab(false, true, false);
+    assert_eq!(
+        harness.target(),
+        Some(nested.row(0)),
+        "focus waits on outer row 85 rather than leaving the outer list"
+    );
+    let (list, start, end) =
+        requested_by(&harness.events).ok_or("the outer edge destination is requested")?;
+    assert_eq!(list, id(LIST));
+    assert!(start <= 85 && end > 85, "request {start}..{end} holds 85");
+    Ok(())
+}
+
+/// Shift+Tab leaves a list through the list node itself (`previous` of a first child
+/// is its parent), so the outer gap is crossed on a later step; this guards that the
+/// inner edge deferring to the outer list keeps that behaviour.
+#[::core::prelude::v1::test]
+fn shift_tab_out_of_a_complete_nested_list_waits_at_the_outer_sticky_gap() -> TestResult {
+    let mut app = TestAppContext::single();
+    // Header 80 opens the reservoir and the nested list goes before its button, so
+    // Shift+Tab out of the list would otherwise land on distant header 50's button.
+    let mut shape = Shape::fixed(100, &[0, 50, 80]);
+    shape.windowed = true;
+    let mut harness = open(&mut app, shape, std::iter::once(50).chain(80..85).collect())?;
+    wheel(harness.cx, 1_600.0, false);
+    assert_eq!(harness.offset(), 1_600.0);
+    let header = harness.ids.row(80);
+    let button = harness.ids.button(80);
+    let nested = nest(&mut harness, header, Some(button), 1, &BTreeSet::from([0]))?;
+    harness.focus(nested.row(0));
+    assert_eq!(harness.target(), Some(nested.row(0)));
+    harness.events.borrow_mut().clear();
+    let down = harness.tab(true, true, false);
+    assert_eq!(
+        harness.target(),
+        Some(nested.row(0)),
+        "focus waits on outer row 79 rather than skipping to header 50's button"
+    );
+    assert!(!down.iter().any(|event| event.kind == EventKind::Blur));
+    let (list, start, end) =
+        requested_by(&harness.events).ok_or("the outer gap destination is requested")?;
+    assert_eq!(list, id(LIST));
+    assert!(start <= 79 && end > 79, "request {start}..{end} holds 79");
+    harness.tab(true, false, false);
+    harness.mount([79])?;
+    assert_eq!(harness.target(), Some(harness.ids.row(79)));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_nested_list_not_at_its_edge_waits_on_its_own_row_in_both_directions() -> TestResult {
+    for reverse in [false, true] {
+        let mut app = TestAppContext::single();
+        let mut harness = distant_pin(&mut app)?;
+        // Rows 0 and 2 of three are unmounted: each direction has an inner row to wait
+        // on before the outer gap (forward) or header 50's button (reverse).
+        let header = harness.ids.row(50);
+        let nested = nest(&mut harness, header, None, 3, &BTreeSet::from([1]))?;
+        harness.focus(nested.row(1));
+        assert_eq!(harness.target(), Some(nested.row(1)));
+        harness.events.borrow_mut().clear();
+        harness.tab(reverse, true, false);
+        assert_eq!(harness.target(), Some(nested.row(1)), "reverse {reverse}");
+        let (list, start, end) =
+            requested_by(&harness.events).ok_or("the inner destination is requested")?;
+        assert_eq!(list, nested.list, "reverse {reverse}: the inner list wins");
+        let wanted = if reverse { 0 } else { 2 };
+        assert!(
+            start <= wanted && end > wanted,
+            "reverse {reverse}: request {start}..{end} holds {wanted}"
+        );
+    }
+    Ok(())
+}

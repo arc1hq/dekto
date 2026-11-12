@@ -624,6 +624,8 @@ impl Renderer {
     /// rows of one list whose logical indices are not adjacent (a distant sticky or
     /// focus pin beside the reservoir): either way it waits on the adjacent logical
     /// row instead of skipping the unmounted ones. Only while focus is in that list.
+    /// The innermost list with a logical row to wait on wins; one left at its real
+    /// edge defers to the lists enclosing it.
     pub(super) fn traversal_at_edge(
         &self,
         tree: &Tree,
@@ -643,11 +645,23 @@ impl Renderer {
                 let leaves = following.id() == parent.id()
                     || !super::focus::descendant_of(following, parent.id());
                 let index = if leaves {
-                    if reverse {
-                        declaration.mounted().first()?.start.checked_sub(1)?
+                    let mounted = declaration.mounted();
+                    let beyond = if reverse {
+                        mounted.first().and_then(|run| run.start.checked_sub(1))
                     } else {
-                        let run = declaration.mounted().last()?;
-                        run.start + run.count
+                        mounted
+                            .last()
+                            .map(|run| run.start + run.count)
+                            .filter(|&index| index < state.rows.count())
+                    };
+                    if let Some(index) = beyond {
+                        index
+                    } else {
+                        // Leaving this list at its real edge: an enclosing list may
+                        // still have unmounted rows between the row holding it and
+                        // `following` (a gap beside a distant pin, or its own edge).
+                        cursor = parent;
+                        continue;
                     }
                 } else if let Some(index) =
                     traversal_gap(state, tree, parent.id(), cursor, following, reverse)
@@ -664,8 +678,7 @@ impl Renderer {
                     index: LogicalRow(index),
                     reverse,
                 };
-                return (index < state.rows.count() && self.traversal_valid(traversal))
-                    .then_some(traversal);
+                return self.traversal_valid(traversal).then_some(traversal);
             }
             cursor = parent;
         }

@@ -383,8 +383,10 @@ exactly one of `itemExtent` (every row, headers and decorations included, has th
 extent) or `estimatedItemExtent` (rows are measured; the natural choice when headers
 and items differ in size), `windowed`, `initialNumToRender`, `horizontal` (headers hold
 the left edge), `overscan`, `style`, `hidden`, and `getItemAccessibility` receiving the
-section item info. There is no imperative scrolling or jump to a section. The gallery's
-card 17 is a windowed 200-section example.
+section item info. Sections are immutable: `SectionList` memoizes on the `sections`
+array reference and does not observe entries replaced or changed in place, so pass a new
+array to change them. There is no imperative scrolling or jump to a section. The
+gallery's card 17 is a windowed 200-section example.
 
 In measured mode, `estimated_item_extent` is a provisional border-box main-axis
 hint, excluding gap, for never-measured rows. Native Taffy layout uses definite

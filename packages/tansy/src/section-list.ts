@@ -111,8 +111,10 @@ export function sectionIndex<T>(
   footer: boolean,
   separator: boolean,
 ): SectionIndex<T> {
-  // A shallow copy (one reference per section) keeps a previous index, which the
-  // next render diffs against, intact when the app mutates its array in place.
+  // A shallow copy (one reference per section) keeps the previous index, which the
+  // next render diffs against, independent of the caller's array. It does not make
+  // in-place edits supported: SectionList memoizes on the array reference, so a
+  // changed array that keeps its reference is never re-read.
   const sections = declared.slice();
   // ends[owner] is one past the section's last row. Float64 holds every row
   // count exactly; a typed array costs 8 bytes per section instead of an object.
