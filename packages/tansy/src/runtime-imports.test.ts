@@ -63,3 +63,9 @@ test("Picker reaches only React and the reconciler at runtime", () => {
     new Set(["react", "react-reconciler"]),
   );
 });
+
+test("Button controls reach only React and the reconciler at runtime", () => {
+  expect(
+    runtimeDependencies(new URL("./controls.ts", import.meta.url)),
+  ).toEqual(new Set(["react", "react-reconciler"]));
+});

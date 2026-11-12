@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Button as NativeButton,
   Checkbox,
   List,
   Menu,
@@ -2091,6 +2092,34 @@ function AlertSection(): ReactNode {
   );
 }
 
+function ButtonSection(): ReactNode {
+  const [presses, setPresses] = useState(0);
+  return (
+    <Card number={22} title="Button" accent={accents.controls}>
+      <Text style={styles.caption}>
+        Tab to focus; Enter or Space activates. Hover and press stay native.
+      </Text>
+      <NativeButton
+        title="Press button"
+        onPress={() => setPresses(presses + 1)}
+        tooltip="Try pointer or keyboard activation"
+        accessibilityHint="Increments the count"
+      />
+      <NativeButton
+        title="Custom accent"
+        color="#7057c8"
+        onPress={() => setPresses(presses + 1)}
+      />
+      <NativeButton
+        title="Disabled button"
+        disabled
+        onPress={() => setPresses(presses + 1)}
+      />
+      <Text>{`Button presses: ${presses}`}</Text>
+    </Card>
+  );
+}
+
 function Gallery(): ReactNode {
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
@@ -2119,6 +2148,7 @@ function Gallery(): ReactNode {
           <ActivitySection />
           <ProgressSection />
           <AlertSection />
+          <ButtonSection />
         </View>
         <View style={styles.column}>
           <PressSection />

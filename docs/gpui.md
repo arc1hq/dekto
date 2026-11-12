@@ -2187,3 +2187,26 @@ whether the parent window deactivates (it would then also close popovers through
 existing path), and close after presentation. The pinned backend runs
 `answer.try_into().unwrap()` on the `NSInteger` response. A negative response there
 would panic in GPUI, which is a release gate.
+
+## Button component (BUTTON)
+
+`Button` composes one Pressable and one Text. Its required string `title` is the
+visible text and default accessible name; `aria-label` wins over
+`accessibilityLabel`, which wins over the title. Hint and tooltip pass through.
+The named-props-only API fixes role `button` and accepts `onPress`, `disabled` and
+`color`; there is no `testID` convention in this package.
+
+The default accent is #007AFF with white 13-point text, radius 6 and vertical /
+horizontal padding 4 / 12. Hover and press darken the accent RGB to 90% and 80%,
+preserving alpha. Native overlays own those states and keyboard focus; no JS
+interaction state or per-frame callback is involved. A reserved transparent
+2-point border becomes a pale blue focus ring without moving content. Disabled
+buttons use half opacity and the default cursor, declare disabled for accessibility,
+and remove press interest, focus and all interaction overlays. Already queued
+presses then have no handler. Equal declarations, including replacement callbacks,
+emit no batch.
+
+The forced-inclusion production bundle grows by 323 bytes gzip (1,008 minified
+bytes) over an otherwise identical bundle already retaining Pressable and Text.
+Reconciler tests exercise native-event delivery and the gallery's Button card;
+live pointer/keyboard visuals and VoiceOver acceptance were not exercised here.

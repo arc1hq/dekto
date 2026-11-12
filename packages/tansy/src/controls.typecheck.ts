@@ -1,5 +1,6 @@
 import type {
   ActivityIndicatorProps,
+  ButtonProps,
   CheckboxProps,
   SliderProps,
   SwitchProps,
@@ -101,4 +102,24 @@ export const sliderTypeChecks = [
   badSliderCallback,
   badSliderColor,
   badSliderDisabled,
+];
+
+const button: ButtonProps = {
+  title: "Save",
+  onPress: () => {},
+  color: "#007AFF",
+  tooltip: "Save",
+  "aria-label": "Save document",
+};
+// @ts-expect-error: a visible title is required.
+const missingButtonTitle: ButtonProps = {};
+// @ts-expect-error: titles must be strings.
+const numberButtonTitle: ButtonProps = { title: 42 };
+// @ts-expect-error: Button accepts named props, not arbitrary styles.
+const styledButton: ButtonProps = { title: "Save", style: { width: 100 } };
+export const buttonTypeChecks = [
+  button,
+  missingButtonTitle,
+  numberButtonTitle,
+  styledButton,
 ];

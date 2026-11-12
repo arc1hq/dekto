@@ -11,6 +11,8 @@ export type { AccessibilityProps } from "./accessibility.js";
 export {
   ActivityIndicator,
   type ActivityIndicatorProps,
+  Button,
+  type ButtonProps,
   Checkbox,
   type CheckboxProps,
   ProgressBar,

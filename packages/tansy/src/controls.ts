@@ -467,3 +467,81 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     track["aria-hidden"] = props["aria-hidden"];
   return createElement(View, track, fill);
 }
+
+/** A labelled desktop button with native hover, press and keyboard focus styling. */
+export interface ButtonProps
+  extends Pick<
+    AccessibilityProps,
+    "accessibilityLabel" | "aria-label" | "accessibilityHint" | "tooltip"
+  > {
+  /** Visible text and the default accessible name. */
+  title: string;
+  /** Called by native pointer, keyboard or assistive activation. */
+  onPress?: () => void;
+  /** Removes activation and focus, declares disabled and dims the button. */
+  disabled?: boolean;
+  /** Background accent; defaults to #007AFF. Text stays white. */
+  color?: string;
+}
+
+const buttonStyles = StyleSheet.create({
+  body: {
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: "transparent",
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    cursor: "pointer",
+  },
+  title: { color: "#ffffff", fontSize: 13 },
+});
+
+/** Darken RGB while preserving alpha, including for custom translucent accents. */
+function buttonShade(color: string, fraction: number): string {
+  const [red, green, blue, alpha] = parseColor(color, "Button", "color");
+  return `#${[red * fraction, green * fraction, blue * fraction, alpha]
+    .map((channel) => Math.round(channel).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/**
+ * One Pressable and one Text; native overlays keep interaction live while JS is
+ * busy. A reserved transparent border makes the focus ring layout-neutral.
+ */
+export function Button(props: ButtonProps): ReactNode {
+  if (typeof props.title !== "string")
+    throw new TypeError("Button title must be a string");
+  if (props.disabled !== undefined && typeof props.disabled !== "boolean")
+    throw new TypeError("Button disabled must be boolean");
+  const disabled = props.disabled === true;
+  const color = props.color ?? ACCENT;
+  const button: PressableProps = {
+    accessibilityRole: "button",
+    accessibilityLabel: props.accessibilityLabel ?? props.title,
+    accessibilityState: { disabled },
+    focusable: !disabled,
+    style: [
+      buttonStyles.body,
+      { backgroundColor: color },
+      disabled && styles.disabled,
+    ],
+  };
+  if (!disabled) {
+    if (props.onPress !== undefined) button.onPress = props.onPress;
+    button.hoverStyle = { backgroundColor: buttonShade(color, 0.9) };
+    button.pressedStyle = { backgroundColor: buttonShade(color, 0.8) };
+    button.focusStyle = { borderColor: "#99caff" };
+  }
+  if (props["aria-label"] !== undefined)
+    button["aria-label"] = props["aria-label"];
+  if (props.accessibilityHint !== undefined)
+    button.accessibilityHint = props.accessibilityHint;
+  if (props.tooltip !== undefined) button.tooltip = props.tooltip;
+  return createElement(
+    Pressable,
+    button,
+    createElement(Text, { style: buttonStyles.title }, props.title),
+  );
+}

@@ -11,7 +11,7 @@ import { batchSchema } from "./protocol.schema.js";
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
 // these tests see exactly the batches native would receive.
 const source = `import React, {Activity, useState} from 'react';
-import {createRoot, ActivityIndicator, Checkbox, ProgressBar, Slider, Switch, Text, View} from './src/index.ts';
+import {createRoot, ActivityIndicator, Button, Checkbox, ProgressBar, Slider, Switch, Text, View} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 const label = (text) => text === undefined ? undefined : h(Text, null, text);
@@ -30,6 +30,7 @@ globalThis.api = {
   sliderState(props) {root.render(h(SliderState, props))},
   slider(props, mode) { root.render(mode === "unmount" ? null : h(View, {hidden: mode === "hidden"}, h(Activity, {mode: mode === "activity" ? "hidden" : "visible"}, h(Slider, props)))) },
   indicator(props) { root.render(h(ActivityIndicator, props)) },
+  button(props) { root.render(h(Button, props)) },
   progress(props) { root.render(h(ProgressBar, props)) },
   checkbox(props, text) { root.render(h(Checkbox, props, label(text))) },
   switch(props, text) { root.render(h(Switch, props, label(text))) },
@@ -56,12 +57,13 @@ interface Api {
   sliderState(props: Props): void;
   controlledSliderState(props: Props): void;
   indicator(props: Props): void;
+  button(props: Props): void;
   progress(props: Props): void;
   checkbox(props: Props, text?: string): void;
   switch(props: Props, text?: string): void;
 }
 
-function realm() {
+function realm(bundle = script) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
@@ -111,7 +113,7 @@ function realm() {
     queueMicrotask: schedule,
   };
   globals.globalThis = globals;
-  runInContext(script, createContext(globals));
+  runInContext(bundle, createContext(globals));
   const api = globals.api as Api;
   /** Runs every queued task: one render becomes at most one committed batch. */
   function drain() {
@@ -123,6 +125,7 @@ function realm() {
       entry[1]();
     }
   }
+  drain();
   return {
     batches,
     errors,
@@ -1526,5 +1529,229 @@ test("ProgressBar updates are one batch per commit and equal rerenders send noth
   runtime.render("progress", { ...props(), value: 1 });
   runtime.render("progress", { ...props(), value: 1.0000001 });
   expect(runtime.batches).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("Button creates one focusable Pressable with one white Text and native overlays", () => {
+  const runtime = realm();
+  runtime.render("button", { title: "Save", onPress() {} });
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  const batch = runtime.batches[0];
+  const button = find(batch, role("button"));
+  expect(created(batch).get(button)).toMatchObject({
+    press: true,
+    focusable: true,
+    style: {
+      background: BLUE,
+      border_radius: 6,
+      padding: [4, 12, 4, 12],
+      border_width: 2,
+    },
+    hover_style: { background: [0, 110, 230, 255] },
+    pressed_style: { background: [0, 98, 204, 255] },
+    focus_style: { border_color: [153, 202, 255, 255] },
+    accessibility: { role: "button", label: "Save" },
+  });
+  const creates = batch?.ops.filter((op) => op.op === "create");
+  expect(creates).toHaveLength(3);
+  const text = creates?.find((op) => "text" in op.kind);
+  const raw = creates?.find((op) => "raw" in op.kind);
+  expect(text).toMatchObject({ kind: { text: { style: { color: WHITE } } } });
+  expect(raw).toMatchObject({ kind: { raw: "Save" } });
+  expect(batch?.ops).toContainEqual({
+    op: "append",
+    parent: button,
+    child: text?.id,
+  });
+  expect(batch?.ops).toContainEqual({
+    op: "append",
+    parent: text?.id,
+    child: raw?.id,
+  });
+});
+
+test("Button native press uses the current handler, equal rerenders emit nothing, and disabled drops queued presses", () => {
+  const runtime = realm();
+  const presses: string[] = [];
+  runtime.render("button", {
+    title: "Save",
+    onPress: () => presses.push("first"),
+  });
+  const button = find(runtime.batches[0], role("button"));
+  runtime.press(button);
+  runtime.render("button", {
+    title: "Save",
+    onPress: () => presses.push("second"),
+  });
+  expect(runtime.batches).toHaveLength(1);
+  runtime.press(button);
+  expect(presses).toEqual(["first", "second"]);
+  runtime.render("button", {
+    title: "Save",
+    disabled: true,
+    onPress: () => presses.push("disabled"),
+  });
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: button,
+      props: {
+        style: {
+          set: expect.objectContaining({ opacity: 0.5, cursor: "default" }),
+        },
+        hover_style: "reset",
+        pressed_style: "reset",
+        focus_style: "reset",
+        press: { set: false },
+        focusable: { set: false },
+        accessibility: {
+          set: { role: "button", label: "Save", state: { disabled: true } },
+        },
+      },
+    },
+  ]);
+  runtime.press(button);
+  expect(presses).toEqual(["first", "second"]);
+  runtime.render("button", {
+    title: "Save",
+    onPress: () => presses.push("enabled again"),
+  });
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "patch",
+      id: button,
+      props: {
+        style: { set: expect.objectContaining({ background: BLUE }) },
+        hover_style: { set: { background: [0, 110, 230, 255] } },
+        pressed_style: { set: { background: [0, 98, 204, 255] } },
+        focus_style: { set: { border_color: [153, 202, 255, 255] } },
+        press: { set: true },
+        focusable: { set: true },
+        accessibility: { set: { role: "button", label: "Save" } },
+      },
+    },
+  ]);
+  runtime.press(button);
+  expect(presses).toEqual(["first", "second", "enabled again"]);
+  const fresh = realm();
+  fresh.render("button", { title: "Save", disabled: true, onPress() {} });
+  const declaration = created(fresh.batches[0]).get(
+    find(fresh.batches[0], role("button")),
+  );
+  for (const key of [
+    "press",
+    "focusable",
+    "hover_style",
+    "pressed_style",
+    "focus_style",
+  ])
+    expect(declaration).not.toHaveProperty(key);
+  expect(declaration).toMatchObject({
+    style: { opacity: 0.5 },
+    accessibility: { state: { disabled: true } },
+  });
+});
+
+test("Button labels follow ARIA, explicit label, then title precedence and carry hint/tooltip", () => {
+  for (const [labels, expected] of [
+    [{}, "Save"],
+    [{ accessibilityLabel: "Save document" }, "Save document"],
+    [{ accessibilityLabel: "ignored", "aria-label": "Store" }, "Store"],
+  ] as const) {
+    const runtime = realm();
+    runtime.render("button", {
+      title: "Save",
+      ...labels,
+      accessibilityHint: "Writes the file",
+      tooltip: "Save (⌘S)",
+    });
+    expect(
+      created(runtime.batches[0]).get(find(runtime.batches[0], role("button"))),
+    ).toMatchObject({
+      accessibility: {
+        label: expected,
+        hint: "Writes the file",
+        tooltip: "Save (⌘S)",
+      },
+    });
+  }
+});
+
+test("Button darkens custom accents and ignores arbitrary untyped props", () => {
+  const runtime = realm();
+  runtime.render("button", {
+    title: "Custom",
+    color: "#80402080",
+    children: "wrong",
+    style: { width: 999 },
+    accessibilityRole: "none",
+    focusable: false,
+    onContextMenu() {},
+  });
+  const declaration = created(runtime.batches[0]).get(
+    find(runtime.batches[0], role("button")),
+  );
+  expect(declaration).toMatchObject({
+    focusable: true,
+    style: { background: [128, 64, 32, 128] },
+    hover_style: { background: [115, 58, 29, 128] },
+    pressed_style: { background: [102, 51, 26, 128] },
+  });
+  expect(declaration).not.toHaveProperty("context_menu");
+  expect(declaration?.style).not.toHaveProperty("width");
+  expect(JSON.stringify(runtime.batches)).not.toContain("wrong");
+});
+
+test("Button rejects malformed titles, disabled flags and colors before emitting", () => {
+  for (const props of [
+    {},
+    { title: 42 },
+    { title: "Save", disabled: "yes" },
+    { title: "Save", color: "bad" },
+    { title: "Save", color: "bad", disabled: true },
+  ]) {
+    const runtime = realm();
+    runtime.render("button", props);
+    expect(runtime.batches).toEqual([]);
+    expect(runtime.errors).not.toHaveLength(0);
+  }
+});
+
+test("gallery Button card mounts and activates only enabled buttons", async () => {
+  const compiledGallery = await build({
+    entryPoints: [
+      new URL("../../../examples/gallery/src/index.tsx", import.meta.url)
+        .pathname,
+    ],
+    bundle: true,
+    write: false,
+    format: "iife",
+    platform: "neutral",
+    target: "es2023",
+    jsx: "automatic",
+    define: hostDefines(false),
+    plugins: hostPlugins(),
+  });
+  const runtime = realm(compiledGallery.outputFiles[0]?.text);
+  expect(runtime.errors).toEqual([]);
+  const batch = runtime.batches[0];
+  const labelled = (label: string) =>
+    find(
+      batch,
+      (props) =>
+        (props.accessibility as { label?: string } | undefined)?.label ===
+        label,
+    );
+  const enabled = labelled("Press button");
+  labelled("Custom accent");
+  const disabled = labelled("Disabled button");
+  expect(JSON.stringify(batch)).toContain("22 · Button");
+  runtime.press(disabled);
+  expect(runtime.batches).toHaveLength(1);
+  runtime.press(enabled);
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain("Button presses: 1");
   expect(runtime.errors).toEqual([]);
 });
