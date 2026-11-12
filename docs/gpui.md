@@ -1463,3 +1463,10 @@ whole-frame probe (including apply/layout/paint, not isolated validation).
 This stage leaves modal blocking, focus scope and accessibility publication
 unchanged. MENU-S3 will generalise blocking and dismissal; MENU-S4 owns focus
 and keyboard, and MENU-S7 owns accessible popover geometry/publication.
+
+## Enter auto-repeat (ENTER-REPEAT)
+
+A focused pressable node activates on a non-repeat Enter key-down. Holding Enter
+still delivers repeat `key_down` events to JS, but posts no additional `press`;
+releasing and pressing Enter again activates again. TextInput submit behavior is
+unchanged: repeated Enter key-downs can still submit.

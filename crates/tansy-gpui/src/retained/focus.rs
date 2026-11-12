@@ -565,7 +565,7 @@ impl Renderer {
             if name == "tab" {
                 self.tab(tree, modifiers.shift);
             } else if let Some(node) = target.filter(|&id| tree.get(id).is_some_and(activates)) {
-                if name == "enter" {
+                if name == "enter" && !repeat {
                     self.focus.events.push(Event {
                         node,
                         kind: EventKind::Press,

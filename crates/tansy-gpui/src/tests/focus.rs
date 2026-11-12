@@ -127,6 +127,95 @@ fn pointer_keyboard_visibility_activation_and_focus_loss() -> TestResult {
 }
 
 #[test]
+fn held_enter_presses_once_and_preserves_repeat_key_events() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut native = mounted(
+        events.clone(),
+        vec![view(65536, focusable()), append(0, 65536)],
+    )?;
+    key(&mut native, "tab", false);
+    events.borrow_mut().clear();
+    let modifiers = Modifiers::default();
+    let enter = tansy_core::Key::new("enter".into())?;
+    native.key("enter", modifiers, true, false);
+    for _ in 0..3 {
+        native.key("enter", modifiers, true, true);
+    }
+    assert_eq!(
+        *events.borrow(),
+        vec![
+            Event {
+                node: id(65536),
+                kind: EventKind::KeyDown {
+                    key: enter.clone(),
+                    modifiers,
+                    repeat: false,
+                },
+            },
+            Event {
+                node: id(65536),
+                kind: EventKind::Press,
+            },
+        ]
+        .into_iter()
+        .chain((0..3).map(|_| Event {
+            node: id(65536),
+            kind: EventKind::KeyDown {
+                key: enter.clone(),
+                modifiers,
+                repeat: true,
+            },
+        }))
+        .collect::<Vec<_>>()
+    );
+    native.key("enter", modifiers, false, false);
+    key(&mut native, "enter", false);
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|event| event.kind == EventKind::Press)
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn held_enter_on_text_input_keeps_existing_repeat_submit_behavior() -> TestResult {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut native = mounted(
+        events.clone(),
+        vec![
+            Op::Create {
+                id: id(65536),
+                kind: Kind::TextInput(Box::new(tansy_core::TextInputProps {
+                    submit: true,
+                    props: focusable(),
+                    ..tansy_core::TextInputProps::default()
+                })),
+            },
+            append(0, 65536),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    events.borrow_mut().clear();
+    for repeat in [false, true, true, true] {
+        native.key("enter", Modifiers::default(), true, repeat);
+    }
+    let recorded = events.borrow();
+    assert_eq!(
+        recorded
+            .iter()
+            .filter(|event| event.kind == EventKind::Submit)
+            .count(),
+        4
+    );
+    assert!(!recorded.iter().any(|event| event.kind == EventKind::Press));
+    Ok(())
+}
+
+#[test]
 fn focus_loss_self_ancestor_detach_destroy_and_space_cancellation() -> TestResult {
     for loss in 0..4 {
         let events = Rc::new(RefCell::new(Vec::new()));

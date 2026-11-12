@@ -768,7 +768,8 @@ Native focus and keyboard behavior follows these rules.
   in the next modal, or clear focus when no modal remains. Closing a lower modal
   splices return targets through its saved target, preserving page restoration.
   Blur precedes focus, after the batch's input replies and slider events.
-- **Activation:** on a focused node with `press`, Enter delivers press on key-down.
+- **Activation:** on a focused node with `press`, Enter delivers press
+  on a non-repeat key-down.
   Space applies pressed state on key-down and delivers press on key-up only if
   focus has not moved. A focused TextInput is never activated by keys: Enter
   submits and Space types a space, with no press and no pressed state. A pointer
