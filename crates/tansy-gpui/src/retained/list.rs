@@ -494,6 +494,105 @@ fn rebind(
     (collapse_edits, identities)
 }
 
+/// The adjacent logical row a traversal must wait on when it moves from mounted
+/// direct `row` of windowed `list` to `following`, inside another mounted row that
+/// is not logically adjacent. Mounted children are in logical order, so every row
+/// strictly between the two is unmounted. O(depth of `following`).
+fn traversal_gap(
+    state: &Windowed,
+    tree: &Tree,
+    list: NodeId,
+    row: NodeRef<'_>,
+    following: NodeRef<'_>,
+    reverse: bool,
+) -> Option<u32> {
+    let next = list_row_of(tree, list, Some(following.id()))
+        .unwrap_or_else(|| unreachable!("`following` is a proper descendant of the list"));
+    if next == row.id() {
+        return None;
+    }
+    let from = bound_row(state, row.id()).0;
+    let to = bound_row(state, next).0;
+    debug_assert!(
+        (to > from) != reverse,
+        "mounted rows are bound in logical order"
+    );
+    if reverse {
+        (from > to && from - to > 1).then(|| from - 1)
+    } else {
+        (to > from && to - from > 1).then(|| from + 1)
+    }
+}
+
+/// How a reveal moves one list along its main axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ListReveal {
+    /// Scroll to this logical offset; the current one when the target is in view.
+    Offset(f64),
+    /// The target lies in the header pinned at the current offset, presented
+    /// `translation` logical points after its natural position. The offset stays, so
+    /// the header is never scrolled back to its natural position.
+    Pinned { translation: f64 },
+}
+
+/// The rule every reveal shares without sticky headers: a span that starts before
+/// the viewport or is longer than it aligns its start, one that ends after it its end.
+fn natural_reveal(start: f64, end: f64, current: f64, viewport: f64) -> f64 {
+    if start < current || end - start > viewport {
+        start
+    } else if end > current + viewport {
+        end - viewport
+    } else {
+        current
+    }
+}
+
+/// Main-axis leading coordinate and length of a placement's clipped occupancy.
+fn occupied_main(placement: super::list_sticky::StickyPlacement, horizontal: bool) -> (f64, f64) {
+    let occupied = placement.occupied;
+    if horizontal {
+        (occupied.x, occupied.width)
+    } else {
+        (occupied.y, occupied.height)
+    }
+}
+
+/// Natural start of logical `row`, mounted or not; metadata rows are validated.
+fn logical_start(
+    index: &RowIndex,
+    windowed: Option<&Windowed>,
+    row: LogicalRow,
+    geometry: ListGeometry,
+) -> f64 {
+    windowed.map_or_else(
+        || {
+            let node = index
+                .logical_node(row)
+                .unwrap_or_else(|| unreachable!("mounted lists index every logical row"));
+            row_start(index, node, geometry)
+        },
+        |state| row_start(&state.rows, row, geometry),
+    )
+}
+
+/// Layout extent of logical `row`, mounted or not (remembered or estimated if not).
+fn logical_extent(
+    index: &RowIndex,
+    windowed: Option<&Windowed>,
+    row: LogicalRow,
+    geometry: ListGeometry,
+) -> f64 {
+    windowed.map_or_else(
+        || {
+            let node = index
+                .logical_node(row)
+                .unwrap_or_else(|| unreachable!("mounted lists index every logical row"));
+            row_extent(index, node, geometry)
+        },
+        |state| row_extent(&state.rows, row, geometry),
+    )
+}
+
 /// Logical row of mounted direct row `id` of a windowed list.
 fn bound_row(state: &Windowed, id: NodeId) -> LogicalRow {
     *state
@@ -513,7 +612,10 @@ fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
 }
 
 impl Renderer {
-    /// Intercepts only traversal out of a mounted edge, never gaps between runs.
+    /// Intercepts traversal out of a mounted edge, and traversal between two mounted
+    /// rows of one list whose logical indices are not adjacent (a distant sticky or
+    /// focus pin beside the reservoir): either way it waits on the adjacent logical
+    /// row instead of skipping the unmounted ones. Only while focus is in that list.
     pub(super) fn traversal_at_edge(
         &self,
         tree: &Tree,
@@ -528,15 +630,26 @@ impl Renderer {
         while let Some(parent) = cursor.parent() {
             if let Some(state) = self.windowed_lists.get(&parent.id())
                 && list_row_of(tree, parent.id(), self.focus.target).is_some()
-                && (following.id() == parent.id()
-                    || !super::focus::descendant_of(following, parent.id()))
                 && let Some(declaration) = tree.list_rows(parent.id())
             {
-                let index = if reverse {
-                    declaration.mounted().first()?.start.checked_sub(1)?
+                let leaves = following.id() == parent.id()
+                    || !super::focus::descendant_of(following, parent.id());
+                let index = if leaves {
+                    if reverse {
+                        declaration.mounted().first()?.start.checked_sub(1)?
+                    } else {
+                        let run = declaration.mounted().last()?;
+                        run.start + run.count
+                    }
+                } else if let Some(index) =
+                    traversal_gap(state, tree, parent.id(), cursor, following, reverse)
+                {
+                    index
                 } else {
-                    let run = declaration.mounted().last()?;
-                    run.start + run.count
+                    // Same row or the adjacent row: an enclosing list cannot see a gap
+                    // either, since both rows lie in one of its rows.
+                    cursor = parent;
+                    continue;
                 };
                 let traversal = super::focus::PendingTraversal {
                     list: parent.id(),
@@ -594,11 +707,17 @@ impl Renderer {
         let start = row_start(&state.rows, traversal.index, geometry);
         let end = start + row_extent(&state.rows, traversal.index, geometry);
         let offset = main_axis(self.list_offset(traversal.list), geometry.axis);
-        let viewport = f64::from(geometry.viewport);
-        let desired = if start < offset || end - start > viewport {
-            start
-        } else {
-            offset.max(end - viewport)
+        let desired = match self.sticky_reveal(
+            tree,
+            traversal.list,
+            geometry,
+            traversal.index,
+            start,
+            end,
+            offset,
+        ) {
+            ListReveal::Offset(desired) => desired,
+            ListReveal::Pinned { .. } => offset,
         };
         if let Some(scroll) = self.nodes.get_mut(slot).scroll.as_deref_mut() {
             scroll.place_logical(along(geometry.axis, desired));
@@ -2117,60 +2236,188 @@ impl Renderer {
     /// reveal target is in view, with the rule `reveal` applies to laid-out
     /// boxes: a row that starts before the viewport or is longer than it is aligned
     /// to its start, a row that ends after it to its end. Rows already in view and
-    /// targets outside this list leave the offset unchanged.
+    /// targets outside this list leave the offset unchanged. A pinned sticky header
+    /// shortens the viewport as `sticky_reveal` describes.
     fn reveal_list_row(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
-        let ListGeometry {
-            horizontal,
-            viewport,
-            ..
-        } = geometry;
-        if let Some(target) = self.focus.reveal {
-            let mut child = live(tree, target);
-            while let Some(parent) = child.parent() {
-                if parent.id() == self.nodes.get(slot).id {
-                    let index = self
-                        .list_indices
-                        .get(&self.nodes.get(slot).id)
-                        .unwrap_or_else(|| unreachable!("list index"));
-                    let position = self.mounted_row_start(parent.id(), child.id(), index, geometry);
-                    let extent = self.mounted_row_extent(parent.id(), child.id(), index, geometry);
-                    let scroll = self
-                        .nodes
-                        .get_mut(slot)
-                        .scroll
-                        .as_mut()
-                        .unwrap_or_else(|| unreachable!("lists scroll"));
-                    let current = if horizontal {
-                        scroll.logical_offset().x
-                    } else {
-                        scroll.logical_offset().y
-                    };
-                    let start = position;
-                    let end = position + extent;
-                    let desired = if start < current || end - start > f64::from(viewport) {
-                        start
-                    } else if end > current + f64::from(viewport) {
-                        end - f64::from(viewport)
-                    } else {
-                        current
-                    };
-                    let mut delta = if horizontal {
-                        LogicalAxes {
-                            x: current - desired,
-                            y: 0.0,
-                        }
-                    } else {
-                        LogicalAxes {
-                            x: 0.0,
-                            y: current - desired,
-                        }
-                    };
-                    scroll.consume(&mut delta);
-                    break;
-                }
-                child = parent;
-            }
+        let Some(target) = self.focus.reveal else {
+            return;
+        };
+        let id = self.nodes.get(slot).id;
+        let Some(child) = list_row_of(tree, id, Some(target)) else {
+            return;
+        };
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let start = self.mounted_row_start(id, child, index, geometry);
+        let end = start + self.mounted_row_extent(id, child, index, geometry);
+        let row = self.mounted_logical_row(id, child);
+        let current = main_axis(self.list_offset(id), geometry.axis);
+        let desired = match self.sticky_reveal(tree, id, geometry, row, start, end, current) {
+            ListReveal::Offset(desired) => desired,
+            ListReveal::Pinned { .. } => current,
+        };
+        let scroll = self
+            .nodes
+            .get_mut(slot)
+            .scroll
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("lists scroll"));
+        scroll.consume(&mut along(geometry.axis, current - desired));
+    }
+
+    /// Logical row of mounted direct row `row` of list `list`: its binding in a
+    /// windowed list, its core position otherwise (the row metadata's index space).
+    fn mounted_logical_row(&self, list: NodeId, row: NodeId) -> LogicalRow {
+        self.windowed_lists.get(&list).map_or_else(
+            || {
+                let position = self
+                    .list_indices
+                    .get(&list)
+                    .and_then(|index| index.core_position(row))
+                    .unwrap_or_else(|| unreachable!("mounted rows are indexed"));
+                LogicalRow(u32::try_from(position).unwrap_or_else(|_| unreachable!("core row cap")))
+            },
+            |state| bound_row(state, row),
+        )
+    }
+
+    /// Main-axis reveal of `list` for a span at `start` with `length` inside its
+    /// direct `row`, in row-prefix coordinates, so the laid-out reveal agrees with
+    /// `reveal_list_row`. `None` for a list without row metadata, whose caller keeps
+    /// its own unchanged rule.
+    pub(super) fn list_reveal(
+        &mut self,
+        tree: &Tree,
+        list: Slot,
+        row: Slot,
+        start: f64,
+        length: f64,
+    ) -> Option<ListReveal> {
+        let id = self.nodes.get(list).id;
+        if props(live(tree, id))
+            .and_then(|props| props.list.as_deref())
+            .is_none_or(|config| config.row_metadata.is_empty())
+        {
+            return None;
         }
+        let geometry = self.list_geometry(tree, list, self.scale.unwrap_or(1.0));
+        let logical = self.mounted_logical_row(id, self.nodes.get(row).id);
+        let current = main_axis(self.list_offset(id), geometry.axis);
+        Some(self.sticky_reveal(tree, id, geometry, logical, start, start + length, current))
+    }
+
+    /// Offset that reveals main-axis span `[start, end)` of logical `row` of list `id`
+    /// (row-prefix coordinates) from offset `current`.
+    ///
+    /// Without row metadata this is exactly the natural rule. With it, the header
+    /// pinned at a candidate offset reserves its clipped occupied leading length:
+    /// the target must start at or after the header's trailing edge. Each candidate
+    /// recomputes the header that applies at *that* offset (current, end-aligned,
+    /// leading-aligned), so a reveal across a section boundary uses the proposed
+    /// position's header. The leading-aligned offset is closed form inside the
+    /// target's section `h`: `start - padding_start - extent(h)`, where `h` pins at
+    /// origin zero because the next boundary starts after the target. At most three
+    /// placement evaluations, each O(log H + log N); never a walk across headers.
+    /// A target inside the pinned header keeps the offset (`Pinned`); a header that
+    /// fills the viewport leaves the natural leading alignment, with no claim that the
+    /// target becomes visible.
+    #[allow(clippy::too_many_arguments)] // Each argument is a distinct reveal input.
+    fn sticky_reveal(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        row: LogicalRow,
+        start: f64,
+        end: f64,
+        current: f64,
+    ) -> ListReveal {
+        let viewport = f64::from(geometry.viewport);
+        let natural = natural_reveal(start, end, current, viewport);
+        let metadata = &props(live(tree, id))
+            .and_then(|props| props.list.as_deref())
+            .unwrap_or_else(|| unreachable!("realized list config"))
+            .row_metadata;
+        let index = self
+            .list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        // A commit may have replaced the table since the last placement; synchronizing
+        // here is the same identity check `update_sticky` repeats after the reveal.
+        super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
+        let Some(mut sticky) = index.sticky.take() else {
+            return ListReveal::Offset(natural);
+        };
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let windowed = self.windowed_lists.get(&id);
+        let scale = self.scale.unwrap_or(1.0);
+        let padding_start = f64::from(geometry.start);
+        let marker = sticky.index.active(row);
+        let mut at = |offset: f64| {
+            sticky_placement(&mut sticky.index, index, windowed, geometry, offset, scale)
+        };
+        // First point at or after which a target is not under another row's header.
+        let usable = |placement: Option<super::list_sticky::StickyPlacement>, offset: f64| {
+            placement
+                .filter(|placement| placement.row != row)
+                .map(|placement| occupied_main(placement, geometry.horizontal))
+                .filter(|&(_, length)| length > 0.0)
+                .map_or(offset, |(leading, length)| {
+                    offset + padding_start + leading + length
+                })
+        };
+        let now = at(current);
+        let reveal = if let Some(pinned) = now.filter(|placement| {
+            placement.row == row && occupied_main(*placement, geometry.horizontal).1 > 0.0
+        }) {
+            ListReveal::Pinned {
+                translation: current + padding_start + pinned.origin
+                    - logical_start(index, windowed, row, geometry),
+            }
+        } else if start >= usable(now, current) && end <= current + viewport {
+            ListReveal::Offset(current)
+        } else {
+            let leading = match marker {
+                // The marker itself: its natural start is its pinned origin.
+                Some(marker) if marker == row => {
+                    logical_start(index, windowed, row, geometry) - padding_start
+                }
+                Some(marker) => {
+                    let extent = logical_extent(index, windowed, marker, geometry);
+                    let aligned = start - padding_start - extent;
+                    // Verifies the closed form: a hidden, empty or viewport-filling
+                    // header cannot reserve space, so the natural alignment remains.
+                    if padding_start + extent < viewport
+                        && at(aligned).is_some_and(|placement| placement.row == marker)
+                    {
+                        aligned
+                    } else {
+                        start
+                    }
+                }
+                None => start,
+            };
+            if start < usable(now, current) {
+                ListReveal::Offset(leading)
+            } else {
+                let trailing = end - viewport;
+                if start >= usable(at(trailing), trailing) {
+                    ListReveal::Offset(trailing)
+                } else {
+                    ListReveal::Offset(leading)
+                }
+            }
+        };
+        self.list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"))
+            .sticky = Some(sticky);
+        reveal
     }
 
     /// Clamps list `slot`'s offset, applies a pending reveal into it, then releases
@@ -3746,12 +3993,9 @@ impl Renderer {
         }
         let current = main_axis(self.list_offset(list), geometry.axis);
         let end = start + row_extent(&logical.rows, row, geometry);
-        let desired = if start < current || end - start > f64::from(geometry.viewport) {
-            start
-        } else if end > current + f64::from(geometry.viewport) {
-            end - f64::from(geometry.viewport)
-        } else {
-            current
+        let desired = match self.sticky_reveal(tree, list, geometry, row, start, end, current) {
+            ListReveal::Offset(desired) => desired,
+            ListReveal::Pinned { .. } => current,
         };
         let scroll = self
             .nodes

@@ -541,7 +541,10 @@ to the key-down target, as for every key). A primary pointer press, wheel input,
 any other focus change, opening a modal, hiding or destroying the list, or a
 count change that removes the destination cancels the wait; pointer motion alone
 does not, so hovering never abandons a keyboard traversal. At the last logical
-row Tab leaves the list as usual.
+row Tab leaves the list as usual. A step between two mounted rows whose logical
+indices are not adjacent (a distant sticky-header or focus pin beside the mounted
+window) waits the same way on the adjacent logical row, so Tab never skips
+unmounted rows inside the list.
 
 #### Accessibility
 

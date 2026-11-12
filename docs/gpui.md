@@ -1270,3 +1270,77 @@ live Swift AX-tool frames/order/uniqueness/actions against the painted SEC-7 hea
 and test VoiceOver navigation and announcements. macOS VoiceOver counts published
 children rather than honoring logical set-size fields; neither complete spoken logical
 counts nor announcements on every wheel scroll are guaranteed.
+
+## Sticky-aware Tab and focus reveal (SEC-8)
+
+**Gap-aware Tab.** `traversal_at_edge` (`list.rs`) intercepted only traversal out of
+a windowed list's mounted edges. A distant header pin (or focus pin) leaves a logical
+gap between two mounted siblings, and Tab from the pin jumped over it to the
+reservoir. While focus is inside the list, a step from mounted row `i` into another
+mounted row `j` of the same list now waits when `|j - i| > 1`
+(`traversal_gap`). The wait targets `i + 1` (Tab) or `i - 1` (Shift+Tab) through
+the existing `PendingTraversal`. The request, placeholder reveal, consumed repeat
+Tabs, key-up routing and cancellation rules are unchanged. Mounted children are
+in logical order, so every row strictly between them is unmounted. The check costs
+one ancestor walk from `following` to its row and two binding lookups, only when a
+step crosses rows. When the destination row mounts without a focusable node, the
+continuation can wait again at the next gap or edge. Headers stay unfocusable;
+their descendants use normal focusability. There is one tree node per header, so
+each header is visited once, in logical order. No overlay node enters focus order.
+As with the edge rule, entering a windowed list from outside does not wait.
+`docs/protocol.md` "Tab at the mounted edge" describes only edges; it needs one
+sentence for gaps (shared file, not edited here).
+
+**Sticky-aware reveal.** All four reveal decisions call `Renderer::sticky_reveal`:
+`reveal_list_row`, `reveal_traversal`, `reveal_placeholder`, and
+`reveal_rect` through `list_reveal` for each list ancestor. A list without row
+metadata keeps the natural rule bit for bit; `reveal_rect` does not call it at all.
+Otherwise, for a target span `[a, b)` of logical row `r`, in row-prefix
+coordinates, at offset `s` with viewport `V` and leading padding `p`:
+
+- `placement(s)` is `sticky_placement` evaluated at the candidate offset `s`. It is
+  the same function and clip that SEC-5 and SEC-6 publish.
+- `usable(s) = s + p + lead + len` when `placement(s)` names a row other than `r`
+  with clipped main-axis occupancy `len > 0` starting at `lead` (relative to the
+  leading padding edge). Otherwise `usable(s) = s`.
+- If the header pinned at the current offset is `r` itself and occupies a positive
+  length, the result is `Pinned`. The offset stays (no scroll back to the header's
+  natural start). `reveal_rect` replaces the natural main-axis position with the
+  translated one, `s + p + origin`, for outer scroll containers.
+- If `a >= usable(s)` and `b <= s + V`, the target is in view and the offset stays.
+- Leading alignment: let `h = active(r)`, the target's section marker. If `h == r`,
+  the offset is `start(h) - p`, where the header's natural position equals its
+  pinned one. Otherwise it is `a - p - extent(h)`, accepted only when
+  `p + extent(h) < V` and `placement` at that offset names `h`. That offset puts the
+  leading edge at `a - extent(h)`, inside `h`'s section. The next boundary starts
+  after `a`, so `h` pins at origin 0 and the formula is exact (piecewise linear in
+  the header extent and next-boundary prefix). A hidden, zero-extent or
+  viewport-filling header, or no marker, falls back to the natural `a`.
+- If `a < usable(s)`, the target is above or covered: use the leading alignment.
+  Otherwise the target ends past the viewport. Try `t = b - V`, re-evaluating the
+  header that applies at `t`. Accept `t` when `a >= usable(t)`, else use the leading
+  alignment (a long row aligns its leading edge to the usable edge).
+
+At most three `sticky_placement` evaluations run per reveal decision, each
+O(log H + log N). There is no walk across headers, and scroll clamping applies
+afterwards as before. Reveal decisions run only while a reveal or traversal is
+pending, so quiet frames do no extra work. `sticky_placement` refreshes the
+governing marker's drawable bit, the same idempotent update `update_sticky` makes.
+`sticky_reveal` first runs the metadata identity synchronization that
+`update_sticky` repeats, so a reveal in the frame after a table replacement never
+reads the old table.
+
+If a header fills the viewport, focus is kept and the target's leading edge aligns
+naturally to the viewport start, under the header. Nothing claims the target is
+visible. A target inside a pinned header that is pushed partly off screen keeps the
+offset too. Anchoring is unchanged: restore runs before `reveal_list_row` in
+`layout_list`, so an explicit focus reveal wins. Anchors never use the pinned
+origin.
+
+**Pinned-header bounds.** The translated main-axis start of a pinned header,
+relative to the list's inner border edge, is `p + origin` logical points (`origin`
+from `StickyPlacement`). Its cross axis keeps the natural row position. This matches
+`record_sticky` in `paint.rs` (`leading = parent + border + padding`, absolute
+main-axis start `leading + origin * scale`) and the accessibility bounds of SEC-12.
+Focus-ring painting and caret/IME bounds of a focused descendant inside the pinned
+header come from the paint path, not from the reveal.

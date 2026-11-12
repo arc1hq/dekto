@@ -422,6 +422,8 @@ impl Renderer {
         let mut parent = self.nodes.get(slot).parent;
         while let Some(slot) = parent {
             let list = self.is_list(slot);
+            // A list with row metadata decides its own main axis (sticky headers).
+            let mut list_reveal = None;
             if list {
                 let (horizontal, start) = self.logical_row_start(tree, slot, child);
                 let row = self.layout.row_placement(self.nodes.get(child).layout);
@@ -433,6 +435,22 @@ impl Renderer {
                 } else {
                     top += start + logical(border.top) - logical(row.y);
                 }
+                let (main_start, main_length) = if horizontal {
+                    (left - logical(border.left), width)
+                } else {
+                    (top - logical(border.top), height)
+                };
+                let reveal = self.list_reveal(tree, slot, child, main_start, main_length);
+                // A target in the pinned header is presented at its translated
+                // position, which outer scroll containers must reveal instead.
+                if let Some(super::list::ListReveal::Pinned { translation }) = reveal {
+                    if horizontal {
+                        left += translation;
+                    } else {
+                        top += translation;
+                    }
+                }
+                list_reveal = reveal.map(|reveal| (horizontal, reveal));
             }
             let placement = self.placement(slot);
             let state = self.nodes.get_mut(slot);
@@ -463,6 +481,20 @@ impl Renderer {
                         offset.y,
                     ),
                 };
+                // The list decides its main axis itself: a pinned header shortens the
+                // viewport, and a target inside that header keeps the offset.
+                if let Some((horizontal, reveal)) = list_reveal {
+                    let current = if horizontal { offset.x } else { offset.y };
+                    let main = match reveal {
+                        super::list::ListReveal::Offset(desired) => current - desired,
+                        super::list::ListReveal::Pinned { .. } => 0.0,
+                    };
+                    if horizontal {
+                        delta.x = main;
+                    } else {
+                        delta.y = main;
+                    }
+                }
                 moved = if list {
                     scroll.consume(&mut delta)
                 } else {
