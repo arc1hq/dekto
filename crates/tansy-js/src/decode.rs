@@ -222,6 +222,7 @@ pub(crate) struct Keys {
     hidden: Persistent<Atom<'static>>,
     press: Persistent<Atom<'static>>,
     context_menu: Persistent<Atom<'static>>,
+    selectable: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
     layer: Persistent<Atom<'static>>,
     popover: Persistent<Atom<'static>>,
@@ -377,6 +378,7 @@ impl Keys {
             hidden: key("hidden")?,
             press: key("press")?,
             context_menu: key("context_menu")?,
+            selectable: key("selectable")?,
             list: key("list")?,
             layer: key("layer")?,
             popover: key("popover")?,
@@ -961,6 +963,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.focusable,
             &self.keys.accessibility,
             &self.keys.context_menu,
+            &self.keys.selectable,
         ];
         // Presence bits of `accessibility` and `context_menu` in each shape's list.
         let (allowed, accessibility, context_menu): (&[&Persistent<Atom<'static>>], u32, u32) =
@@ -971,6 +974,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         let (object, present) = self.scan(value, allowed)?;
         let mut props = self.common_props(&object, present, scrollable, false)?;
         props.accessibility = self.declaration(&object, present, accessibility)?;
+        if matches!(scrollable, Scrollable::No) && present & (1 << 9) != 0 {
+            props.selectable = boolean(
+                self.get(&object, &self.keys.selectable)
+                    .field("selectable")?,
+            )
+            .field("selectable")?;
+        }
         if present & (1 << context_menu) != 0 {
             props.context_menu = boolean(
                 self.get(&object, &self.keys.context_menu)
@@ -1828,6 +1838,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.layer,
                 &self.keys.multiline,
                 &self.keys.context_menu,
+                &self.keys.selectable,
             ],
         )
     }
@@ -1839,6 +1850,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         result.image = self.image_patch(&object, present)?;
         result.layer = self.layer_patch(&object, present)?;
         result.context_menu = self.context_menu_patch(&object, present)?;
+        if present & (1 << 35) != 0 {
+            result.selectable = self
+                .patch(
+                    self.get(&object, &self.keys.selectable)
+                        .field("selectable")?,
+                    |_, value| boolean(value),
+                )
+                .field("selectable")?;
+        }
         Ok(result)
     }
 

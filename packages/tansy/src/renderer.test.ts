@@ -47,6 +47,7 @@ function Controlled({policy,initial,extra,record}){
 }
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ selectable(value){root.render(h(Text,{selectable:value},h(Text,{selectable:true},"span")))},
  windowList(values,options={}){const {reconciler,root}=windowRenderer(); reconciler.updateContainer(h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}),root,null,null)},
  sessionList(values,options={},wrap={}){root.render(h(View,{hidden:wrap.hidden ?? false},h(Text,null,wrap.label ?? 'label'),h(Activity,{mode:wrap.mode ?? 'visible'},h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}))))},
  listRange(request){for(const node of windowRenderer().emitter.live.values()) if(node.type==='View' && node.props.onListRange) node.props.onListRange(request)},
@@ -100,6 +101,7 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  selectable(value?: boolean): void;
   windowList(
     values: (string | { id: string; label: string })[],
     options?: { windowed?: boolean; initialNumToRender?: number },
@@ -1438,7 +1440,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(48);
+  ).toHaveLength(49);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -2815,4 +2817,32 @@ test("range requests past the committed count are ignored and valid ones still a
       ],
     },
   ]);
+});
+
+scenario("selectable", (runtime) => {
+  runtime.api.selectable();
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  const created = runtime.batches[0]?.ops.filter((op) => op.op === "create");
+  expect(created?.[0]).toMatchObject({ kind: { text: {} } });
+  expect(created?.[1]).toMatchObject({ kind: { text: { selectable: true } } });
+  runtime.api.selectable(false);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.selectable(true);
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { selectable: { set: true } } },
+  ]);
+  runtime.api.selectable(true);
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  runtime.api.selectable(false);
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { selectable: "reset" } },
+  ]);
+  runtime.api.selectable();
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(3);
 });

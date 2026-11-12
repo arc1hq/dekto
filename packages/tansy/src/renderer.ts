@@ -239,6 +239,8 @@ export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
   hoverStyle?: StyleInput<TextStyle>;
   /** As `ViewProps.pressedStyle`; on a nested Text it applies to that span only. */
   pressedStyle?: StyleInput<TextStyle>;
+  /** Declares paragraph selection; nested Text stores it without effect. */
+  selectable?: boolean;
   hidden?: boolean;
   onPress?: () => void;
   /** As `ViewProps.onContextMenu`; on a nested Text it applies to that span. */

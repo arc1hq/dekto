@@ -1,4 +1,4 @@
-# Tansy protocol version 25
+# Tansy protocol version 27
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":25,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":25}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":27,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":27}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -63,16 +63,16 @@
 A View carrying `layer` (see Layers) is the one exception to the View row: only a Root
 may parent it.
 
-| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                  |
-| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                   |
-| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                           |
-| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                              |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer` |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list` or `layer`; any fails decode           |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                          |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                         |
+| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                 |
+| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                  |
+| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                          |
+| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                             |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`                                |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list` or `layer`, plus `selectable?: boolean`; View-only fields fail decode |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                         |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                        |
 
 - `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -81,6 +81,7 @@ may parent it.
 - A View with a scroll axis is a scroll container: it clips like `overflow: "hidden"` and lays out as a CSS scroll container, Taffy `Overflow::Scroll` on each scroll axis (with no scrollbar gutter) and `Overflow::Hidden` on the other. As in CSS, its automatic minimum size is zero and its children are still flex items of its padding box: a child with nonzero `shrink` shrinks along the main axis to fit. JS `ScrollView` therefore wraps its children in a content View with `shrink: 0`, as React Native does, and lays it along the scroll axis (column for vertical, row for horizontal).
 - The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. This version has no `onScroll` event and no `scrollTo`; both are later stages.
 - `context_menu` (v24) is a boolean, default false, on View and Text only, inline spans included. It is retained and patchable like `press`: `"keep"`, `"reset"` (false) or `{"set":BOOL}`. TextInput, Image, ActivityIndicator and Slider props have no such field, so naming it in their create props fails decode. A patch naming it (anything but `"keep"`) on one of those kinds, on Raw or on a root is an apply `{"code":"kind","id":ID}` error, and a Rust-built leaf with `context_menu: true` fails create the same way. Serde output omits it when false. A real change sets `NodeChange::press`, the press-interest flag, because both decide hit regions and inline-span targets; there is no separate flag. It declares interest in the `context_menu` event (see Events). A span takes part as it does for `press`: the target is the innermost interested span of a paragraph, else the paragraph or View. A node with `context_menu` gets a hit region even without press, hover or cursor interest, so like a pressable node it hides regions painted below it from hover and the cursor.
+- `selectable` (v27) is a Text-only boolean, default false. It is retained and patchable: `"keep"`, `"reset"` (false) or `{"set":BOOL}`; serde omits false. Naming it on any other kind's create props fails decode. A non-keep patch on any other kind, Raw or a root returns `{"code":"kind","id":ID}` with atomic rollback; a Rust-built non-Text with `selectable: true` fails create likewise. A real change sets `NodeChange::press`; an equal set does not. Nested Text spans store it without effect: only the outer paragraph declares selection. S1 stores the flag only; it does not yet alter hit regions, paint, focus, events or accessibility. Native gestures and copying follow in later stages. The intended native behavior gives press targets priority over selection, including a Text's own `onPress`. Use read-only TextInput for a focusable field with a caret and keyboard selection.
 - No handler IDs or functions cross the wire; press and context-menu are native event interest.
 
 ### Accessibility (v12)
@@ -992,7 +993,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":25,"ops":[]}`. Both fields are required.
+A Batch is `{"version":27,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1015,7 +1016,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 25,
+  "version": 27,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1569,7 +1570,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":26}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":27}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1712,3 +1713,9 @@ error code, change flag, Props or PropsPatch field. Natives publish the role and
 Version 26 adds the `progressbar` accessibility role and complete numeric
 `accessibility.value` ranges (`now`, `min`, `max`), with finite safe magnitudes,
 ordered bounds and canonical zeros. Text-only values retain their v25 behavior.
+
+Version 27 adds the retained Text-only `selectable` boolean and its three-way patch,
+with `kind` validation on other targets and the existing `NodeChange::press` flag
+for real changes. Nested spans store it without effect. This stage stores the
+flag only; native selection behavior follows separately. No new op, event,
+error code, budget or change-set flag is introduced.

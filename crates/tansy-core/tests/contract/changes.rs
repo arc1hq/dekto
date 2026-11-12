@@ -121,6 +121,7 @@ impl Mirror {
                 if change.press {
                     old.press = new.press;
                     old.context_menu = new.context_menu;
+                    old.selectable = new.selectable;
                 }
                 if change.hidden {
                     old.hidden = new.hidden;

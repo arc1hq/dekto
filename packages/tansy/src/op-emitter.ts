@@ -392,7 +392,7 @@ export function createEmitter(
         throw new Error("Tansy identity space exhausted; restart runtime");
       current.id = nextId++;
       liveNodes.set(String(nativeId(current)), current);
-      const props: TextInputNodeProps & Props = {};
+      const props: TextInputNodeProps & Props & { selectable?: boolean } = {};
       if (current.type !== "Raw") {
         if (current.props.anchor) current.props.anchor.target = current;
         if (Object.keys(current.style).length) props.style = current.style;
@@ -434,6 +434,8 @@ export function createEmitter(
           if (current.props.onChangeText) props.change_text = true;
           if (current.props.onSubmit) props.submit = true;
         }
+        if (current.type === "Text" && current.props.selectable)
+          props.selectable = true;
         if (current.props.onPress) props.press = true;
         if (current.props.onContextMenu) props.context_menu = true;
         if (current.hidden || current.props.hidden) props.hidden = true;
@@ -671,6 +673,9 @@ export function createEmitter(
       Boolean(props.focusable) !== Boolean(instance.props.focusable);
     const pressChanged =
       Boolean(props.onPress) !== Boolean(instance.props.onPress);
+    const selectableChanged =
+      instance.type === "Text" &&
+      Boolean(props.selectable) !== Boolean(instance.props.selectable);
     const contextMenuChanged =
       Boolean(props.onContextMenu) !== Boolean(instance.props.onContextMenu);
     const hiddenChanged =
@@ -836,6 +841,7 @@ export function createEmitter(
         pressedChanged ||
         pressChanged ||
         contextMenuChanged ||
+        selectableChanged ||
         hiddenChanged ||
         scrollChanged ||
         listChanged ||
@@ -860,6 +866,8 @@ export function createEmitter(
           ? { set: pressedStyle }
           : "reset";
       if (pressChanged) patch.press = { set: Boolean(props.onPress) };
+      if (selectableChanged)
+        patch.selectable = props.selectable ? { set: true } : "reset";
       if (contextMenuChanged)
         patch.context_menu = props.onContextMenu ? { set: true } : "reset";
       if (hiddenChanged)

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 26 as const;
+export const PROTOCOL_VERSION = 27 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -201,10 +201,13 @@ export interface Props {
   /** View-only; the View must be a direct child of a root. */
   layer?: Layer;
 }
-/** Text props: the View shape without the View-only `scroll`, `list` and `layer`. */
-export type TextNodeProps = Omit<Props, "scroll" | "list" | "layer">;
-/** Common props of the leaf kinds: Text props without the View-and-Text `context_menu`. */
-export type LeafNodeProps = Omit<TextNodeProps, "context_menu">;
+/** Text props: common fields plus selection; no View-only `scroll`, `list` or `layer`. */
+export type TextNodeProps = Omit<Props, "scroll" | "list" | "layer"> & {
+  /** Selection declaration of the outer paragraph; spans store it without effect. */
+  selectable?: boolean;
+};
+/** Leaf props exclude View-and-Text `context_menu` and Text-only `selectable`. */
+export type LeafNodeProps = Omit<TextNodeProps, "context_menu" | "selectable">;
 /** Presence selects creation-fixed multiline mode; omitted bounds default to 1/unbounded. */
 export interface Multiline {
   enter?: "newline" | "submit";
@@ -258,6 +261,8 @@ export interface PropsPatch {
   press?: Patch<boolean>;
   /** Anything but "keep" on a target other than View or Text is an apply `kind` error. */
   context_menu?: Patch<boolean>;
+  /** Anything but "keep" on a target other than Text is an apply `kind` error. */
+  selectable?: Patch<boolean>;
   focusable?: Patch<boolean>;
   hidden?: Patch<boolean>;
   /** Anything but "keep" on a Text target is an apply `kind` error. */

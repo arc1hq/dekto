@@ -1,0 +1,75 @@
+{
+  "scenario": "selectable",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 27,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "selectable": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "span"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 27,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "selectable": {
+              "set": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 27,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "selectable": "reset"
+          }
+        }
+      ]
+    }
+  ]
+}

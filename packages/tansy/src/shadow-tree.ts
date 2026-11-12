@@ -72,6 +72,8 @@ export interface HostProps
   hoverStyle?: StyleInput<ViewStyle | TextStyle>;
   /** Applied natively over `style` and `hoverStyle` while pressed; JS is never told. */
   pressedStyle?: StyleInput<ViewStyle | TextStyle>;
+  /** Declares paragraph selection; nested Text stores it without effect. */
+  selectable?: boolean;
   hidden?: boolean;
   onPress?: () => void;
   /** View and Text only: sets the retained `context_menu` interest while present. */

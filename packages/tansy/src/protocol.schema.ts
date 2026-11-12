@@ -289,7 +289,7 @@ export const props = z
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 /**
  * Common props of the leaf kinds (TextInput, Image, ActivityIndicator, Slider): Text
- * props without `context_menu`, so a leaf that names it fails to decode.
+ * props without `context_menu` or `selectable`; naming either fails decode.
  */
 const leafProps = z
   .strictObject({
@@ -306,7 +306,10 @@ const leafProps = z
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 /** Text has no `scroll` key, so a Text that names one fails to decode. */
 export const textProps = leafProps
-  .safeExtend({ context_menu: z.boolean().optional() })
+  .safeExtend({
+    context_menu: z.boolean().optional(),
+    selectable: z.boolean().optional(),
+  })
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 const patch = <T extends z.ZodType>(value: T) =>
   z.union([
@@ -446,6 +449,7 @@ export const propsPatch = z
     pressed_style: patch(styleSchema),
     press: patch(z.boolean()),
     context_menu: patch(z.boolean()),
+    selectable: patch(z.boolean()),
     focusable: patch(z.boolean()),
     hidden: patch(z.boolean()),
     scroll: patch(scroll),

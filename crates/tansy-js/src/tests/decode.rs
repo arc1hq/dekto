@@ -1982,3 +1982,116 @@ fn numeric_accessibility_value_matrix() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn selectable_prop_live_errors_name_their_path() -> TestResult {
+    for (ops, message) in [
+        (
+            "[{op:'create',id:65536,kind:{view:{selectable:false}}}]",
+            "ops[0].kind.view.selectable: unknown field",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{selectable:{set:null}}}]",
+            "ops[0].props.selectable.set: expected boolean",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{selectable:{set:'true'}}}]",
+            "ops[0].props.selectable.set: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text_input:{selectable:false}}}]",
+            "ops[0].kind.text_input.selectable: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{image:{source:{request:1,value:{bundle:'a.png'}},selectable:true}}}]",
+            "ops[0].kind.image.selectable: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{activity_indicator:{selectable:true}}}]",
+            "ops[0].kind.activity_indicator.selectable: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{slider:{selectable:true}}}]",
+            "ops[0].kind.slider.selectable: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text:{selectable:null}}}]",
+            "ops[0].kind.text.selectable: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text:{selectable:undefined}}}]",
+            "ops[0].kind.text.selectable: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text:{selectable:NaN}}}]",
+            "ops[0].kind.text.selectable: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text:{selectable:'true'}}}]",
+            "ops[0].kind.text.selectable: expected boolean",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{selectable:true}}]",
+            "ops[0].props.selectable: expected object",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{selectable:{set:1}}}]",
+            "ops[0].props.selectable.set: expected boolean",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{selectable:'Keep'}}]",
+            "ops[0].props.selectable: unknown variant",
+        ),
+    ] {
+        let outputs = commit_error(ops)?;
+        assert!(logged(&outputs, message), "{ops}: {outputs:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn selectable_prop_decodes_live_on_view_text_and_spans_like_serde() -> TestResult {
+    let wire = serde_json::json!({
+        "version": tansy_core::PROTOCOL_VERSION,
+        "ops": [
+            {"op": "create", "id": 65536, "kind": {"text": {"selectable": true}}},
+            {"op": "create", "id": 65537, "kind": {"text": {"selectable": true, "press": true}}},
+            {"op": "create", "id": 65538, "kind": {"text": {"selectable": false}}},
+            {"op": "append", "parent": 65537, "child": 65538},
+            {"op": "patch", "id": 65536, "props": {"selectable": {"set": false}}},
+            {"op": "patch", "id": 65537, "props": {"selectable": "reset"}},
+            {"op": "patch", "id": 65538, "props": {"selectable": "keep"}},
+            // `selectable` is the 36th patch key, past the 32-bit boundary beside
+            // `thumb_color` (32nd) and `layer` (33rd).
+            {"op": "patch", "id": 65536, "props": {
+                "thumb_color": {"set": [1, 2, 3, 4]},
+                "layer": "reset",
+                "selectable": {"set": true}
+            }}
+        ]
+    });
+    let outputs = evaluate(&format!(
+        "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({wire})"
+    ))?;
+    let expected: Batch = serde_json::from_value(wire)?;
+    let interest = |op: Option<&Op>| match op {
+        Some(Op::Create {
+            kind: Kind::View(props) | Kind::Text(props),
+            ..
+        }) => Some(Patch::Set(props.selectable)),
+        Some(Op::Patch { props, .. }) => Some(props.selectable.clone()),
+        _ => None,
+    };
+    assert_eq!(interest(expected.ops.first()), Some(Patch::Set(true)));
+    assert_eq!(interest(expected.ops.get(4)), Some(Patch::Set(false)));
+    assert_eq!(interest(expected.ops.get(5)), Some(Patch::Reset));
+    assert_eq!(interest(expected.ops.get(6)), Some(Patch::Keep));
+    assert_eq!(interest(expected.ops.get(7)), Some(Patch::Set(true)));
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(actual) if *actual == expected)),
+        "{outputs:?}"
+    );
+    Ok(())
+}

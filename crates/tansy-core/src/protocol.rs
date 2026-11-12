@@ -95,6 +95,11 @@ pub struct Props {
         serde(default, skip_serializing_if = "std::ops::Not::not")
     )]
     pub context_menu: bool,
+    /// Text-only selection declaration; inline spans store it without effect.
+    /// Omitted when false; native selection behavior is implemented separately.
+    // Props is the View wire shape; Text uses the explicit text_props adapter.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub selectable: bool,
     /// Whether this node participates in native focus navigation.
     #[cfg_attr(feature = "serde", serde(default))]
     pub focusable: bool,
@@ -217,6 +222,8 @@ pub struct PropsPatch {
     /// Keep, reset or replace context-menu interest. Anything but `Keep` on a target
     /// other than View or Text is rejected by `Tree::apply` with a `kind` error.
     pub context_menu: Patch<bool>,
+    /// Text-only selection interest; non-Keep on any other kind is a kind error.
+    pub selectable: Patch<bool>,
     /// Keep, reset or replace focus eligibility.
     pub focusable: Patch<bool>,
     /// Hide this node and its subtree from layout, paint and input.
@@ -565,6 +572,8 @@ mod text_props {
         #[serde(default)]
         context_menu: bool,
         #[serde(default)]
+        selectable: bool,
+        #[serde(default)]
         focusable: bool,
         #[serde(default)]
         hidden: bool,
@@ -586,6 +595,8 @@ mod text_props {
         press: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         context_menu: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        selectable: bool,
         focusable: bool,
         hidden: bool,
         #[serde(skip_serializing_if = "undeclared")]
@@ -621,6 +632,7 @@ mod text_props {
                 pressed_style: &props.pressed_style,
                 press: props.press,
                 context_menu: props.context_menu,
+                selectable: props.selectable,
                 focusable: props.focusable,
                 hidden: props.hidden,
                 accessibility: &props.accessibility,
@@ -639,6 +651,7 @@ mod text_props {
             pressed_style,
             press,
             context_menu,
+            selectable,
             focusable,
             hidden,
             accessibility,
@@ -650,6 +663,7 @@ mod text_props {
             pressed_style,
             press,
             context_menu,
+            selectable,
             focusable,
             hidden,
             scroll: Scroll::None,
@@ -1789,6 +1803,8 @@ mod props_patch {
         #[serde(default)]
         context_menu: Patch<bool>,
         #[serde(default)]
+        selectable: Patch<bool>,
+        #[serde(default)]
         focusable: Patch<bool>,
         #[serde(default)]
         hidden: Patch<bool>,
@@ -1863,6 +1879,7 @@ mod props_patch {
                 pressed_style: wire.pressed_style,
                 press: wire.press,
                 context_menu: wire.context_menu,
+                selectable: wire.selectable,
                 focusable: wire.focusable,
                 hidden: wire.hidden,
                 scroll: wire.scroll,
@@ -1934,6 +1951,7 @@ mod props_patch {
                 pressed_style: patch.pressed_style,
                 press: patch.press,
                 context_menu: patch.context_menu,
+                selectable: patch.selectable,
                 focusable: patch.focusable,
                 hidden: patch.hidden,
                 scroll: patch.scroll,
