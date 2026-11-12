@@ -44,38 +44,40 @@ pub(super) struct Cache {
     /// snapshot read its values. It moves neither the tree revision nor the layout,
     /// so the next quiet frame refreshes only the published slider values.
     stale_values: bool,
-    /// Names derived for unlabelled headings, reused by every build until a batch
-    /// lands. Interior so a build, which reads the renderer, can fill it.
-    headings: Cell<HeadingNames>,
+    /// Content summaries of unlabelled headings, and of unlabelled nodes with a
+    /// tooltip, reused by every build until a batch lands. Interior so a build, which
+    /// reads the renderer, can fill it.
+    contents: Cell<ContentNames>,
 }
 
-/// Content-only heading names (`lists::Scope::Content`) for one tree revision. Such a
-/// name reads only core state that changes solely by an accepted batch (kinds, raw
-/// text, children, `hidden`, `press`, `focusable` and declarations; never a field's
-/// live value or a slider's position, which are controls it skips), and every
-/// accepted batch advances `Tree::revision`. So one entry stays exact for its
-/// revision, and scrolling, focus or hover frames publish a heading without walking it.
+/// Content-only summaries (`lists::Scope::Content`) for one tree revision: a heading's
+/// derived name, or what decides whether a tooltip names its node. Such a summary
+/// reads only core state that changes solely by an accepted batch (kinds, raw text,
+/// children, `hidden`, `press`, `focusable` and declarations; never a field's live
+/// value or a slider's position, which are controls it skips), and every accepted
+/// batch advances `Tree::revision`. So one entry stays exact for its revision, and
+/// scrolling, focus or hover frames publish such a node without walking it.
 #[derive(Default)]
-struct HeadingNames {
+struct ContentNames {
     revision: Option<u64>,
     names: HashMap<NodeId, Box<str>>,
 }
 
 impl Cache {
-    /// The content-only name of heading `node`, derived at most once per tree revision.
-    fn heading_name(&self, tree: &Tree, node: tansy_core::NodeRef<'_>) -> String {
-        let mut headings = self.headings.take();
-        if headings.revision != Some(tree.revision()) {
-            // Any batch may have changed any heading's subtree or reused its id.
-            headings.names.clear();
-            headings.revision = Some(tree.revision());
+    /// The content-only summary of `node`, derived at most once per tree revision.
+    fn content_name(&self, tree: &Tree, node: tansy_core::NodeRef<'_>) -> String {
+        let mut contents = self.contents.take();
+        if contents.revision != Some(tree.revision()) {
+            // Any batch may have changed any node's subtree or reused its id.
+            contents.names.clear();
+            contents.revision = Some(tree.revision());
         }
-        let name = headings
+        let name = contents
             .names
             .entry(node.id())
             .or_insert_with(|| lists::summary(tree, node, lists::Scope::Content).into())
             .to_string();
-        self.headings.set(headings);
+        self.contents.set(contents);
         name
     }
 }
@@ -689,7 +691,12 @@ fn realized_semantic(
                     .is_none()
                     .then(|| derived_name(tree, renderer, core, role, declaration))
                     .flatten();
-                let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
+                let text = text
+                    .or_else(|| summary.as_deref().map(NodeText::Content))
+                    .or_else(|| {
+                        has_content(tree, renderer, core, role, declaration)
+                            .then_some(NodeText::Descendants)
+                    });
                 Some(describe(role, text, declaration))
             },
         )
@@ -875,7 +882,9 @@ fn implicit_role(
     let press = properties.is_some_and(|props| props.press);
     let focusable = properties.is_some_and(|props| props.focusable);
     let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
-    let hinted = declaration.is_some_and(|declaration| declaration.hint.is_some());
+    let described = declaration
+        .is_some_and(|declaration| declaration.hint.is_some() || declaration.tooltip.is_some());
+    let tooltip = declaration.is_some_and(|declaration| declaration.tooltip.is_some());
     match shape {
         Shape::Indicator { animating: true } => Some(Role::ProgressIndicator),
         // A stopped arc is absent, but an explicit name still conveys author intent.
@@ -884,12 +893,13 @@ fn implicit_role(
         Shape::Input => Some(Role::TextInput),
         Shape::Slider => Some(Role::Slider),
         Shape::View | Shape::Image if press => Some(Role::Button),
-        // A labelled picture is content even when nothing interacts with it.
-        Shape::Image if labelled => Some(Role::Image),
+        // A labelled picture is content even when nothing interacts with it, and so is
+        // one with a tooltip, which names it as a `title` names an HTML image.
+        Shape::Image if labelled || tooltip => Some(Role::Image),
         Shape::View | Shape::Image if focusable => Some(Role::Group),
         // An author who names or describes a container means it to be read; a silent
-        // drop would waste the declaration.
-        Shape::View if labelled || hinted => Some(Role::Group),
+        // drop would waste the declaration. A tooltip describes it too.
+        Shape::View if labelled || described => Some(Role::Group),
         // common_filter skips GenericContainer parents, so even a purely structural
         // clip needs a Group to retain its clipping boundary.
         Shape::View | Shape::Image if clips => Some(Role::Group),
@@ -905,6 +915,9 @@ enum NodeText<'a> {
     Content(&'a str),
     /// A text field's live value.
     Value(&'a str),
+    /// Content its published descendants carry: the consumer names a button-like
+    /// role from it, and reads it with any other. The node publishes no text itself.
+    Descendants,
 }
 
 /// The text of a realized node.
@@ -920,6 +933,24 @@ fn realized_text<'a>(tree: &'a Tree, state: &'a super::NodeState) -> Option<Node
         )),
         Content::Root | Content::View | Content::Image(_) => None,
     }
+}
+
+/// Whether realized `node`, which has no text of its own and no derived name, has
+/// content that names or titles it, asked only when the answer decides whether its
+/// tooltip is its name: for an unlabelled node with a tooltip whose role is not Label.
+/// The test is the heading's content-only summary (nested controls skipped, bounded
+/// by `lists::summary`'s caps), cached per tree revision, so only published nodes
+/// with a tooltip pay for it, once per batch.
+fn has_content(
+    tree: &Tree,
+    renderer: &Renderer,
+    node: tansy_core::NodeRef<'_>,
+    role: Role,
+    declaration: Option<&Accessibility>,
+) -> bool {
+    let asks = declaration
+        .is_some_and(|declaration| declaration.label.is_none() && declaration.tooltip.is_some());
+    asks && role != Role::Label && !renderer.a11y_cache.content_name(tree, node).is_empty()
 }
 
 /// The name an unlabelled Switch or Heading derives from its subtree, or `None` for
@@ -941,24 +972,33 @@ fn derived_name(
     }
     match role {
         Role::Switch => Some(lists::summary(tree, node, lists::Scope::Subtree)),
-        Role::Heading => Some(renderer.a11y_cache.heading_name(tree, node)),
+        Role::Heading => Some(renderer.a11y_cache.content_name(tree, node)),
         _ => None,
     }
 }
 
 /// A published node of `role` carrying the node's text and declared semantics.
+///
+/// A declared tooltip follows the accname `title` fallback: it names a node that
+/// has no declared label, is not a Label (whose visible text is its value) and has
+/// no content (`text` is absent, an empty summary or a field's value). Any other
+/// node gets it as its description unless a hint is declared, which wins. macOS
+/// reads the name as `AXTitle` and the description as `AXHelp`.
 fn describe(role: Role, text: Option<NodeText<'_>>, declaration: Option<&Accessibility>) -> Node {
     let mut node = Node::new(role);
     let label = declaration.and_then(|declaration| declaration.label.as_ref());
-    if role == Role::Label {
+    let named = if role == Role::Label {
         // Consumers name a Label, and ancestors named from descendants, by its value,
         // so a declared label replaces the visible text rather than prefixing it.
-        let text = text.map(|text| match text {
-            NodeText::Content(text) | NodeText::Value(text) => text,
+        let text = text.and_then(|text| match text {
+            NodeText::Content(text) | NodeText::Value(text) => Some(text),
+            NodeText::Descendants => None,
         });
         if let Some(value) = label.map(AccessibilityText::as_str).or(text) {
             node.set_value(value);
         }
+        // A Label keeps its visible text, so a tooltip only ever describes it.
+        true
     } else {
         if let Some(NodeText::Value(value)) = text {
             node.set_value(value);
@@ -967,12 +1007,14 @@ fn describe(role: Role, text: Option<NodeText<'_>>, declaration: Option<&Accessi
         // the name itself, as a paragraph or unrealized row publishes no children.
         let content = match text {
             Some(NodeText::Content(content)) if !content.is_empty() => Some(content),
-            Some(NodeText::Content(_) | NodeText::Value(_)) | None => None,
+            Some(NodeText::Content(_) | NodeText::Value(_) | NodeText::Descendants) | None => None,
         };
-        if let Some(name) = label.map(AccessibilityText::as_str).or(content) {
+        let name = label.map(AccessibilityText::as_str).or(content);
+        if let Some(name) = name {
             node.set_label(name);
         }
-    }
+        name.is_some() || matches!(text, Some(NodeText::Descendants))
+    };
     if role == Role::Heading {
         // The catalogue has one undifferentiated header role.
         node.set_level(1);
@@ -980,8 +1022,21 @@ fn describe(role: Role, text: Option<NodeText<'_>>, declaration: Option<&Accessi
     let Some(declaration) = declaration else {
         return node;
     };
-    if let Some(hint) = &declaration.hint {
-        node.set_description(hint.as_str());
+    let hint = declaration.hint.as_ref().map(AccessibilityText::as_str);
+    let tooltip = declaration.tooltip.as_ref().map(AccessibilityText::as_str);
+    let description = if named {
+        hint.or(tooltip)
+    } else {
+        // Without it an icon-only button reads as just "button". The tooltip is not
+        // repeated as the description. AccessKit's own `tooltip` property is left
+        // unset: the macOS adapter never reads it.
+        if let Some(tooltip) = tooltip {
+            node.set_label(tooltip);
+        }
+        hint
+    };
+    if let Some(description) = description {
+        node.set_description(description);
     }
     let state = declaration.state;
     if state.disabled {
@@ -1823,6 +1878,9 @@ mod frame_tests {
 
 #[cfg(test)]
 mod semantics;
+
+#[cfg(test)]
+mod tooltips;
 
 /// Headless measurement of the production snapshot and publication pipeline.
 /// GPUI's test platform cannot activate its adapter, so this explicitly models the
@@ -2845,6 +2903,116 @@ pub mod measurement {
                 check(&mut harness, 1);
                 check(&mut harness, 0);
             }
+            Ok(())
+        }
+
+        fn tooltip_patch(tooltip: Option<&str>) -> Result<Batch, Box<dyn std::error::Error>> {
+            let accessibility = match tooltip {
+                Some(tooltip) => tansy_core::Patch::Set(tansy_core::Accessibility {
+                    tooltip: tansy_core::AccessibilityText::new(tooltip.into())?,
+                    ..Default::default()
+                }),
+                None => tansy_core::Patch::Reset,
+            };
+            Ok(batch(vec![Op::Patch {
+                id: id(65_536),
+                props: tansy_core::PropsPatch {
+                    accessibility: Some(Box::new(accessibility)),
+                    ..Default::default()
+                },
+            }]))
+        }
+
+        /// A tooltip-only change still takes the renderer's accessibility-only fast
+        /// path; the commit must invalidate the snapshot anyway, and the quiet frames
+        /// after it must reuse a cache that carries the new name.
+        #[test]
+        fn a_tooltip_only_patch_rebuilds_the_cached_snapshot() -> TestResult {
+            let mut harness = Harness::new()?;
+            harness.apply(native_fixture()?)?;
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            // The pressable overlay has no content, so its tooltip is its name.
+            for tooltip in [Some("Bold"), Some("Italic"), None] {
+                harness.apply(tooltip_patch(tooltip)?)?;
+                check(&mut harness, 1);
+                assert_eq!(published_node(&harness, 65_536).label(), tooltip);
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                assert_eq!(published_node(&harness, 65_536).label(), tooltip);
+            }
+            Ok(())
+        }
+
+        fn tooltip_row(tooltip: &str, focusable: bool) -> Result<Kind, Box<dyn std::error::Error>> {
+            Ok(Kind::View(Props {
+                focusable,
+                accessibility: Some(Box::new(tansy_core::Accessibility {
+                    tooltip: tansy_core::AccessibilityText::new(tooltip.into())?,
+                    ..Default::default()
+                })),
+                ..Props::default()
+            }))
+        }
+
+        /// Rows without layout follow the same rule from core state: a row with no
+        /// text is named by its tooltip, and one with text is named by its summary
+        /// and described by its tooltip, as its realized form is described.
+        #[test]
+        fn list_rows_without_layout_publish_their_tooltips() -> TestResult {
+            let mut harness = Harness::new()?;
+            let mut fixture = estimated_slider_fixture(false, false)?;
+            // Keep only the list itself (its create and append) from the slider fixture.
+            fixture.ops.truncate(2);
+            for row in 0..1_000 {
+                let kind = match row {
+                    0 => tooltip_row("Zero tip", false)?,
+                    5 => tooltip_row("Icon row", false)?,
+                    900 => tooltip_row("Far tip", true)?,
+                    _ => Kind::View(Props::default()),
+                };
+                fixture
+                    .ops
+                    .extend(create(SLIDER_ROW + row, kind, SLIDER_LIST));
+            }
+            for (row, content) in [(0, "Zero"), (900, "Far")] {
+                let paragraph = 90_000 + 2 * row;
+                fixture.ops.extend(create(
+                    paragraph,
+                    Kind::Text(Props::default()),
+                    SLIDER_ROW + row,
+                ));
+                fixture
+                    .ops
+                    .extend(create(paragraph + 1, Kind::Raw(content.into()), paragraph));
+            }
+            harness.apply(fixture)?;
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW + 900,
+                actions::AccessibilityAction::Focus,
+            );
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW,
+                actions::AccessibilityAction::ScrollIntoView,
+            );
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for row in [5, 900] {
+                assert_row_is_estimated(&harness, SLIDER_ROW + row);
+            }
+            let read = |row: u64| {
+                let published = published_node(&harness, SLIDER_ROW + row);
+                assert_eq!(published.role(), Role::ListItem, "{row}");
+                (published.label(), published.description())
+            };
+            assert_eq!(read(5), (Some("Icon row"), None));
+            assert_eq!(read(900), (Some("Far"), Some("Far tip")));
+            // The realized row publishes its text as a child, which carries the name.
+            assert_eq!(read(0), (None, Some("Zero tip")));
             Ok(())
         }
     }

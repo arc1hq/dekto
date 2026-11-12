@@ -11,11 +11,11 @@ use tansy_core::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn text(value: &str) -> Option<AccessibilityText> {
+pub(super) fn text(value: &str) -> Option<AccessibilityText> {
     AccessibilityText::new(value.into()).unwrap_or_else(|error| unreachable!("test text: {error}"))
 }
 
-fn declared(role: Option<AccessibilityRole>, label: Option<&str>) -> Accessibility {
+pub(super) fn declared(role: Option<AccessibilityRole>, label: Option<&str>) -> Accessibility {
     Accessibility {
         role,
         label: label.and_then(text),
@@ -23,18 +23,18 @@ fn declared(role: Option<AccessibilityRole>, label: Option<&str>) -> Accessibili
     }
 }
 
-fn with(declaration: Accessibility) -> Props {
+pub(super) fn with(declaration: Accessibility) -> Props {
     Props {
         accessibility: Some(Box::new(declaration)),
         ..Props::default()
     }
 }
 
-fn view(props: Props) -> Kind {
+pub(super) fn view(props: Props) -> Kind {
     Kind::View(props)
 }
 
-fn image(props: Props) -> Kind {
+pub(super) fn image(props: Props) -> Kind {
     Kind::Image(Box::new(ImageProps {
         props,
         source: ImageRequest {
@@ -51,20 +51,26 @@ fn image(props: Props) -> Kind {
 }
 
 /// A paragraph with one raw string, under `parent`.
-fn paragraph(paragraph: u64, raw: u64, props: Props, content: &str, parent: u64) -> Vec<Op> {
+pub(super) fn paragraph(
+    paragraph: u64,
+    raw: u64,
+    props: Props,
+    content: &str,
+    parent: u64,
+) -> Vec<Op> {
     let mut ops = create(paragraph, Kind::Text(props), parent);
     ops.extend(create(raw, Kind::Raw(content.into()), paragraph));
     ops
 }
 
-fn load(tree: &Tree, renderer: &Renderer) -> accesskit_consumer::Tree {
+pub(super) fn load(tree: &Tree, renderer: &Renderer) -> accesskit_consumer::Tree {
     accesskit_consumer::Tree::new(
         update(Snapshot::build(tree, renderer, Bounds::default(), 1.0)),
         true,
     )
 }
 
-fn published(
+pub(super) fn published(
     consumer: &accesskit_consumer::Tree,
     node: u64,
 ) -> Option<accesskit_consumer::Node<'_>> {
@@ -73,11 +79,11 @@ fn published(
         .node_by_tree_local_id(accesskit::NodeId(node), TreeId::ROOT)
 }
 
-fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
+pub(super) fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
     published(consumer, node).unwrap_or_else(|| unreachable!("node {node} is published"))
 }
 
-fn children(consumer: &accesskit_consumer::Tree, parent: u64) -> Vec<u64> {
+pub(super) fn children(consumer: &accesskit_consumer::Tree, parent: u64) -> Vec<u64> {
     node(consumer, parent)
         .children()
         .map(|child| child.locate().0.0)
@@ -582,7 +588,11 @@ fn images_and_text_inputs_publish_their_roles() {
     assert_eq!(node(&consumer, 65_542).value(), None);
 }
 
-fn apply(tree: &mut Tree, renderer: &mut Renderer, ops: Vec<Op>) -> super::super::Counters {
+pub(super) fn apply(
+    tree: &mut Tree,
+    renderer: &mut Renderer,
+    ops: Vec<Op>,
+) -> super::super::Counters {
     let before = renderer.counters();
     let changes = tree
         .apply(Batch {
@@ -717,8 +727,8 @@ mod random {
             role: roles.get(pick(0, 7)).copied().flatten(),
             label: (bits & 8 != 0).then(|| text("label")).flatten(),
             hint: (bits & 16 != 0).then(|| text("hint")).flatten(),
-            // The snapshot does not publish tooltips or values yet.
-            tooltip: None,
+            tooltip: (bits & 0x8000 != 0).then(|| text("tip")).flatten(),
+            // The snapshot does not publish values yet (PICK-P3a).
             value: None,
             // Rarer than the rest so most subtrees stay published.
             hidden: bits & 0xE0 == 0xE0,
@@ -963,7 +973,30 @@ mod random {
                 prop_assert_eq!(published.role(), Role::Group);
                 prop_assert_eq!(published.label(), None);
                 prop_assert_eq!(published.description(), None);
+            } else if let Some(tooltip) =
+                declaration.and_then(|declaration| declaration.tooltip.as_ref())
+            {
+                // A published tooltip is either the name (the hint, if any, still
+                // describes) or the description (unless a hint wins), never both.
+                let hint = declaration.and_then(|declaration| declaration.hint.as_ref());
+                let named = published.label() == Some(tooltip.as_str());
+                let description = published.description();
+                prop_assert_eq!(
+                    description,
+                    if named {
+                        hint.map(AccessibilityText::as_str)
+                    } else {
+                        Some(hint.unwrap_or(tooltip).as_str())
+                    },
+                    "{:?} publishes its tooltip once",
+                    node
+                );
             }
+            prop_assert!(
+                published.role() != Role::Tooltip,
+                "{:?} is not a bubble",
+                node
+            );
             Ok(())
         }
     }
@@ -1231,11 +1264,11 @@ fn heading_names_are_derived_once_per_tree_revision() {
     assert_eq!(name(&tree, &renderer).as_deref(), Some("One"));
     // Replace the derived name behind the cache's back: a later build at the same
     // revision publishes it, so it read the cache rather than the subtree.
-    let mut headings = renderer.a11y_cache.headings.take();
+    let mut headings = renderer.a11y_cache.contents.take();
     assert_eq!(headings.revision, Some(tree.revision()));
     assert_eq!(headings.names.len(), 1);
     headings.names.insert(id(65_536), "Cached".into());
-    renderer.a11y_cache.headings.set(headings);
+    renderer.a11y_cache.contents.set(headings);
     assert_eq!(name(&tree, &renderer).as_deref(), Some("Cached"));
     // Any accepted batch, even one that leaves the heading alone, invalidates it.
     apply(&mut tree, &mut renderer, Vec::new());

@@ -124,8 +124,14 @@ may parent it.
   `label` and `hint`; a declaration with only a tooltip is not empty and is stored.
   `hidden: true` hides the node from assistive technology only and does not affect the
   tooltip. There is no top-level tooltip prop and no tooltip event. v25 natives retain
-  it and report its changes; native display and its accessibility mapping follow in
-  later stages.
+  it and report its changes; native display follows in later stages. The accessibility
+  snapshot follows the accname `title` fallback: the tooltip names a node that has no
+  `label`, is not Label-role (a Text keeps its visible text as the value) and has no
+  content by the bounded content-only summary unlabelled headers use (a TextInput's
+  value is not content); any other node gets it as the description unless a `hint` is
+  declared, which wins. Without a role, a View with a tooltip → Group and an Image
+  with one → Image, as with a `label`. The drawn bubble is never published (no
+  Tooltip-role node) and AccessKit's own `tooltip` property is left unset.
 - `value` (v25) is the control's current value as assistive technology reads it, such
   as a `combobox`'s chosen item. It is an exact object `{"text": STRING}`, the shape of
   React Native's `accessibilityValue`, so numeric keys can join it later. `null`, an

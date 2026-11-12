@@ -1493,3 +1493,42 @@ without closing. Non-left presses elsewhere retain their previous ignored behavi
 No context-menu events are added here. Escape targets only the topmost blocking
 layer; an active-to-inactive window transition requests close only when that layer
 is a popover. Repeated inactive notifications do not request another close.
+
+## Tooltip accessibility (TIP-T4)
+
+A declared `accessibility.tooltip` reaches assistive technology on the node that
+declares it. `describe` in `retained/a11y.rs` applies the accname `title`
+fallback. A node is named by its tooltip when it has no declared label, is not
+Label-role and has no content. Content means a paragraph's text, an unrealized
+row's subtree summary, the derived name of a Switch or Heading, or for any other
+realized node a non-empty content-only summary (`lists::Scope::Content`, the
+unlabelled-header rules: at most 512 nodes and 4096 bytes, nested controls
+skipped). A TextInput's live value is not content. Every other node gets the
+tooltip as its description, unless a hint is declared, which wins. A named node
+never repeats the tooltip as its description. A Text keeps its visible text as
+its value and gets the tooltip as its description. A button with text content
+still publishes no name of its own; the consumer names it from its children, and
+the tooltip is its description. Without a declared role, a View with a tooltip
+publishes as a Group and an Image with one as an Image, as with a label.
+
+AccessKit's `tooltip` property is not set, and no Tooltip-role node is
+published. Accessibility-hidden nodes publish nothing, so they publish no
+tooltip either. At the pins, macOS reads the consumer's name as `AXTitle`
+(accesskit_macos 0.26.3 `node.rs:306-313` and `509-516`; the adapter
+implements no `accessibilityLabel`, so the name is never `AXDescription`) and
+the description as `AXHelp` (`node.rs:315-317` and `518-524`). The consumer's
+`label()` is the node's own label, or for Button, CheckBox, DefaultButton, Link,
+the menu-item roles and RadioButton the labels of its Label and Image children
+(accesskit_consumer 0.38.0 `node.rs:693-725` and `731-777`). The adapter never
+reads AccessKit's `tooltip` property.
+
+The content test runs only for published, unlabelled, non-Label nodes with a
+tooltip and no text of their own. The renderer cache keeps its result for each
+tree revision, in the map that heading names already use (`ContentNames`), so
+scroll, focus and hover frames do not walk the subtree again. A tooltip-only
+change still takes the renderer's accessibility-only fast path
+(`retained/mod.rs` `accessibility_only`; T2 changes that for hover interest).
+`Renderer::apply` marks the snapshot dirty for every live change, so the next
+active frame rebuilds it. TIP-T4 changed nothing in `mod.rs`.
+`a_tooltip_only_patch_rebuilds_the_cached_snapshot` covers this through the
+production surface.
