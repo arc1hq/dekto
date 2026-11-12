@@ -452,6 +452,7 @@ impl Renderer {
                 });
             }
         }
+        self.a11y_dirty |= previous_modal != self.topmost_modal;
         self.prepare_modal_focus(tree, previous_modal);
         self.pending_show
             .retain(|id| self.layers.get(id) == Some(&true));

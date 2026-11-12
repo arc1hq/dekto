@@ -485,6 +485,19 @@ impl Renderer {
                     });
                 }
             }
+            if name == "escape"
+                && !repeat
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.platform
+                && !modifiers.function
+                && let Some(node) = self.topmost_modal
+            {
+                self.focus.post(Event {
+                    node,
+                    kind: EventKind::RequestClose,
+                });
+            }
             if name == "tab" {
                 self.tab(tree, modifiers.shift);
             } else if let Some(node) = target.filter(|&id| tree.get(id).is_some_and(activates)) {

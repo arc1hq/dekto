@@ -526,3 +526,82 @@ fn closing_many_stacked_scopes_in_one_batch_resolves_the_page_return() -> TestRe
     assert_eq!(focused(&mut native), [id(PAGE)]);
     Ok(())
 }
+
+#[test]
+fn escape_requests_topmost_close_after_key_down_and_never_on_repeat_or_key_up() -> TestResult {
+    let mut native = page()?;
+    open(&mut native)?;
+    apply(
+        &mut native,
+        vec![
+            view(UPPER, modal(true)),
+            append(0, UPPER),
+            view(UPPER_CHILD, control()),
+            append(UPPER, UPPER_CHILD),
+        ],
+    )?;
+    native.take_events();
+    let modifiers = tansy_core::Modifiers::default();
+    native.key("escape", modifiers, true, false);
+    native.key("escape", modifiers, true, true);
+    native.key("escape", modifiers, false, false);
+    let events = native.take_events();
+    assert!(
+        matches!(events.as_slice(), [Event { node: first, kind: EventKind::KeyDown { repeat: false, .. } }, Event { node: modal, kind: EventKind::RequestClose }, Event { node: repeated, kind: EventKind::KeyDown { repeat: true, .. } }, Event { node: released, kind: EventKind::KeyUp { .. } }] if *first == id(UPPER_CHILD) && *modal == id(UPPER) && *repeated == id(UPPER_CHILD) && *released == id(UPPER_CHILD))
+    );
+    Ok(())
+}
+
+#[test]
+fn escape_modifier_and_focus_matrix() -> TestResult {
+    for has_focus in [false, true] {
+        let mut native = page()?;
+        if has_focus {
+            open(&mut native)?;
+        } else {
+            apply(
+                &mut native,
+                vec![view(MODAL, modal(true)), append(0, MODAL)],
+            )?;
+        }
+        native.take_events();
+        for modifier in 0..6 {
+            let modifiers = tansy_core::Modifiers {
+                control: modifier == 0,
+                alt: modifier == 1,
+                platform: modifier == 2,
+                function: modifier == 3,
+                shift: modifier == 4,
+            };
+            native.key("escape", modifiers, true, false);
+            native.key("escape", modifiers, true, true);
+            native.key("escape", modifiers, false, false);
+            let closes: Vec<_> = native
+                .take_events()
+                .into_iter()
+                .filter(|event| event.kind == EventKind::RequestClose)
+                .collect();
+            assert_eq!(
+                closes,
+                if modifier >= 4 {
+                    vec![Event {
+                        node: id(MODAL),
+                        kind: EventKind::RequestClose,
+                    }]
+                } else {
+                    vec![]
+                },
+                "focus={has_focus}, modifier={modifier}"
+            );
+        }
+    }
+    let mut native = page()?;
+    key(&mut native, "escape", false);
+    assert!(
+        !native
+            .take_events()
+            .iter()
+            .any(|event| event.kind == EventKind::RequestClose)
+    );
+    Ok(())
+}

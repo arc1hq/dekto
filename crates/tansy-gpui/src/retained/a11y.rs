@@ -398,8 +398,7 @@ impl Snapshot {
         let core = tree
             .get(state.id)
             .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
-        let placement = renderer.placement(slot);
-        let (absolute, bounds) = origin.place(placement, scale);
+        let (absolute, bounds) = origin.place(renderer.placement(slot), scale);
         let list = renderer.is_list(slot);
         let child_origin = state.scroll.as_deref().map_or(absolute, |scroll| {
             if list {
@@ -410,6 +409,7 @@ impl Snapshot {
             }
         });
         let properties = props(core);
+        let modal = properties.is_some_and(|props| props.layer.is_some());
         let declaration = properties.and_then(|props| props.accessibility.as_deref());
         // A hidden subtree, the focused node included, is skipped whole, so no
         // descendant can re-parent out of it.
@@ -424,6 +424,7 @@ impl Snapshot {
                 .is_some_and(|rows| lists::publishes_focus(rows, focused_row));
         let semantic = match declaration.and_then(|declaration| declaration.role) {
             Some(declared) => declared_role(declared),
+            None if modal => Some(Role::Dialog),
             None if list => Some(Role::List),
             None if row.is_some() => Some(Role::ListItem),
             None => implicit_role(Shape::of_node(core), properties, declaration, state.clips),
@@ -449,6 +450,9 @@ impl Snapshot {
             },
         );
         let parent = if let Some(mut node) = semantic {
+            if modal {
+                node.set_modal();
+            }
             input_placeholder(&mut node, core);
             node.set_bounds(physical_bounds(bounds, scale));
             if clips {
@@ -476,16 +480,17 @@ impl Snapshot {
         if let Some(rows) = rows {
             lists::queue_rows(rows, parent, child_origin, pending);
         } else {
-            // Unlike core child lists, these links contain only realised nodes.
-            pending.extend(state.children.iter().rev().map(|&child| {
-                Work::Realized(Realized {
-                    slot: child,
+            queue_children(
+                renderer,
+                Realized {
                     parent,
                     origin: child_origin,
                     scrolled,
                     row: None,
-                })
-            }));
+                    ..work
+                },
+                pending,
+            );
         }
     }
 
@@ -594,6 +599,30 @@ fn input_placeholder(node: &mut Node, core: tansy_core::NodeRef<'_>) {
         && !input.placeholder.is_empty()
     {
         node.set_placeholder(input.placeholder.clone());
+    }
+}
+
+/// Queue only root layers at or above the modal; all other child lists keep their
+/// existing walk. Core order among layers is their paint order.
+fn queue_children(renderer: &Renderer, work: Realized, pending: &mut Vec<Work>) {
+    let children = &renderer.nodes.get(work.slot).children;
+    let realized = |&slot| Work::Realized(Realized { slot, ..work });
+    if work.slot == renderer.root && renderer.topmost_modal.is_some() {
+        let start = children
+            .iter()
+            .position(|&child| Some(renderer.nodes.get(child).id) == renderer.topmost_modal)
+            .unwrap_or_else(|| unreachable!("the topmost modal is a realized root child"));
+        pending.extend(
+            children
+                .iter()
+                .skip(start)
+                .rev()
+                .filter(|&&child| renderer.layers.contains_key(&renderer.nodes.get(child).id))
+                .map(realized),
+        );
+    } else {
+        // These links contain only realized nodes, including when there are no layers.
+        pending.extend(children.iter().rev().map(realized));
     }
 }
 

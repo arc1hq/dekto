@@ -213,7 +213,8 @@ impl Renderer {
     ///
     /// A target qualifies when it is live, has derived state (not inline text), is
     /// attached under this surface's root with no display-hidden or
-    /// accessibility-hidden ancestor (itself included), and is not in a list row the
+    /// accessibility-hidden ancestor (itself included), is in the active modal scope,
+    /// and is not in a list row the
     /// list cannot lay out (beyond the content cap or in an empty viewport). Click
     /// additionally needs `press` or a `TextInput` and no Slider; Focus needs a
     /// focusable node; Increment, Decrement and `SetValue` need a Slider, which core
@@ -230,6 +231,7 @@ impl Renderer {
             ActionTarget::Node(target) => target,
             ActionTarget::Placeholder { list, row } => {
                 return action == AccessibilityAction::ScrollIntoView
+                    && self.in_focus_scope(tree, list)
                     && self.revealable(tree, list)
                     && !accessibility_hidden(tree, list)
                     && self.reveal_placeholder(
@@ -323,7 +325,8 @@ impl Renderer {
 
     /// Whether an action may address `target` now; see `accessibility_action`.
     fn actionable(&self, tree: &Tree, target: NodeId) -> bool {
-        self.revealable(tree, target)
+        self.in_focus_scope(tree, target)
+            && self.revealable(tree, target)
             && !accessibility_hidden(tree, target)
             && !self.focus_unreachable(tree, target)
     }

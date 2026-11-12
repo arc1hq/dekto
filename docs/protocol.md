@@ -175,8 +175,9 @@ may parent it.
   have `press` or are a TextInput, Focus where they are focusable, and ScrollIntoView
   where an ancestor scrolls (ScrollView or list). Requests are re-validated when they
   arrive, which can be after later commits: a destroyed, detached, hidden or
-  accessibility-hidden target, inline text, or a list row the list cannot lay out
-  (beyond the content cap, empty viewport) is a no-op. Click posts one ordered `press`
+  accessibility-hidden target, a target outside the active modal scope, inline text,
+  or a list row the list cannot lay out (beyond the content cap, empty viewport) is a
+  no-op. Click posts one ordered `press`
   for a `press` node (focus stays put, as for Enter); on a TextInput it first focuses
   the field as keyboard focus would. Focus moves focus exactly as Tab does (blur and
   focus events, focus-visible, reveal in every scroll ancestor and by index arithmetic
@@ -484,8 +485,18 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 - Native posts `show` after the first frame that draws a newly opened layer, and
   `dismiss` once per transition of `open` from true to false, right after that batch
   applies. Reopening re-arms both. Mounting a layer closed posts neither.
-- Not yet native: Escape (`request_close`), accessibility scoping and
-  animation (every `animation` value currently snaps).
+- A non-repeat Escape key-down with no control, alt, platform or function modifier
+  posts `request_close` to the topmost modal, after the focused node's key-down event.
+  Shift is allowed; repeats and key-up post nothing. This also works with no focus.
+- A modal layer has the implicit accessibility role Dialog and the modal flag;
+  declared roles still win, including `dialog` and `alertdialog`. Its declared label
+  is its name, and its bounds are the layer's window-filling box. While a topmost
+  modal exists, the accessibility root publishes only that layer and shown layers
+  after it in paint order. Nothing below it is published. Closing (`open: false`)
+  removes the layer immediately; scope changes invalidate the accessibility cache.
+  AccessKit focus remains the Tansy focus target (the macOS adapter caveat in
+  `docs/gpui.md` §13 still applies).
+- Not yet native: animation (every `animation` value currently snaps).
 
 ## Focus and keyboard
 
@@ -1089,7 +1100,7 @@ Ordered events are bounded by the runtime's queue capacity (1,024 by default); a
 
 Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
 
-`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` is not produced natively yet.
+`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` follows the Escape rule under Layers.
 
 ## Atomicity and limits
 
