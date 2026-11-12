@@ -55,6 +55,8 @@ pub(super) fn run(
     sink(Output::Ready);
     let mut source = Source::Native;
     let mut pending = None;
+    #[cfg(test)]
+    let mut heap_request = None;
     while !shutdown.load(Ordering::Acquire) {
         if let Ok(error) = fatal_receiver.try_recv() {
             state.stop(StopReason::Apply, encode::Fatal::Apply(error));
@@ -75,6 +77,8 @@ pub(super) fn run(
                     Message::Apply(error) => {
                         state.stop(StopReason::Apply, encode::Fatal::Apply(error));
                     }
+                    #[cfg(test)]
+                    Message::Heap(reply) => heap_request = Some(reply),
                     Message::Wake => {}
                 }
             }
@@ -102,12 +106,40 @@ pub(super) fn run(
             // Recheck after the other sources: a post may have raced with the native turn.
             // The empty check and idle flag share the same lock as every post.
             if inbox.park()? {
+                #[cfg(test)]
+                answer_heap_request(&runtime, &mut heap_request, timeout);
                 pending = clock.wait(receiver, timeout);
             }
         }
     }
     drop(control);
     Ok(state.reason())
+}
+
+/// Answers a pending heap request once JS is quiescent: the inbox is empty and parked,
+/// the microtask queue was drained, and no immediate or timer is scheduled at all
+/// (`timeout` is `None`), so React has no pending work and the next JS entry waits for
+/// a native message. Only then does the heap hold nothing but what the app retains.
+///
+/// It runs on the JS thread, between entries, where no `Ctx` exists, so the runtime
+/// lock that `run_gc` and `memory_usage` take is free. The collection runs no
+/// bytecode: finalizers are native, and `FinalizationRegistry` callbacks are queued as
+/// jobs for the next drain. Test builds only; a production build has no `Heap` message
+/// and never forces a collection.
+#[cfg(test)]
+fn answer_heap_request(
+    runtime: &Runtime,
+    request: &mut Option<std::sync::mpsc::SyncSender<rquickjs::qjs::JSMemoryUsage>>,
+    timeout: Option<std::time::Duration>,
+) {
+    if timeout.is_none()
+        && let Some(reply) = request.take()
+    {
+        runtime.run_gc();
+        // The reply channel has room for its one answer; a test that stopped waiting
+        // dropped the receiver, and nothing is left to tell.
+        let _ = reply.try_send(runtime.memory_usage());
+    }
 }
 
 /// Installs the interrupt handler, which stops running JS once `shutdown` is raised

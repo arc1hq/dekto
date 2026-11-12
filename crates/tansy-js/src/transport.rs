@@ -6,6 +6,10 @@ use super::{
 pub(super) enum Message {
     #[cfg(test)]
     Apply(ApplyError),
+    /// Asks for the engine heap after a full collection, answered on the reply channel
+    /// once JS is quiescent; see `runtime::answer_heap_request`.
+    #[cfg(test)]
+    Heap(SyncSender<rquickjs::qjs::JSMemoryUsage>),
     Wake,
 }
 
@@ -178,6 +182,19 @@ impl Handle {
     pub fn shutdown(&self) {
         self.shared.shutdown.store(true, Ordering::Release);
         let _ = self.shared.sender.try_send(Message::Wake);
+    }
+
+    /// Asks the JS thread for its engine heap after a full collection, taken the next
+    /// time JS is quiescent. The answer arrives on the returned channel; the channel is
+    /// closed without an answer if the runtime stops first.
+    #[cfg(test)]
+    pub(super) fn collected_heap(&self) -> Result<Receiver<rquickjs::qjs::JSMemoryUsage>, Error> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.shared
+            .sender
+            .send(Message::Heap(reply))
+            .map_err(|_| Error::Stopped)?;
+        Ok(answer)
     }
 
     /// Waits for thread termination; call shutdown first when the app is still running.

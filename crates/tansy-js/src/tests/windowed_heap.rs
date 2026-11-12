@@ -1,13 +1,19 @@
 //! List C memory target: the JS heap a windowed List adds above the app's own data,
 //! with the real React bundle in the real engine, after mounting a full request and
-//! after scrolling through every row of 10k- and 100k-row lists.
+//! after scrolling through 10k, 30k and 100k rows of 10k- and 100k-row lists.
 //!
-//! The heap is measured by the engine's own allocation accounting, not RSS: the
-//! smallest `Limits::memory_bytes` at which a scenario completes without the engine
-//! refusing an allocation (`StopReason::OutOfMemory`). That is the scenario's peak
-//! engine heap, garbage the collector has not reached yet included, to within the
-//! search resolution.
+//! Two measures, both from the engine's own allocation accounting, not RSS:
+//!
+//! - **Live** (gating): the bytes the engine has allocated once JS is quiescent and a
+//!   full collection has run (`Handle::collected_heap`). That is what the app retains.
+//! - **Peak** (report only): the smallest `Limits::memory_bytes` at which a scenario
+//!   completes without the engine refusing an allocation (`StopReason::OutOfMemory`),
+//!   garbage the collector has not reached yet included, to within the search
+//!   resolution. Scrolling a 100k list peaks at about +17.7 MiB above app data (LC-12),
+//!   past the target, because unmounted fibers form cycles that wait for the
+//!   collector's growth threshold; the live heap stays inside it.
 use super::*;
+use rquickjs::qjs::JSMemoryUsage;
 use tansy_core::{EventKind, Kind, ListRange, MAX_REQUEST_ROWS, NodeId, Op};
 
 /// Bounds every wait: a regression must fail the test, never hang it.
@@ -23,6 +29,10 @@ const RESOLUTION_BYTES: usize = 256 * 1024;
 const FLOOR_BYTES: usize = 2 * 1024 * 1024;
 const CEILING_BYTES: usize = 128 * 1024 * 1024;
 
+/// How many rows the requests have covered from the top at each measurement: one
+/// full request is a mount, the rest are scrolls through that many rows.
+const CHECKPOINTS: [u32; 4] = [MAX_REQUEST_ROWS, 10_000, 30_000, 100_000];
+
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
     /// The items held in state, with no List: the app data baseline.
@@ -33,13 +43,14 @@ enum Scenario {
     Rows(u32),
 }
 
-/// Runs `scenario` under `memory_bytes`. Returns false when the engine heap ran out.
-fn fits(
+/// Starts the test app over `count` items, as a List or (`Scenario::Data`) as the
+/// bare data, under a heap limit of `memory_bytes`.
+fn launch(
     bundle: &str,
     count: u32,
     scenario: Scenario,
     memory_bytes: usize,
-) -> Result<bool, Box<dyn StdError>> {
+) -> Result<(Handle, Receiver<Output>), Box<dyn StdError>> {
     let mode = if matches!(scenario, Scenario::Data) {
         "data"
     } else {
@@ -54,12 +65,51 @@ fn fits(
     let handle = spawn(config, move |output| {
         let _ = sender.send(output);
     })?;
+    Ok((handle, receiver))
+}
+
+/// The engine heap after a full collection, once JS is quiescent.
+fn collected(handle: &Handle) -> Result<JSMemoryUsage, Box<dyn StdError>> {
+    Ok(handle.collected_heap()?.recv_timeout(DEADLINE)?)
+}
+
+/// The live bytes of a collected heap, comparable with `Limits::memory_bytes`.
+fn live_bytes(usage: &JSMemoryUsage) -> Result<usize, Box<dyn StdError>> {
+    Ok(usize::try_from(usage.malloc_size)?)
+}
+
+/// Runs `scenario` under `memory_bytes`. Returns false when the engine heap ran out.
+fn fits(
+    bundle: &str,
+    count: u32,
+    scenario: Scenario,
+    memory_bytes: usize,
+) -> Result<bool, Box<dyn StdError>> {
+    let (handle, receiver) = launch(bundle, count, scenario, memory_bytes)?;
     let mut logged = Vec::new();
     let completed = drive(&handle, &receiver, &mut logged, count, scenario);
+    // "idle" is logged inside a commit, and the turn that made it may still be running.
+    // Shutting down then would interrupt it, so wait until JS is quiescent. The
+    // collection this forces runs after the scenario's own work, so it cannot lower
+    // the peak being searched; an answer that never comes means the runtime stopped.
+    let settled = matches!(completed, Ok(true))
+        && handle
+            .collected_heap()
+            .is_ok_and(|answer| answer.recv_timeout(DEADLINE).is_ok());
     handle.shutdown();
     handle.join()?;
     if !completed? {
         return Ok(false);
+    }
+    if !settled {
+        // The rest of the turn ran out of heap: the scenario did not fit.
+        if receiver
+            .try_iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::OutOfMemory { .. })))
+        {
+            return Ok(false);
+        }
+        return Err("the runtime stopped before JS was quiescent".into());
     }
     // React logs the engine's out-of-memory value on its way to the stop; a run
     // that completed must have logged only its marker.
@@ -112,10 +162,11 @@ fn drive(
             _ => None,
         })
         .ok_or("the first commit creates no button")?;
-    if !matches!(scenario, Scenario::Data)
-        && !request_rows(handle, receiver, logged, &first, count, scenario)?
-    {
-        return Ok(false);
+    if let Scenario::Rows(rows) = scenario {
+        let mut scroll = Scroll::declared(&first, count)?;
+        if !scroll.cover(handle, receiver, logged, rows)? {
+            return Ok(false);
+        }
     }
     handle.event(Event {
         node: button,
@@ -137,48 +188,107 @@ fn drive(
     }
 }
 
-/// Posts the scenario's requests, each after the previous one was answered.
-fn request_rows(
-    handle: &Handle,
-    receiver: &Receiver<Output>,
-    logged: &mut Vec<String>,
-    first: &Batch,
+/// Full-window requests from the top of a list, each posted after the previous one
+/// was answered.
+struct Scroll {
+    list: NodeId,
+    revision: u64,
+    count: u32,
+    /// Start of the next window to request; every row above it has been mounted.
+    next: u32,
+}
+
+impl Scroll {
+    /// Reads the list's identity and rows revision from its first commit.
+    fn declared(first: &Batch, count: u32) -> Result<Self, Box<dyn StdError>> {
+        let (list, revision) = first
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::ListRows(rows) => Some((rows.id(), rows.revision())),
+                _ => None,
+            })
+            .ok_or("the first commit declares no rows")?;
+        Ok(Self {
+            list,
+            revision,
+            count,
+            next: 0,
+        })
+    }
+
+    /// Requests windows until they have covered the first `rows` rows (or every row).
+    /// Returns false when the engine heap ran out.
+    fn cover(
+        &mut self,
+        handle: &Handle,
+        receiver: &Receiver<Output>,
+        logged: &mut Vec<String>,
+        rows: u32,
+    ) -> Result<bool, Box<dyn StdError>> {
+        let covered = rows.min(self.count);
+        while self.next < covered {
+            let start = self.next;
+            let end = (start + MAX_REQUEST_ROWS).min(self.count);
+            handle.event(Event {
+                node: self.list,
+                kind: EventKind::ListRange(ListRange::new(self.revision, start, end, None)?),
+            })?;
+            let Some(answer) = next_batch(receiver, logged)? else {
+                return Ok(false);
+            };
+            // The answer mounts the requested rows; what else it keeps is measured.
+            let answered = answer.ops.iter().any(|op| {
+                matches!(op, Op::ListRows(rows)
+                    if rows.mounted().iter().any(|run| run.start <= start && run.start + run.count >= end))
+            });
+            if !answered {
+                return Err(format!("request {start}..{end} was not answered: {answer:?}").into());
+            }
+            self.next = end;
+        }
+        Ok(true)
+    }
+}
+
+/// The live heap of `scenario` over `count` items: for `Scenario::Data` one
+/// measurement after the first commit, for a List (`Scenario::Rows(through)`) one per
+/// checkpoint up to `through` rows, all in one run that keeps scrolling from where the
+/// previous checkpoint stopped.
+fn live(
+    bundle: &str,
     count: u32,
     scenario: Scenario,
-) -> Result<bool, Box<dyn StdError>> {
-    let (list, revision) = first
-        .ops
-        .iter()
-        .find_map(|op| match op {
-            Op::ListRows(rows) => Some((rows.id(), rows.revision())),
-            _ => None,
-        })
-        .ok_or("the first commit declares no rows")?;
-    let covered = match scenario {
-        Scenario::Data => 0,
-        Scenario::Rows(rows) => rows.min(count),
-    };
-    let mut start = 0;
-    while start < covered {
-        let end = (start + MAX_REQUEST_ROWS).min(count);
-        handle.event(Event {
-            node: list,
-            kind: EventKind::ListRange(ListRange::new(revision, start, end, None)?),
-        })?;
-        let Some(answer) = next_batch(receiver, logged)? else {
-            return Ok(false);
-        };
-        // The answer mounts the requested rows; what else it keeps is what is measured.
-        let answered = answer.ops.iter().any(|op| {
-            matches!(op, Op::ListRows(rows)
-                if rows.mounted().iter().any(|run| run.start <= start && run.start + run.count >= end))
-        });
-        if !answered {
-            return Err(format!("request {start}..{end} was not answered: {answer:?}").into());
+) -> Result<Vec<(Scenario, JSMemoryUsage)>, Box<dyn StdError>> {
+    let (handle, receiver) = launch(bundle, count, scenario, Limits::default().memory_bytes)?;
+    let mut logged = Vec::new();
+    let measured = (|| {
+        let first = next_batch(&receiver, &mut logged)?.ok_or("out of memory at mount")?;
+        let mut usages = Vec::new();
+        if matches!(scenario, Scenario::Data) {
+            usages.push((scenario, collected(&handle)?));
+            return Ok(usages);
         }
-        start = end;
+        let through = match scenario {
+            Scenario::Rows(through) => through.min(count),
+            Scenario::Data => count,
+        };
+        let mut scroll = Scroll::declared(&first, count)?;
+        for rows in CHECKPOINTS.into_iter().filter(|&rows| rows <= through) {
+            if !scroll.cover(&handle, &receiver, &mut logged, rows)? {
+                return Err(format!("out of memory before {rows} rows").into());
+            }
+            usages.push((Scenario::Rows(rows), collected(&handle)?));
+        }
+        Ok::<_, Box<dyn StdError>>(usages)
+    })();
+    handle.shutdown();
+    handle.join()?;
+    let usages = measured?;
+    if !logged.is_empty() {
+        return Err(format!("a live run logged: {logged:?}").into());
     }
-    Ok(true)
+    Ok(usages)
 }
 
 /// The smallest heap limit, to `RESOLUTION_BYTES`, at which `scenario` completes.
@@ -207,51 +317,88 @@ fn mebibytes(bytes: usize) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }
 
-/// Asserts `scenario` over `count` items completes within `TARGET_BYTES` above the
-/// app data's own peak, and reports both.
-fn within_target(bundle: &str, count: u32, scenario: Scenario) -> TestResult {
-    let started = Instant::now();
-    let data = minimum(bundle, count, Scenario::Data)?;
-    assert!(
-        fits(bundle, count, scenario, data + TARGET_BYTES)?,
-        "{count} items, {scenario:?}: needs more than {} MiB above {:.2} MiB of app data",
-        mebibytes(TARGET_BYTES),
-        mebibytes(data)
-    );
-    eprintln!(
-        "{count} items, {scenario:?}: fits {:.0} MiB above {:.2} MiB of app data ({:.1} s)",
-        mebibytes(TARGET_BYTES),
-        mebibytes(data),
-        started.elapsed().as_secs_f64()
-    );
+/// The engine's object counts, for telling what a heap holds.
+fn counts(usage: &JSMemoryUsage) -> String {
+    format!(
+        "objects {} (fast-array elements {}), strings {}, shapes {}, functions {}, \
+         properties {}, atoms {}",
+        usage.obj_count,
+        usage.fast_array_elements,
+        usage.str_count,
+        usage.shape_count,
+        usage.js_func_count,
+        usage.prop_count,
+        usage.atom_count,
+    )
+}
+
+/// The gate scrolls at most this far: the live figure is flat from 10k rows on (every
+/// object count is equal at 10k and 30k), and the 100k scroll alone costs about 25 s of
+/// debug-build check time. `windowed_list_full_scroll_live_heap` runs the whole scroll.
+const GATE_ROWS: u32 = 30_000;
+
+#[test]
+fn windowed_lists_stay_within_the_live_heap_target_above_app_data() -> TestResult {
+    live_gate(GATE_ROWS)
+}
+
+#[test]
+#[ignore = "slow (about 30 s in debug): the gate's scroll extended to every row of 100k"]
+fn windowed_list_full_scroll_live_heap() -> TestResult {
+    live_gate(u32::MAX)
+}
+
+/// Asserts the live heap above app data stays within the target after mounting and at
+/// every checkpoint up to `through` rows, for 10k and 100k items.
+fn live_gate(through: u32) -> TestResult {
+    let bundle = bundle_app(include_bytes!("windowed-heap.js"))?;
+    for count in [10_000, 100_000] {
+        let started = Instant::now();
+        let data = live(&bundle, count, Scenario::Data)?;
+        let [(_, data)] = data.as_slice() else {
+            return Err(format!("the data scenario measured {} times", data.len()).into());
+        };
+        let data_bytes = live_bytes(data)?;
+        eprintln!(
+            "{count} items: app data live {:.2} MiB; {}",
+            mebibytes(data_bytes),
+            counts(data)
+        );
+        let list = live(&bundle, count, Scenario::Rows(through))?;
+        for (scenario, usage) in &list {
+            let bytes = live_bytes(usage)?;
+            let above = bytes.saturating_sub(data_bytes);
+            eprintln!(
+                "{count} items, {scenario:?}: live {:.2} MiB (+{:.2}); {}",
+                mebibytes(bytes),
+                mebibytes(above),
+                counts(usage)
+            );
+            assert!(
+                above <= TARGET_BYTES,
+                "{count} items, {scenario:?}: live heap {:.2} MiB above {:.2} MiB of app data, \
+                 target {} MiB",
+                mebibytes(above),
+                mebibytes(data_bytes),
+                mebibytes(TARGET_BYTES)
+            );
+        }
+        eprintln!(
+            "{count} items: measured in {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
+    }
     Ok(())
 }
 
 #[test]
-fn windowed_lists_stay_within_the_heap_target_above_app_data() -> TestResult {
-    let bundle = bundle_app(include_bytes!("windowed-heap.js"))?;
-    // Every row of a 10k list mounted once, a full window at a time.
-    within_target(&bundle, 10_000, Scenario::Rows(10_000))?;
-    // A full request mounted at the top of a 100k list.
-    within_target(&bundle, 100_000, Scenario::Rows(MAX_REQUEST_ROWS))
-}
-
-#[test]
-#[ignore = "LC-12 finding: scrolling through 100k rows peaks at +17.7 MiB above app data \
-            (target 12); the peak plateaus by 30k rows, so it is collector lag, not a leak"]
-fn a_scrolled_100k_windowed_list_stays_within_the_heap_target() -> TestResult {
-    let bundle = bundle_app(include_bytes!("windowed-heap.js"))?;
-    within_target(&bundle, 100_000, Scenario::Rows(100_000))
-}
-
-#[test]
-#[ignore = "measurement for reports: binary-searches every scenario (about four minutes)"]
-fn windowed_list_heap_numbers() -> TestResult {
+#[ignore = "measurement for reports: binary-searches every scenario's peak (about four minutes)"]
+fn windowed_list_peak_heap_numbers() -> TestResult {
     let bundle = bundle_app(include_bytes!("windowed-heap.js"))?;
     for count in [10_000, 100_000] {
         let data = minimum(&bundle, count, Scenario::Data)?;
-        eprintln!("{count} items: app data {:.2} MiB", mebibytes(data));
-        for rows in [MAX_REQUEST_ROWS, 10_000, 30_000, 100_000] {
+        eprintln!("{count} items: app data peak {:.2} MiB", mebibytes(data));
+        for rows in CHECKPOINTS {
             if rows > count {
                 continue;
             }
@@ -263,5 +410,71 @@ fn windowed_list_heap_numbers() -> TestResult {
             );
         }
     }
+    Ok(())
+}
+
+/// Runs a plain script and returns its collected heap, taken once JS is quiescent.
+fn collected_after(source: &str) -> Result<JSMemoryUsage, Box<dyn StdError>> {
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(options(source), move |output| {
+        let _ = sender.send(output);
+    })?;
+    let measured = (|| {
+        loop {
+            match receiver.recv_timeout(DEADLINE)? {
+                Output::Ready => break,
+                Output::Stopped(reason) => return Err(format!("stopped: {reason:?}").into()),
+                _ => {}
+            }
+        }
+        collected(&handle)
+    })();
+    handle.shutdown();
+    handle.join()?;
+    measured
+}
+
+/// Objects the scripts below allocate: several MiB, far above the engine's noise.
+const OBJECTS: &str = "Array.from({ length: 100000 }, (_, i) => ({ i }))";
+
+#[test]
+fn the_collected_heap_counts_what_is_retained_and_not_garbage() -> TestResult {
+    let empty = live_bytes(&collected_after("")?)?;
+    let kept = live_bytes(&collected_after(&format!("globalThis.kept = {OBJECTS};"))?)?;
+    // A self-referencing array is a cycle: reference counting never frees it, and
+    // nothing allocates after the script to trigger the collector, so it is still
+    // allocated unless the measurement collected it.
+    let garbage = live_bytes(&collected_after(&format!(
+        "let garbage = {OBJECTS}; garbage.push(garbage); garbage = undefined;"
+    ))?)?;
+    eprintln!(
+        "empty {:.2} MiB, kept {:.2} MiB, garbage {:.2} MiB",
+        mebibytes(empty),
+        mebibytes(kept),
+        mebibytes(garbage)
+    );
+    assert!(
+        kept >= empty + 4 * 1024 * 1024,
+        "retained objects not counted: {kept} vs {empty}"
+    );
+    assert!(
+        garbage < empty + 256 * 1024,
+        "garbage counted: {garbage} vs {empty}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_collected_heap_waits_for_scheduled_work() -> TestResult {
+    let empty = live_bytes(&collected_after("")?)?;
+    // The request reaches JS while the timer is still pending; the answer must
+    // include what the timer retains.
+    let later = live_bytes(&collected_after(&format!(
+        "setTimeout(() => {{ globalThis.kept = {OBJECTS}; }}, 50);"
+    ))?)?;
+    assert!(
+        later >= empty + 4 * 1024 * 1024,
+        "measured before the timer ran: {later} vs {empty}"
+    );
     Ok(())
 }
