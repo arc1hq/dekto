@@ -1348,3 +1348,21 @@ from `StickyPlacement`). Its cross axis keeps the natural row position. This mat
 main-axis start `leading + origin * scale`) and the accessibility bounds of SEC-12.
 Focus-ring painting and caret/IME bounds of a focused descendant inside the pinned
 header come from the paint path, not from the reveal.
+
+## Sticky section release probes (SEC-13b)
+
+`render_timing --sticky-only` extends List C with 10k/100k/1M logical rows and
+100/1k/10k headers, fixed/measured extents, scales 1/2, horizontal 10k controls,
+empty/hidden/zero/tall headers, flings, section edits, measurement corrections,
+stalled replies, nested placeholders and isolated accessibility publication.
+Three alternating metadata-free/sticky rounds assert logarithmic selection work,
+32 intrinsic computations, 512 admissions/realizations, three reservoir runs,
+nonrepeated requests and exactly one newest-range answer after a stall. On the
+SEC-12 base (`a5beac0`), 1M-row vertical scale-1 quiet frames were 0.0267–0.0269 ms
+fixed versus 0.0174–0.0175 ms controls (1.53–1.55×), and 0.0445–0.0457 ms measured
+versus 0.0384–0.0387 ms (1.16–1.18×). The 10% warm-frame overhead target is missed.
+Across the matrix, maxima were 60 comparisons per selection, 81 realized/admitted
+rows, 32 intrinsic computations and two mounted runs. These are headless CPU
+frames with test-support counters, excluding GPU presentation and real glyph
+rasterization; accessibility measures modeled publication, excluding the adapter.
+Focus/Tab acceptance awaits SEC-8; live desktop/VoiceOver acceptance awaits SEC-14.

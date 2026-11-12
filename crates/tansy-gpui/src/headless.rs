@@ -52,6 +52,24 @@ pub struct ListWindow {
     pub computations: u64,
 }
 
+/// Benchmark-only work counters; query totals are cumulative on the calling thread.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StickyWork {
+    /// Sticky selections, including selections yielding no displayed header.
+    pub selections: usize,
+    /// Largest comparison count of a single sticky placement selection since the last read.
+    pub max_comparisons: usize,
+    /// Mounted-index prefix queries (not logical chunk traversal steps).
+    pub prefix_walks: usize,
+    /// Logical-row prefix queries, including unknown rows.
+    pub logical_prefix_queries: usize,
+    /// Intrinsic computations in the latest surface frame.
+    pub computations: usize,
+    /// Largest per-list admission in the latest surface frame.
+    pub admitted: usize,
+}
+
 /// Scroll position of a container, in logical points from the top-left of its content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollOffset {
@@ -90,6 +108,12 @@ impl PaintedBounds {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 }
+
+/// Invalid display scale supplied to the optional headless harness.
+#[cfg(feature = "test-support")]
+#[derive(Debug, thiserror::Error)]
+#[error("headless display scale must be finite and positive")]
+pub struct InvalidScale;
 
 /// A headless native window using the same renderer and submission handle as production.
 pub struct Headless {
@@ -293,6 +317,27 @@ impl Headless {
     pub fn list_remembered_bytes(&mut self, list: NodeId) -> Option<usize> {
         self.context
             .update(|_, cx| self.view.read(cx).renderer.remembered_bytes(list))
+    }
+
+    /// Simulates the requested positive display scale through GPUI's resize path;
+    /// affects this test window only and leaves its logical viewport size unchanged.
+    ///
+    /// # Errors
+    /// Rejects nonfinite and nonpositive scales without changing the window.
+    #[cfg(feature = "test-support")]
+    pub fn set_scale_factor(&mut self, scale: f32) -> Result<(), InvalidScale> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(InvalidScale);
+        }
+        self.context.simulate_scale_factor_change(scale);
+        Ok(())
+    }
+
+    /// Reads benchmark counters without changing renderer state or walking rows.
+    #[cfg(feature = "test-support")]
+    pub fn sticky_work(&mut self) -> StickyWork {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.sticky_benchmark_work())
     }
 
     /// Returns the already registered native root.
@@ -702,5 +747,31 @@ impl Headless {
         let start = Instant::now();
         self.context.update(|window, cx| window.draw(cx).clear(cx));
         start.elapsed()
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod scale_tests {
+    #[test]
+    fn headless_reports_requested_display_scale() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = super::Headless::new()?;
+        window.set_scale_factor(1.0)?;
+        assert_eq!(
+            window.read_window(gpui::Window::scale_factor).to_bits(),
+            1.0_f32.to_bits()
+        );
+        for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(window.set_scale_factor(invalid).is_err());
+        }
+        assert_eq!(
+            window.read_window(gpui::Window::scale_factor).to_bits(),
+            1.0_f32.to_bits()
+        );
+        window.set_scale_factor(2.0)?;
+        assert_eq!(
+            window.read_window(gpui::Window::scale_factor).to_bits(),
+            2.0_f32.to_bits()
+        );
+        Ok(())
     }
 }

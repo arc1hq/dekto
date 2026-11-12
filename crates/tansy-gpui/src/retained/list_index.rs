@@ -164,7 +164,7 @@ pub(super) struct WindowKey {
 
 // Per-thread, so that counting keeps `RowIndex` (held inline by restore snapshots)
 // the same size, and parallel tests cannot see each other's walks.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PREFIX_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -508,7 +508,7 @@ impl RowIndex {
 
     fn prefix_summary(&self, end: RowPosition) -> Summary {
         debug_assert!(end.0 <= self.rows.len());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         PREFIX_WALKS.with(|walks| walks.set(walks.get() + 1));
         if end.0 == self.capacity {
             return self.summary(1);
@@ -612,7 +612,7 @@ impl RowIndex {
 
     /// Prefix walks this thread's indices made so far; every rank and start query
     /// costs one.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn prefix_walks() -> usize {
         PREFIX_WALKS.with(std::cell::Cell::get)
     }

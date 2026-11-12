@@ -56,6 +56,17 @@ thread_local! {
     static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static PREFIX_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Logical prefix queries, distinct from mounted-index walks and chunk traversal.
+#[cfg(feature = "test-support")]
+pub(super) fn prefix_queries() -> usize {
+    PREFIX_QUERIES.with(std::cell::Cell::get)
+}
+
 /// Chunk steps and `set_extents` calls on this test thread so far, for renderer tests.
 #[cfg(test)]
 pub(super) fn work_counters() -> (usize, usize) {
@@ -1255,6 +1266,8 @@ impl LogicalRows {
 
     /// What the index holds for `row`.
     pub(super) fn row_info(&self, row: LogicalRow) -> Result<RowInfo, LogicalRowsError> {
+        #[cfg(feature = "test-support")]
+        PREFIX_QUERIES.with(|count| count.set(count.get() + 1));
         self.check_row(row)?;
         let (state, remembered) = self.located_row(self.locate(row));
         Ok(RowInfo {

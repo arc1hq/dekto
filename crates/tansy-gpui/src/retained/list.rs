@@ -865,6 +865,26 @@ impl Renderer {
         )
     }
 
+    /// Frame budget usage and cumulative thread-local query work, without tree walks.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn sticky_benchmark_work(&self) -> crate::headless::StickyWork {
+        let counts = super::list_sticky::SelectionWork::counts();
+        crate::headless::StickyWork {
+            selections: counts.selections,
+            max_comparisons: counts.max_comparisons,
+            prefix_walks: RowIndex::prefix_walks(),
+            logical_prefix_queries: super::list_logical::prefix_queries(),
+            computations: ROW_COMPUTATIONS_PER_FRAME - self.row_work.remaining,
+            admitted: self
+                .row_work
+                .admitted
+                .values()
+                .map(HashSet::len)
+                .max()
+                .unwrap_or(0),
+        }
+    }
+
     /// Estimated-window placements the memo skipped so far.
     #[cfg(test)]
     pub(crate) fn skipped_placements(&self) -> usize {
@@ -4904,6 +4924,8 @@ fn sticky_placement(
     offset: f64,
     scale: f32,
 ) -> Option<super::list_sticky::StickyPlacement> {
+    #[cfg(feature = "test-support")]
+    let _selection_work = super::list_sticky::SelectionWork::begin();
     if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
         return None;
     }

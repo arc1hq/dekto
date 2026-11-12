@@ -8,15 +8,66 @@ use super::list_logical::LogicalRow;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Boundary comparisons on this test thread, for measured selection complexity tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn comparison_count() -> usize {
     COMPARISONS.with(std::cell::Cell::get)
+}
+
+/// Test-support selection scope counts early returns as well as ready placements.
+#[cfg(feature = "test-support")]
+pub(super) struct SelectionWork(usize);
+
+/// Thread-local selection totals, with a read-reset comparison high-water mark.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy)]
+pub(super) struct SelectionCounts {
+    pub(super) selections: usize,
+    pub(super) max_comparisons: usize,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SELECTIONS: std::cell::Cell<SelectionCounts> = const {
+        std::cell::Cell::new(SelectionCounts { selections: 0, max_comparisons: 0 })
+    };
+}
+
+#[cfg(feature = "test-support")]
+impl SelectionWork {
+    pub(super) fn begin() -> Self {
+        Self(comparison_count())
+    }
+
+    pub(super) fn counts() -> SelectionCounts {
+        SELECTIONS.with(|work| {
+            let counts = work.get();
+            work.set(SelectionCounts {
+                max_comparisons: 0,
+                ..counts
+            });
+            counts
+        })
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for SelectionWork {
+    fn drop(&mut self) {
+        let comparisons = comparison_count() - self.0;
+        SELECTIONS.with(|work| {
+            let counts = work.get();
+            work.set(SelectionCounts {
+                selections: counts.selections + 1,
+                max_comparisons: counts.max_comparisons.max(comparisons),
+            });
+        });
+    }
 }
 
 /// Item position before a logical row, distinct from layout's visible-row rank.
@@ -152,7 +203,7 @@ impl StickyIndex {
 
 fn partition<T>(entries: &[T], mut before: impl FnMut(&T) -> bool) -> usize {
     entries.partition_point(|entry| {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         COMPARISONS.with(|count| count.set(count.get() + 1));
         before(entry)
     })
@@ -354,7 +405,7 @@ impl CollapsedMarkers {
         debug_assert!(end <= self.values.len());
         let mut total = 0;
         while end > 0 {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             COMPARISONS.with(|count| count.set(count.get() + 1));
             total += self.counts[end];
             end &= end - 1;
