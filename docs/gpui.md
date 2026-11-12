@@ -715,6 +715,12 @@ with no GPUI divs inside. Neither handle gives innermost-first routing with an
 outward remainder (docs/protocol.md, Events), and neither can take an extent from a
 text model.
 
+Multiline measurement, painting, caret/IME queries, hit testing and scroll extents
+all wrap at the unsnapped logical content width minus `CARET_WIDTH`
+(`multiline_content_width` in `input.rs`); only the painted clip follows snapped box
+edges. Deriving the width from snapped absolute edges let a paragraph at an exact
+threshold measure two rows and paint one (MTI-WRAP).
+
 A multiline input therefore stores its vertical offset in the same retained
 `OrdinaryScroll` as a ScrollView (crates/tansy-gpui/src/retained/scroll.rs:29). The
 renderer gives it vertical scroll state whatever its props say

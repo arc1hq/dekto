@@ -345,6 +345,106 @@ fn fractional_paint_width_does_not_replace_measurement_width() -> TestResult {
 }
 
 #[test]
+fn measured_and_painted_rows_agree_at_fractional_wrap_thresholds() -> TestResult {
+    let app = TestAppContext::single();
+    let text = WindowTextSystem::new(app.text_system().clone());
+    for scale in [1., 2.] {
+        let mut edit = EditState::new_with_multiline("abcdefghijklmnopqrstuvwxyz", None, true)?;
+        let mut input = InputState::new();
+        input.multiline = Some(MultilineState::new(tansy_core::Multiline::new(
+            tansy_core::InputEnter::Newline,
+            1,
+            None,
+        )?));
+        let damage = edit.take_damage();
+        input
+            .multiline
+            .as_mut()
+            .ok_or("multiline")?
+            .sync(&edit, damage, &input.look, &text);
+        let line = f32::from(input.look.metrics.snapped_line_height(scale)) * scale;
+        let mut lower = 2_f32;
+        let mut upper = 1000_f32;
+        // Find adjacent f32 widths on opposite sides of the one-row threshold.
+        while upper.to_bits() - lower.to_bits() > 1 {
+            let middle = f32::from_bits(lower.to_bits() + (upper.to_bits() - lower.to_bits()) / 2);
+            let height = input.multiline.as_mut().ok_or("multiline")?.height(
+                Some(middle),
+                &input.look,
+                &text,
+                scale,
+            );
+            if height > line {
+                lower = middle;
+            } else {
+                upper = middle;
+            }
+        }
+        eprintln!("scale={scale}: wrap threshold {lower}..{upper}");
+        for width in [lower, upper] {
+            for origin in [0., 0.3, 0.8] {
+                let mut counters = Counters::default();
+                let measured = input.measure(
+                    taffy::Size {
+                        width: None,
+                        height: None,
+                    },
+                    taffy::Size {
+                        width: taffy::AvailableSpace::Definite(width * scale),
+                        height: taffy::AvailableSpace::MaxContent,
+                    },
+                    scale,
+                    &text,
+                    &mut counters,
+                );
+                let placement = layout::Placement {
+                    x: 0.,
+                    y: 0.,
+                    width: width * scale,
+                    height: 800. * scale,
+                };
+                let bounds = layout::snapped(origin, 0., placement, scale);
+                let mut viewport = frame();
+                viewport.scale = scale;
+                viewport.content =
+                    input.content_box(bounds, taffy::Rect::zero(), placement.width, scale);
+                viewport.clip = bounds;
+                input.record(&edit, &viewport, &text, &mut counters);
+                let state = input.multiline.as_mut().ok_or("multiline")?;
+                let painted_height = state.rows.iter().fold(0., |height, _| height + line);
+                assert_eq!(
+                    measured.height.to_bits(),
+                    painted_height.to_bits(),
+                    "scale={scale}, width={width}, origin={origin}"
+                );
+                let caret = state.caret.ok_or("caret")?;
+                assert!(caret.bottom() <= viewport.content.top() + px(measured.height / scale));
+                let ime = state.ime_bounds(
+                    &edit,
+                    Utf16Offset(26)..Utf16Offset(26),
+                    &input.look,
+                    &text,
+                    false,
+                    Pixels::ZERO,
+                );
+                assert_eq!(ime.first().ok_or("IME caret")?.origin.y, caret.origin.y);
+                assert_eq!(
+                    state.ime_index(&edit, caret.origin, &input.look, &text, Pixels::ZERO),
+                    Some(Utf16Offset(26))
+                );
+                assert_eq!(
+                    state
+                        .scroll_extent(line / scale, &input.look, &text, scale)
+                        .to_bits(),
+                    ((measured.height - line) / scale).to_bits()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn placeholder_wraps_at_the_top_and_disappears_on_typing() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());

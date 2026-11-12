@@ -34,6 +34,12 @@ use tansy_core::{
 /// Logical width of the caret bar.
 pub(super) const CARET_WIDTH: f32 = 1.0;
 
+// Wrapping stays in logical content space, independent of snapped absolute edges.
+// A zero-width clipped leaf still needs a positive width after the caret allowance.
+fn multiline_content_width(device_width: f32, scale: f32) -> f32 {
+    (device_width / scale).max(CARET_WIDTH + 0.01)
+}
+
 /// Logical thickness of the underline under marked (composing) text.
 const MARK_UNDERLINE: f32 = 1.0;
 
@@ -268,7 +274,7 @@ impl InputState {
                     taffy::AvailableSpace::Definite(width) => Some(width),
                     _ => None,
                 })
-                .map(|width| width / scale);
+                .map(|width| multiline_content_width(width, scale));
             return taffy::Size {
                 width: 0.0,
                 height: {
@@ -300,6 +306,26 @@ impl InputState {
             return 0.0;
         };
         multiline.scroll_extent(style::number(viewport), &self.look, text, scale)
+    }
+
+    /// Keeps multiline wrapping in unsnapped content space while its clip follows
+    /// the snapped painted box; single-line placement retains its existing policy.
+    pub(super) fn content_box(
+        &self,
+        bounds: Bounds<Pixels>,
+        inset: taffy::Rect<f32>,
+        outer_width: f32,
+        scale: f32,
+    ) -> Bounds<Pixels> {
+        let mut content = super::paint::padding_box(bounds, inset, scale);
+        if self.multiline.is_some() {
+            // Taffy subtracts the sum of the two insets before measuring a leaf.
+            content.size.width = px(multiline_content_width(
+                outer_width - (inset.left + inset.right),
+                scale,
+            ));
+        }
+        content
     }
 
     /// Shapes if needed, updates the scroll offset if its inputs changed, and stores
@@ -2080,7 +2106,7 @@ impl MultilineState {
 
     fn index(&mut self, width: f32, look: &Look, text: &WindowTextSystem) -> &mut WidthIndex {
         // Zero-width leaves still need a valid wrapping policy; their paint is clipped.
-        let width = width.max(CARET_WIDTH + 0.01);
+        let width = multiline_content_width(width, 1.);
         let position = self
             .indices
             .iter()
@@ -2145,8 +2171,8 @@ impl MultilineState {
         self.seed(edit);
         let affinity = self.affinity_for(edit.revision());
         let width = f32::from(frame.content.size.width);
-        // Keep height comparisons at the measured width: snapped paint edges can
-        // differ fractionally and must not dirty an unchanged leaf every frame.
+        // Measurement owns height comparisons; recording must not replace its width
+        // with a fallback before the next layout measurement.
         self.last_width.get_or_insert(width);
         let line_height = look.metrics.snapped_line_height(frame.scale);
         let visible = visible_rows(frame, line_height);
@@ -2234,7 +2260,7 @@ impl MultilineState {
         if !empty || look.placeholder.is_empty() {
             return;
         }
-        let width = f32::from(frame.content.size.width).max(CARET_WIDTH + 0.01);
+        let width = multiline_content_width(f32::from(frame.content.size.width), 1.);
         let line_height = look.metrics.snapped_line_height(frame.scale);
         let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
         let wrap_current = self

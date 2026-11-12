@@ -983,8 +983,12 @@ fn record_input(
         top: border.top + padding.top,
         bottom: border.bottom + padding.bottom,
     };
-    let content = padding_box(visited.bounds, inset, scale);
-    let clip = outer.map_or(content, |outer| content.intersect(&outer));
+    let painted_content = padding_box(visited.bounds, inset, scale);
+    let clip = outer.map_or(painted_content, |outer| painted_content.intersect(&outer));
+    let outer_width = traversal
+        .layout
+        .placed(state.layout, visited.context.row_root)
+        .width;
     let edit = traversal
         .tree
         .edit_state(id)
@@ -992,6 +996,7 @@ fn record_input(
     let Some(input) = state.input_mut() else {
         unreachable!("only inputs are recorded as inputs");
     };
+    let content = input.content_box(visited.bounds, inset, outer_width, scale);
     input.record(
         edit,
         &super::input::Frame {
