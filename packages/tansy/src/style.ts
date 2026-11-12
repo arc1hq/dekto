@@ -29,7 +29,228 @@ interface EdgesStyle {
   marginBottom?: number;
   marginLeft?: number;
 }
-interface LayoutStyle extends EdgesStyle {
+/**
+ * React Native style keys that Tansy rejects at commit. Declaring them `never` makes a
+ * key that slips past the excess-property check (a spread conditional, a variable, a
+ * `StyleSheet.create` entry) a type error instead of a commit-time throw.
+ */
+export interface UnsupportedStyle {
+  /** Unsupported in Tansy: one `borderWidth` covers every side. */
+  borderTopWidth?: never;
+  /** Unsupported in Tansy: one `borderWidth` covers every side. */
+  borderRightWidth?: never;
+  /** Unsupported in Tansy: one `borderWidth` covers every side. */
+  borderBottomWidth?: never;
+  /** Unsupported in Tansy: one `borderWidth` covers every side. */
+  borderLeftWidth?: never;
+  /** Unsupported in Tansy: one `borderWidth` covers every side. */
+  borderStartWidth?: never;
+  /** Unsupported in Tansy: one `borderWidth` covers every side. */
+  borderEndWidth?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderTopColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderRightColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderBottomColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderLeftColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderStartColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderEndColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderBlockColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderBlockStartColor?: never;
+  /** Unsupported in Tansy: one `borderColor` covers every side. */
+  borderBlockEndColor?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderTopLeftRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderTopRightRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderBottomLeftRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderBottomRightRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderTopStartRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderTopEndRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderBottomStartRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderBottomEndRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderStartStartRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderStartEndRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderEndStartRadius?: never;
+  /** Unsupported in Tansy: one `borderRadius` covers every corner. */
+  borderEndEndRadius?: never;
+  /** Unsupported in Tansy: borders are solid. */
+  borderStyle?: never;
+  /** Unsupported in Tansy: borders are solid. */
+  borderCurve?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Left` and `Right` keys. */
+  marginStart?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Left` and `Right` keys. */
+  marginEnd?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Left` and `Right` keys. */
+  paddingStart?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Left` and `Right` keys. */
+  paddingEnd?: never;
+  /** Unsupported in Tansy: offsets are physical; use `left` and `right`. */
+  start?: never;
+  /** Unsupported in Tansy: offsets are physical; use `left` and `right`. */
+  end?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  marginBlock?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  marginBlockStart?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  marginBlockEnd?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  marginInline?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  marginInlineStart?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  marginInlineEnd?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  paddingBlock?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  paddingBlockStart?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  paddingBlockEnd?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  paddingInline?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  paddingInlineStart?: never;
+  /** Unsupported in Tansy: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
+  paddingInlineEnd?: never;
+  /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
+  insetBlock?: never;
+  /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
+  insetBlockStart?: never;
+  /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
+  insetBlockEnd?: never;
+  /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
+  insetInline?: never;
+  /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
+  insetInlineStart?: never;
+  /** Unsupported in Tansy: offsets are physical; use `top`, `right`, `bottom` and `left`. */
+  insetInlineEnd?: never;
+  /** Unsupported in Tansy: use `gap`, which spaces both axes. */
+  rowGap?: never;
+  /** Unsupported in Tansy: use `gap`, which spaces both axes. */
+  columnGap?: never;
+  /** Unsupported in Tansy: use the `hidden` prop. */
+  display?: never;
+  /** Unsupported in Tansy: paint and hit order are tree order. */
+  zIndex?: never;
+  /** Unsupported in Tansy: paint and hit order are tree order. */
+  elevation?: never;
+  /** Unsupported in Tansy. */
+  alignContent?: never;
+  /** Unsupported in Tansy. */
+  alignSelf?: never;
+  /** Unsupported in Tansy. */
+  aspectRatio?: never;
+  /** Unsupported in Tansy. */
+  boxSizing?: never;
+  /** Unsupported in Tansy. */
+  direction?: never;
+  /** Unsupported in Tansy. */
+  flexWrap?: never;
+  /** Unsupported in Tansy. */
+  shadowColor?: never;
+  /** Unsupported in Tansy. */
+  shadowOffset?: never;
+  /** Unsupported in Tansy. */
+  shadowOpacity?: never;
+  /** Unsupported in Tansy. */
+  shadowRadius?: never;
+  /** Unsupported in Tansy. */
+  boxShadow?: never;
+  /** Unsupported in Tansy. */
+  transform?: never;
+  /** Unsupported in Tansy. */
+  transformOrigin?: never;
+  /** Unsupported in Tansy. */
+  transformMatrix?: never;
+  /** Unsupported in Tansy. */
+  rotation?: never;
+  /** Unsupported in Tansy. */
+  scaleX?: never;
+  /** Unsupported in Tansy. */
+  scaleY?: never;
+  /** Unsupported in Tansy. */
+  translateX?: never;
+  /** Unsupported in Tansy. */
+  translateY?: never;
+  /** Unsupported in Tansy. */
+  backfaceVisibility?: never;
+  /** Unsupported in Tansy. */
+  outlineColor?: never;
+  /** Unsupported in Tansy. */
+  outlineOffset?: never;
+  /** Unsupported in Tansy. */
+  outlineStyle?: never;
+  /** Unsupported in Tansy. */
+  outlineWidth?: never;
+  /** Unsupported in Tansy. */
+  pointerEvents?: never;
+  /** Unsupported in Tansy. */
+  isolation?: never;
+  /** Unsupported in Tansy. */
+  filter?: never;
+  /** Unsupported in Tansy. */
+  mixBlendMode?: never;
+  /** Unsupported in Tansy. */
+  experimental_backgroundImage?: never;
+  /** Unsupported in Tansy. */
+  fontFamily?: never;
+  /** Unsupported in Tansy. */
+  fontStyle?: never;
+  /** Unsupported in Tansy. */
+  fontVariant?: never;
+  /** Unsupported in Tansy. */
+  letterSpacing?: never;
+  /** Unsupported in Tansy. */
+  textDecorationLine?: never;
+  /** Unsupported in Tansy. */
+  textDecorationStyle?: never;
+  /** Unsupported in Tansy. */
+  textDecorationColor?: never;
+  /** Unsupported in Tansy. */
+  textShadowColor?: never;
+  /** Unsupported in Tansy. */
+  textShadowOffset?: never;
+  /** Unsupported in Tansy. */
+  textShadowRadius?: never;
+  /** Unsupported in Tansy. */
+  textTransform?: never;
+  /** Unsupported in Tansy. */
+  userSelect?: never;
+  /** Unsupported in Tansy. */
+  verticalAlign?: never;
+  /** Unsupported in Tansy. */
+  textAlignVertical?: never;
+  /** Unsupported in Tansy. */
+  includeFontPadding?: never;
+  /** Unsupported in Tansy. */
+  writingDirection?: never;
+  /** Unsupported in Tansy: use the Image `resizeMode` prop. */
+  resizeMode?: never;
+  /** Unsupported in Tansy: use the Image `resizeMode` prop. */
+  objectFit?: never;
+  /** Unsupported in Tansy. */
+  tintColor?: never;
+  /** Unsupported in Tansy. */
+  overlayColor?: never;
+}
+interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   /** "absolute" takes the box out of flow, placed against its parent's padding box. */
   position?: "relative" | "absolute";
   /** All four offsets; `top`, `right`, `bottom` and `left` override it per edge. */
@@ -108,6 +329,10 @@ export const StyleSheet = {
 /** `key` is the prop-qualified name, such as `style.gap` or `hoverStyle.gap`. */
 function invalid(component: string, key: string, value: unknown): never {
   throw new TypeError(`${component} ${key}: invalid value ${String(value)}`);
+}
+/** The key itself is rejected whatever its value, so the message omits the value. */
+function unsupported(component: string, key: string, reason: string): never {
+  throw new TypeError(`${component} ${key}: unsupported ${reason}`);
 }
 function numeric(
   value: unknown,
@@ -504,12 +729,12 @@ function normalizeUncached(
       continue;
     }
     const handler = handlers[key];
+    if (!handler) unsupported(component, label, "style key");
     if (
-      !handler ||
       (component === "View" && textKeys.has(key)) ||
       (component === "Text" && key === "overflow")
     )
-      invalid(component, label, value);
+      unsupported(component, label, `on ${component}`);
     handler(output, value, component, label);
   }
   if (flex !== undefined) {

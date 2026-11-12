@@ -5,6 +5,8 @@ import {
   parseColor,
   StyleSheet,
   type TextStyle,
+  type UnsupportedStyle,
+  type ViewStyle,
 } from "./style.js";
 
 test("all style keys normalize to exact wire values", () => {
@@ -160,7 +162,6 @@ const invalid: [string, unknown][] = [
   ["flexDirection", "reverse"],
   ["alignItems", "baseline"],
   ["justifyContent", "between"],
-  ["unknown", 2],
   ...[
     "red",
     "#12",
@@ -185,7 +186,7 @@ test.each(invalid)(
 );
 test("View rejects text style keys even from untyped JS", () => {
   expect(() => normalizeStyle({ color: "#fff" }, "View")).toThrow(
-    "View style.color",
+    new TypeError("View style.color: unsupported on View"),
   );
 });
 
@@ -216,7 +217,7 @@ test("overflow is a View style and is rejected on Text", () => {
     "View style.overflow: invalid value scroll",
   );
   expect(() => normalizeStyle({ overflow: "hidden" } as never, "Text")).toThrow(
-    "Text style.overflow: invalid value hidden",
+    new TypeError("Text style.overflow: unsupported on Text"),
   );
 });
 
@@ -261,7 +262,7 @@ test("overlays send only their own wire fields, completing edges and flex from t
   ).toThrow("View pressedStyle.gap: invalid value -1");
   expect(() =>
     normalizeOverlay({}, JSON.parse('{"color":"#fff"}'), "View", "hoverStyle"),
-  ).toThrow("View hoverStyle.color: invalid value #fff");
+  ).toThrow(new TypeError("View hoverStyle.color: unsupported on View"));
 });
 
 test("absent styles and overlays share an immutable empty declaration", () => {
@@ -316,5 +317,237 @@ test("rejects unknown and wrong-type transition easing", () => {
     expect(() =>
       normalizeStyle({ ["transitionEasing" as string]: value }, "View"),
     ).toThrow(/transitionEasing/);
+  }
+});
+
+// Runtime twin of `UnsupportedStyle`; the type check below keeps the two identical.
+const unsupportedKeys = [
+  "alignContent",
+  "alignSelf",
+  "aspectRatio",
+  "backfaceVisibility",
+  "borderBlockColor",
+  "borderBlockEndColor",
+  "borderBlockStartColor",
+  "borderBottomColor",
+  "borderBottomEndRadius",
+  "borderBottomLeftRadius",
+  "borderBottomRightRadius",
+  "borderBottomStartRadius",
+  "borderBottomWidth",
+  "borderCurve",
+  "borderEndColor",
+  "borderEndEndRadius",
+  "borderEndStartRadius",
+  "borderEndWidth",
+  "borderLeftColor",
+  "borderLeftWidth",
+  "borderRightColor",
+  "borderRightWidth",
+  "borderStartColor",
+  "borderStartEndRadius",
+  "borderStartStartRadius",
+  "borderStartWidth",
+  "borderStyle",
+  "borderTopColor",
+  "borderTopEndRadius",
+  "borderTopLeftRadius",
+  "borderTopRightRadius",
+  "borderTopStartRadius",
+  "borderTopWidth",
+  "boxShadow",
+  "boxSizing",
+  "columnGap",
+  "direction",
+  "display",
+  "elevation",
+  "end",
+  "experimental_backgroundImage",
+  "filter",
+  "flexWrap",
+  "fontFamily",
+  "fontStyle",
+  "fontVariant",
+  "includeFontPadding",
+  "insetBlock",
+  "insetBlockEnd",
+  "insetBlockStart",
+  "insetInline",
+  "insetInlineEnd",
+  "insetInlineStart",
+  "isolation",
+  "letterSpacing",
+  "marginBlock",
+  "marginBlockEnd",
+  "marginBlockStart",
+  "marginEnd",
+  "marginInline",
+  "marginInlineEnd",
+  "marginInlineStart",
+  "marginStart",
+  "mixBlendMode",
+  "objectFit",
+  "outlineColor",
+  "outlineOffset",
+  "outlineStyle",
+  "outlineWidth",
+  "overlayColor",
+  "paddingBlock",
+  "paddingBlockEnd",
+  "paddingBlockStart",
+  "paddingEnd",
+  "paddingInline",
+  "paddingInlineEnd",
+  "paddingInlineStart",
+  "paddingStart",
+  "pointerEvents",
+  "resizeMode",
+  "rotation",
+  "rowGap",
+  "scaleX",
+  "scaleY",
+  "shadowColor",
+  "shadowOffset",
+  "shadowOpacity",
+  "shadowRadius",
+  "start",
+  "textAlignVertical",
+  "textDecorationColor",
+  "textDecorationLine",
+  "textDecorationStyle",
+  "textShadowColor",
+  "textShadowOffset",
+  "textShadowRadius",
+  "textTransform",
+  "tintColor",
+  "transform",
+  "transformMatrix",
+  "transformOrigin",
+  "translateX",
+  "translateY",
+  "userSelect",
+  "verticalAlign",
+  "writingDirection",
+  "zIndex",
+] as const satisfies readonly (keyof UnsupportedStyle)[];
+const everyUnsupportedKeyListed: [
+  Exclude<keyof UnsupportedStyle, (typeof unsupportedKeys)[number]>,
+] extends [never]
+  ? true
+  : false = true;
+void everyUnsupportedKeyListed;
+
+test("the unsupported key list has no duplicates", () => {
+  expect(new Set(unsupportedKeys).size).toBe(unsupportedKeys.length);
+});
+
+test.each(
+  unsupportedKeys.flatMap((key) =>
+    (["View", "Text"] as const).flatMap((component) =>
+      (["style", "hoverStyle"] as const).map(
+        (prop) => [key, component, prop] as const,
+      ),
+    ),
+  ),
+)("%s is an unsupported style key on %s %s", (key, component, prop) => {
+  for (const value of [2, "#000", { width: 1, height: 1 }])
+    expect(() =>
+      normalizeStyle({ [key]: value } as never, component, prop),
+    ).toThrow(
+      new TypeError(`${component} ${prop}.${key}: unsupported style key`),
+    );
+});
+
+test("a React Native key inside a spread conditional names the key, not its value", () => {
+  const raised = true;
+  const style = { ...(raised ? { borderTopWidth: 2 } : {}), height: 30 };
+  expect(() => normalizeStyle(style as never, "View")).toThrow(
+    new TypeError("View style.borderTopWidth: unsupported style key"),
+  );
+  // A key outside React Native's list fails the same way.
+  expect(() => normalizeStyle({ unknown: 2 } as never, "Text")).toThrow(
+    new TypeError("Text style.unknown: unsupported style key"),
+  );
+  // Registered and array styles take the same path.
+  const sheet = StyleSheet.create({ card: style as never });
+  expect(() => normalizeStyle(sheet.card, "View")).toThrow(
+    new TypeError("View style.borderTopWidth: unsupported style key"),
+  );
+  expect(() => normalizeStyle([{ height: 1 }, style as never], "View")).toThrow(
+    new TypeError("View style.borderTopWidth: unsupported style key"),
+  );
+});
+
+// Every declared key that is not `never` has a runtime handler: the two lists split
+// the style types between them.
+type Declared = Exclude<
+  keyof ViewStyle | keyof TextStyle,
+  keyof UnsupportedStyle
+>;
+const supportedValues = {
+  flexDirection: "row",
+  justifyContent: "center",
+  alignItems: "stretch",
+  gap: 1,
+  padding: 1,
+  paddingHorizontal: 1,
+  paddingVertical: 1,
+  paddingTop: 1,
+  paddingRight: 1,
+  paddingBottom: 1,
+  paddingLeft: 1,
+  margin: 1,
+  marginHorizontal: 1,
+  marginVertical: 1,
+  marginTop: 1,
+  marginRight: 1,
+  marginBottom: 1,
+  marginLeft: 1,
+  position: "absolute",
+  inset: 0,
+  top: 1,
+  right: 1,
+  bottom: 1,
+  left: 1,
+  width: 1,
+  height: 1,
+  minWidth: 1,
+  minHeight: 1,
+  maxWidth: 1,
+  maxHeight: 1,
+  flex: 1,
+  flexGrow: 1,
+  flexShrink: 1,
+  flexBasis: 1,
+  backgroundColor: "#000",
+  borderWidth: 1,
+  borderColor: "#000",
+  borderRadius: 1,
+  opacity: 1,
+  transitionDuration: 1,
+  transitionEasing: "linear",
+  cursor: "pointer",
+  overflow: "hidden",
+  color: "#000",
+  fontSize: 1,
+  fontWeight: "bold",
+  lineHeight: 1,
+  textAlign: "center",
+} as const satisfies Record<Declared, unknown>;
+test("every declared style key has a runtime handler", () => {
+  for (const [key, value] of Object.entries(supportedValues)) {
+    const component = [
+      "color",
+      "fontSize",
+      "fontWeight",
+      "lineHeight",
+      "textAlign",
+    ].includes(key)
+      ? "Text"
+      : "View";
+    expect(() =>
+      normalizeStyle({ [key]: value } as never, component),
+    ).not.toThrow();
+    expect(unsupportedKeys).not.toContain(key);
   }
 });
