@@ -180,3 +180,29 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 - An exception that escapes a task or a microtask, and an unhandled promise rejection,
   are reported to native with message and stack. The loop continues.
 - `commit` may wait for queue space when the main thread is far behind (backpressure). The main thread never waits on JS.
+
+## Integer-keyed collections in the pinned engine
+
+QuickJS-NG bundled by `rquickjs-sys` 0.14.0 hashes number keys from their float64
+bits before masking into power-of-two Map/Set buckets. Nearby small integers
+therefore collide heavily; increasing the table size eventually reduces the
+collision chains, so the cost is not uniformly quadratic across all sizes.
+The live-node index uses decimal string keys internally, preserving numeric event
+lookup while releasing entries on destroy. IDs start at 65536, increase without
+reuse and may reach the safe-integer limit; an array indexed by lifetime ID would
+retain space for retired nodes. Root maps contain only registered windows and
+remain numeric. Picker already indexes numeric values by decimal strings in a
+separate map from string values (including SameValueZero's equivalence of -0/0).
+List and SectionList keys are strings by their public contract, so their
+uniqueness checks and diff maps stay string-keyed without any encoding; a caller
+that bypasses the types with number keys gets correct results at the slower
+number-key cost.
+
+Reproduce the observational measurements with
+`cargo test --release -p tansy-js integer_key_ -- --ignored --nocapture`.
+The collection probe checks insert/get/delete (Set uses has) at 1k, 10k, 100k and
+1M keys, with a five-second cutoff per phase. It prebuilds keys outside timing;
+production lookups also pay number-to-string conversion. The emitter probe uses
+10k three-node rows matching `scripts/benchmark.mjs`; the window probe reuses the
+windowed-list heap harness with 1M source rows and 100k rows of window churn.
+These tests report timing without timing assertions and require a release build.

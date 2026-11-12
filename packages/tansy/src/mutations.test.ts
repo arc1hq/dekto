@@ -410,3 +410,40 @@ test("list metadata equality suppresses equivalent tables, replaces and removes 
   emitter.flush();
   expect(batches).toHaveLength(3);
 });
+
+test("live identities use string buckets and retire descendants without reusing IDs", () => {
+  const { emitter, root } = harness();
+  const parent = makeElement("View", {});
+  const child = makeRaw("child");
+  link(parent, child);
+  const storedKeys: unknown[] = [];
+  const originalSet = Map.prototype.set;
+  // Observe only the synchronous emitter mutation, before host validation runs.
+  Map.prototype.set = function (key, value) {
+    storedKeys.push(key);
+    return originalSet.call(this, key, value);
+  };
+  try {
+    emitter.place(root, parent);
+  } finally {
+    Map.prototype.set = originalSet;
+  }
+  expect(parent.id).toBe(65536);
+  expect(child.id).toBe(65537);
+  expect(storedKeys).toEqual(["65536", "65537"]);
+  expect(emitter.live.get(65536)).toBe(parent);
+  expect(emitter.live.get(65537)).toBe(child);
+  expect(emitter.live.has(0)).toBe(false);
+  expect(emitter.live.has(-0)).toBe(false);
+  expect(emitter.live.has(Number.MAX_SAFE_INTEGER)).toBe(false);
+  expect([...emitter.live.values()]).toEqual([parent, child]);
+  emitter.remove(root, parent);
+  expect(emitter.live.get(65536)).toBeUndefined();
+  expect(emitter.live.has(65537)).toBe(false);
+  expect([...emitter.live.values()]).toEqual([]);
+  const replacement = makeElement("View", {});
+  emitter.place(root, replacement);
+  expect(replacement.id).toBe(65538);
+  expect(emitter.live.get(65538)).toBe(replacement);
+  expect(emitter.live.get(65536)).toBeUndefined();
+});

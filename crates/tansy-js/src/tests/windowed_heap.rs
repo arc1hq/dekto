@@ -718,3 +718,37 @@ fn windowed_section_lists_million_item_live_heap() -> TestResult {
     );
     Ok(())
 }
+
+/// Reuses the live-heap harness to time window churn over a million-row source.
+#[test]
+#[ignore = "release-only observational million-row List window churn"]
+fn integer_key_windowed_quickjs_benchmark() -> TestResult {
+    let bundle = bundle_app(include_bytes!("windowed-heap.js"))?;
+    for sample in 0..5 {
+        let (handle, receiver) = launch(
+            &bundle,
+            1_000_000,
+            Scenario::Rows(100_000),
+            Limits::development().memory_bytes,
+        )?;
+        let result = (|| -> TestResult {
+            let mut logged = Vec::new();
+            let first = next_batch(&receiver, &mut logged)?.ok_or("out of memory at mount")?;
+            let mut scroll = Scroll::declared(&first, 1_000_000)?;
+            let started = Instant::now();
+            if !scroll.cover(&handle, &receiver, &mut logged, 100_000)? {
+                return Err("out of memory during scroll".into());
+            }
+            eprintln!(
+                "million-row List sample={sample} through=100000 ms={:.3}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            assert!(logged.is_empty(), "{logged:?}");
+            Ok(())
+        })();
+        handle.shutdown();
+        handle.join()?;
+        result?;
+    }
+    Ok(())
+}

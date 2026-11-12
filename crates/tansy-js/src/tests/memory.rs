@@ -1340,3 +1340,98 @@ createRoot(0).render(h(App));
     handle.join()?;
     result
 }
+
+/// Measures the pinned engine's integer hash distribution without timing assertions.
+#[test]
+#[ignore = "release-only observational Map/Set integer-key measurement"]
+fn integer_key_quickjs_benchmark() -> TestResult {
+    let source = r"
+for (const collection of ['Map', 'Set']) {
+  for (const offset of [0, 65536, 1048576]) {
+    for (const strings of [false, true]) {
+      for (const count of [1000, 10000, 100000, 1000000]) {
+        const keys = Array.from({length:count}, (_, index) => strings ? String(offset+index) : offset+index);
+        const entries = collection === 'Map' ? new Map() : new Set();
+        let stopped = false;
+        for (const phase of ['insert', 'get', 'delete']) {
+          const start = performance.now();
+          let completed = 0;
+          let checksum = 0;
+          for (; completed<count; completed++) {
+            const key = keys[completed];
+            if (phase === 'insert') {
+              if (collection === 'Map') entries.set(key, completed); else entries.add(key);
+            } else if (phase === 'get') {
+              checksum += collection === 'Map' ? entries.get(key) : entries.has(key);
+            } else entries.delete(key);
+            if ((completed & 255) === 255 && performance.now()-start >= 5000) { completed++; stopped=true; break; }
+          }
+          console.log(JSON.stringify({collection,offset,strings,count,phase,completed,ms:performance.now()-start,checksum,stopped}));
+          if (stopped) break;
+        }
+      }
+    }
+  }
+}
+console.log('intkey-done');
+";
+    let mut config = options(source);
+    // One million retained string keys deliberately exceeds the normal app budget.
+    config.limits.memory_bytes = 512 * 1024 * 1024;
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(config, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let result = (|| -> TestResult {
+        loop {
+            match receiver.recv_timeout(DEADLINE)? {
+                Output::Console { text, .. } if text == "intkey-done" => return Ok(()),
+                Output::Console { text, .. } => eprintln!("{text}"),
+                Output::Ready => {}
+                other => return Err(format!("integer key benchmark failed: {other:?}").into()),
+            }
+        }
+    })();
+    handle.shutdown();
+    handle.join()?;
+    result
+}
+
+/// Times the sibling shape from scripts/benchmark.mjs at the emitter boundary.
+#[test]
+#[ignore = "release-only observational emitter create/destroy measurement"]
+fn integer_key_emitter_quickjs_benchmark() -> TestResult {
+    let source = bundle_app(br"
+import {createEmitter} from './src/op-emitter.ts';
+import {makeElement, makeRaw, link} from './src/shadow-tree.ts';
+for (let sample=0; sample<7; sample++) {
+  let ops=0;
+  const emitter=createEmitter({commit:batch=>{ops+=batch.ops.length}}, error=>{throw error}, ()=>false);
+  const root={type:'Root',id:0,first:null,last:null};
+  const parent=makeElement('View',{});
+  for (let index=0; index<10000; index++) {
+    const row=makeElement('View',{});
+    const text=makeElement('Text',{});
+    link(text,makeRaw(String(index))); link(row,text); link(parent,row);
+  }
+  let start=performance.now();
+  emitter.place(root,parent); emitter.flush();
+  console.log(JSON.stringify({sample,phase:'create',ms:performance.now()-start,ops}));
+  ops=0; start=performance.now();
+  emitter.remove(root,parent); emitter.flush();
+  console.log(JSON.stringify({sample,phase:'destroy',ms:performance.now()-start,ops}));
+}
+console.log('emitter-done');
+")?;
+    for output in evaluate(&source)? {
+        match output {
+            Output::Console { text, .. } => eprintln!("{text}"),
+            Output::Stopped(StopReason::Shutdown) => {}
+            Output::Exception { .. } | Output::Stopped(_) => {
+                return Err(format!("emitter benchmark failed: {output:?}").into());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}

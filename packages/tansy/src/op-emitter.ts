@@ -280,7 +280,14 @@ export function createEmitter(
     import("./shadow-tree.js").SliderNode,
     (value: number) => void
   >();
-  const live = new Map<number, ChildNode>();
+  // QuickJS hashes numeric IDs through float64 bits, clustering nearby integers.
+  // Strings distribute well and, unlike a lifetime-indexed array, release dead IDs.
+  const liveNodes = new Map<string, ChildNode>();
+  const live = {
+    get: (id: number) => liveNodes.get(String(id)),
+    has: (id: number) => liveNodes.has(String(id)),
+    values: () => liveNodes.values(),
+  };
   const pendingRows = new Set<ElementNode>();
   const committedRows = new Map<ElementNode, ListRows>();
   // Visited at every flush: one entry per open token-anchored menu, never per child.
@@ -384,7 +391,7 @@ export function createEmitter(
       if (!Number.isSafeInteger(nextId))
         throw new Error("Tansy identity space exhausted; restart runtime");
       current.id = nextId++;
-      live.set(nativeId(current), current);
+      liveNodes.set(String(nativeId(current)), current);
       const props: TextInputNodeProps & Props = {};
       if (current.type !== "Raw") {
         if (current.props.anchor) current.props.anchor.target = current;
@@ -564,7 +571,7 @@ export function createEmitter(
       const current = pending.pop();
       if (!current)
         throw new Error("Tansy internal invariant: empty traversal");
-      if (current.id !== null) live.delete(current.id);
+      if (current.id !== null) liveNodes.delete(String(current.id));
       if (current.type !== "Raw") {
         anchored.delete(current);
         pendingRows.delete(current);
