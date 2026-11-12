@@ -25,6 +25,7 @@ mod focus;
 mod hit;
 pub(crate) mod image;
 mod input;
+mod input_lines;
 mod interaction;
 mod layout;
 mod list;

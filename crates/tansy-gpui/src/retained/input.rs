@@ -27,7 +27,7 @@ use tansy_core::{
 };
 
 /// Logical width of the caret bar.
-const CARET_WIDTH: f32 = 1.0;
+pub(super) const CARET_WIDTH: f32 = 1.0;
 
 /// Logical thickness of the underline under marked (composing) text.
 const MARK_UNDERLINE: f32 = 1.0;
