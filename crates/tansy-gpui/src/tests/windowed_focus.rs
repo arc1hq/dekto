@@ -419,3 +419,71 @@ fn windowed_focus_destroyed_list_cancels_pending() -> TestResult {
     assert_eq!(target(cx, &entity), Some(id(AFTER)));
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn million_row_tab_requests_and_reveals_the_last_row() -> TestResult {
+    for measured in [false, true] {
+        let mut app = TestAppContext::single();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = events.clone();
+        let (entity, cx) = app.add_window_view(|window, cx| {
+            surface(
+                Rc::new(move |event| recorded.borrow_mut().push(event)),
+                window,
+                cx,
+            )
+        });
+        let mut ops = fixture(1_000_000, 999_998, true)?;
+        for op in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = op
+            {
+                if *node == id(LIST) {
+                    props.list = Some(Box::new(ListConfig {
+                        windowed: true,
+                        axis: ListAxis::Vertical,
+                        extent: if measured {
+                            ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(25.0)?)
+                        } else {
+                            ListExtent::Fixed(ItemExtent::new(25.0)?)
+                        },
+                        overscan: None,
+                    }));
+                } else if *node == id(ROW) {
+                    props.style = sized(200.0, 25.0).into();
+                }
+            }
+        }
+        commit(cx, &entity, ops)?;
+        focus(cx, &entity, ROW);
+        key(cx, &entity, false, true);
+        assert!(events.borrow().iter().any(|event| matches!(event.kind,
+            EventKind::ListRange(range) if range.start() <= 999_999 && range.end() == 1_000_000)));
+        let mut mount = mount_destination(1_000_000, 999_998, false, true)?;
+        if let Some(Op::Create {
+            kind: Kind::View(props),
+            ..
+        }) = mount.first_mut()
+        {
+            props.style = sized(200.0, 25.0).into();
+        }
+        commit(cx, &entity, mount)?;
+        for _ in 0..8 {
+            cx.update(gpui::Window::simulate_next_frame);
+            cx.run_until_parked();
+        }
+        assert_eq!(target(cx, &entity), Some(id(DESTINATION)));
+        let bounds = painted(cx, &entity, id(DESTINATION)).ok_or("tail not painted")?;
+        assert_eq!(f32::from(bounds.bottom()).to_bits(), 100.0_f32.to_bits());
+        assert_eq!(
+            cx.update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(LIST)))
+                .ok_or("offset missing")?
+                .y
+                .to_bits(),
+            24_999_900.0_f64.to_bits()
+        );
+    }
+    Ok(())
+}

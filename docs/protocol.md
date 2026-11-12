@@ -151,8 +151,8 @@ may parent it.
   surface).
 - Lists (native only, no wire change): a list View publishes `List` and each published
   direct row `ListItem`, unless they declare a role. The list carries `size_of_set`, its
-  visible row count: hidden rows do not count, rows beyond the content cap do, and
-  accessibility-hidden rows do too, so that counting costs nothing per row; they are
+  visible row count: hidden rows do not count, while
+  accessibility-hidden rows do, so that counting costs nothing per row; they are
   only not published. Each published row carries `position_in_set`, its visible rank
   plus one, so positions skip hidden rows and follow insert, remove and reorder. A list
   publishes the rows intersecting its viewport, one neighbour row on each side, and the
@@ -165,9 +165,8 @@ may parent it.
   hidden and accessibility-hidden subtrees skipped, at most 512 nodes and 4096 bytes).
   It advertises ScrollIntoView, which reveals it by index arithmetic; the next frame
   publishes the new rows. When focus is inside such a row, the focused node is
-  published as its only child, at the row's box, and is the consumer's focus. Rows
-  beyond the content cap are never published, focused or not; a row declared `none` or
-  accessibility-hidden publishes nothing. On macOS VoiceOver counts the published rows
+  published as its only child, at the row's box, and is the consumer's focus. A row
+  declared `none` or accessibility-hidden publishes nothing. On macOS VoiceOver counts the published rows
   and ignores the set fields; other platforms read them. JS List accepts optional
   `getItemAccessibility(item, index) => AccessibilityProps` for the wrapper row outside
   `renderItem` content; equal canonical results emit no patch.
@@ -176,7 +175,7 @@ may parent it.
   where an ancestor scrolls (ScrollView or list). Requests are re-validated when they
   arrive, which can be after later commits: a destroyed, detached, hidden or
   accessibility-hidden target, a target outside the active modal scope, inline text,
-  or a list row the list cannot lay out (beyond the content cap, empty viewport) is a
+  or a list row the list cannot lay out (empty viewport) is a
   no-op. Click posts one ordered `press`
   for a `press` node (focus stays put, as for Enter); on a TextInput it first focuses
   the field as keyboard focus would. Focus moves focus exactly as Tab does (blur and
@@ -278,9 +277,10 @@ The native windowing contract is:
   and are not anchored. A focus reveal, applied after anchoring, still moves the
   list.
 - Content main-axis length is start/end padding plus the sum of visible row
-  extents plus gaps. Compute in f64 and cap at 2^24 points. Rows starting beyond
-  the cap are not laid out, painted or hit-tested, and scrolling cannot reach
-  them. This is a content-length limit.
+  extents plus gaps. Compute in f64 without a separate content-length cap.
+  The row-count and per-row extent bounds keep logical content below 2^50
+  points, including gaps and padding. ScrollView content retains its Taffy
+  f32 layout limit.
 - Only rows intersecting the viewport extended by `overscan` points on both
   sides are laid out, shaped, painted and hit-tested. Default overscan is one
   viewport length on each side. Outside rows retain core nodes, props and
@@ -297,9 +297,9 @@ Both modes retain every React row in the core tree and realize only the
 native window described above. Leaving that window is not a hide or detach:
 focus and a held press survive, but release can complete a press only on a
 currently hit-tested target. Nested native scroll offsets survive window eviction;
-layout and shaped text are released and rebuilt on re-entry. Rows beyond the
-content cap, or in a zero-sized viewport, remain in Tab order and may hold
-focus, but cannot be revealed or draw a focus ring.
+layout and shaped text are released and rebuilt on re-entry. Rows in a zero-sized
+viewport remain in Tab order and may hold focus, but cannot be revealed or draw a
+focus ring.
 JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
 exactly one of itemExtent or estimatedItemExtent, optional horizontal, overscan (points), style and hidden. It emits
 one list View with scroll none and one keyed host View wrapper per item.
@@ -336,7 +336,7 @@ reveal, the destination row instead holds its screen position while measurements
 settle. A commit re-establishes the canonical leading anchor. A focus destination
 that cannot become ready this frame remains pending and gets priority on the
 next frame. New navigation supersedes it; moving wheel input or pointer press
-cancels the old reveal. An unreachable destination (content cap, empty main
+cancels the old reveal. An unreachable destination (empty main
 viewport, or zero cross extent in an estimated list) drops the reveal while
 keeping focus. Native window selection uses logical visible/overscan intervals independently
 of which rows have ready islands. Accessibility uses logical viewport rows
@@ -350,8 +350,8 @@ a wire event; no measurement or offset crosses the protocol. The rejected row
 leaves the window in that frame; a later frame lays it out at its retained hint,
 without measuring or reporting it again under the same signature, and
 continuation frames then stop. A changed signature measures and may report
-again. All list content is capped at 2^24 points; f64 prefix sums and subtract-before-narrowing keep placement precision
-independent of long scroll offsets. List offsets, maxima, anchors and wheel
+again. List content uses full f64 prefix sums; subtract-before-narrowing keeps
+placement precision independent of long scroll offsets. List offsets, maxima, anchors and wheel
 remainders are f64 logical points; a row's viewport-relative position is
 `(start - offset) * scale`, computed in f64 and only then narrowed to f32 device
 pixels, so sub-point wheel steps move rows at any prefix.
@@ -481,7 +481,7 @@ lets it post again without travel.
 #### Tab at the mounted edge
 
 When Tab or Shift+Tab would leave the mounted rows of a windowed list while a
-logical row below the content cap follows, focus waits: it stays on the old
+logical row follows, focus waits: it stays on the old
 target with no blur, the destination row is revealed as placeholder space, and
 the next request includes it and posts at once. Tabs while waiting are consumed,
 but their key events are still delivered. When an accepted batch mounts the

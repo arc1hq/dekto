@@ -466,3 +466,89 @@ fn an_axis_change_forgets_remembered_extents_of_unmounted_rows() -> TestResult {
     );
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn million_row_lists_reach_the_tail_and_anchor_beyond_the_old_cap() -> TestResult {
+    use tansy_core::{ItemExtent, NonNegative};
+    for measured in [false, true] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut configuration = config(25.0, 100.0, true)?;
+        if !measured {
+            configuration.extent = ListExtent::Fixed(ItemExtent::new(25.0)?);
+        }
+        let mut ops = list(LIST, FIRST, 4, 25.0, configuration);
+        if let Some(Op::Create {
+            kind: Kind::View(props),
+            ..
+        }) = ops.first_mut()
+        {
+            props.style.padding = Some([NonNegative::new(3.0)?; 4].into());
+        }
+        ops.push(rows_op(
+            1_000_000,
+            1,
+            &[(999_996, 4)],
+            &[(0, 0, 1_000_000)],
+        )?);
+        start(cx, &entity, ops)?;
+        wheel(cx, 30_000_000.0);
+        settle(cx);
+        let exact_offset = cx
+            .update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(LIST)))
+            .ok_or("list offset missing")?
+            .y;
+        assert_eq!(exact_offset, 25_000_006.0 - 100.0);
+        assert_eq!(top(cx, &entity, FIRST + 3), Some(72.0));
+        // A same-sized prepend keeps the keyed row at the same device position.
+        let before = top(cx, &entity, FIRST + 2).ok_or("anchor missing")?;
+        commit(
+            cx,
+            &entity,
+            vec![rows_op(1_000_001, 2, &[(999_997, 4)], &[(0, 0, 1)])?],
+        )?;
+        settle(cx);
+        let after = top(cx, &entity, FIRST + 2).ok_or("anchor lost")?;
+        assert!((before - after).abs() <= 0.5);
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn maximum_logical_content_keeps_the_end_indicator_in_its_track() -> TestResult {
+    for measured in [false, true] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| {
+            window.set_scale_factor(1.0);
+            surface(Rc::new(|_| {}), window, cx)
+        });
+        let mut configuration = config(tansy_core::MAX_MAGNITUDE, 100.0, true)?;
+        if !measured {
+            configuration.extent =
+                ListExtent::Fixed(tansy_core::ItemExtent::new(tansy_core::MAX_MAGNITUDE)?);
+        }
+        let mut ops = list(LIST, FIRST, 0, 25.0, configuration);
+        ops.push(rows_op(1 << 24, 1, &[], &[(0, 0, 1 << 24)])?);
+        start(cx, &entity, ops)?;
+        wheel(cx, 1.0e15);
+        let offset = cx
+            .update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(LIST)))
+            .ok_or("list offset missing")?
+            .y;
+        assert_eq!(offset, 281_474_976_710_656.0 - 100.0);
+        let bar = cx
+            .update(|window, _| {
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.bounds.size.width.0 == 3.0)
+                    .map(|quad| quad.bounds)
+            })
+            .ok_or("indicator missing")?;
+        assert!(bar.top().0.is_finite());
+        assert!(bar.bottom().0.is_finite());
+        assert!(bar.top().0 >= 2.0);
+        assert!(bar.bottom().0 <= 98.0);
+    }
+    Ok(())
+}

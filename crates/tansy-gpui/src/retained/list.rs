@@ -13,7 +13,7 @@ use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
 use gpui::Window;
 use std::collections::{HashMap, HashSet, VecDeque};
-use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeRef, Tree};
+use tansy_core::{ListAxis, NodeId, NodeRef, Tree};
 
 pub(super) use super::list_index::RowIndex;
 
@@ -477,20 +477,11 @@ impl Renderer {
         None
     }
 
-    /// A pending destination must still exist and be reachable below the content cap.
+    /// A pending destination must still name a declared row in a laid-out list.
     pub(super) fn traversal_valid(&self, traversal: super::focus::PendingTraversal) -> bool {
         self.windowed_lists
             .get(&traversal.list)
-            .is_some_and(|state| {
-                traversal.index.0 < state.rows.count()
-                    && state.geometry.is_some_and(|geometry| {
-                        core_invariant(state.rows.start(
-                            traversal.index,
-                            geometry.gap,
-                            geometry.padding_start,
-                        )) < MAX_MAGNITUDE
-                    })
-            })
+            .is_some_and(|state| traversal.index.0 < state.rows.count() && state.geometry.is_some())
     }
 
     /// Resolve only mounted identities; an absent destination keeps waiting.
@@ -1780,10 +1771,9 @@ impl Renderer {
             .windowed_lists
             .get(&state.id)
             .map_or_else(|| index.len(), |state| state.rows.visible_count() as usize);
-        let length = ((f64::from(start) + f64::from(end))
+        let length = (f64::from(start) + f64::from(end))
             + count_points(count) * extent
-            + count_points(count.saturating_sub(1)) * gap)
-            .min(MAX_MAGNITUDE);
+            + count_points(count.saturating_sub(1)) * gap;
         let estimated = matches!(index.mode, ExtentMode::Estimated(_));
         let length = match (estimated, self.windowed_lists.get(&state.id)) {
             (true, Some(windowed)) => windowed.rows.total(gap, f64::from(start), f64::from(end)),
@@ -1814,7 +1804,7 @@ impl Renderer {
 
     /// Whether some list on the path from `target` to the root cannot lay out the row
     /// that holds `target`, so that a focus reveal must leave `target` without layout:
-    /// the row starts beyond the content cap, the viewport is empty, float precision
+    /// the row starts beyond the content length, the viewport is empty, float precision
     /// collapses the viewport or a subnormal row extent to nothing, or an estimated
     /// list has no cross extent to measure its rows at.
     pub(super) fn focus_unreachable(&self, tree: &Tree, target: NodeId) -> bool {
@@ -3044,7 +3034,7 @@ impl Renderer {
 
     /// The direct rows list `slot` publishes to assistive technology, in visible order:
     /// every row intersecting the viewport, one more on each side, and the row holding
-    /// `focused` wherever it is. Rows starting beyond the content cap are never
+    /// `focused` wherever it is. Rows starting beyond the content length are never
     /// included; an empty viewport includes only the focused row. Costs one rank query
     /// for the realized window, one per row outside it and nothing per row count.
     ///
@@ -3570,7 +3560,7 @@ fn windowed_desired(
         return Vec::new();
     }
     let lower = (offset - geometry.overscan).max(0.0);
-    let upper = (offset + f64::from(geometry.viewport) + geometry.overscan).min(MAX_MAGNITUDE);
+    let upper = offset + f64::from(geometry.viewport) + geometry.overscan;
     let Some(first) = state
         .rows
         .seek(lower, geometry.gap, f64::from(geometry.start))
@@ -3637,7 +3627,7 @@ fn windowed_candidates(
     let padding = f64::from(geometry.start);
     let viewport = f64::from(geometry.viewport);
     let lower = (offset - geometry.overscan).max(0.0);
-    let upper = (offset + viewport + geometry.overscan).min(MAX_MAGNITUDE);
+    let upper = offset + viewport + geometry.overscan;
     let Some(first) = rows.seek(lower, gap, padding) else {
         return Vec::new();
     };
@@ -3833,7 +3823,7 @@ fn measured_bounds(
         return 0..0;
     }
     let lower = (offset - geometry.overscan).max(0.0);
-    let upper = (offset + f64::from(geometry.viewport) + geometry.overscan).min(MAX_MAGNITUDE);
+    let upper = offset + f64::from(geometry.viewport) + geometry.overscan;
     let Some(first) = index.seek(lower, geometry.gap, f64::from(geometry.start)) else {
         return 0..0;
     };
@@ -3850,7 +3840,7 @@ fn measured_bounds(
 
 /// What a list publishes to assistive technology; see `Renderer::accessible_rows`.
 pub(super) struct AccessibleRows {
-    /// Visible rows, hidden ones excluded and rows beyond the content cap included.
+    /// Visible rows, hidden ones excluded.
     pub(super) visible: usize,
     /// Published rows in visible order.
     pub(super) rows: Vec<AccessibleRow>,
@@ -3955,8 +3945,7 @@ impl ListGeometry {
 
     /// Fractional visible ranks `[first, last)` of the rows intersecting the viewport
     /// at logical `offset`, extended by `overscan` points on both sides, clamped to
-    /// the visible row count. Rows past the content cap are still inside the span;
-    /// callers stop at `length`.
+    /// the visible row count.
     fn rank_span(&self, offset: f64, overscan: f64) -> (f64, f64) {
         let lower = (offset - overscan - f64::from(self.start) - self.extent) / self.stride;
         let upper =
@@ -4158,6 +4147,18 @@ fn list_row_of(tree: &Tree, list: NodeId, target: Option<NodeId>) -> Option<Node
 #[cfg(test)]
 mod measurement_tests {
     use super::*;
+
+    #[test]
+    fn distant_row_positions_subtract_before_narrowing() {
+        for scale in [1.0, 1.25, 2.0] {
+            for prefix in [25_000_000.0, 281_474_976_710_600.0] {
+                assert_eq!(
+                    device_position(prefix + 0.25, prefix, scale).to_bits(),
+                    (0.25 * scale).to_bits()
+                );
+            }
+        }
+    }
 
     #[test]
     fn surface_tokens_are_shared_and_admission_is_per_list() -> Result<(), tansy_core::ValueError> {

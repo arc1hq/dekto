@@ -824,14 +824,13 @@ impl LogicalRows {
         Ok(start + extent)
     }
 
-    /// Content length with padding, capped at `MAX_MAGNITUDE` as `RowIndex::total`.
+    /// Full logical content length with padding; per-row bounds keep the sum finite.
     pub(super) fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
         let root = self.store.root();
-        (padding_start
+        padding_start
             + padding_end
             + root.extent(self.estimate)
-            + f64::from(root.visible.saturating_sub(1)) * gap)
-            .min(MAX_MAGNITUDE)
+            + f64::from(root.visible.saturating_sub(1)) * gap
     }
 
     /// First positive row whose end is strictly after `offset`, or None after all rows,

@@ -945,11 +945,10 @@ fn visit_clipping(
             outer.unwrap_or_else(|| traversal.hits.viewport()),
             context.scroller,
         ));
-        let offset = scroll.drawing_offset();
         // List rows already carry the precise viewport-relative translation.
         children.row_root = matches!(scroll, super::scroll::ScrollState::List { .. });
         if !children.row_root {
-            children.parent = children.parent.scrolled(offset, scale);
+            children.parent = children.parent.scrolled(scroll.drawing_offset(), scale);
         }
         for bar in scroll.indicators(own).into_iter().flatten() {
             stack.push(scratch.defer(ClippedQuad {

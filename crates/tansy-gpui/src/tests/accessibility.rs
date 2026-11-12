@@ -507,12 +507,13 @@ fn stale_and_ineligible_targets_are_inert() -> TestResult {
 }
 
 #[test]
-fn rows_beyond_the_content_cap_are_inert() -> TestResult {
+fn rows_beyond_the_old_content_cap_can_be_revealed_and_activated() -> TestResult {
     let mut app = TestAppContext::single();
-    // Every row is 2^24 points, so only row 0 starts inside the content cap.
     let (entity, cx, events) = mounted(&mut app, list(16_777_216.0)?)?;
-    assert_inert(cx, &entity, &events, ROW_CHILD + 1, "beyond the cap");
-    assert_inert(cx, &entity, &events, ROW + 1, "row beyond the cap");
+    act(cx, &entity, ROW_CHILD + 1, ScrollIntoView);
+    assert!(offset_y(cx, &entity, LIST) >= 16_777_216.0);
+    act(cx, &entity, ROW_CHILD + 1, Click);
+    assert_eq!(taken(&events), vec![(id(ROW_CHILD + 1), EventKind::Press)]);
     act(cx, &entity, ROW_CHILD, Click);
     assert_eq!(taken(&events), vec![(id(ROW_CHILD), EventKind::Press)]);
     Ok(())
@@ -1287,23 +1288,23 @@ fn twenty_thousand_rows_publish_only_the_rows_in_view() -> TestResult {
 }
 
 #[test]
-fn rows_beyond_the_content_cap_are_never_published() -> TestResult {
+fn rows_beyond_the_old_content_cap_are_published_and_focused() -> TestResult {
     let mut app = TestAppContext::single();
-    // Every row is 2^24 points, so only row 0 starts inside the content cap.
     let (entity, cx, _) = mounted(&mut app, list(16_777_216.0)?)?;
     let tree = consumer(cx, &entity);
-    assert_eq!(child_ids(&tree, LIST), [ROW]);
+    assert_eq!(child_ids(&tree, LIST), [ROW, ROW + 1]);
     assert_eq!(ak(&tree, LIST).size_of_set(), Some(200));
-    // Tab still reaches a row beyond the cap, which keeps focus but is not published:
-    // the host stays the consumer's focus.
     key(cx, "tab");
     key(cx, "tab");
     assert_eq!(focus_target(cx, &entity), Some(id(ROW_CHILD + 1)));
     let tree = consumer(cx, &entity);
-    assert_eq!(child_ids(&tree, LIST), [ROW]);
-    assert!(!is_published(&tree, ROW + 1));
-    assert!(!is_published(&tree, ROW_CHILD + 1));
-    assert_eq!(tree.state().focus().map(|node| node.locate().0.0), Some(1));
+    assert_eq!(child_ids(&tree, LIST), [ROW, ROW + 1, ROW + 2]);
+    assert!(is_published(&tree, ROW + 1));
+    assert!(is_published(&tree, ROW_CHILD + 1));
+    assert_eq!(
+        tree.state().focus().map(|node| node.locate().0.0),
+        Some(ROW_CHILD + 1)
+    );
     Ok(())
 }
 

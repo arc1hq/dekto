@@ -775,14 +775,13 @@ impl RowIndex {
         self.start(id, gap, padding_start) + if row.visible { row.extent } else { 0.0 }
     }
 
-    /// Caps only exposed length. Internal summaries retain uncapped navigation data.
+    /// Full logical content length with padding; per-row bounds keep the sum finite.
     pub(super) fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64 {
         let summary = self.summary(1);
-        (padding_start
+        padding_start
             + padding_end
             + summary.extent_sum
-            + count_points(summary.visible_count.saturating_sub(1)) * gap)
-            .min(MAX_MAGNITUDE)
+            + count_points(summary.visible_count.saturating_sub(1)) * gap
     }
 
     /// First positive row whose end is strictly after offset, or None after all rows.
@@ -834,8 +833,8 @@ impl RowIndex {
 /// The row geometry that keyed anchoring reads, shared by the index of mounted rows
 /// ([`RowIndex`], keyed by `NodeId`) and the index of logical rows of a windowed list
 /// (`LogicalRows`, keyed by `LogicalRow`). Both follow one set of rules: every
-/// visible row is followed by one gap, hidden rows take neither space nor gap, starts
-/// and ends are uncapped, and only `total` caps at `MAX_MAGNITUDE`. Callers are
+/// visible row is followed by one gap, hidden rows take neither space nor gap, starts,
+/// ends and total content length remain f64 logical points. Callers are
 /// generic over it, so each index gets its own monomorphized code and no dynamic
 /// dispatch.
 pub(super) trait ListRows {
@@ -856,7 +855,7 @@ pub(super) trait ListRows {
     /// where it starts.
     fn end(&self, key: Self::Key, gap: f64, padding_start: f64) -> f64;
 
-    /// Content length with padding, capped at `MAX_MAGNITUDE`.
+    /// Full logical content length with padding.
     fn total(&self, gap: f64, padding_start: f64, padding_end: f64) -> f64;
 
     /// Visibility and retained extent of `key`, or None when the index does not hold

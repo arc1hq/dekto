@@ -217,8 +217,7 @@ fn verify(index: &LogicalRows, reference: &Reference, random: &mut Random) {
     let geometry = reference.geometry(gap, padding);
     assert_eq!(index.visible_count(), geometry.visible);
     let total =
-        (padding + 1.5 + geometry.extent_sum + f64::from(geometry.visible.saturating_sub(1)) * gap)
-            .min(MAX_MAGNITUDE);
+        padding + 1.5 + geometry.extent_sum + f64::from(geometry.visible.saturating_sub(1)) * gap;
     assert_eq!(index.total(gap, padding, 1.5).to_bits(), total.to_bits());
     if count == 0 {
         assert_eq!(index.seek(0.0, gap, padding), None);

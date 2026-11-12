@@ -39,7 +39,7 @@ fn verify(index: &RowIndex, rows: &[(NodeId, bool, f64)], gap: f64) {
     assert_eq!(index.select(count), None);
     close(
         index.total(gap, padding, 2.5),
-        (padding + 2.5 + extent + count_points(count.saturating_sub(1)) * gap).min(MAX_MAGNITUDE),
+        padding + 2.5 + extent + count_points(count.saturating_sub(1)) * gap,
     );
     let expected: Vec<_> = rows.iter().filter(|row| row.1).map(|row| row.0).collect();
     for first in [0, count / 2, count, count + 1] {
@@ -255,7 +255,7 @@ fn fifty_thousand_precision_and_history_independent_updates() {
     }
     let mut large =
         RowIndex::build_extents([(id(0), true, MAX_MAGNITUDE), (id(1), true, 10.0)].into_iter());
-    close(large.total(2.0, 1.0, 1.0), MAX_MAGNITUDE);
+    close(large.total(2.0, 1.0, 1.0), MAX_MAGNITUDE + 14.0);
     assert!(large.start(id(1), 2.0, 1.0) > MAX_MAGNITUDE);
     assert_eq!(large.seek(MAX_MAGNITUDE, 2.0, 1.0), Some(id(0)));
     assert_eq!(large.seek(MAX_MAGNITUDE + 3.0, 2.0, 1.0), Some(id(1)));

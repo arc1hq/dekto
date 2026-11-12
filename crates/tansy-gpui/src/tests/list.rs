@@ -404,7 +404,7 @@ fn full_window_matches_plain_scroll_geometry() -> TestResult {
 }
 
 #[::core::prelude::v1::test]
-fn default_overscan_and_content_cap_bound_the_window() -> TestResult {
+fn default_overscan_bounds_the_window_beyond_the_old_content_cap() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     commit(cx, &entity, rows(100, ListAxis::Vertical, None)?)?;
@@ -432,16 +432,17 @@ fn default_overscan_and_content_cap_bound_the_window() -> TestResult {
             },
         }],
     )?;
+    wheel(cx, -1.0e12, false);
     wheel(cx, 100_000_000.0, false);
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
             .ok_or("offset missing")?
             .y,
-        px(16_777_116.0)
+        px(100_000_000.0)
     );
     assert_eq!(
         cx.update(|_, cx| entity.read(cx).renderer.list_window(id(LIST))),
-        vec![id(FIRST)]
+        (4..7).map(|rank| id(FIRST + rank)).collect::<Vec<_>>()
     );
     Ok(())
 }
@@ -752,7 +753,7 @@ fn window_changes_preserve_unrelated_scroll_culling_caches() -> TestResult {
 }
 
 #[::core::prelude::v1::test]
-fn tab_past_the_content_cap_keeps_native_focus_without_layout_or_panic() -> TestResult {
+fn tab_past_the_old_content_cap_reveals_mounted_rows() -> TestResult {
     use crate::headless::Headless;
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = events.clone();
@@ -772,9 +773,26 @@ fn tab_past_the_content_cap_keeps_native_focus_without_layout_or_panic() -> Test
     native.apply_next()?;
     native.native_key_frame("tab");
     native.native_key_frame("tab");
-    assert!(native.painted_bounds(id(FIRST + 1)).is_none());
-    assert!(native.scroll_offset(id(LIST)).ok_or("list missing")?.y <= 16_777_116.0);
+    assert!(native.painted_bounds(id(FIRST + 1)).is_some());
+    assert_eq!(
+        native
+            .precise_scroll_offset(id(LIST))
+            .ok_or("list missing")?
+            .y
+            .to_bits(),
+        16_777_216.0_f64.to_bits()
+    );
     native.native_key_frame("tab");
+    native.scroll_node(id(LIST), 0.0, -100_000_000.0);
+    assert_eq!(
+        native
+            .precise_scroll_offset(id(LIST))
+            .ok_or("list missing")?
+            .y
+            .to_bits(),
+        (3.0 * 16_777_216.0_f64 - 100.0).to_bits()
+    );
+    assert!(native.painted_bounds(id(FIRST + 2)).is_some());
     let focused: Vec<_> = events
         .borrow()
         .iter()
@@ -1925,7 +1943,7 @@ fn precision_rows(axis: ListAxis) -> Result<Vec<Op>, Box<dyn Error>> {
         } = op
         {
             if *node == id(LIST) {
-                props.style.gap = Some(NonNegative::new(4_194_200.25)?);
+                props.style.gap = Some(NonNegative::new(5_000_000.25)?);
             } else {
                 props.focus_style = Style {
                     border_width: Some(NonNegative::new(1.0)?),
@@ -1963,24 +1981,29 @@ fn large_prefix_local_geometry_hits_and_focus_match_origin_rows() -> TestResult 
                 for next in 0..=rank {
                     assert_eq!(tab(cx, &entity), vec![id(FIRST + next)]);
                 }
-                let prefix = if rank == 0 { 0.0 } else { 16_776_881.0 };
+                let prefix = if rank == 0 { 0.0 } else { 20_000_081.0 };
                 // Reveal aligns a small row's end; place its start at the viewport origin.
                 let offset = cx
-                    .update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
+                    .update(|_, cx| entity.read(cx).renderer.logical_scroll_offset(id(LIST)))
                     .ok_or("list missing")?;
-                let offset = if horizontal {
-                    f32::from(offset.x)
-                } else {
-                    f32::from(offset.y)
-                };
-                wheel(cx, prefix - offset, horizontal);
+                let offset = if horizontal { offset.x } else { offset.y };
+                wheel(cx, crate::style::number(prefix - offset), horizontal);
                 let target = id(FIRST + rank);
                 let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
                 let mut positions = Vec::new();
-                for _ in 0..8 {
+                for step in 1_u16..=8 {
                     wheel(cx, 0.25, horizontal);
                     let bounds = painted(cx, &entity, target).ok_or("local row missing")?;
                     check_accessibility_bounds(cx, &entity, target, bounds, scale)?;
+                    let coordinate = if horizontal {
+                        bounds.left()
+                    } else {
+                        bounds.top()
+                    };
+                    // Paint snaps device edges with GPUI's half-toward-zero rule.
+                    let device = -0.25 * f32::from(step) * scale;
+                    let expected = (device.abs() - 0.5).ceil().copysign(device) / scale;
+                    assert_eq!(f32::from(coordinate).to_bits(), expected.to_bits());
                     let ring = cx
                         .update(|window, _| {
                             window

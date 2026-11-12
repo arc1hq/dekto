@@ -559,6 +559,15 @@ filtered hierarchy with the host both focused and unfocused
 (crates/tansy-gpui/src/tests/accessibility.rs:1147). Then repeat the key-window probe
 on macOS: launch, set AXFocused before any activation change, and read it back.
 
+List content lengths, scroll maxima, offsets, anchors and wheel remainders use
+f64 logical points without a separate 2^24-point content cap. The existing row
+count and per-row extent bounds keep content below 2^50 points, including gaps
+and padding. Fixed, measured and windowed rows subtract their logical offset
+before narrowing to f32 device coordinates; paint, hit testing and accessibility
+consume those relative placements. Indicator ratios also stay f64 until their
+viewport-relative geometry is narrowed. Ordinary ScrollView geometry retains
+its Taffy f32 content limit.
+
 ### 14. Windowed-list range requests leave the frame through `App::defer`
 
 Native `list_range` requests are computed once per drawn frame from final geometry,

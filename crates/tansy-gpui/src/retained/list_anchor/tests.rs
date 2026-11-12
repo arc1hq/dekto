@@ -622,7 +622,7 @@ fn cap_crossing_and_fractional_large_prefixes() {
             Change::GeometryOnly,
         )
         .offset,
-        MAX_MAGNITUDE - 5.0,
+        MAX_MAGNITUDE + 10.125,
     );
     let model = rows(&vec![1000.0 / 7.0; 50_000]);
     let source = index(&model);
