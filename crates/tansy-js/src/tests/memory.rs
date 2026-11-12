@@ -836,6 +836,8 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
         check_gallery_sections(&handle, &receiver, &first)?;
         check_heap()?;
         check_gallery_menus(&handle, &receiver, &first, &check_heap)?;
+        check_heap()?;
+        check_gallery_pickers(&handle, &receiver, &first, &check_heap)?;
         check_heap()
     })();
     handle.shutdown();
@@ -1166,4 +1168,159 @@ fn check_gallery_menus(
         "Close menu dialog",
     );
     Ok(())
+}
+
+/// Every specimen uses the real gallery bundle and controlled selection callbacks.
+fn check_gallery_pickers(
+    handle: &Handle,
+    receiver: &Receiver<Output>,
+    first: &Batch,
+    check_heap: &impl Fn() -> TestResult,
+) -> TestResult {
+    use tansy_core::{AccessibilityRole, Layer, PopoverInitialFocus};
+    let disabled = gallery_label(first, "Disabled size")?;
+    assert!(first.ops.iter().any(|operation| matches!(operation,
+        Op::Create { id, kind: Kind::View(props) } if *id == disabled && !props.press && !props.focusable && props.accessibility.as_ref().is_some_and(|value| value.state.disabled)
+    )));
+    for (label, expected) in [("Size", "Medium"), ("Optional size", "Choose a size")] {
+        let target = gallery_label(first, label)?;
+        assert!(first.ops.iter().any(|operation| matches!(operation,
+            Op::Create { id, kind: Kind::View(props) } if *id == target && props.accessibility.as_ref().is_some_and(|value| value.role == Some(AccessibilityRole::ComboBox) && value.value.as_ref().map(|value| value.text.as_str()) == Some(expected))
+        )));
+    }
+    for (label, choice, line, count) in [
+        ("Size", "Small", "selected: size Small", 3),
+        ("Optional size", "Small", "selected: optional Small", 3),
+        ("Country", "Kosovo", "selected: country Kosovo", 250),
+        ("List size First row", "Small", "selected: list Small", 3),
+    ] {
+        let trigger = gallery_label(first, label)?;
+        let opened = gallery_press(handle, receiver, trigger)?;
+        assert_eq!(opened.ops.iter().filter(|operation| matches!(operation,
+            Op::Create { kind: Kind::View(props), .. } if props.accessibility.as_ref().is_some_and(|value| value.role == Some(AccessibilityRole::MenuItemRadio))
+        )).count(), count);
+        assert!(opened.ops.iter().any(|operation| matches!(operation,
+            Op::Create { kind: Kind::View(props), .. } if matches!(props.layer.as_deref(), Some(Layer::Popover(layer)) if layer.initial_focus == PopoverInitialFocus::Checked)
+        )));
+        check_heap()?;
+        let selected = gallery_press(handle, receiver, gallery_menu_item(&opened, choice)?)?;
+        assert!(
+            selected
+                .ops
+                .iter()
+                .any(|operation| matches!(operation, Op::Text {text, ..} if text == line))
+        );
+        assert!(
+            selected
+                .ops
+                .iter()
+                .any(|operation| matches!(operation, Op::Destroy { .. }))
+        );
+        // Reopening then cancelling must preserve the controlled value.
+        let reopened = gallery_press(handle, receiver, trigger)?;
+        let layer = reopened
+            .ops
+            .iter()
+            .find_map(|operation| match operation {
+                Op::Create {
+                    id,
+                    kind: Kind::View(props),
+                } if props.layer.is_some() => Some(*id),
+                _ => None,
+            })
+            .ok_or("missing Picker layer")?;
+        handle.event(Event {
+            node: layer,
+            kind: EventKind::RequestClose,
+        })?;
+        let closed = gallery_next_batch(receiver)?;
+        assert!(
+            !closed
+                .ops
+                .iter()
+                .any(|operation| matches!(operation, Op::Text { .. }))
+        );
+    }
+    let dialog = gallery_press(
+        handle,
+        receiver,
+        gallery_label(first, "Open picker dialog")?,
+    )?;
+    let opened = gallery_press(handle, receiver, gallery_label(&dialog, "Dialog size")?)?;
+    let selected = gallery_press(handle, receiver, gallery_menu_item(&opened, "Small")?)?;
+    assert!(selected.ops.iter().any(
+        |operation| matches!(operation, Op::Text {text, ..} if text == "selected: dialog Small")
+    ));
+    gallery_press(
+        handle,
+        receiver,
+        gallery_label(&dialog, "Close picker dialog")?,
+    )?;
+    Ok(())
+}
+
+/// Observational `QuickJS` benchmark; timing has no assertion so CI remains deterministic.
+#[test]
+#[ignore = "release-only observational Picker re-render measurement"]
+fn closed_picker_quickjs_rerender_benchmark() -> TestResult {
+    let source = bundle_app(br"
+import {createElement as h, useState} from 'react';
+import {createRoot, Pressable} from './src/renderer.ts';
+import {Picker} from './src/picker.ts';
+const children = Array.from({length:1000}, (_, index) => h(Picker.Item, {key:index, label:`Choice ${index}`, value:index}));
+function App() {
+  const [tick, setTick] = useState(0);
+  const start = performance.now();
+  const picker = Picker({children, selectedValue:999, accessibilityLabel:'Bench Picker'});
+  console.log('picker-ms:' + (performance.now() - start));
+  return h(Pressable, {accessibilityLabel:'Rerender Picker', onPress:() => setTick(tick+1)}, picker);
+}
+createRoot(0).render(h(App));
+")?;
+    let mut config = options(&source);
+    config.startup.roots = vec![NodeId::new(0)?];
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(config, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let result = (|| -> TestResult {
+        let first = loop {
+            match receiver.recv_timeout(DEADLINE)? {
+                Output::Batch(batch) => break batch,
+                Output::Ready | Output::Acknowledged(_) | Output::Console { .. } => {}
+                other => return Err(format!("Picker mount failed: {other:?}").into()),
+            }
+        };
+        let button = gallery_label(&first, "Rerender Picker")?;
+        let mut samples = Vec::new();
+        for sample in 0..220 {
+            handle.event(Event {
+                node: button,
+                kind: EventKind::Press,
+            })?;
+            loop {
+                match receiver.recv_timeout(DEADLINE)? {
+                    Output::Console { text, .. } if text.starts_with("picker-ms:") => {
+                        if sample >= 20 {
+                            samples.push(text.trim_start_matches("picker-ms:").parse::<f64>()?);
+                        }
+                        break;
+                    }
+                    Output::Ready => {}
+                    other => return Err(format!("Picker benchmark failed: {other:?}").into()),
+                }
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        eprintln!(
+            "closed Picker, 1000 stable children, QuickJS body median_ms={} p95_ms={} samples={}",
+            samples.get(100).ok_or("missing median sample")?,
+            samples.get(190).ok_or("missing p95 sample")?,
+            samples.len()
+        );
+        Ok(())
+    })();
+    handle.shutdown();
+    handle.join()?;
+    result
 }

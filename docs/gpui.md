@@ -1692,3 +1692,74 @@ Space and printable text, and sliders retain Left/Right, Home/End and page keys.
 Other menu items, tab popovers and windows without popovers keep their existing
 behavior. Production GPUI dispatch tests cover control keys, focus movement and
 unchanged text/caret/value on menu navigation; no wire or JS change is involved.
+
+## Picker gallery and CPU probes (PICK-P5)
+
+Gallery card **19 · Pickers** follows Menus in the rightmost column. It contains
+Size (Medium selected, Large disabled), a disabled control, an unselected optional
+size, 250 country/territory choices (ISO 3166-1 plus Kosovo), a Picker inside a
+Modal, and Pickers inside List rows. Each specimen has a named accessibility
+trigger and a visible `selected:` line. The production/development gallery heap
+tests exercise choosing, cancelling, lazy country-menu mounting and dialog use.
+
+Run the new shapes with:
+
+```sh
+CARGO_TARGET_DIR=/tmp/tansy-target-pickp5 cargo run --release -p tansy-gpui --features test-support --example render_timing -- --picker-only
+CARGO_TARGET_DIR=/tmp/tansy-target-pickp5 cargo test --release -p tansy-js closed_picker_quickjs_rerender_benchmark -- --ignored --nocapture
+```
+
+`--picker-only` alternates 50 closed Picker-shaped controls and 50 Pressable+Text
+controls across five rounds in one binary. Controls occupy the same 5×10 grid.
+The Picker includes its hidden content View and chevron; the button has just its
+Text. Each pair measures 200 quiet frames and 200 explicitly rebuilt accessibility
+snapshots after 20 warm-ups. Snapshot timing includes modeled publication, excludes
+its preceding text edit/frame and the platform adapter. Each mount size uses 32
+fresh windows after eight warm-ups: one batch, atomic apply and exactly one placed
+first frame. Menus contain a ScrollView content wrapper, radio rows, mark columns,
+checked-last glyph and title Text/Raw nodes. Fixed 150×200 menu boxes and 20-point
+rows keep the native work reproducible; this is a native shape, not an end-to-end
+JS opening measurement. Existing benchmark shapes/rows are unchanged.
+
+Release results on the P5 checkout (five round medians; milliseconds):
+
+| Shape                                 |      Median range | Worst p95 | Design §6 target                                    |
+| ------------------------------------- | ----------------: | --------: | --------------------------------------------------- |
+| 50 buttons, quiet                     | 0.013292–0.013375 |  0.013750 | comparison                                          |
+| 50 closed Pickers, quiet              | 0.022459–0.022750 |  0.059125 | **misses** +2%: +68.5–70.9%                         |
+| 50 buttons, snapshot + publication    | 0.015208–0.015438 |  0.016625 | comparison                                          |
+| 50 comboboxes, snapshot + publication | 0.010000–0.010250 |  0.023208 | median passes +5%; tail outlier exceeds button tail |
+| Open 20                               | 0.114146–0.118500 |  0.143209 | passes ≤1 ms                                        |
+| Open 250                              | 1.223521–1.246771 |  1.333875 | passes ≤8 ms                                        |
+| Open 1,000                            | 4.985105–5.337688 |  5.623583 | observational                                       |
+| Existing checked-last open, 1,000     | 0.024584–0.025750 |  0.026750 | whole open bounds ≤0.1 ms scan/reveal               |
+| Existing Up/Down, 1,000               | 0.002292–0.002458 |  0.003333 | passes ≤0.1 ms                                      |
+
+The checked-last open focuses item 999 in every round; first-focus controls select
+item 0. These headless CPU results exclude GPU presentation and real font shaping.
+The quiet-frame miss is reproducible with `--picker-only`; it includes the Picker's
+extra retained nodes, rather than comparing identical trees with only a role change.
+No renderer change was made to address it.
+
+The ignored JS probe reuses the existing QuickJS host and `bundle_app` harness,
+with production React. A parent press forces a closed Picker render using 1,000
+stable child elements. An embedded `performance.now()` pair surrounds the real
+Picker function body, including validation, selection lookup and menu-element
+creation; it excludes parent child creation, logging and React reconciliation.
+After 20 warm-ups it reports 200 samples, with no timing assertion. Five release
+runs measured roughly 5.2 ms median, **missing** the 2 ms estimate even with stable
+children. This remains a reported library performance gap.
+
+Using MENU-S9's production esbuild settings and gzip level 9, adding Picker to a
+direct renderer+Menu API export increases gzip from 56,287 to 57,286 bytes:
+**999 bytes**, within the 1.2 KB target. The public barrel increment is only 8 bytes
+(57,453→57,461), because it already retains Picker; that number alone does not
+measure feature cost. Gallery specimen/data code adds 2,172 gzip bytes
+(69,751→71,923). No runtime dependencies were added.
+
+The unchanged 32 MiB production heap gate passes. Baseline peak was 26,767,536
+allocator bytes; the extended card script peaks at 29,073,408 with the country menu
+open (4,481,024 bytes below the gate). Development peak grows from 47,836,584 to
+53,198,200 under its existing development limit. Both bundles mount through the
+runner Session/headless path in one frame without render diagnostics. Desktop,
+VoiceOver and real NSPopUpButton parity remain the separate P6 check.

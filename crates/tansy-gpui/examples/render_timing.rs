@@ -4561,6 +4561,8 @@ fn report_placement_benchmarks() -> Result<()> {
         report_menu_keys(true, false)
     } else if std::env::args().any(|argument| argument == "--menu-typeahead-text-only") {
         report_menu_keys(true, true)
+    } else if std::env::args().any(|argument| argument == "--picker-only") {
+        report_pickers()
     } else if std::env::args().any(|argument| argument == "--menu-mount-only") {
         report_menu_mount()
     } else if std::env::args().any(|argument| argument == "--menu-open-only") {
@@ -4895,6 +4897,7 @@ fn placement_benchmark_requested() -> bool {
                 | "--menu-typeahead-text-only"
                 | "--menu-open-only"
                 | "--menu-mount-only"
+                | "--picker-only"
         )
     })
 }
@@ -4964,4 +4967,345 @@ fn report_menu_mount() -> Result<()> {
         samples.len()
     );
     Ok(())
+}
+
+/// Native costs of Picker-shaped controls, alternating paired controls in one binary.
+fn report_pickers() -> Result<()> {
+    use tansy_core::{Batch, PROTOCOL_VERSION};
+    println!("picker,round,shape,metric,median_ms,p95_ms,samples");
+    for round in 0..5 {
+        for picker in if round % 2 == 0 {
+            [false, true]
+        } else {
+            [true, false]
+        } {
+            let mut native = Headless::new()?;
+            native
+                .handle()
+                .submit(picker_form(native.root(), picker)?)?;
+            native.apply_next()?;
+            let mut frames = Vec::new();
+            let mut snapshots = Vec::new();
+            let mut harness = shapes::AccessibilityHarness::new()?;
+            harness.apply(picker_form(tansy_core::NodeId::new(0)?, picker)?)?;
+            for sample in 0..220 {
+                let frame = native.render_pass();
+                harness.apply(shapes::relabel(
+                    shapes::node(103)?,
+                    if sample % 2 == 0 { "Medium" } else { "Medium " },
+                ))?;
+                let snapshot = harness.publish(true);
+                if snapshot.builds != 1 {
+                    return Err("Picker snapshot sample must rebuild".into());
+                }
+                if sample >= 20 {
+                    frames.push(frame);
+                    snapshots.push(snapshot.build + snapshot.emit);
+                }
+            }
+            let name = if picker { "closed50" } else { "buttons50" };
+            for (metric, samples) in [("quiet", &mut frames), ("snapshot", &mut snapshots)] {
+                let (median, p95) = quantiles(samples)?;
+                println!(
+                    "picker,{round},{name},{metric},{median:.6},{p95:.6},{}",
+                    samples.len()
+                );
+            }
+        }
+        for items in [20, 250, 1_000] {
+            let mut samples = Vec::new();
+            for sample in 0..40 {
+                let mut native = Headless::new()?;
+                let ops = picker_mount_ops(native.root(), items)?;
+                native.handle().submit(Batch {
+                    version: PROTOCOL_VERSION,
+                    ops,
+                })?;
+                let before = native.frames();
+                let start = Instant::now();
+                native.apply_next()?;
+                let elapsed = start.elapsed();
+                if native.frames() != before + 1
+                    || native.painted_bounds(shapes::node(1_000_000)?).is_none()
+                {
+                    return Err("Picker mount must draw exactly one placed frame".into());
+                }
+                if sample >= 8 {
+                    samples.push(elapsed);
+                }
+            }
+            let (median, p95) = quantiles(&mut samples)?;
+            println!(
+                "picker,{round},open{items},apply_first_frame,{median:.6},{p95:.6},{}",
+                samples.len()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Fifty visible controls: Picker hides value/chevron content from accessibility.
+// Keep the paired controls in one linear op script so their topology is reviewable.
+#[allow(clippy::too_many_lines)]
+fn picker_form(root: tansy_core::NodeId, picker: bool) -> Result<tansy_core::Batch> {
+    use tansy_core::{
+        Accessibility, AccessibilityRole, AccessibilityValue, Batch, Kind, Length, NonNegative, Op,
+        PROTOCOL_VERSION, Props, Style,
+    };
+    let mut ops = Vec::new();
+    for index in 0..50 {
+        let trigger = shapes::node(100 + index * 10)?;
+        let content = shapes::node(101 + index * 10)?;
+        let label = shapes::node(102 + index * 10)?;
+        let raw = shapes::node(103 + index * 10)?;
+        let declared = Accessibility {
+            role: Some(if picker {
+                AccessibilityRole::ComboBox
+            } else {
+                AccessibilityRole::Button
+            }),
+            label: tansy_core::AccessibilityText::new(format!("Control {index}"))?,
+            value: if picker {
+                Some(AccessibilityValue {
+                    text: tansy_core::AccessibilityText::new("Medium".into())?
+                        .ok_or("nonempty value must be retained")?,
+                })
+            } else {
+                None
+            },
+            ..Accessibility::default()
+        };
+        ops.extend([
+            Op::Create {
+                id: trigger,
+                kind: Kind::View(Props {
+                    focusable: true,
+                    press: true,
+                    style: Style {
+                        height: Some(Length::Points(NonNegative::new(24.0)?)),
+                        width: Some(Length::Points(NonNegative::new(120.0)?)),
+                        position: Some(tansy_core::Position::Absolute),
+                        inset: Some(
+                            [
+                                tansy_core::SignedLength::Points(tansy_core::Finite::new(
+                                    f64::from(u32::try_from(index / 5)?) * 32.0,
+                                )?),
+                                tansy_core::SignedLength::Auto,
+                                tansy_core::SignedLength::Auto,
+                                tansy_core::SignedLength::Points(tansy_core::Finite::new(
+                                    f64::from(u32::try_from(index % 5)?) * 125.0,
+                                )?),
+                            ]
+                            .into(),
+                        ),
+                        shrink: Some(NonNegative::ZERO),
+                        ..Style::default()
+                    }
+                    .into(),
+                    accessibility: Some(Box::new(declared)),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: root,
+                child: trigger,
+            },
+        ]);
+        let parent = if picker {
+            ops.extend([
+                Op::Create {
+                    id: content,
+                    kind: Kind::View(Props {
+                        accessibility: Some(Box::new(Accessibility {
+                            hidden: true,
+                            ..Accessibility::default()
+                        })),
+                        ..Props::default()
+                    }),
+                },
+                Op::Append {
+                    parent: trigger,
+                    child: content,
+                },
+            ]);
+            content
+        } else {
+            trigger
+        };
+        ops.extend([
+            Op::Create {
+                id: label,
+                kind: Kind::Text(Props::default()),
+            },
+            Op::Append {
+                parent,
+                child: label,
+            },
+            Op::Create {
+                id: raw,
+                kind: Kind::Raw("Medium".into()),
+            },
+            Op::Append {
+                parent: label,
+                child: raw,
+            },
+        ]);
+        if picker {
+            let chevron = shapes::node(104 + index * 10)?;
+            let glyph = shapes::node(105 + index * 10)?;
+            ops.extend([
+                Op::Create {
+                    id: chevron,
+                    kind: Kind::Text(Props::default()),
+                },
+                Op::Append {
+                    parent,
+                    child: chevron,
+                },
+                Op::Create {
+                    id: glyph,
+                    kind: Kind::Raw("⌄".into()),
+                },
+                Op::Append {
+                    parent: chevron,
+                    child: glyph,
+                },
+            ]);
+        }
+    }
+    Ok(Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    })
+}
+
+/// Uses a disjoint ID range from the contiguous rows in `menu_open_ops`.
+fn append_picker_text(
+    ops: &mut Vec<tansy_core::Op>,
+    item: tansy_core::NodeId,
+    index: usize,
+) -> Result<()> {
+    use tansy_core::{Kind, Op, Props};
+    let text = shapes::node(2_000_000 + index * 2)?;
+    let raw = shapes::node(2_000_001 + index * 2)?;
+    ops.extend([
+        Op::Create {
+            id: text,
+            kind: Kind::Text(Props::default()),
+        },
+        Op::Append {
+            parent: item,
+            child: text,
+        },
+        Op::Create {
+            id: raw,
+            kind: Kind::Raw(format!("Choice {index}")),
+        },
+        Op::Append {
+            parent: text,
+            child: raw,
+        },
+    ]);
+    Ok(())
+}
+
+/// Adds the `ScrollView` content wrapper, mark column and title nodes of Picker items.
+fn picker_mount_ops(root: tansy_core::NodeId, items: usize) -> Result<Vec<tansy_core::Op>> {
+    use tansy_core::{
+        Accessibility, Direction, Kind, Length, NonNegative, Op, PopoverInitialFocus, Props, Style,
+    };
+    let viewport = shapes::node(1_000_001)?;
+    let content = shapes::node(4_000_000)?;
+    let mut ops = vec![Op::Create {
+        id: content,
+        kind: Kind::View(Props {
+            style: Style {
+                shrink: Some(NonNegative::ZERO),
+                ..Style::default()
+            }
+            .into(),
+            ..Props::default()
+        }),
+    }];
+    for mut operation in menu_open_ops(root, PopoverInitialFocus::Checked, items)? {
+        match &mut operation {
+            Op::Create {
+                id,
+                kind: Kind::View(props),
+            } => {
+                props.hidden = false;
+                if *id != viewport && props.layer.is_none() {
+                    props.style = Style {
+                        direction: Some(Direction::Row),
+                        width: Some(Length::Points(NonNegative::new(150.0)?)),
+                        height: Some(Length::Points(NonNegative::new(20.0)?)),
+                        shrink: Some(NonNegative::ZERO),
+                        ..Style::default()
+                    }
+                    .into();
+                }
+            }
+            Op::Append { parent, .. } if *parent == viewport => *parent = content,
+            _ => {}
+        }
+        ops.push(operation);
+    }
+    ops.push(Op::Append {
+        parent: viewport,
+        child: content,
+    });
+    for index in 0..items {
+        let item = shapes::node(1_000_002 + index)?;
+        let mark = shapes::node(3_000_000 + index * 3)?;
+        ops.extend([
+            Op::Create {
+                id: mark,
+                kind: Kind::View(Props {
+                    accessibility: Some(Box::new(Accessibility {
+                        hidden: true,
+                        ..Accessibility::default()
+                    })),
+                    style: Style {
+                        width: Some(Length::Points(NonNegative::new(20.0)?)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: item,
+                child: mark,
+            },
+        ]);
+        if index + 1 == items {
+            let text = shapes::node(3_000_001 + index * 3)?;
+            let raw = shapes::node(3_000_002 + index * 3)?;
+            ops.extend([
+                Op::Create {
+                    id: text,
+                    kind: Kind::Text(Props::default()),
+                },
+                Op::Append {
+                    parent: mark,
+                    child: text,
+                },
+                Op::Create {
+                    id: raw,
+                    kind: Kind::Raw("✓".into()),
+                },
+                Op::Append {
+                    parent: text,
+                    child: raw,
+                },
+            ]);
+        }
+        append_picker_text(&mut ops, item, index)?;
+    }
+    // Create IDs must increase across the batch; appends keep their sibling order.
+    ops.sort_by_key(|operation| match operation {
+        Op::Create { id, .. } => (0, id.get()),
+        _ => (1, 0),
+    });
+    Ok(ops)
 }
