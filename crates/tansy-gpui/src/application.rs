@@ -36,6 +36,10 @@ pub(crate) struct Surface {
     window: gpui::AnyWindowHandle,
     pub(crate) session: crate::input_method::Session,
     history_input: Option<NodeId>,
+    modal_timer: Option<gpui::Task<()>>,
+    #[cfg(test)]
+    pub(crate) modal_timer_starts: usize,
+    modal_timer_deadline: Option<std::time::Instant>,
 }
 
 impl Surface {
@@ -84,6 +88,10 @@ impl Surface {
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
             history_input: None,
+            modal_timer: None,
+            #[cfg(test)]
+            modal_timer_starts: 0,
+            modal_timer_deadline: None,
         }
     }
 
@@ -304,7 +312,9 @@ impl Surface {
                     // they precede the focus events the renderer derives from it below.
                     self.renderer.post_input_replies(&self.tree, &changes);
                     self.renderer.post_slider_events(&changes);
+                    self.renderer.prepare_modal_commit(cx);
                     self.renderer.apply(&self.tree, &changes);
+                    self.arm_modal_timer(cx);
                     self.image_events(events, cx);
                     for job in jobs {
                         self.start_image(job, cx);
@@ -335,6 +345,38 @@ impl Surface {
             cx.notify();
         }
         Ok(())
+    }
+
+    /// Keeps one cancellable timer for all closing layers, including occluded windows.
+    pub(crate) fn arm_modal_timer(&mut self, cx: &mut Context<Self>) {
+        self.renderer.expire_modals(cx);
+        let deadline = self.renderer.modal_deadline();
+        if deadline == self.modal_timer_deadline {
+            return;
+        }
+        // Dropping the old task cancels its wake; layer generations also invalidate reopen deadlines.
+        self.modal_timer = None;
+        self.modal_timer_deadline = deadline;
+        if let Some(deadline) = deadline {
+            #[cfg(test)]
+            {
+                self.modal_timer_starts += 1;
+            }
+            let timer = cx
+                .background_executor()
+                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
+            self.modal_timer = Some(cx.spawn(async move |surface, cx| {
+                timer.await;
+                let _ = surface.update(cx, |surface, cx| {
+                    surface.modal_timer_deadline = None;
+                    surface.modal_timer = None;
+                    surface.arm_modal_timer(cx);
+                    let events = surface.renderer.focus_events();
+                    surface.image_events(events, cx);
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     /// Completes a pointer release. Returns the press to deliver and its callback, so

@@ -481,10 +481,23 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   occludes the pointer: nothing painted below it receives hover, press or wheel input,
   even where the modal has no interactive content. Content inside it behaves normally.
   A press held when a modal opens stays held, but its release cannot complete below.
-- A hidden layer, or one whose `open` is false, paints nothing and occludes nothing.
-- Native posts `show` after the first frame that draws a newly opened layer, and
-  `dismiss` once per transition of `open` from true to false, right after that batch
-  applies. Reopening re-arms both. Mounting a layer closed posts neither.
+- A hidden layer paints nothing and occludes nothing. A closing layer continues to
+  paint and block pointer input across the window until its exit deadline; after
+  that deadline it paints and occludes nothing. Focus and accessibility close at apply.
+- Native animation uses the shared executor clock without JS or per-frame layout:
+  `fade` multiplies accumulated opacity from 0 to 1 over 200 ms ease-out on enter,
+  and from the displayed value to 0 over 200 ms ease-in on exit. `slide` translates
+  paint and hit regions downward by window height × (1 − progress): 300 ms ease-out
+  in and 250 ms ease-in out. Accessibility bounds retain their unanimated layout.
+  The easing curves are the native style transition curves below.
+- Enter starts at the first frame that draws the layer. Native posts `show` when
+  enter completes in a drawn frame (the first drawn frame for `none`). Interruptions
+  continue from the last displayed value. Reopening cancels a pending dismissal.
+- On `open: false`, native stores the exit deadline and arms one surface timer for
+  the earliest closing deadline. `dismiss` is posted once at that deadline even
+  if no frames are drawn. Destroying or detaching a layer cancels its deadline.
+  `none` and reduce motion snap: `show` at first draw, `dismiss` right after apply.
+  Mounting closed posts neither event.
 - A non-repeat Escape key-down with no control, alt, platform or function modifier
   posts `request_close` to the topmost modal, after the focused node's key-down event.
   Shift is allowed; repeats and key-up post nothing. This also works with no focus.
@@ -496,7 +509,6 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   removes the layer immediately; scope changes invalidate the accessibility cache.
   AccessKit focus remains the Tansy focus target (the macOS adapter caveat in
   `docs/gpui.md` §13 still applies).
-- Not yet native: animation (every `animation` value currently snaps).
 
 ## Focus and keyboard
 

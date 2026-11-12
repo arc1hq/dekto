@@ -447,17 +447,44 @@ impl Renderer {
             if modal.open && previous.get(&child.id()) != Some(&true) {
                 self.pending_show.push(child.id());
             }
-            if !modal.open && previous.get(&child.id()) == Some(&true) {
+            if self.animation.refresh_modal(child.id(), *modal) {
                 self.focus.post(tansy_core::Event {
                     node: child.id(),
                     kind: tansy_core::EventKind::Dismiss,
                 });
             }
         }
+        self.animation.retain_modals(&self.layers);
         self.a11y_dirty |= previous_modal != self.topmost_modal;
         self.prepare_modal_focus(tree, previous_modal);
         self.pending_show
             .retain(|id| self.layers.get(id) == Some(&true));
+    }
+
+    /// Captures the executor clock and motion preference before applying layer changes.
+    pub(crate) fn prepare_modal_commit(&mut self, cx: &gpui::App) {
+        self.animation.prepare_modal_commit(cx);
+    }
+
+    /// Returns the earliest current closing deadline, if any.
+    pub(crate) fn modal_deadline(&self) -> Option<std::time::Instant> {
+        self.animation.modal_deadline()
+    }
+
+    /// Posts each due dismiss once, without requiring layout or paint.
+    pub(crate) fn expire_modals(&mut self, cx: &gpui::App) {
+        if self.animation.modal_deadline().is_none() {
+            return;
+        }
+        for node in self
+            .animation
+            .expire_modals(cx.background_executor().now(), cx.reduce_motion())
+        {
+            self.focus.post(tansy_core::Event {
+                node,
+                kind: tansy_core::EventKind::Dismiss,
+            });
+        }
     }
 
     fn prepare_layers(
@@ -1014,7 +1041,11 @@ impl Renderer {
                     .unwrap_or_else(|| self.queue_realize_row(tree, child.id(), parent, pending));
                 let child_state = self.nodes.get_mut(slot);
                 child_state.parent = Some(parent);
-                if !child_state.hidden {
+                // Accessibility keeps the committed hidden bit; exits only extend painting.
+                if !child_state.hidden
+                    || (self.animation.closing(child.id())
+                        && props(child).is_some_and(|props| !props.hidden))
+                {
                     visible.push(slot);
                     layout_children.push(child_state.layout);
                 }

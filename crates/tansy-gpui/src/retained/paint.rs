@@ -360,7 +360,6 @@ impl Renderer {
             counters,
             focus,
             animation,
-            topmost_modal,
             ..
         } = self;
         animation.begin_recording();
@@ -379,7 +378,6 @@ impl Renderer {
         record(
             &mut Traversal {
                 nodes,
-                topmost_modal: *topmost_modal,
                 animation,
                 layout,
                 hits,
@@ -405,6 +403,7 @@ impl Renderer {
                     .painted
                     .is_some_and(|painted| painted.frame == self.frame)
             });
+            let drawn = drawn && self.animation.modal_entered(*id);
             if drawn {
                 self.focus.post(tansy_core::Event {
                     node: *id,
@@ -417,7 +416,6 @@ impl Renderer {
 }
 
 struct Traversal<'a> {
-    topmost_modal: Option<tansy_core::NodeId>,
     animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
@@ -609,19 +607,24 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         traversal.counters.painted += 1;
         let state = traversal.nodes.get_mut(slot);
         let placement = traversal.layout.placed(state.layout, context.row_root);
-        let (absolute, bounds) = context.parent.place(placement, scale);
+        let Some(modal) = traversal.animation.modal_sample(state, root) else {
+            continue;
+        };
+        let mut parent = context.parent;
+        parent.y += modal.offset * f32::from(viewport.size.height) * scale;
+        let (absolute, bounds) = parent.place(placement, scale);
         stamp(&mut state.painted, traversal.frame, bounds);
         let decoration = traversal.animation.displayed(state.id, &state.decoration);
         let opacity = match state.content {
             Content::Root => context.opacity,
             Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_) => {
-                context.opacity * decoration.opacity
+                context.opacity * decoration.opacity * modal.opacity
             }
         };
-        if traversal.topmost_modal == Some(state.id) {
+        if modal.occludes {
             traversal.hits.occlude(
                 state.id,
-                bounds,
+                viewport,
                 scratch.clips.bounds(context.clip).unwrap_or(viewport),
             );
         }

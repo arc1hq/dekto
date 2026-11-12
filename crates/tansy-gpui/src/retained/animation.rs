@@ -14,7 +14,9 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-use tansy_core::{Color, Kind, NodeId, NodeKind, NodeRef, TransitionEasing};
+use tansy_core::{
+    Color, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeRef, TransitionEasing,
+};
 
 enum Running {
     Loop { color: Hsla },
@@ -205,6 +207,8 @@ pub(super) fn same_paint(previous: &Decoration, next: &Decoration) -> bool {
 
 #[derive(Default)]
 pub(super) struct Animations {
+    modals: HashMap<NodeId, ModalMotion>,
+    commit_time: Option<Instant>,
     running: HashMap<NodeId, Running>,
     transitions: HashMap<NodeId, Transition>,
     #[cfg(test)]
@@ -247,6 +251,7 @@ impl Animations {
 
     /// Forgets everything animating `id`, which was destroyed.
     pub(super) fn remove(&mut self, id: NodeId) {
+        self.modals.remove(&id);
         self.running.remove(&id);
         self.transitions.remove(&id);
     }
@@ -432,7 +437,10 @@ impl Animations {
 
     /// Called immediately before layout, once even if rehover lays out a second time.
     pub(super) fn begin_frame(&mut self, cx: &App) {
-        if self.running.is_empty() && self.transitions.is_empty() {
+        if self.running.is_empty()
+            && self.transitions.is_empty()
+            && !self.modals.values().any(|motion| motion.tween.is_some())
+        {
             self.frame_time = None;
             return;
         }
@@ -524,5 +532,177 @@ impl Animations {
         };
         self.painted = true;
         Some((path, color.opacity(opacity)))
+    }
+}
+
+/// Paint-only transform; occlusion covers the stationary window even while sliding.
+pub(super) struct ModalSample {
+    pub(super) opacity: f32,
+    pub(super) offset: f32,
+    pub(super) occludes: bool,
+}
+
+impl ModalSample {
+    /// No modal motion: what every node that is not a layer paints with.
+    pub(super) const NONE: Self = Self {
+        opacity: 1.0,
+        offset: 0.0,
+        occludes: false,
+    };
+}
+
+/// Visual lifetime is separate from committed focus and accessibility visibility.
+struct ModalMotion {
+    animation: LayerAnimation,
+    open: bool,
+    generation: u64,
+    deadline: Option<(Instant, u64)>,
+    tween: Option<Tween<f32>>,
+    shown: f32,
+}
+
+impl Animations {
+    /// Exit starts at apply; enter waits until recording first reaches the layer.
+    pub(super) fn prepare_modal_commit(&mut self, cx: &App) {
+        self.commit_time = (!self.modals.is_empty()).then(|| cx.background_executor().now());
+        self.reduce_motion = cx.reduce_motion();
+    }
+
+    /// Retargets a net open change and reports only an immediately completed exit.
+    pub(super) fn refresh_modal(&mut self, id: NodeId, modal: ModalLayer) -> bool {
+        let motion = self.modals.entry(id).or_insert(ModalMotion {
+            animation: modal.animation,
+            open: false,
+            generation: 0,
+            deadline: None,
+            tween: None,
+            shown: 0.0,
+        });
+        let changed = motion.open != modal.open;
+        motion.animation = modal.animation;
+        if !changed {
+            return false;
+        }
+        motion.open = modal.open;
+        motion.generation = motion.generation.wrapping_add(1);
+        motion.deadline = None;
+        let duration = match (modal.animation, modal.open) {
+            (LayerAnimation::None, _) => 0,
+            (LayerAnimation::Fade, _) => 200,
+            (LayerAnimation::Slide, true) => 300,
+            (LayerAnimation::Slide, false) => 250,
+        };
+        if self.reduce_motion || duration == 0 {
+            motion.shown = if modal.open { 1.0 } else { 0.0 };
+            motion.tween = None;
+            return !modal.open;
+        }
+        let timing = Timing {
+            duration: Duration::from_millis(duration),
+            easing: if modal.open {
+                TransitionEasing::EaseOut
+            } else {
+                TransitionEasing::EaseIn
+            },
+        };
+        let mut tween = Tween::new(motion.shown, timing);
+        if !modal.open {
+            let now = self
+                .commit_time
+                .unwrap_or_else(|| unreachable!("surface sets the exit clock before apply"));
+            tween.start = Some(now);
+            motion.deadline = Some((now + timing.duration, motion.generation));
+        }
+        motion.tween = Some(tween);
+        false
+    }
+
+    /// Detached layers have no visual lifetime or pending dismissal.
+    pub(super) fn retain_modals(&mut self, layers: &HashMap<NodeId, bool>) {
+        self.modals.retain(|id, _| layers.contains_key(id));
+    }
+
+    /// Whether a committed closed layer must remain in the paint tree.
+    pub(super) fn closing(&self, id: NodeId) -> bool {
+        self.modals
+            .get(&id)
+            .is_some_and(|motion| !motion.open && motion.deadline.is_some())
+    }
+
+    /// The one deadline the surface timer must currently await.
+    pub(super) fn modal_deadline(&self) -> Option<Instant> {
+        self.modals
+            .values()
+            .filter_map(|motion| motion.deadline.map(|(deadline, _)| deadline))
+            .min()
+    }
+
+    /// Completes current generations independently of recording or window visibility.
+    pub(super) fn expire_modals(&mut self, now: Instant, snap: bool) -> Vec<NodeId> {
+        let mut dismissed = Vec::new();
+        for (&id, motion) in &mut self.modals {
+            if motion.deadline.is_some_and(|(deadline, generation)| {
+                generation == motion.generation && (snap || deadline <= now)
+            }) {
+                motion.deadline = None;
+                motion.tween = None;
+                motion.shown = 0.0;
+                dismissed.push(id);
+            }
+        }
+        dismissed.sort_unstable();
+        dismissed
+    }
+
+    /// Returns opacity and downward translation fraction, or no visible lifetime.
+    /// Layers are root children only, so a node whose parent is not `root` skips the
+    /// motion lookup.
+    pub(super) fn modal_sample(
+        &mut self,
+        state: &super::nodes::NodeState,
+        root: super::nodes::Slot,
+    ) -> Option<ModalSample> {
+        let id = state.id;
+        if state.parent != Some(root) || self.modals.is_empty() {
+            return Some(ModalSample::NONE);
+        }
+        let Some(motion) = self.modals.get_mut(&id) else {
+            return Some(ModalSample::NONE);
+        };
+        if !motion.open && motion.deadline.is_none() {
+            return None;
+        }
+        if motion.tween.is_some() {
+            let now = self
+                .frame_time
+                .unwrap_or_else(|| unreachable!("modal recordings share the animation clock"));
+            if motion.deadline.is_some_and(|(deadline, _)| deadline <= now) {
+                return None;
+            }
+            let target = if motion.open { 1.0 } else { 0.0 };
+            motion.shown =
+                step(&mut motion.tween, target, now, self.reduce_motion).unwrap_or(target);
+        }
+        self.painted |= motion.tween.is_some();
+        Some(ModalSample {
+            opacity: if motion.animation == LayerAnimation::Fade {
+                motion.shown
+            } else {
+                1.0
+            },
+            offset: if motion.animation == LayerAnimation::Slide {
+                1.0 - motion.shown
+            } else {
+                0.0
+            },
+            occludes: true,
+        })
+    }
+
+    /// A show event requires both a completed enter and a drawn frame.
+    pub(super) fn modal_entered(&self, id: NodeId) -> bool {
+        self.modals
+            .get(&id)
+            .is_some_and(|motion| motion.open && motion.tween.is_none())
     }
 }

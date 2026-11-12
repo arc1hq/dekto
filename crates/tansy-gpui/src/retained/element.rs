@@ -75,6 +75,7 @@ impl Element for SurfaceElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.surface.update(cx, |surface, cx| {
+            surface.arm_modal_timer(cx);
             let Surface { tree, renderer, .. } = surface;
             renderer.animation.begin_frame(cx);
             renderer.layout(tree, bounds, window);
