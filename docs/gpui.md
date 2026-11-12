@@ -2082,3 +2082,28 @@ track. Scene tests cover fill bounds at 0, 0.4 and 1 at 1x and 2x, a custom size
 hidden bars and the published semantic. The component adds 287 bytes gzip to a
 minified bundle that already uses View. A live AX dump and VoiceOver check remain
 open.
+
+## Selectable Text pure units and geometry (SEL-S2)
+
+`editing::word_at` shares TextInput's UAX #29 word segmentation and AppKit colon
+split, retaining whitespace and punctuation segments for double-click selection.
+It scans at most 4 KiB on either side of the scalar-clamped offset, then narrows
+that window at LF; a longer word is cut at scalar-safe window edges. At boundaries
+the following segment wins; EOF uses the preceding segment. `paragraph_at` reuses
+TextInput's LF searches and includes a trailing LF, with linear paragraph cost.
+
+`TextHit::closest_boundary` lazily builds hard-line tops and byte starts only on a
+selection query. Subsequent hard-line lookup is logarithmic, followed by GPUI's
+linear glyph lookup on that line. It corrects wrapped-row alignment with the same
+`row_shift` as press hits, compares cluster-edge and neighbor distances as
+TextInput does, and returns grapheme boundaries. Above/below clamp to paragraph
+ends; horizontal overshoot clamps to row ends; non-finite points return no hit.
+The pinned APIs are `WrappedLineLayout::closest_index_for_position` and
+`LineLayout::x_for_index` in Zed `58e29b6`, `text_system/line_layout.rs`.
+
+`selection_rects` returns y-sorted leaf-local fragments using the already snapped
+paint line height. Continuation across soft wraps or hard LF fills to the leaf's
+right edge; an empty range yields no rectangles. It walks wrap references directly
+and makes only two full glyph-position lookups per hard line, so many wrapped rows
+cannot cause quadratic glyph scans. These helpers add no selection state, input
+routing or paint integration; later stages consume them.

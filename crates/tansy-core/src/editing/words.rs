@@ -63,29 +63,32 @@ fn paragraph(text: &str, bounds: Range<usize>) -> &str {
 // Splitting first preserves UAX handling of periods, numbers and apostrophes.
 // Both passes visit disjoint slices, keeping each command linear in text length.
 pub(super) fn ranges(text: &str, deleting: bool) -> impl Iterator<Item = Range<usize>> + '_ {
+    segments(text).filter(move |range| {
+        paragraph(text, range.clone()).chars().any(|character| {
+            !character.is_whitespace()
+                && (!character.is_ascii_punctuation()
+                    || (deleting
+                        && matches!(
+                            character,
+                            '$' | '+' | '<' | '=' | '>' | '^' | '`' | '|' | '~'
+                        )))
+        })
+    })
+}
+
+/// All UAX #29 segments, including whitespace/punctuation, with the shared colon split.
+pub(super) fn segments(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     #[cfg(test)]
     SEGMENTED_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
     text.split_inclusive(':')
         .scan(0, |offset, chunk| {
             let start = *offset;
             *offset += chunk.len();
-            Some((start, chunk.trim_end_matches(':')))
+            Some((start, chunk))
         })
-        .flat_map(move |(start, chunk)| {
+        .flat_map(|(start, chunk)| {
             chunk
                 .split_word_bound_indices()
-                .filter(move |(_, segment)| {
-                    // Keep non-ASCII segments, including emoji and CJK, unchanged.
-                    segment.chars().any(|character| {
-                        !character.is_whitespace()
-                            && (!character.is_ascii_punctuation()
-                                || (deleting
-                                    && matches!(
-                                        character,
-                                        '$' | '+' | '<' | '=' | '>' | '^' | '`' | '|' | '~'
-                                    )))
-                    })
-                })
                 .map(move |(offset, segment)| start + offset..start + offset + segment.len())
         })
 }

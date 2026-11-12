@@ -13,9 +13,12 @@ use gpui::{
     App, Bounds, Pixels, Point, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
     WrappedLine, WrappedLineLayout, px,
 };
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{cell::OnceCell, ops::Range, rc::Rc, sync::Arc};
 use taffy::AvailableSpace;
-use tansy_core::{Kind, NodeId, NodeKind, NodeRef};
+use tansy_core::{
+    Kind, NodeId, NodeKind, NodeRef,
+    editing::{self, ByteOffset},
+};
 
 /// What a rebuild changed, from cheapest to most expensive consequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -139,6 +142,14 @@ pub(super) struct TextHit {
     line_height: Pixels,
     align: TextAlign,
     targets: Rc<Targets>,
+    content: SharedString,
+    line_tops: OnceCell<Vec<LineTop>>,
+}
+
+/// Built only by selection queries; ordinary press/hover hits allocate no index.
+struct LineTop {
+    top: Pixels,
+    start: usize,
 }
 
 impl TextHit {
@@ -175,6 +186,92 @@ impl TextHit {
     ) -> Option<NodeId> {
         self.index(bounds, position)
             .and_then(|index| self.targets.hover.at(index))
+    }
+
+    /// Nearest grapheme boundary, clamped to row ends and paragraph ends. Non-finite
+    /// points have no result. The first query indexes hard lines; later queries use
+    /// O(log hard lines) lookup plus GPUI's glyph search in the chosen hard line.
+    #[allow(dead_code)] // SEL-S3 consumes this pure selection query.
+    pub(super) fn closest_boundary(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) -> Option<usize> {
+        if !f32::from(position.x).is_finite()
+            || !f32::from(position.y).is_finite()
+            || self.line_height <= Pixels::ZERO
+        {
+            return None;
+        }
+        let local = position - bounds.origin;
+        if local.y < Pixels::ZERO {
+            return Some(0);
+        }
+        let tops = self.line_tops.get_or_init(|| {
+            let mut top = Pixels::ZERO;
+            let mut start = 0;
+            self.lines
+                .iter()
+                .map(|line| {
+                    let entry = LineTop { top, start };
+                    top += line.size(self.line_height).height;
+                    start += line.len() + 1;
+                    entry
+                })
+                .collect()
+        });
+        let index = tops
+            .partition_point(|entry| entry.top <= local.y)
+            .saturating_sub(1);
+        let Some((entry, line)) = tops.get(index).zip(self.lines.get(index)) else {
+            return Some(0);
+        };
+        let y = local.y - entry.top;
+        if y >= line.size(self.line_height).height {
+            return Some(self.content.len());
+        }
+        // y is finite, nonnegative and below the hard line's bounded row count.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let row = (y / self.line_height) as usize;
+        let row_range = wrapped_row(line, row);
+        let x = local.x - row_shift(line, row, bounds.size.width, self.align)
+            + line.unwrapped_layout.x_for_index(row_range.start);
+        let source = self.content.get(entry.start..entry.start + line.len())?;
+        let estimate = line
+            .closest_index_for_position(
+                gpui::point(
+                    local.x - row_shift(line, row, bounds.size.width, self.align),
+                    y,
+                ),
+                self.line_height,
+            )
+            .unwrap_or_else(|edge| edge)
+            .clamp(row_range.start, row_range.end);
+        let cluster = editing::grapheme_range(source, ByteOffset(estimate));
+        let previous = cluster.start.0.checked_sub(1).map_or(0, |before| {
+            editing::grapheme_range(source, ByteOffset(source.floor_char_boundary(before)))
+                .start
+                .0
+        });
+        let next = source
+            .get(cluster.end.0..)
+            .and_then(|rest| rest.chars().next())
+            .map_or(source.len(), |scalar| {
+                editing::grapheme_range(source, ByteOffset(cluster.end.0 + scalar.len_utf8()))
+                    .end
+                    .0
+            });
+        let distance = |offset| (line.unwrapped_layout.x_for_index(offset) - x).abs();
+        let best = [cluster.start.0, cluster.end.0, previous, next]
+            .into_iter()
+            .filter(|offset| row_range.start <= *offset && *offset <= row_range.end)
+            .min_by(|left, right| {
+                distance(*left)
+                    .partial_cmp(&distance(*right))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(left.cmp(right))
+            })?;
+        Some(entry.start + best)
     }
 
     fn index(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
@@ -235,6 +332,86 @@ fn row_shift(
         TextAlign::Center => free / 2.0,
         TextAlign::Right => free,
     }
+}
+
+/// Byte range of a wrapped row. Shaping owns valid run/glyph wrap references.
+fn wrapped_row(line: &WrappedLineLayout, row: usize) -> Range<usize> {
+    let boundary = |index: usize| {
+        let boundary = line.wrap_boundaries().get(index)?;
+        Some(
+            line.runs()
+                .get(boundary.run_ix)?
+                .glyphs
+                .get(boundary.glyph_ix)?
+                .index,
+        )
+    };
+    row.checked_sub(1).and_then(boundary).unwrap_or(0)..boundary(row).unwrap_or(line.len())
+}
+
+/// Selection fragments in leaf-local coordinates, in y order. Rows use the same
+/// snapped line height as painting. Continuing selections fill to the leaf's right
+/// edge, including selected LF on empty hard lines. Cost is O(glyphs + wrap rows),
+/// with at most two full glyph lookups per hard line, never one per wrap row.
+#[allow(dead_code)] // SEL-S4 consumes these pure cached rectangle calculations.
+pub(super) fn selection_rects(
+    lines: &[Arc<WrappedLineLayout>],
+    line_height: Pixels,
+    align: TextAlign,
+    width: Pixels,
+    selected: Range<usize>,
+) -> Vec<Bounds<Pixels>> {
+    let mut rectangles = Vec::new();
+    if selected.is_empty() || line_height <= Pixels::ZERO || width <= Pixels::ZERO {
+        return rectangles;
+    }
+    let mut line_start = 0;
+    let mut top = Pixels::ZERO;
+    for (line_index, line) in lines.iter().enumerate() {
+        let local_start = selected.start.saturating_sub(line_start).min(line.len());
+        let local_end = selected.end.saturating_sub(line_start).min(line.len());
+        let start_x = line.unwrapped_layout.x_for_index(local_start);
+        let end_x = line.unwrapped_layout.x_for_index(local_end);
+        for row in 0..=line.wrap_boundaries().len() {
+            let range = wrapped_row(line, row);
+            let start = line_start + range.start;
+            let end = line_start + range.end;
+            let hard_lf = row == line.wrap_boundaries().len() && line_index + 1 < lines.len();
+            if selected.end > start && (selected.start < end || (selected.start == end && hard_lf))
+            {
+                let row_x = row
+                    .checked_sub(1)
+                    .and_then(|previous| line.wrap_boundaries().get(previous))
+                    .and_then(|boundary| {
+                        line.runs()
+                            .get(boundary.run_ix)?
+                            .glyphs
+                            .get(boundary.glyph_ix)
+                    })
+                    .map_or(Pixels::ZERO, |glyph| glyph.position.x);
+                let shift = row_shift(line, row, width, align);
+                let left = if selected.start <= start {
+                    shift
+                } else {
+                    start_x - row_x + shift
+                };
+                let right = if selected.end > end {
+                    width
+                } else {
+                    end_x - row_x + shift
+                };
+                if right > left {
+                    rectangles.push(Bounds::new(
+                        gpui::point(left, top),
+                        gpui::size(right - left, line_height),
+                    ));
+                }
+            }
+            top += line_height;
+        }
+        line_start += line.len() + 1;
+    }
+    rectangles
 }
 
 /// Which memo entry holds a shaping.
@@ -435,9 +612,14 @@ impl ParagraphState {
         counters: &mut Counters,
     ) -> Rc<TextHit> {
         let which = self.shaped(Some(wrap_width), text, scale, counters);
+        // A reused hit must not clone the shared content on each quiet frame.
+        if let Some(hit) = &self.entry(which).hit {
+            return Rc::clone(hit);
+        }
         let line_height = self.metrics.snapped_line_height(scale);
         let align = self.align;
         let targets = self.targets.clone();
+        let content = self.content.clone();
         let shaped = self.entry(which);
         shaped
             .hit
@@ -447,6 +629,8 @@ impl ParagraphState {
                     line_height,
                     align,
                     targets,
+                    content,
+                    line_tops: OnceCell::new(),
                 })
             })
             .clone()
@@ -630,5 +814,212 @@ mod size_tests {
     #[test]
     fn targets_stay_120_bytes() {
         assert_eq!(size_of::<super::Targets>(), 120);
+    }
+}
+
+#[cfg(test)]
+mod selection_geometry_tests {
+    use super::*;
+    use gpui::{FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun, WrapBoundary, point, size};
+
+    // Explicit advances make half-glyph and wrap-edge expectations independent of fonts.
+    fn line(source: &str, wraps: &[usize]) -> Arc<WrappedLineLayout> {
+        let glyphs: Vec<_> = source
+            .char_indices()
+            .enumerate()
+            .map(|(column, (index, _))| {
+                #[allow(clippy::cast_precision_loss)] // Test strings have fewer than 100 glyphs.
+                ShapedGlyph {
+                    id: GlyphId(0),
+                    index,
+                    position: point(px(column as f32 * 10.0), px(0.0)),
+                    is_emoji: false,
+                }
+            })
+            .collect();
+        #[allow(clippy::cast_precision_loss)] // Test strings have fewer than 100 glyphs.
+        let width = px(glyphs.len() as f32 * 10.0);
+        Arc::new(WrappedLineLayout {
+            unwrapped_layout: Arc::new(LineLayout {
+                len: source.len(),
+                width,
+                runs: vec![ShapedRun {
+                    font_id: FontId(0),
+                    glyphs,
+                }],
+                ..LineLayout::default()
+            }),
+            wrap_boundaries: wraps
+                .iter()
+                .map(|index| WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix: *index,
+                })
+                .collect(),
+            wrap_width: None,
+        })
+    }
+
+    fn hit(source: &str, wraps: &[usize], align: TextAlign) -> TextHit {
+        TextHit {
+            lines: source
+                .split('\n')
+                .map(|source| line(source, wraps))
+                .collect(),
+            line_height: px(20.0),
+            align,
+            content: source.to_owned().into(),
+            line_tops: OnceCell::new(),
+            targets: Rc::new(Targets {
+                own: None,
+                press: Spans {
+                    ranges: vec![],
+                    nodes: vec![],
+                },
+                hover: Spans {
+                    ranges: vec![],
+                    nodes: vec![],
+                },
+                context_menu: None,
+            }),
+        }
+    }
+
+    fn bounds() -> Bounds<Pixels> {
+        Bounds::new(point(px(100.0), px(200.0)), size(px(100.0), px(100.0)))
+    }
+
+    fn query(hit: &TextHit, x: f32, y: f32) -> Option<usize> {
+        hit.closest_boundary(bounds(), bounds().origin + point(px(x), px(y)))
+    }
+
+    #[test]
+    fn nearest_boundaries_cover_halves_alignment_wraps_and_hard_lf() {
+        for (align, shift) in [
+            (TextAlign::Left, 0.0),
+            (TextAlign::Center, 30.0),
+            (TextAlign::Right, 60.0),
+        ] {
+            let geometry = hit("abcd\nefgh", &[], align);
+            assert!(geometry.line_tops.get().is_none());
+            for column in 0_u8..4 {
+                assert_eq!(
+                    query(&geometry, shift + f32::from(column) * 10.0 + 4.0, 5.0),
+                    Some(usize::from(column))
+                );
+                assert_eq!(
+                    query(&geometry, shift + f32::from(column) * 10.0 + 6.0, 5.0),
+                    Some(usize::from(column) + 1)
+                );
+            }
+            assert_eq!(query(&geometry, -50.0, 5.0), Some(0));
+            assert_eq!(query(&geometry, 200.0, 5.0), Some(4));
+            assert_eq!(query(&geometry, -50.0, 20.0), Some(5));
+            assert_eq!(query(&geometry, 50.0, -1.0), Some(0));
+            assert_eq!(query(&geometry, 0.0, 40.0), Some(9));
+            assert!(geometry.line_tops.get().is_some());
+            let wrapped = hit("abcdefgh", &[4], align);
+            assert_eq!(query(&wrapped, shift + 4.0, 21.0), Some(4));
+            assert_eq!(query(&wrapped, shift + 6.0, 21.0), Some(5));
+            assert_eq!(query(&wrapped, 200.0, 1.0), Some(4));
+            assert_eq!(query(&wrapped, -20.0, 21.0), Some(4));
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)] // A missing finite hit must fail this test.
+    fn hits_snap_combining_and_emoji_clusters_and_reject_nonfinite_points() {
+        let geometry = hit("e\u{301}👩‍💻中", &[], TextAlign::Left);
+        for column in 0_u8..60 {
+            let offset = query(&geometry, f32::from(column), 1.0).unwrap();
+            let cluster = editing::grapheme_range(&geometry.content, ByteOffset(offset));
+            assert_eq!(cluster.start, cluster.end);
+        }
+        assert_eq!(query(&geometry, f32::NAN, 0.0), None);
+        assert_eq!(query(&geometry, 0.0, f32::INFINITY), None);
+        assert_eq!(query(&hit("", &[], TextAlign::Center), 20.0, 1.0), Some(0));
+    }
+
+    fn rect(left: f32, top: f32, width: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(left), px(top)), size(px(width), px(20.0)))
+    }
+
+    #[test]
+    fn rectangles_cover_rows_wraps_hard_lf_and_empty_ranges() {
+        let single = vec![line("abcd", &[])];
+        assert_eq!(
+            selection_rects(&single, px(20.0), TextAlign::Left, px(100.0), 1..3),
+            vec![rect(10.0, 0.0, 20.0)]
+        );
+        assert!(selection_rects(&single, px(20.0), TextAlign::Left, px(100.0), 2..2).is_empty());
+        let wrapped = vec![line("abcdefgh", &[4])];
+        assert_eq!(
+            selection_rects(&wrapped, px(20.0), TextAlign::Left, px(100.0), 2..6),
+            vec![rect(20.0, 0.0, 80.0), rect(0.0, 20.0, 20.0)]
+        );
+        assert_eq!(
+            selection_rects(&wrapped, px(20.0), TextAlign::Center, px(100.0), 2..6),
+            vec![rect(50.0, 0.0, 50.0), rect(30.0, 20.0, 20.0)]
+        );
+        let hard = vec![line("abcd", &[]), line("efgh", &[])];
+        assert_eq!(
+            selection_rects(&hard, px(20.0), TextAlign::Right, px(100.0), 2..7),
+            vec![rect(80.0, 0.0, 20.0), rect(60.0, 20.0, 20.0)]
+        );
+        assert_eq!(
+            selection_rects(&hard, px(20.0), TextAlign::Left, px(100.0), 4..5),
+            vec![rect(40.0, 0.0, 60.0)]
+        );
+        let empty = vec![line("", &[]), line("", &[])];
+        assert_eq!(
+            selection_rects(&empty, px(20.0), TextAlign::Left, px(100.0), 0..1),
+            vec![rect(0.0, 0.0, 100.0)]
+        );
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)] // Property failures must fail the test with their counterexample.
+    fn binary_lookup_equals_linear_walk_on_generated_paragraphs() {
+        let strategy = proptest::collection::vec(0_usize..18, 1..40);
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        runner
+            .run(&strategy, |lengths| {
+                let mut source = String::new();
+                let mut lines = Vec::new();
+                for (index, length) in lengths.into_iter().enumerate() {
+                    let text = "a".repeat(length);
+                    if index > 0 {
+                        source.push('\n');
+                    }
+                    source.push_str(&text);
+                    lines.push(line(&text, if length > 7 { &[4, 7] } else { &[] }));
+                }
+                let mut geometry = hit(&source, &[], TextAlign::Center);
+                geometry.lines = lines;
+                for step in -1_i16..150 {
+                    let y = f32::from(step) * 9.5;
+                    let x = f32::from(step.rem_euclid(14)) * 11.0 - 20.0;
+                    let mut top = 0.0;
+                    let mut start = 0;
+                    let mut expected = Some(if y < 0.0 { 0 } else { source.len() });
+                    if y >= 0.0 {
+                        for line in &geometry.lines {
+                            let height = f32::from(line.size(px(20.0)).height);
+                            if y < top + height {
+                                let local_text = &source[start..start + line.len()];
+                                let mut local = hit(local_text, &[], geometry.align);
+                                local.lines = vec![Arc::clone(line)];
+                                expected = query(&local, x, y - top).map(|offset| start + offset);
+                                break;
+                            }
+                            top += height;
+                            start += line.len() + 1;
+                        }
+                    }
+                    proptest::prop_assert_eq!(query(&geometry, x, y), expected);
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }

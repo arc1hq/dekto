@@ -308,6 +308,54 @@ pub fn grapheme_range(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
     ByteOffset(start)..ByteOffset(end)
 }
 
+/// The word, whitespace run or punctuation segment at `offset`, using UAX #29
+/// with `AppKit`'s colon split. Offsets inside scalars round back; past EOF clamps.
+/// At a segment boundary the following segment wins; EOF selects the preceding one.
+/// Scans at most 4 KiB either side, further bounded by LF. Longer units are cut at
+/// scalar-safe window edges. Cost and temporary storage are independent of text length.
+#[must_use]
+pub fn word_at(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
+    const WINDOW: usize = 4096;
+    let offset = text.floor_char_boundary(offset.0);
+    let window_start = text.ceil_char_boundary(offset.saturating_sub(WINDOW));
+    let window_end = text.floor_char_boundary(offset.saturating_add(WINDOW).min(text.len()));
+    // These bounds are clamped scalar boundaries, including for arbitrary caller offsets.
+    #[allow(clippy::indexing_slicing)]
+    let window = &text[window_start..window_end];
+    let local = offset - window_start;
+    let start = window
+        .get(..local)
+        .and_then(|before| before.rfind('\n'))
+        .map_or(0, |separator| separator + 1);
+    let end = window
+        .get(local..)
+        .and_then(|after| after.find('\n'))
+        .map_or(window.len(), |separator| local + separator);
+    // LF itself is a selectable punctuation unit, rather than the preceding word.
+    if window.as_bytes().get(local) == Some(&b'\n') {
+        return ByteOffset(offset)..ByteOffset(offset + 1);
+    }
+    // LF searches above return ordered scalar boundaries inside this window.
+    #[allow(clippy::indexing_slicing)]
+    let segment = &window[start..end];
+    let target = local - start;
+    let range = words::segments(segment)
+        .find(|range| range.contains(&target) || (target == segment.len() && range.end == target))
+        .unwrap_or(target..target);
+    ByteOffset(window_start + start + range.start)..ByteOffset(window_start + start + range.end)
+}
+
+/// The LF-delimited paragraph at `offset`, including its trailing LF when present.
+/// Offsets inside scalars round back and past EOF clamps. EOF after a trailing LF
+/// selects the empty final paragraph. Cost is linear in the paragraph's byte length.
+#[must_use]
+pub fn paragraph_at(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
+    let offset = text.floor_char_boundary(offset.0);
+    let start = paragraphs::start(text, offset);
+    let end = paragraphs::end(text, offset);
+    ByteOffset(start)..ByteOffset(end + usize::from(end < text.len()))
+}
+
 /// Bytes per block of the block-wise UTF-16 counts below. Each byte encodes at most two
 /// UTF-16 units, so a block's count of at most 128 fits a `u8` accumulator, which lets
 /// the compiler sum a block in vector registers.
@@ -1350,3 +1398,72 @@ fn normalize(text: &str, multiline: bool) -> Result<String, EditError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod selection_unit_tests {
+    use super::{ByteOffset, paragraph_at, word_at};
+
+    #[test]
+    fn words_keep_spaces_punctuation_and_split_colons() {
+        let text = "hello  world:ok. 中文 👩‍💻 e\u{301}";
+        for (offset, expected) in [
+            (1, "hello"),
+            (5, "  "),
+            (8, "world"),
+            (12, ":"),
+            (13, "ok"),
+            (15, "."),
+            (17, "中"),
+            (20, "文"),
+            (24, "👩‍💻"),
+            (37, "e\u{301}"),
+        ] {
+            let range = word_at(text, ByteOffset(offset));
+            assert_eq!(&text[range.start.0..range.end.0], expected, "at {offset}");
+        }
+        assert_eq!(
+            word_at("", ByteOffset(usize::MAX)),
+            ByteOffset(0)..ByteOffset(0)
+        );
+        assert_eq!(
+            word_at("hi", ByteOffset(usize::MAX)),
+            ByteOffset(0)..ByteOffset(2)
+        );
+        assert_eq!(
+            word_at("hi\nbye", ByteOffset(2)),
+            ByteOffset(2)..ByteOffset(3)
+        );
+    }
+
+    #[test]
+    fn word_window_cuts_a_nine_kib_word_without_scanning_the_rest() {
+        let text = "x".repeat(9 * 1024);
+        super::words::SEGMENTED_BYTES.with(|bytes| bytes.set(0));
+        assert_eq!(
+            word_at(&text, ByteOffset(4608)),
+            ByteOffset(512)..ByteOffset(8704)
+        );
+        super::words::SEGMENTED_BYTES.with(|bytes| assert_eq!(bytes.get(), 8192));
+        let text = "中".repeat(4096);
+        let range = word_at(&text, ByteOffset(6001));
+        assert!(text.is_char_boundary(range.start.0) && text.is_char_boundary(range.end.0));
+    }
+
+    #[test]
+    fn paragraphs_include_only_their_own_trailing_lf() {
+        for (text, offset, expected) in [
+            ("one\ntwo", 1, 0..4),
+            ("one\ntwo", 3, 0..4),
+            ("one\ntwo", 4, 4..7),
+            ("one\n", 4, 4..4),
+            ("", 99, 0..0),
+            ("\n\n", 0, 0..1),
+            ("中", usize::MAX, 0..3),
+        ] {
+            assert_eq!(
+                paragraph_at(text, ByteOffset(offset)),
+                ByteOffset(expected.start)..ByteOffset(expected.end)
+            );
+        }
+    }
+}
