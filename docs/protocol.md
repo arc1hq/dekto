@@ -873,6 +873,24 @@ Native focus and keyboard behavior follows these rules.
   in the next modal, or clear focus when no modal remains. Closing a lower modal
   splices return targets through its saved target, preserving page restoration.
   Blur precedes focus, after the batch's input replies and slider events.
+- **Popover scope and menu navigation:** the topmost blocking layer (open modal
+  or valid popover) owns focus and the saved return chain described above. A
+  `navigation: "tab"` popover uses modal initial focus and Tab wrapping exactly.
+  Native records the last input per surface: primary/secondary press-down selects
+  Pointer, every key-down selects Keyboard. A newly topmost `"menu"` popover opened
+  by keyboard focuses its first focusable descendant with focus-visible. Pointer
+  opening focuses the layer itself if focusable, without focus-visible; absent an
+  eligible target, focus clears. Up/Down move among focusable descendants in
+  pre-order, skipping hidden subtrees and wrapping; from the layer Down goes first
+  and Up last. Home/End select first/last. Repeats move too. These keys make focus
+  visible and reveal the target through scroll ancestors. Tab/Shift+Tab and
+  Left/Right do no menu traversal, while key events still reach the focused node.
+  Enter/Space retain activation below. Real pointer movement inside the placed box
+  focuses the innermost focusable hit ancestor with focus-visible, or the focusable
+  layer over padding/separators. Leaving preserves focus. Layout re-hover does not
+  move focus. One item boundary crossing emits at most one blur/focus pair. Closing
+  restores the saved trigger through the return chain; a menu above a dialog
+  returns focus scope to that dialog. All navigation works while JS is blocked.
 - **Activation:** on a focused node with `press`, Enter delivers press
   on a non-repeat key-down.
   Space applies pressed state on key-down and delivers press on key-up only if
@@ -905,7 +923,7 @@ Native focus and keyboard behavior follows these rules.
 - **Off the JS thread:** all focus, navigation, activation and style resolution
   runs on the main thread and keeps working while JS is blocked.
 - **Out of scope:** imperative focus()/blur(), autoFocus, tab order props, focus
-  scopes beyond modal layers, arrow keys and window-level shortcuts.
+  scopes beyond blocking layers, non-menu arrow navigation and window-level shortcuts.
 
 `Modifiers` is exactly `{control, alt, shift, platform, function}`, with every field
 required and boolean. Key names are native strings such as `a`, `enter`, `tab`,

@@ -1028,9 +1028,7 @@ fn main() -> Result<()> {
     {
         return report_sticky_lists();
     }
-    if std::env::args()
-        .any(|argument| matches!(argument.as_str(), "--position-only" | "--popover-only"))
-    {
+    if placement_benchmark_requested() {
         return report_placement_benchmarks();
     }
     if std::env::args().any(|argument| argument == "--multiline-only") {
@@ -4557,7 +4555,112 @@ fn report_popovers() -> Result<()> {
 fn report_placement_benchmarks() -> Result<()> {
     if std::env::args().any(|argument| argument == "--popover-only") {
         report_popovers()
+    } else if std::env::args().any(|argument| argument == "--menu-keys-only") {
+        report_menu_keys()
     } else {
         report_position()
     }
+}
+
+/// Isolates native dispatch from the reveal/layout/paint frame it requests.
+fn report_menu_keys() -> Result<()> {
+    use tansy_core::{
+        Batch, Finite, Kind, Layer, Length, Modifiers, NonNegative, Op, PROTOCOL_VERSION,
+        PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation,
+        PopoverSide, Props, Scroll, Style,
+    };
+    let mut native = Headless::new()?;
+    let menu = shapes::node(1_000_000)?;
+    let viewport = shapes::node(1_000_001)?;
+    let sized = |height| -> Result<Style> {
+        Ok(Style {
+            width: Some(Length::Points(NonNegative::new(150.0)?)),
+            height: Some(Length::Points(NonNegative::new(height)?)),
+            shrink: Some(NonNegative::ZERO),
+            ..Style::default()
+        })
+    };
+    let mut ops = vec![
+        Op::Create {
+            id: menu,
+            kind: Kind::View(Props {
+                focusable: true,
+                style: sized(200.0)?.into(),
+                layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                    anchor: PopoverAnchor::Point([Finite::new(20.0)?; 2]),
+                    side: PopoverSide::Bottom,
+                    align: PopoverAlign::Start,
+                    offset: NonNegative::ZERO,
+                    match_width: false,
+                    navigation: PopoverNavigation::Menu,
+                    initial_focus: PopoverInitialFocus::First,
+                }))),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: native.root(),
+            child: menu,
+        },
+        Op::Create {
+            id: viewport,
+            kind: Kind::View(Props {
+                scroll: Scroll::Vertical,
+                style: sized(200.0)?.into(),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: menu,
+            child: viewport,
+        },
+    ];
+    for index in 0..1000 {
+        let item = shapes::node(1_000_002 + index)?;
+        ops.extend([
+            Op::Create {
+                id: item,
+                kind: Kind::View(Props {
+                    focusable: true,
+                    press: true,
+                    style: sized(20.0)?.into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: viewport,
+                child: item,
+            },
+        ]);
+    }
+    native.handle().submit(Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    })?;
+    native.apply_next()?;
+    let mut samples = Vec::new();
+    for index in 0..1200 {
+        let name = if index % 200 < 100 { "down" } else { "up" };
+        let elapsed = native.timed_key_down(name, Modifiers::default());
+        native.take_events();
+        if index >= 200 {
+            samples.push(elapsed);
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!("menu_keys,items,metric,median_ms,p95_ms,samples");
+    println!(
+        "menu_keys,1000,native_dispatch,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    Ok(())
+}
+
+fn placement_benchmark_requested() -> bool {
+    std::env::args().any(|argument| {
+        matches!(
+            argument.as_str(),
+            "--position-only" | "--popover-only" | "--menu-keys-only"
+        )
+    })
 }

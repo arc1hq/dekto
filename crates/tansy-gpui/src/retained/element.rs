@@ -227,6 +227,9 @@ impl Element for SurfaceElement {
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble {
                     let delivery = surface.update(cx, |surface, cx| {
+                        if matches!(event.button, MouseButton::Left | MouseButton::Right) {
+                            surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
+                        }
                         if surface.renderer.consume_popover_press(event.position) {
                             return (surface.renderer.focus_events(), surface.event.clone());
                         }

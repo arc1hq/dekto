@@ -820,9 +820,18 @@ fn pointer_dismissal_consumes_all_buttons_before_focus_and_press() -> TestResult
         cx.simulate_mouse_down(padding, button, gpui::Modifiers::default());
         cx.simulate_mouse_up(padding, button, gpui::Modifiers::default());
         assert!(events.borrow().is_empty());
+        cx.update(|_, cx| {
+            entity.update(cx, |surface, _| {
+                surface.renderer.focus.last_input = super::super::focus::LastInput::Keyboard;
+            });
+        });
         cx.simulate_mouse_down(outside, button, gpui::Modifiers::default());
         cx.update(|_, cx| {
             let renderer = &entity.read(cx).renderer;
+            assert_eq!(
+                renderer.focus.last_input == super::super::focus::LastInput::Pointer,
+                matches!(button, MouseButton::Left | MouseButton::Right)
+            );
             assert!(renderer.pressed().is_empty());
             assert_eq!(renderer.focus.target, before_focus);
         });
@@ -1025,5 +1034,363 @@ fn lower_popovers_record_no_occluders_and_hidden_topmost_is_skipped() -> TestRes
             kind: EventKind::RequestClose
         }]
     );
+    Ok(())
+}
+
+fn navigation_ops(navigation: PopoverNavigation) -> Vec<Op> {
+    let mut config = declaration(PopoverAnchor::Point(
+        [Finite::new(0.0).unwrap_or_else(|error| unreachable!("fixture point: {error}")); 2],
+    ));
+    config.navigation = navigation;
+    let mut layer = menu(config);
+    layer.focusable = true;
+    let mut ops = vec![view(70000, layer), append(0, 70000)];
+    for index in 1..=4 {
+        ops.extend([
+            view(
+                70000 + index,
+                Props {
+                    focusable: index != 2,
+                    hidden: index == 3,
+                    press: true,
+                    focus_style: Style {
+                        background: Some(tansy_core::Color::from([0, 180, 0, 255])),
+                        ..Style::default()
+                    }
+                    .into(),
+                    style: sized(100.0, 20.0).into(),
+                    ..Props::default()
+                },
+            ),
+            append(70000, 70000 + index),
+        ]);
+    }
+    ops.extend([
+        view(
+            70005,
+            Props {
+                focusable: true,
+                ..Props::default()
+            },
+        ),
+        append(70003, 70005),
+    ]);
+    ops
+}
+
+#[test]
+fn menu_initial_modality_navigation_and_activation_need_no_js() -> TestResult {
+    use super::super::{Renderer, focus::LastInput};
+    use tansy_core::{Modifiers, Tree};
+    for keyboard in [false, true] {
+        let mut tree = Tree::default();
+        tree.add_root(id(0))?;
+        let mut renderer = Renderer::new(&tree, id(0));
+        if keyboard {
+            renderer.key(&tree, "enter", Modifiers::default(), true, false);
+        }
+        let changes = tree.apply(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops: navigation_ops(PopoverNavigation::Menu),
+        })?;
+        renderer.apply(&tree, &changes);
+        assert_eq!(
+            renderer.focus.target,
+            Some(id(if keyboard { 70001 } else { 70000 }))
+        );
+        assert_eq!(renderer.focus.visible, keyboard);
+        assert_eq!(renderer.focus.last_input == LastInput::Keyboard, keyboard);
+        for (name, expected) in [
+            ("home", 70001),
+            ("up", 70004),
+            ("down", 70001),
+            ("down", 70004),
+            ("end", 70004),
+            ("home", 70001),
+        ] {
+            renderer.key(&tree, name, Modifiers::default(), true, true);
+            assert_eq!(renderer.focus.target, Some(id(expected)), "{name}");
+            assert!(renderer.focus.visible);
+            assert_eq!(renderer.focus.reveal, Some(id(expected)));
+        }
+        renderer.focus_events();
+        for shift in [false, true] {
+            renderer.key(
+                &tree,
+                "tab",
+                Modifiers {
+                    shift,
+                    ..Modifiers::default()
+                },
+                true,
+                false,
+            );
+            assert_eq!(renderer.focus.target, Some(id(70001)));
+        }
+        let events = renderer.focus_events();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.node == id(70001)
+                    && matches!(event.kind, EventKind::KeyDown { .. }))
+                .count(),
+            2
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::Focus | EventKind::Blur))
+        );
+        for name in ["left", "right"] {
+            renderer.key(&tree, name, Modifiers::default(), true, false);
+            assert_eq!(renderer.focus.target, Some(id(70001)));
+        }
+        renderer.focus_events();
+        renderer.key(&tree, "enter", Modifiers::default(), true, false);
+        renderer.key(&tree, "enter", Modifiers::default(), true, true);
+        renderer.key(&tree, "space", Modifiers::default(), true, false);
+        renderer.key(&tree, "space", Modifiers::default(), false, false);
+        assert_eq!(
+            renderer
+                .focus_events()
+                .iter()
+                .filter(|event| event.kind == EventKind::Press)
+                .count(),
+            2
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn menu_layer_arrows_and_empty_menu() -> TestResult {
+    use super::super::Renderer;
+    use tansy_core::{Modifiers, Tree};
+    for name in ["up", "down"] {
+        let mut tree = Tree::default();
+        tree.add_root(id(0))?;
+        let mut renderer = Renderer::new(&tree, id(0));
+        let changes = tree.apply(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops: navigation_ops(PopoverNavigation::Menu),
+        })?;
+        renderer.apply(&tree, &changes);
+        renderer.key(&tree, name, Modifiers::default(), true, false);
+        assert_eq!(
+            renderer.focus.target,
+            Some(id(if name == "up" { 70004 } else { 70001 }))
+        );
+    }
+    let mut tree = tansy_core::Tree::default();
+    tree.add_root(id(0))?;
+    let mut renderer = Renderer::new(&tree, id(0));
+    let mut ops = navigation_ops(PopoverNavigation::Menu);
+    for value in [70000, 70001, 70004] {
+        ops.push(Op::Patch {
+            id: id(value),
+            props: PropsPatch {
+                focusable: Patch::Set(false),
+                ..PropsPatch::default()
+            },
+        });
+    }
+    let changes = tree.apply(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    renderer.apply(&tree, &changes);
+    assert_eq!(renderer.focus.target, None);
+    renderer.key(&tree, "up", Modifiers::default(), true, false);
+    assert_eq!(renderer.focus.target, None);
+    Ok(())
+}
+
+#[test]
+fn real_pointer_motion_moves_highlight_but_layout_rehover_does_not() -> TestResult {
+    let mut native = Headless::new()?;
+    apply(&mut native, navigation_ops(PopoverNavigation::Menu))?;
+    native.take_events();
+    native.move_pointer((10.0, 10.0));
+    let events = native.take_events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::Focus)
+            .map(|event| event.node)
+            .collect::<Vec<_>>(),
+        vec![id(70001)]
+    );
+    assert_eq!(
+        native.painted_background(id(70001)),
+        Some(tansy_core::Color::from([0, 180, 0, 255]))
+    );
+    native.move_pointer((11.0, 10.0));
+    assert!(native.take_events().is_empty());
+    native.key("down", tansy_core::Modifiers::default(), true, false);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(70004) && event.kind == EventKind::Focus)
+    );
+    native.render_pass();
+    assert!(native.take_events().is_empty());
+    native.move_pointer((12.0, 10.0));
+    let events = native.take_events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::Focus | EventKind::Blur))
+            .count(),
+        2
+    );
+    native.move_pointer((10.0, 70.0));
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(70000) && event.kind == EventKind::Focus)
+    );
+    native.move_pointer((500.0, 400.0));
+    assert!(native.take_events().is_empty());
+    Ok(())
+}
+
+#[test]
+fn menu_close_restores_trigger_and_dialog_scope_and_tab_popover_wraps() -> TestResult {
+    for dialog in [false, true] {
+        let mut native = Headless::new()?;
+        let mut ops = vec![];
+        if dialog {
+            ops.extend([
+                view(
+                    65536,
+                    Props {
+                        layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer::default()))),
+                        ..Props::default()
+                    },
+                ),
+                append(0, 65536),
+            ]);
+        }
+        ops.extend([
+            view(
+                65537,
+                Props {
+                    focusable: true,
+                    style: sized(80.0, 20.0).into(),
+                    ..Props::default()
+                },
+            ),
+            append(if dialog { 65536 } else { 0 }, 65537),
+        ]);
+        apply(&mut native, ops)?;
+        native.key("tab", tansy_core::Modifiers::default(), true, false);
+        native.take_events();
+        apply(&mut native, navigation_ops(PopoverNavigation::Menu))?;
+        native.take_events();
+        apply(
+            &mut native,
+            vec![
+                Op::Remove {
+                    parent: id(0),
+                    child: id(70000),
+                },
+                Op::Destroy { id: id(70000) },
+            ],
+        )?;
+        assert!(
+            native
+                .take_events()
+                .iter()
+                .any(|event| event.node == id(65537) && event.kind == EventKind::Focus)
+        );
+        native.key("tab", tansy_core::Modifiers::default(), true, false);
+        assert!(
+            !native
+                .take_events()
+                .iter()
+                .any(|event| event.kind == EventKind::Focus)
+        );
+    }
+    let mut native = Headless::new()?;
+    apply(&mut native, navigation_ops(PopoverNavigation::Tab))?;
+    native.take_events();
+    for expected in [70001, 70004, 70000, 70001] {
+        native.key("tab", tansy_core::Modifiers::default(), true, false);
+        assert!(
+            native
+                .take_events()
+                .iter()
+                .any(|event| event.node == id(expected) && event.kind == EventKind::Focus)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn menu_end_reveals_last_item_in_scroll_ancestors() -> TestResult {
+    let mut native = Headless::new()?;
+    let mut config = declaration(PopoverAnchor::Point([Finite::new(20.0)?; 2]));
+    config.navigation = PopoverNavigation::Menu;
+    let mut layer = menu(config);
+    layer.focusable = true;
+    let mut ops = vec![
+        view(70000, layer),
+        append(0, 70000),
+        view(
+            70001,
+            Props {
+                scroll: tansy_core::Scroll::Vertical,
+                style: sized(100.0, 60.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(70000, 70001),
+    ];
+    for index in 0..100 {
+        ops.extend([
+            view(
+                70002 + index,
+                Props {
+                    focusable: true,
+                    style: Style {
+                        shrink: Some(NonNegative::ZERO),
+                        ..sized(100.0, 20.0)
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(70001, 70002 + index),
+        ]);
+    }
+    apply(&mut native, ops)?;
+    native.take_events();
+    native.key("end", tansy_core::Modifiers::default(), true, false);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(70101) && event.kind == EventKind::Focus)
+    );
+    let last = native
+        .painted_bounds(id(70101))
+        .ok_or("last item not revealed")?;
+    let viewport = native
+        .painted_bounds(id(70001))
+        .ok_or("viewport not painted")?;
+    assert!(last.y >= viewport.y && last.y + last.height <= viewport.y + viewport.height);
+    native.key("down", tansy_core::Modifiers::default(), true, true);
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(70002) && event.kind == EventKind::Focus)
+    );
+    let first = native
+        .painted_bounds(id(70002))
+        .ok_or("first item not revealed")?;
+    assert!(first.y >= viewport.y && first.y + first.height <= viewport.y + viewport.height);
     Ok(())
 }

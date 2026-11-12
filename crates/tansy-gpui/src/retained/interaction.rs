@@ -156,7 +156,8 @@ impl Renderer {
     pub(crate) fn pointer_moved(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
         self.interaction.pointer = Some(position);
         let target = self.hits.hover_target(position);
-        self.hover(tree, target).repaint
+        let focus_changed = self.menu_pointer_focus(tree, position, target);
+        self.hover(tree, target).repaint || focus_changed
     }
 
     /// The pointer left the window: nothing is hovered. Returns whether a frame must be
@@ -170,6 +171,7 @@ impl Renderer {
     /// regions under it and presses the node a release there would deliver to. Returns
     /// whether a frame must be drawn.
     pub(crate) fn press(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
+        self.focus.last_input = super::focus::LastInput::Pointer;
         self.interaction.pointer = Some(position);
         let hit = self.hits.hover_target(position);
         self.pointer_focus(tree, hit);

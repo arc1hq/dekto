@@ -1561,3 +1561,30 @@ production surface, checks zero derived work and no dirty layout or generation
 change, and checks a fresh snapshot and subsequent cache reuse. A commit still
 requests a GPUI frame, as label changes do; it does not restyle or invalidate the
 retained layout or paint data.
+
+## Popover focus and menu navigation (MENU-S4)
+
+The surface records Pointer on primary/secondary press-down (including consumed
+popover presses), and Keyboard on every key-down. A newly topmost menu uses that
+modality: keyboard opens focus the first focusable descendant with focus-visible;
+pointer opens focus the focusable layer without focus-visible. Tab popovers keep
+modal initialization and wrapping. Both modes reuse the blocking scope's return
+chain, including menus opened above dialogs.
+
+Menu Up/Down traverse native tree links in pre-order, skip hidden subtrees and
+unfocusable items, wrap without selecting the layer, and request the same scroll
+ancestor reveal as Tab. From the layer, Down selects first and Up selects last.
+Home/End select the extremes; repeats navigate. Tab and Shift+Tab retain key event
+routing without traversal; Left/Right have no menu default. Enter's repeat guard
+and Space's release activation remain unchanged. The MENU-S5 hook precedes
+activation for future type-ahead.
+
+Only real MouseMove dispatch calls menu pointer focus. The placed layer box gates
+it; the innermost eligible hit ancestor becomes focus-visible, padding falls back
+to the focusable layer, and leaving keeps focus. Post-layout re-hover only changes
+hover, so scrolling or keyboard navigation beneath a resting pointer cannot
+reselect its item. Existing focus changes emit at most one blur/focus pair.
+No GPUI focus API or JS round trip is used for item navigation. Hot paint record
+sizes remain unchanged. `render_timing --menu-keys-only` measures production native
+Up/Down dispatch with 1,000 items inside a ScrollView, excluding the resulting
+reveal/layout/paint frame; it discards 200 warm-up keys and keeps 1,000 samples.

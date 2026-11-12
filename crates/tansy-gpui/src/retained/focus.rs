@@ -59,8 +59,17 @@ pub(super) struct RevealRect {
     pub(super) height: f64,
 }
 
+/// Input modality used when a newly opened menu chooses its initial focus.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LastInput {
+    #[default]
+    Pointer,
+    Keyboard,
+}
+
 #[derive(Default)]
 pub(super) struct Focus {
+    pub(super) last_input: LastInput,
     pub(super) target: Option<NodeId>,
     pub(super) visible: bool,
     pub(super) inactive: bool,
@@ -215,12 +224,24 @@ impl Renderer {
         self.focus.transition = Some(ModalTransition { returned: target });
     }
 
-    // MENU-S4: popover-specific initial focus and menu navigation remain to be added.
     /// Apply the prepared transition after all derived nodes are ready for restyling.
     pub(super) fn settle_modal_focus(&mut self, tree: &Tree) {
         let Some(ModalTransition { returned }) = self.focus.transition.take() else {
             return;
         };
+        if returned.is_none_or(|id| !self.eligible(tree, id))
+            && let Some(menu) = self.menu_scope()
+        {
+            let keyboard = self.focus.last_input == LastInput::Keyboard;
+            let target = if keyboard {
+                self.menu_destination(tree, menu, "home")
+            } else {
+                Some(menu).filter(|id| self.eligible(tree, *id))
+            };
+            self.change_focus(tree, target, keyboard);
+            self.focus.reveal = target;
+            return;
+        }
         let target = returned.filter(|id| self.eligible(tree, *id)).or_else(|| {
             let root = tree.get(self.topmost_blocking?)?;
             let mut cursor = root;
@@ -236,6 +257,79 @@ impl Renderer {
         });
         self.change_focus(tree, target, self.focus.visible);
         self.focus.reveal = target;
+    }
+
+    /// Only the topmost menu can move the native highlight.
+    pub(super) fn menu_scope(&self) -> Option<NodeId> {
+        self.topmost_blocking.filter(|id| {
+            self.popovers.get(id).is_some_and(|state| {
+                state.declaration.navigation == tansy_core::PopoverNavigation::Menu
+            })
+        })
+    }
+
+    fn menu_destination(&self, tree: &Tree, menu: NodeId, key: &str) -> Option<NodeId> {
+        let root = super::live(tree, menu);
+        let reverse = matches!(key, "up" | "end");
+        // `validate_focus` keeps focus inside the topmost blocking layer. The filter
+        // still matters: a start outside the menu would never be met again and the
+        // loop below would not end when the menu has nothing focusable.
+        let mut cursor = if matches!(key, "home" | "end") {
+            root
+        } else {
+            let current = self.focus.target.and_then(|id| tree.get(id));
+            debug_assert!(current.is_none_or(|node| descendant_of(node, menu)));
+            current
+                .filter(|node| descendant_of(*node, menu))
+                .unwrap_or(root)
+        };
+        let start = cursor.id();
+        loop {
+            cursor = if reverse {
+                previous(cursor, root)
+            } else {
+                next(cursor, root)
+            };
+            if cursor.id() != menu && can_focus(cursor) {
+                return Some(cursor.id());
+            }
+            if cursor.id() == start {
+                return None;
+            }
+        }
+    }
+
+    /// Real pointer motion shares the menu's single focus highlight with keys.
+    pub(super) fn menu_pointer_focus(
+        &mut self,
+        tree: &Tree,
+        position: gpui::Point<gpui::Pixels>,
+        hit: Option<NodeId>,
+    ) -> bool {
+        let Some(menu) = self.menu_scope() else {
+            return false;
+        };
+        if !self
+            .painted_bounds(menu)
+            .is_some_and(|bounds| bounds.contains(&position))
+        {
+            return false;
+        }
+        let mut cursor = hit.and_then(|id| tree.get(id));
+        let mut target = Some(menu).filter(|id| self.eligible(tree, *id));
+        while let Some(node) = cursor {
+            if !descendant_of(node, menu) {
+                break;
+            }
+            if self.eligible(tree, node.id()) {
+                target = Some(node.id());
+                break;
+            }
+            cursor = node.parent();
+        }
+        let changed = self.focus.target != target || !self.focus.visible;
+        self.change_focus(tree, target, true);
+        changed
     }
 
     pub(super) fn validate_focus(&mut self, tree: &Tree) {
@@ -546,6 +640,7 @@ impl Renderer {
     ) {
         let key = Key::new(name.to_owned()).ok();
         if down {
+            self.focus.last_input = LastInput::Keyboard;
             let target = self.focus.target;
             if key.is_some()
                 && !repeat
@@ -579,8 +674,17 @@ impl Renderer {
                     kind: EventKind::RequestClose,
                 });
             }
-            if name == "tab" {
-                self.tab(tree, modifiers.shift);
+            // MENU-S5: printable-key type-ahead belongs before activation.
+            if let Some(menu) = self.menu_scope()
+                && matches!(name, "up" | "down" | "home" | "end")
+            {
+                let destination = self.menu_destination(tree, menu, name);
+                self.change_focus(tree, destination, true);
+                self.focus.reveal = destination;
+            } else if name == "tab" {
+                if self.menu_scope().is_none() {
+                    self.tab(tree, modifiers.shift);
+                }
             } else if let Some(node) = target.filter(|&id| tree.get(id).is_some_and(activates)) {
                 if name == "enter" && !repeat {
                     self.focus.events.push(Event {

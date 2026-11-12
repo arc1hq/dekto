@@ -1556,7 +1556,6 @@ impl Renderer {
     }
 
     /// Bounds `id` was painted with in the most recent frame, if it was painted.
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn painted_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {
         let slot = self.nodes.slot(id)?;
         self.nodes
