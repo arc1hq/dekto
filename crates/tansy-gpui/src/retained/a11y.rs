@@ -902,6 +902,7 @@ fn declared_role(role: AccessibilityRole) -> Option<Role> {
         AccessibilityRole::Dialog => Role::Dialog,
         AccessibilityRole::AlertDialog => Role::AlertDialog,
         AccessibilityRole::ComboBox => Role::ComboBox,
+        AccessibilityRole::ProgressBar => Role::ProgressIndicator,
     })
 }
 
@@ -1099,7 +1100,17 @@ fn describe(
         && !matches!(shape, Shape::Input | Shape::Slider)
         && let Some(value) = &declaration.value
     {
-        node.set_value(value.text.as_str());
+        if let (Some(now), Some(min), Some(max)) = (value.now(), value.min(), value.max()) {
+            node.set_numeric_value(now);
+            node.set_min_numeric_value(min);
+            node.set_max_numeric_value(max);
+        }
+        // macOS reads string values before numeric values, hiding native progress.
+        if !(role == Role::ProgressIndicator && value.now().is_some())
+            && let Some(text) = value.as_text()
+        {
+            node.set_value(text.as_str());
+        }
     }
     let hint = declaration.hint.as_ref().map(AccessibilityText::as_str);
     let tooltip = declaration.tooltip.as_ref().map(AccessibilityText::as_str);
@@ -3044,7 +3055,7 @@ pub mod measurement {
                         .map(|value| tansy_core::AccessibilityText::new(value.into()))
                         .transpose()?
                         .flatten()
-                        .map(|text| tansy_core::AccessibilityValue { text }),
+                        .map(tansy_core::AccessibilityValue::text),
                     ..Default::default()
                 };
                 let patch = batch(vec![Op::Patch {
@@ -3080,6 +3091,62 @@ pub mod measurement {
             Ok(())
         }
 
+        /// A value-only commit uses the production surface's accessibility fast path.
+        #[test]
+        fn a_numeric_only_patch_rebuilds_only_the_cached_snapshot() -> TestResult {
+            let mut harness = Harness::new()?;
+            harness.apply(native_fixture()?)?;
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for value in [Some(0.0), Some(0.4), Some(1.0), None] {
+                let declaration = tansy_core::Accessibility {
+                    role: Some(tansy_core::AccessibilityRole::ProgressBar),
+                    label: tansy_core::AccessibilityText::new("Size".into())?,
+                    value: match value {
+                        Some(now) => tansy_core::AccessibilityValue::new(
+                            None,
+                            Some(now),
+                            Some(0.0),
+                            Some(1.0),
+                        )?,
+                        None => None,
+                    },
+                    ..Default::default()
+                };
+                let patch = batch(vec![Op::Patch {
+                    id: id(65_536),
+                    props: tansy_core::PropsPatch {
+                        accessibility: Some(Box::new(tansy_core::Patch::Set(declaration))),
+                        ..Default::default()
+                    },
+                }]);
+                harness.context.update(|_, cx| -> TestResult {
+                    harness.view.update(cx, |surface, cx| -> TestResult {
+                        let before = surface.renderer.counters();
+                        let generation = surface.renderer.layout.generation();
+                        assert!(!surface.renderer.layout_dirty());
+                        surface.apply(patch, cx)?;
+                        assert!(surface.renderer.a11y_dirty);
+                        assert!(!surface.renderer.layout_dirty());
+                        assert_eq!(surface.renderer.layout.generation(), generation);
+                        // No style conversion, paint, layout writes or text work.
+                        assert_eq!(
+                            surface.renderer.counters() - before,
+                            super::super::super::Counters::default()
+                        );
+                        Ok(())
+                    })
+                })?;
+                check(&mut harness, 1);
+                assert_eq!(published_node(&harness, 65_536).numeric_value(), value);
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                assert_eq!(published_node(&harness, 65_536).numeric_value(), value);
+            }
+            Ok(())
+        }
+
         #[test]
         fn combobox_rows_without_layout_publish_declared_values() -> TestResult {
             let mut harness = Harness::new()?;
@@ -3095,7 +3162,7 @@ pub mod measurement {
                             role: Some(tansy_core::AccessibilityRole::ComboBox),
                             label: tansy_core::AccessibilityText::new("Size".into())?,
                             value: tansy_core::AccessibilityText::new("Medium".into())?
-                                .map(|text| tansy_core::AccessibilityValue { text }),
+                                .map(tansy_core::AccessibilityValue::text),
                             ..Default::default()
                         })),
                         ..Props::default()
@@ -3125,6 +3192,64 @@ pub mod measurement {
                 assert_eq!(published.role(), Role::ComboBox);
                 assert_eq!(published.label(), Some("Size"));
                 assert_eq!(published.value(), Some("Medium"));
+                assert!(published.supports_action(accesskit::Action::Click));
+                assert!(published.children().is_empty());
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn progress_rows_without_layout_publish_numeric_values() -> TestResult {
+            let mut harness = Harness::new()?;
+            let mut fixture = estimated_slider_fixture(false, false)?;
+            fixture.ops.truncate(2);
+            for row in 0..1_000 {
+                fixture.ops.extend(create(
+                    SLIDER_ROW + row,
+                    Kind::View(Props {
+                        press: true,
+                        focusable: true,
+                        accessibility: Some(Box::new(tansy_core::Accessibility {
+                            role: Some(tansy_core::AccessibilityRole::ProgressBar),
+                            label: tansy_core::AccessibilityText::new("Size".into())?,
+                            value: tansy_core::AccessibilityValue::new(
+                                tansy_core::AccessibilityText::new("Ignored".into())?,
+                                Some(0.4),
+                                Some(0.0),
+                                Some(1.0),
+                            )?,
+                            ..Default::default()
+                        })),
+                        ..Props::default()
+                    }),
+                    SLIDER_LIST,
+                ));
+            }
+            harness.apply(fixture)?;
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW + 900,
+                actions::AccessibilityAction::Focus,
+            );
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW,
+                actions::AccessibilityAction::ScrollIntoView,
+            );
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for row in [0, 5, 900] {
+                if row != 0 {
+                    assert_row_is_estimated(&harness, SLIDER_ROW + row);
+                }
+                let published = published_node(&harness, SLIDER_ROW + row);
+                assert_eq!(published.role(), Role::ProgressIndicator);
+                assert_eq!(published.label(), Some("Size"));
+                assert_eq!(published.value(), None);
+                assert_eq!(published.numeric_value(), Some(0.4));
+                assert_eq!(published.min_numeric_value(), Some(0.0));
+                assert_eq!(published.max_numeric_value(), Some(1.0));
                 assert!(published.supports_action(accesskit::Action::Click));
                 assert!(published.children().is_empty());
             }

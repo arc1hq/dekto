@@ -1081,6 +1081,76 @@ test("accessibilityValue reaches the declaration and equal props send nothing", 
   for (const batch of runtime.batches)
     expect(batchSchema.safeParse(batch).success).toBe(true);
 });
+test("numeric accessibilityValue joins a single commit and equal props send nothing", () => {
+  const runtime = realm(script);
+  const props = (chosen: number | undefined) => ({
+    view: {},
+    text: {},
+    span: {},
+    pressable: {
+      accessibilityRole: "progressbar",
+      accessibilityLabel: "Size",
+      accessibilityValue:
+        chosen === undefined ? {} : { now: chosen, min: 0, max: 1 },
+    },
+    input: { accessibilityValue: { text: "" } },
+    image: { accessibilityValue: {} },
+  });
+  runtime.api.accessible(props(0));
+  runtime.drain();
+  const created = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && !("raw" in op.kind)
+      ? [Object.values(op.kind)[0]?.accessibility]
+      : [],
+  );
+  expect(created).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    { role: "progressbar", label: "Size", value: { now: 0, min: 0, max: 1 } },
+    undefined,
+    // An empty text and an empty value object equal absence.
+    undefined,
+    undefined,
+  ]);
+  // Fresh but equal value objects send nothing.
+  runtime.api.accessible(props(0));
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  // A changed value is one whole-declaration patch; an emptied value drops the field.
+  runtime.api.accessible(props(0.4));
+  runtime.drain();
+  runtime.api.accessible(props(undefined));
+  runtime.drain();
+  expect(runtime.batches.slice(1).map((batch) => batch.ops)).toEqual([
+    [
+      {
+        op: "patch",
+        id: 65541,
+        props: {
+          accessibility: {
+            set: {
+              role: "progressbar",
+              label: "Size",
+              value: { now: 0.4, min: 0, max: 1 },
+            },
+          },
+        },
+      },
+    ],
+    [
+      {
+        op: "patch",
+        id: 65541,
+        props: {
+          accessibility: { set: { role: "progressbar", label: "Size" } },
+        },
+      },
+    ],
+  ]);
+  for (const batch of runtime.batches)
+    expect(batchSchema.safeParse(batch).success).toBe(true);
+});
 scenario("hover-press", (runtime) => {
   const style = { padding: 4, backgroundColor: "#ffffff" };
   const onPress = () => {};

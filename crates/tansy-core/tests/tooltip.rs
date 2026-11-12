@@ -485,9 +485,8 @@ fn declaration_records_stay_compact() {
     );
     assert_eq!(size_of::<AccessibilityText>(), 16);
     assert_eq!(size_of::<Option<AccessibilityText>>(), 16);
-    // Four optional texts (label, hint, tooltip and the v25 value) plus the flag and
-    // state bytes; `accessibility_value.rs` checks that the value costs one text.
-    assert_eq!(size_of::<Accessibility>(), 72);
+    // Three optional texts and a boxed value keep declaration storage compact.
+    assert_eq!(size_of::<Accessibility>(), 64);
     assert!(size_of::<Props>() <= 64);
     assert!(size_of::<PropsPatch>() <= 120);
     assert!(size_of::<Op>() <= 128);

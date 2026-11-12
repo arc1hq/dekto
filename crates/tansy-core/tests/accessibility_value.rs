@@ -28,7 +28,7 @@ fn chosen(label: &str, value: &str) -> Accessibility {
     Accessibility {
         role: Some(AccessibilityRole::ComboBox),
         label: text(label),
-        value: text(value).map(|text| AccessibilityValue { text }),
+        value: text(value).map(AccessibilityValue::text),
         ..Accessibility::default()
     }
 }
@@ -36,7 +36,7 @@ fn chosen(label: &str, value: &str) -> Accessibility {
 /// A declaration of only a value text, absent when empty.
 fn valued(value: &str) -> Accessibility {
     Accessibility {
-        value: text(value).map(|text| AccessibilityValue { text }),
+        value: text(value).map(AccessibilityValue::text),
         ..Accessibility::default()
     }
 }
@@ -180,7 +180,10 @@ fn values_decode_round_trip_and_fail_where_labels_fail() {
     ] {
         let decoded = decode(wire.clone()).unwrap();
         assert_eq!(
-            decoded.value.as_ref().map(|value| value.text.as_str()),
+            decoded
+                .value
+                .as_ref()
+                .and_then(|value| value.as_text().map(AccessibilityText::as_str)),
             wire.pointer("/value/text").and_then(Value::as_str)
         );
         assert!(!decoded.is_empty());
@@ -582,12 +585,13 @@ fn only_a_real_initial_focus_change_sets_the_layer_flag() {
 }
 
 #[test]
-fn the_value_costs_one_text_in_the_declaration_box() {
+fn boxed_values_keep_declaration_and_node_records_compact() {
     use std::mem::size_of;
     println!(
-        "Option<AccessibilityValue>={} Accessibility={} PopoverLayer={} Layer={} Props={} \
+        "Option<Box<AccessibilityValue>>={} AccessibilityValue={} Accessibility={} PopoverLayer={} Layer={} Props={} \
          PropsPatch={} Op={} NodeChange={}",
-        size_of::<Option<AccessibilityValue>>(),
+        size_of::<Option<Box<AccessibilityValue>>>(),
+        size_of::<AccessibilityValue>(),
         size_of::<Accessibility>(),
         size_of::<PopoverLayer>(),
         size_of::<Layer>(),
@@ -596,11 +600,121 @@ fn the_value_costs_one_text_in_the_declaration_box() {
         size_of::<Op>(),
         size_of::<NodeChange>(),
     );
-    assert_eq!(size_of::<Option<AccessibilityValue>>(), 16);
-    assert_eq!(size_of::<Accessibility>(), 72);
+    assert_eq!(size_of::<Option<Box<AccessibilityValue>>>(), 8);
+    assert_eq!(size_of::<Accessibility>(), 64);
     // Both declarations are boxed, so neither grows the per-node records.
     assert!(size_of::<Props>() <= 64);
     assert!(size_of::<PropsPatch>() <= 120);
     assert!(size_of::<Op>() <= 128);
     assert_eq!(size_of::<NodeChange>(), 32);
+}
+
+#[test]
+fn numeric_values_validate_roundtrip_and_canonicalize() {
+    for (now, min, max) in [
+        (0.0, 0.0, 0.0),
+        (0.4, 0.0, 1.0),
+        (-2.5, -9_007_199_254_740_991.0, 9_007_199_254_740_991.0),
+    ] {
+        for text in [None, Some("Summary")] {
+            let mut value = json!({"now":now,"min":min,"max":max});
+            if let Some(text) = text {
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("text".into(), json!(text));
+            }
+            let wire = json!({"role":"progressbar","value":value});
+            let decoded = decode(wire.clone()).unwrap();
+            assert_eq!(decoded.role, Some(AccessibilityRole::ProgressBar));
+            assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
+            assert_eq!(decoded.value.as_ref().unwrap().now(), Some(now));
+        }
+    }
+    let zero = AccessibilityValue::new(None, Some(-0.0), Some(-0.0), Some(-0.0))
+        .unwrap()
+        .unwrap();
+    assert!(!zero.now().unwrap().is_sign_negative());
+    assert!(!zero.min().unwrap().is_sign_negative());
+    assert!(!zero.max().unwrap().is_sign_negative());
+    for invalid in [
+        json!({"now":0}),
+        json!({"min":0}),
+        json!({"max":1}),
+        json!({"now":0,"min":0}),
+        json!({"now":0,"max":1}),
+        json!({"min":0,"max":1}),
+        json!({"now":2,"min":0,"max":1}),
+        json!({"now":0,"min":1,"max":2}),
+        json!({"now":0,"min":0,"max":9_007_199_254_740_992.0}),
+        json!({"now":null,"min":0,"max":1}),
+        json!({"now":"0","min":0,"max":1}),
+        json!({"now":false,"min":0,"max":1}),
+        json!({"now":[],"min":0,"max":1}),
+        json!({"now":0,"min":0,"max":1,"extra":0}),
+    ] {
+        assert!(decode(json!({"value":invalid})).is_err(), "{invalid}");
+    }
+    for invalid in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        9_007_199_254_740_992.0,
+        -9_007_199_254_740_992.0,
+    ] {
+        assert_eq!(
+            AccessibilityValue::new(None, Some(invalid), Some(0.0), Some(1.0)),
+            Err(AccessibilityValueError::Number)
+        );
+    }
+    assert_eq!(
+        AccessibilityValue::new(None, Some(0.0), None, None),
+        Err(AccessibilityValueError::PartialRange)
+    );
+    assert_eq!(
+        AccessibilityValue::new(None, Some(2.0), Some(0.0), Some(1.0)),
+        Err(AccessibilityValueError::Order)
+    );
+}
+
+#[test]
+fn numeric_patches_reset_and_rollback_restore_text_and_range() {
+    let mut tree = every_kind();
+    let initial =
+        decode(json!({"role":"progressbar","value":{"text":"Half","now":0.5,"min":0,"max":1}}))
+            .unwrap();
+    tree.apply(batch(vec![set(65536, initial.clone())]))
+        .unwrap();
+    assert_eq!(tree.text_bytes(), 4);
+    let unchanged = tree
+        .apply(batch(vec![set(65536, initial.clone())]))
+        .unwrap();
+    assert!(unchanged.live.is_empty());
+    let replacement =
+        decode(json!({"role":"progressbar","value":{"text":"Complete","now":1,"min":0,"max":1}}))
+            .unwrap();
+    assert!(
+        tree.apply(batch(vec![
+            set(65536, replacement),
+            Op::Destroy { id: id(99999) }
+        ]))
+        .is_err()
+    );
+    assert_eq!(tree.text_bytes(), 4);
+    assert_eq!(declaration(&tree, 65536), Some(initial.clone()));
+    tree.apply(batch(vec![set(65536, valued("Medium"))]))
+        .unwrap();
+    assert_eq!(
+        declaration(&tree, 65536).unwrap().value.unwrap().now(),
+        None
+    );
+    assert_eq!(tree.text_bytes(), 6);
+    tree.apply(batch(vec![reset(65536)])).unwrap();
+    assert_eq!(tree.text_bytes(), 0);
+    assert!(declaration(&tree, 65536).is_none());
+    tree.apply(batch(vec![view(65541, Some(initial))])).unwrap();
+    assert_eq!(tree.text_bytes(), 4);
+    tree.apply(batch(vec![Op::Destroy { id: id(65541) }]))
+        .unwrap();
+    assert_eq!(tree.text_bytes(), 0);
 }

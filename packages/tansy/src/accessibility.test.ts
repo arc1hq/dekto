@@ -257,3 +257,76 @@ test("equal value text compares equal across fresh objects", () => {
     ),
   ).toBe(true);
 });
+
+test("numeric values validate exact complete safe ranges and preserve zero", () => {
+  const accepted = [
+    {},
+    { text: "" },
+    { now: 0, min: 0, max: 0 },
+    { text: "Uploading", now: 0.4, min: 0, max: 1 },
+    { now: -2.5, min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER },
+  ];
+  for (const value of accepted) {
+    expect(
+      accessibilitySchema.safeParse({ role: "progressbar", value }).success,
+    ).toBe(true);
+    const declaration = accessibilityDeclaration({
+      accessibilityRole: "progressbar",
+      accessibilityValue: value,
+    });
+    expect(
+      accessibilityEqual(
+        declaration,
+        accessibilityDeclaration({
+          accessibilityRole: "progressbar",
+          accessibilityValue: { ...value },
+        }),
+      ),
+    ).toBe(true);
+  }
+  const zeros = accessibilityDeclaration({
+    accessibilityValue: { now: -0, min: -0, max: -0 },
+  })?.value;
+  expect(zeros).toEqual({ now: 0, min: 0, max: 0 });
+  expect(Object.is(zeros?.now, -0)).toBe(false);
+  expect(
+    accessibilityEqual(
+      { value: { now: 0, min: 0, max: 1 } },
+      { value: { now: 1, min: 0, max: 1 } },
+    ),
+  ).toBe(false);
+  for (const value of [
+    null,
+    [],
+    1,
+    { now: 0 },
+    { min: 0 },
+    { max: 1 },
+    { now: 0, min: 0 },
+    { now: 0, max: 1 },
+    { min: 0, max: 1 },
+    { now: 2, min: 0, max: 1 },
+    { now: 0, min: 1, max: 2 },
+    ...[
+      NaN,
+      Infinity,
+      -Infinity,
+      Number.MAX_SAFE_INTEGER + 1,
+      -Number.MAX_SAFE_INTEGER - 1,
+      null,
+      undefined,
+      "0",
+      false,
+      [],
+    ].map((now) => ({ now, min: 0, max: 1 })),
+    { now: 0, min: 0, max: 1, extra: 0 },
+  ]) {
+    expect(
+      accessibilitySchema.safeParse({ value }).success,
+      JSON.stringify(value),
+    ).toBe(false);
+    expect(() =>
+      accessibilityDeclaration({ accessibilityValue: value as never }),
+    ).toThrow(TypeError);
+  }
+});

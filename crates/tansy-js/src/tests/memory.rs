@@ -1185,7 +1185,7 @@ fn check_gallery_pickers(
     for (label, expected) in [("Size", "Medium"), ("Optional size", "Choose a size")] {
         let target = gallery_label(first, label)?;
         assert!(first.ops.iter().any(|operation| matches!(operation,
-            Op::Create { id, kind: Kind::View(props) } if *id == target && props.accessibility.as_ref().is_some_and(|value| value.role == Some(AccessibilityRole::ComboBox) && value.value.as_ref().map(|value| value.text.as_str()) == Some(expected))
+            Op::Create { id, kind: Kind::View(props) } if *id == target && props.accessibility.as_ref().is_some_and(|value| value.role == Some(AccessibilityRole::ComboBox) && value.value.as_ref().and_then(|value| value.as_text().map(tansy_core::AccessibilityText::as_str)) == Some(expected))
         )));
     }
     for (label, choice, line, count) in [

@@ -1009,7 +1009,7 @@ fn value_text_is_bounded_before_copying_and_charged_to_the_batch() -> TestResult
         [
             Some(tansy_core::Accessibility {
                 role: Some(tansy_core::AccessibilityRole::ComboBox),
-                value: text("Medium")?.map(|text| tansy_core::AccessibilityValue { text }),
+                value: text("Medium")?.map(tansy_core::AccessibilityValue::text),
                 ..tansy_core::Accessibility::default()
             }),
             None,
@@ -1923,4 +1923,62 @@ fn context_menu_events_encode_their_point() -> TestResult {
         }
         Ok(())
     })
+}
+
+#[test]
+fn numeric_accessibility_value_matrix() -> TestResult {
+    for (value, accepted) in [
+        ("{}", true),
+        ("{text:''}", true),
+        ("{text:'Medium'}", true),
+        ("{now:0,min:0,max:0}", true),
+        ("{text:'Uploading',now:0.4,min:0,max:1}", true),
+        (
+            "{now:-2.5,min:-9007199254740991,max:9007199254740991}",
+            true,
+        ),
+        ("null", false),
+        ("[]", false),
+        ("1", false),
+        ("{now:0}", false),
+        ("{min:0}", false),
+        ("{max:1}", false),
+        ("{now:0,min:0}", false),
+        ("{now:0,max:1}", false),
+        ("{min:0,max:1}", false),
+        ("{now:2,min:0,max:1}", false),
+        ("{now:0,min:1,max:2}", false),
+        ("{now:NaN,min:0,max:1}", false),
+        ("{now:0,min:-Infinity,max:1}", false),
+        ("{now:0,min:0,max:Infinity}", false),
+        ("{now:0,min:0,max:9007199254740992}", false),
+        ("{now:0,min:-9007199254740992,max:1}", false),
+        ("{now:null,min:0,max:1}", false),
+        ("{now:undefined,min:0,max:1}", false),
+        ("{now:'0',min:0,max:1}", false),
+        ("{now:false,min:0,max:1}", false),
+        ("{now:[],min:0,max:1}", false),
+        ("{now:0,min:0,max:1,extra:0}", false),
+    ] {
+        for op in [
+            format!(
+                "{{op:'create',id:65536,kind:{{view:{{accessibility:{{role:'progressbar',value:{value}}}}}}}}}"
+            ),
+            format!(
+                "{{op:'patch',id:65536,props:{{accessibility:{{set:{{role:'progressbar',value:{value}}}}}}}}}"
+            ),
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{op}]}})}}catch(error){{console.log(error.message)}}"
+            ))?;
+            assert_eq!(
+                outputs
+                    .iter()
+                    .any(|output| matches!(output, Output::Batch(_))),
+                accepted,
+                "{value}: {outputs:?}"
+            );
+        }
+    }
+    Ok(())
 }

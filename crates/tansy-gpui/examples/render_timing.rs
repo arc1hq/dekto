@@ -5085,10 +5085,10 @@ fn picker_form(root: tansy_core::NodeId, shape: PickerShape) -> Result<tansy_cor
             }),
             label: tansy_core::AccessibilityText::new(format!("Control {index}"))?,
             value: if picker {
-                Some(AccessibilityValue {
-                    text: tansy_core::AccessibilityText::new("Medium".into())?
+                Some(AccessibilityValue::text(
+                    tansy_core::AccessibilityText::new("Medium".into())?
                         .ok_or("nonempty value must be retained")?,
-                })
+                ))
             } else {
                 None
             },

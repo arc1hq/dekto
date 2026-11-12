@@ -55,6 +55,8 @@ pub(crate) enum Reason {
     Integer,
     #[error(transparent)]
     Range(#[from] ValueError),
+    #[error(transparent)]
+    AccessibilityValue(#[from] tansy_core::AccessibilityValueError),
     #[error("unknown field")]
     UnknownField,
     #[error("unknown variant")]
@@ -141,6 +143,7 @@ pub(crate) struct Keys {
     busy: Persistent<Atom<'static>>,
 
     slider: Persistent<Atom<'static>>,
+    now: Persistent<Atom<'static>>,
     min: Persistent<Atom<'static>>,
     max: Persistent<Atom<'static>>,
     step: Persistent<Atom<'static>>,
@@ -295,6 +298,7 @@ impl Keys {
             busy: key("busy")?,
 
             slider: key("slider")?,
+            now: key("now")?,
             min: key("min")?,
             max: key("max")?,
             step: key("step")?,
@@ -1053,19 +1057,43 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 
-    /// The exact object `{"text": STRING}`; an absent or empty `text` equals no value.
+    /// Decodes the bounded text and complete validated numeric range.
     fn accessibility_value(
         &mut self,
         value: Value<'_>,
-    ) -> Result<Option<AccessibilityValue>, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.text])?;
-        if present & (1 << 0) == 0 {
-            return Ok(None);
-        }
-        let text = self
-            .accessibility_text(self.get(&object, &self.keys.text).field("text")?)
-            .field("text")?;
-        Ok(text.map(|text| AccessibilityValue { text }))
+    ) -> Result<Option<Box<AccessibilityValue>>, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.text,
+                &self.keys.now,
+                &self.keys.min,
+                &self.keys.max,
+            ],
+        )?;
+        let text = if present & 1 != 0 {
+            self.accessibility_text(self.get(&object, &self.keys.text).field("text")?)
+                .field("text")?
+        } else {
+            None
+        };
+        let now = if present & 2 != 0 {
+            Some(number(self.get(&object, &self.keys.now).field("now")?).field("now")?)
+        } else {
+            None
+        };
+        let min = if present & 4 != 0 {
+            Some(number(self.get(&object, &self.keys.min).field("min")?).field("min")?)
+        } else {
+            None
+        };
+        let max = if present & 8 != 0 {
+            Some(number(self.get(&object, &self.keys.max).field("max")?).field("max")?)
+        } else {
+            None
+        };
+        AccessibilityValue::new(text, now, min, max)
+            .map_err(|error| fail(Reason::AccessibilityValue(error)))
     }
 
     fn accessibility_state(&self, value: Value<'_>) -> Result<AccessibilityState, DecodeError> {
@@ -2699,6 +2727,7 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "dialog" => Ok(AccessibilityRole::Dialog),
         "alertdialog" => Ok(AccessibilityRole::AlertDialog),
         "combobox" => Ok(AccessibilityRole::ComboBox),
+        "progressbar" => Ok(AccessibilityRole::ProgressBar),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

@@ -30,7 +30,8 @@ export interface AccessibilityProps {
   tooltip?: string;
   /**
    * The control's current value as assistive technology reads it, such as a combobox's
-   * chosen item; `text` is at most 4096 UTF-8 bytes and empty means none.
+   * chosen item; `text` is at most 4096 UTF-8 bytes and empty means none. Numeric
+   * now/min/max must all be supplied, finite, safe in magnitude and ordered.
    */
   accessibilityValue?: AccessibilityValue;
   /** Declared widget state. Absent `selected`, `checked` and `expanded` mean "not applicable". */
@@ -55,7 +56,7 @@ export function accessibilityDeclaration(
   const role = props.accessibilityRole;
   const hint = props.accessibilityHint;
   const tooltip = props.tooltip;
-  const value = props.accessibilityValue?.text;
+  const value = canonicalValue(props.accessibilityValue);
   if (
     !label &&
     !hidden &&
@@ -71,7 +72,7 @@ export function accessibilityDeclaration(
   if (label) result.label = label;
   if (hint) result.hint = hint;
   if (tooltip) result.tooltip = tooltip;
-  if (value) result.value = { text: value };
+  if (value) result.value = value;
   if (hidden) result.hidden = true;
   if (declared) {
     const state: AccessibilityState = {};
@@ -100,6 +101,9 @@ export function accessibilityEqual(
     left.hint === right.hint &&
     left.tooltip === right.tooltip &&
     left.value?.text === right.value?.text &&
+    left.value?.now === right.value?.now &&
+    left.value?.min === right.value?.min &&
+    left.value?.max === right.value?.max &&
     left.hidden === right.hidden &&
     (leftState === rightState ||
       (leftState !== undefined &&
@@ -110,4 +114,47 @@ export function accessibilityEqual(
         leftState.expanded === rightState.expanded &&
         leftState.busy === rightState.busy))
   );
+}
+
+/** Validates before canonicalization so malformed declarations cannot disappear. */
+function canonicalValue(
+  value: AccessibilityValue | undefined,
+): AccessibilityValue | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new TypeError("accessibility value must be an object");
+  for (const key of Object.keys(value)) {
+    if (
+      !["text", "now", "min", "max"].includes(key) ||
+      value[key as keyof AccessibilityValue] === undefined
+    )
+      throw new TypeError("invalid accessibility value key");
+  }
+  if (value.text !== undefined && typeof value.text !== "string")
+    throw new TypeError("accessibility value text must be a string");
+  const result: AccessibilityValue = {};
+  if (value.text) result.text = value.text;
+  const { now, min, max } = value;
+  if (now !== undefined || min !== undefined || max !== undefined) {
+    if (
+      now === undefined ||
+      min === undefined ||
+      max === undefined ||
+      [now, min, max].some(
+        (number) =>
+          typeof number !== "number" ||
+          !Number.isFinite(number) ||
+          Math.abs(number) > Number.MAX_SAFE_INTEGER,
+      ) ||
+      min > now ||
+      now > max
+    )
+      throw new TypeError(
+        "accessibility value requires finite safe min <= now <= max",
+      );
+    result.now = now === 0 ? 0 : now;
+    result.min = min === 0 ? 0 : min;
+    result.max = max === 0 ? 0 : max;
+  }
+  return Object.keys(result).length ? result : undefined;
 }

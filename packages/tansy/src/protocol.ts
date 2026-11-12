@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 25 as const;
+export const PROTOCOL_VERSION = 26 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -51,7 +51,8 @@ export type AccessibilityRole =
   | "textbox"
   | "dialog"
   | "alertdialog"
-  | "combobox";
+  | "combobox"
+  | "progressbar";
 /** Declared widget state; `false` disabled/busy equal absence. */
 export interface AccessibilityState {
   disabled?: boolean;
@@ -63,11 +64,15 @@ export interface AccessibilityState {
 /** Maximum UTF-8 bytes of an accessibility label, hint, tooltip or value text. */
 export const MAX_ACCESSIBILITY_TEXT_BYTES = 4096;
 /**
- * A control's current value as assistive technology reads it (v25), such as a
- * combobox's chosen item. `{}` and an empty `text` equal an absent value.
+ * A control's text (v25) and/or numeric range (v26). Empty text is absent;
+ * an all-zero range remains a real value. Numeric zeros are canonicalized.
  */
 export interface AccessibilityValue {
   text?: string;
+  /** Numeric keys are all present or all absent; finite safe magnitude, min <= now <= max. */
+  now?: number;
+  min?: number;
+  max?: number;
 }
 /**
  * Whole-object accessibility declaration. Every field is optional; an empty label,

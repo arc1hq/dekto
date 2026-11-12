@@ -6,7 +6,7 @@ use tansy_core::{AccessibilityValue, Kind, Props, SliderProps, TextInputProps};
 
 fn declaration(role: Option<AccessibilityRole>, value: Option<&str>) -> Accessibility {
     Accessibility {
-        value: value.and_then(text).map(|text| AccessibilityValue { text }),
+        value: value.and_then(text).map(AccessibilityValue::text),
         ..declared(role, Some("Size"))
     }
 }
@@ -79,7 +79,7 @@ fn labels_fields_and_sliders_keep_their_own_values_even_with_a_different_role() 
             65_536,
             65_537,
             with(Accessibility {
-                value: text("Ignored").map(|text| AccessibilityValue { text }),
+                value: text("Ignored").map(AccessibilityValue::text),
                 ..Accessibility::default()
             }),
             "Visible",
@@ -149,4 +149,84 @@ fn heading_summary_excludes_nested_combobox_label_and_content() {
     let consumer = load(&tree, &Renderer::new(&tree, id(0)));
     assert_eq!(node(&consumer, 65_536).label().as_deref(), Some("Title"));
     assert_eq!(node(&consumer, 65_539).value().as_deref(), Some("Medium"));
+}
+
+#[test]
+fn numeric_publication_and_native_precedence() -> Result<(), tansy_core::AccessibilityValueError> {
+    for role in [
+        AccessibilityRole::ProgressBar,
+        AccessibilityRole::ComboBox,
+        AccessibilityRole::Text,
+    ] {
+        let declaration = Accessibility {
+            role: Some(role),
+            value: AccessibilityValue::new(text("Summary"), Some(0.4), Some(0.0), Some(1.0))?,
+            ..declared(Some(role), Some("Name"))
+        };
+        let mut ops = create(65_536, view(with(declaration.clone())), 0);
+        ops.extend(create(
+            65_537,
+            Kind::TextInput(Box::new(TextInputProps {
+                props: with(declaration.clone()),
+                default_value: "Live".into(),
+                ..TextInputProps::default()
+            })),
+            0,
+        ));
+        ops.extend(create(
+            65_538,
+            Kind::Slider(Box::new(SliderProps {
+                props: with(declaration),
+                default_value: Some(0.7),
+                ..SliderProps::default()
+            })),
+            0,
+        ));
+        let tree = tree(ops);
+        let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+        let progress = node(&consumer, 65_536);
+        if role == AccessibilityRole::Text {
+            assert_eq!(progress.value().as_deref(), Some("Name"));
+            assert_eq!(progress.numeric_value(), None);
+        } else {
+            assert_eq!(progress.numeric_value(), Some(0.4));
+            assert_eq!(progress.min_numeric_value(), Some(0.0));
+            assert_eq!(progress.max_numeric_value(), Some(1.0));
+            assert_eq!(
+                progress.value().as_deref(),
+                if role == AccessibilityRole::ProgressBar {
+                    None
+                } else {
+                    Some("Summary")
+                }
+            );
+        }
+        if role == AccessibilityRole::ProgressBar {
+            assert_eq!(progress.role(), Role::ProgressIndicator);
+            for action in [
+                accesskit::Action::Click,
+                accesskit::Action::Focus,
+                accesskit::Action::SetValue,
+                accesskit::Action::Increment,
+                accesskit::Action::Decrement,
+            ] {
+                assert!(!progress.data().supports_action(action));
+            }
+        }
+        let input = node(&consumer, 65_537);
+        assert_eq!(
+            input.value().as_deref(),
+            Some(if role == AccessibilityRole::Text {
+                "Name"
+            } else {
+                "Live"
+            })
+        );
+        assert_eq!(input.numeric_value(), None);
+        let slider = node(&consumer, 65_538);
+        assert_eq!(slider.numeric_value(), Some(0.7));
+        assert_eq!(slider.min_numeric_value(), Some(0.0));
+        assert_eq!(slider.max_numeric_value(), Some(1.0));
+    }
+    Ok(())
 }

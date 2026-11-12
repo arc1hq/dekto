@@ -2015,3 +2015,21 @@ and `tooltip()` expose deterministic timing and the shown owner/text for tests.
 The interest record keeps four booleans: context-menu declarations share the
 hover-only flag (their old dedicated flag was used only by `any()`), leaving the
 fourth flag for tooltip ownership. Press interest remains independent.
+
+## Numeric accessibility values (PB-1, protocol v26)
+
+The declared `progressbar` role maps to AccessKit `ProgressIndicator`, which the
+pinned macOS adapter maps to AXProgressIndicator. `describe` publishes validated
+numeric value, minimum and maximum for realized and unrealized nodes alike.
+For a numeric ProgressIndicator it omits the string value: accesskit_macos 0.26.3
+reads string before numeric AXValue (`src/node.rs:322–338`), so retaining both would
+hide the NSNumber progress value. Optional text is still retained and budgeted.
+Other declared-value roles publish both; Label-role nodes, TextInput and Slider
+keep their native values. Picker text values continue to publish AXValue strings.
+
+Numeric-only commits use the accessibility-only fast path, rebuilding snapshots
+without layout, style or paint derivation. Whole-object replacement removes stale
+numbers. Consumer and production-surface tests cover these policies and estimated
+list rows. This verifies modeled publication and pinned adapter source, not live
+AX attributes, VoiceOver speech or update announcements; those remain a live
+acceptance gate. No component, animation, native control state or new action is added.

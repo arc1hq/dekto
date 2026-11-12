@@ -167,6 +167,7 @@ export const accessibilityRole = z.enum([
   "dialog",
   "alertdialog",
   "combobox",
+  "progressbar",
 ]);
 const accessibilityText = z
   .string()
@@ -187,9 +188,25 @@ export const accessibilityState = z
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const accessibilityValue = z
-  .strictObject({ text: accessibilityText })
+  .strictObject({
+    text: accessibilityText,
+    now: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+    min: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+    max: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+  })
   .partial()
-  .refine((value) => Object.values(value).every((v) => v !== undefined));
+  .refine((value) => Object.values(value).every((v) => v !== undefined))
+  .refine(
+    (value) =>
+      (value.now === undefined &&
+        value.min === undefined &&
+        value.max === undefined) ||
+      (value.now !== undefined &&
+        value.min !== undefined &&
+        value.max !== undefined &&
+        value.min <= value.now &&
+        value.now <= value.max),
+  );
 export const accessibility = z
   .strictObject({
     role: accessibilityRole,

@@ -58,6 +58,8 @@ pub enum AccessibilityRole {
     /// Closed control that opens a list of choices and shows the chosen one as its
     /// `value` (v25). Wire `combobox`; not an editable text field.
     ComboBox,
+    /// Read-only progress with an optional declared numeric range (v26).
+    ProgressBar,
 }
 
 /// A non-empty accessibility label, hint, tooltip or value text of at most
@@ -88,14 +90,111 @@ impl AccessibilityText {
     }
 }
 
-/// The current value of a control, such as the chosen item of a `combobox` (v25). On
-/// the wire it is the exact object `{"text": STRING}`; `{}` and `{"text": ""}` equal an
-/// absent value, so a present value always has text.
+/// Invalid numeric accessibility declarations are rejected before tree application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AccessibilityValueError {
+    /// Numeric keys must be supplied together.
+    #[error("accessibility value requires now, min and max together")]
+    PartialRange,
+    /// Numbers must be finite and within JavaScript's safe magnitude.
+    #[error("accessibility value number must be finite with magnitude <= 2^53-1")]
+    Number,
+    /// The current value must lie inside its bounds.
+    #[error("accessibility value requires min <= now <= max")]
+    Order,
+}
+
+// Only the validating constructor can create these canonical finite numbers.
+#[derive(Debug, Clone, PartialEq)]
+struct NumericAccessibilityValue {
+    now: f64,
+    min: f64,
+    max: f64,
+}
+
+// Finite canonical numbers are reflexive; signed zero is normalized on construction.
+impl Eq for NumericAccessibilityValue {}
+
+/// A declared text and/or validated numeric value, flattened on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessibilityValue {
-    /// The value as assistive technology reads it.
-    pub text: AccessibilityText,
+    // Private with `numeric`: every constructor guarantees at least one is present, so a
+    // present value is never empty.
+    text: Option<AccessibilityText>,
+    numeric: Option<Box<NumericAccessibilityValue>>,
 }
+
+impl AccessibilityValue {
+    /// Constructs a text-only value without a numeric range.
+    #[must_use]
+    pub fn text(text: AccessibilityText) -> Box<Self> {
+        Box::new(Self {
+            text: Some(text),
+            numeric: None,
+        })
+    }
+
+    /// Validates a complete numeric range and canonicalizes empty values and zeros.
+    ///
+    /// # Errors
+    /// Rejects partial ranges, nonfinite/unsafe numbers and invalid ordering.
+    pub fn new(
+        text: Option<AccessibilityText>,
+        now: Option<f64>,
+        min: Option<f64>,
+        max: Option<f64>,
+    ) -> Result<Option<Box<Self>>, AccessibilityValueError> {
+        let numeric = match (now, min, max) {
+            (None, None, None) => None,
+            (Some(now), Some(min), Some(max)) => {
+                if [now, min, max]
+                    .into_iter()
+                    .any(|number| !number.is_finite() || number.abs() > 9_007_199_254_740_991.0)
+                {
+                    return Err(AccessibilityValueError::Number);
+                }
+                if min > now || now > max {
+                    return Err(AccessibilityValueError::Order);
+                }
+                let canonical = |number| if number == 0.0 { 0.0 } else { number };
+                Some(Box::new(NumericAccessibilityValue {
+                    now: canonical(now),
+                    min: canonical(min),
+                    max: canonical(max),
+                }))
+            }
+            _ => return Err(AccessibilityValueError::PartialRange),
+        };
+        Ok((text.is_some() || numeric.is_some()).then(|| Box::new(Self { text, numeric })))
+    }
+
+    /// Optional spoken text, charged once to the text budgets.
+    #[must_use]
+    pub fn as_text(&self) -> Option<&AccessibilityText> {
+        self.text.as_ref()
+    }
+
+    /// Canonical current numeric value, present exactly when both bounds are present.
+    #[must_use]
+    pub fn now(&self) -> Option<f64> {
+        self.numeric.as_ref().map(|value| value.now)
+    }
+
+    /// Canonical lower numeric bound.
+    #[must_use]
+    pub fn min(&self) -> Option<f64> {
+        self.numeric.as_ref().map(|value| value.min)
+    }
+
+    /// Canonical upper numeric bound.
+    #[must_use]
+    pub fn max(&self) -> Option<f64> {
+        self.numeric.as_ref().map(|value| value.max)
+    }
+}
+
+const _: () = assert!(size_of::<AccessibilityValue>() <= 24);
+const _: () = assert!(size_of::<NumericAccessibilityValue>() <= 24);
 
 /// Check-box state: unchecked, checked or indeterminate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +250,7 @@ impl AccessibilityState {
 #[cfg_attr(
     feature = "serde",
     serde(
-        from = "crate::protocol::MapOnly<wire::Accessibility>",
+        try_from = "crate::protocol::MapOnly<wire::Accessibility>",
         into = "crate::protocol::MapOnly<wire::Accessibility>"
     )
 )]
@@ -164,8 +263,8 @@ pub struct Accessibility {
     pub hint: Option<AccessibilityText>,
     /// Text native shows in a tooltip while the pointer rests on the node (v25).
     pub tooltip: Option<AccessibilityText>,
-    /// Current value, such as a `combobox`'s chosen item (v25).
-    pub value: Option<AccessibilityValue>,
+    /// Current text (v25) and/or complete numeric range (v26).
+    pub value: Option<Box<AccessibilityValue>>,
     /// Hide this node and its subtree from assistive technology only.
     pub hidden: bool,
     /// Declared widget state.
@@ -183,7 +282,7 @@ impl Accessibility {
     /// text budgets.
     #[must_use]
     pub fn text_bytes(&self) -> usize {
-        let value = self.value.as_ref().map(|value| &value.text);
+        let value = self.value.as_ref().and_then(|value| value.text.as_ref());
         [
             self.label.as_ref(),
             self.hint.as_ref(),
@@ -198,10 +297,10 @@ impl Accessibility {
 }
 
 // Every node with any declaration pays for this box, and List rows often declare a
-// label. Four optional texts at 16 bytes each plus the role, `hidden` and state bytes
-// round up to 72; the v25 value text is the 16 bytes over the earlier 56. Nodes without
-// a declaration pay nothing, because `Props` holds the box, not the record.
-const _: () = assert!(size_of::<Accessibility>() <= 72);
+// label. Three optional texts at 16 bytes each plus the role, `hidden` and state bytes
+// and a boxed value round up to 64 bytes. Nodes without a declaration pay nothing,
+// because `Props` holds the box, not the record.
+const _: () = assert!(size_of::<Accessibility>() <= 64);
 
 /// Canonical retained form: an empty declaration is stored as `None`.
 pub(crate) fn canonical(declaration: Option<Box<Accessibility>>) -> Option<Box<Accessibility>> {
@@ -285,6 +384,24 @@ mod wire {
             deserialize_with = "deserialize_text"
         )]
         text: Option<AccessibilityText>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        now: Option<f64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        min: Option<f64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        max: Option<f64>,
     }
 
     #[derive(serde::Serialize, serde::Deserialize)]
@@ -402,20 +519,25 @@ mod wire {
         deserializer.deserialize_any(CheckedVisitor)
     }
 
-    impl From<MapOnly<Accessibility>> for super::Accessibility {
-        fn from(MapOnly(wire): MapOnly<Accessibility>) -> Self {
-            Self {
+    impl TryFrom<MapOnly<Accessibility>> for super::Accessibility {
+        type Error = super::AccessibilityValueError;
+
+        fn try_from(MapOnly(wire): MapOnly<Accessibility>) -> Result<Self, Self::Error> {
+            Ok(Self {
                 role: wire.role,
                 label: wire.label,
                 hint: wire.hint,
                 tooltip: wire.tooltip,
                 value: wire
                     .value
-                    .and_then(|MapOnly(value)| value.text)
-                    .map(|text| AccessibilityValue { text }),
+                    .map(|MapOnly(value)| {
+                        AccessibilityValue::new(value.text, value.now, value.min, value.max)
+                    })
+                    .transpose()?
+                    .flatten(),
                 hidden: wire.hidden,
                 state: wire.state,
-            }
+            })
         }
     }
 
@@ -428,7 +550,10 @@ mod wire {
                 tooltip: declaration.tooltip,
                 value: declaration.value.map(|value| {
                     MapOnly(Value {
-                        text: Some(value.text),
+                        now: value.now(),
+                        min: value.min(),
+                        max: value.max(),
+                        text: value.text,
                     })
                 }),
                 hidden: declaration.hidden,

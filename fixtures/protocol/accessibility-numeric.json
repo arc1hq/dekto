@@ -1,0 +1,416 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "progressbar",
+                  "value": {
+                    "now": 0,
+                    "min": 0,
+                    "max": 0
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "children": [65536],
+          "kind": null,
+          "parent": null
+        },
+        {
+          "children": [],
+          "id": 65536,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "progressbar",
+                "value": {
+                  "now": 0.0,
+                  "min": 0.0,
+                  "max": 0.0
+                }
+              },
+              "focusable": false,
+              "hidden": false,
+              "press": false,
+              "scroll": "none",
+              "style": {}
+            }
+          },
+          "parent": 0
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "progressbar",
+                  "value": {
+                    "text": "Uploading",
+                    "now": 0.4,
+                    "min": 0.0,
+                    "max": 1.0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "children": [65536],
+          "kind": null,
+          "parent": null
+        },
+        {
+          "children": [],
+          "id": 65536,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "progressbar",
+                "value": {
+                  "text": "Uploading",
+                  "now": 0.4,
+                  "min": 0.0,
+                  "max": 1.0
+                }
+              },
+              "focusable": false,
+              "hidden": false,
+              "press": false,
+              "scroll": "none",
+              "style": {}
+            }
+          },
+          "parent": 0
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "progressbar",
+                  "value": {
+                    "now": 1.0,
+                    "min": 0.0,
+                    "max": 1.0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "children": [65536],
+          "kind": null,
+          "parent": null
+        },
+        {
+          "children": [],
+          "id": 65536,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "progressbar",
+                "value": {
+                  "now": 1.0,
+                  "min": 0.0,
+                  "max": 1.0
+                }
+              },
+              "focusable": false,
+              "hidden": false,
+              "press": false,
+              "scroll": "none",
+              "style": {}
+            }
+          },
+          "parent": 0
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "min": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "max": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 0,
+                    "min": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 0,
+                    "max": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "min": 0,
+                    "max": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 2,
+                    "min": 0,
+                    "max": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 0,
+                    "min": 1,
+                    "max": 2
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": null,
+                    "min": 0,
+                    "max": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 0,
+                    "min": 0,
+                    "max": 9007199254740992
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 26,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "value": {
+                    "now": 0,
+                    "min": 0,
+                    "max": 1,
+                    "extra": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    }
+  ]
+}

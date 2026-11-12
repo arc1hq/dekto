@@ -107,8 +107,8 @@ may parent it.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
   `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
   `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`, `dialog`,
-  `alertdialog`, `combobox` (`dialog` and `alertdialog` from v20, the two menu-item
-  roles from v24, `combobox` from v25). Unknown values (including other casings) fail
+  `alertdialog`, `combobox`, `progressbar` (`dialog` and `alertdialog` from v20, the two menu-item
+  roles from v24, `combobox` from v25, `progressbar` from v26). Unknown values (including other casings) fail
   decode. `combobox` is a closed select control that shows its chosen item as its
   `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field.
   It publishes its label, value and Click action when pressable; accessibility-hidden
@@ -134,18 +134,20 @@ may parent it.
   declared, which wins. Without a role, a View with a tooltip → Group and an Image
   with one → Image, as with a `label`. The drawn bubble is never published (no
   Tooltip-role node) and AccessKit's own `tooltip` property is left unset.
-- `value` (v25) is the control's current value as assistive technology reads it, such
-  as a `combobox`'s chosen item. It is an exact object `{"text": STRING}`, the shape of
-  React Native's `accessibilityValue`, so numeric keys can join it later. `null`, an
-  array, a non-object, an unknown key and a non-string or over-cap `text` fail decode;
-  the live decoder checks the cap and the remaining batch text budget before copying.
-  An absent `text` is allowed, but then the object is empty: `{}` and `{"text": ""}`
-  both equal an absent `value`, and a declaration with only such a value is empty.
-  The text has the same canonical form, budgets and whole-object patch as `label`; a
-  change sets `NodeChange::accessibility` only. Native snapshots publish `value.text`
-  as the AccessKit string value on every published node except Label-role nodes,
-  TextInput and Slider, which keep their own values. A declared value never overrides
-  their visible text, live input text or live numeric slider value.
+- `value` (text from v25, numeric range from v26) is the exact object
+  `{text?:string, now?:number, min?:number, max?:number}`. Numeric keys must be all
+  three or none: finite numbers with magnitude ≤ 2^53−1 and `min ≤ now ≤ max`.
+  Equal bounds are valid; signed zero is normalized. Unknown keys, null, arrays,
+  partial triples, wrong types and invalid numbers/order fail before application.
+  Text has the same cap and budgets as labels, counted exactly once. Empty text is
+  absent; `{}` is absent, but an all-zero triple is a real value. The whole-object
+  patch replaces all old text and numbers; a change sets only accessibility.
+  `progressbar` maps to AccessKit ProgressIndicator (macOS AXProgressIndicator).
+  Declared numeric values publish numeric value and min/max. A numeric
+  ProgressIndicator omits the string value, since the pinned macOS adapter reads
+  strings before numbers; retained text still counts toward budgets. Other roles
+  preserve their string value alongside numbers. Label-role nodes, TextInput and
+  Slider keep their native values, regardless of declared role.
 - Canonical form: an empty `label`, `hint`, `tooltip` or `value`, `hidden`, `disabled` or
   `busy` set to false, an empty `state` and an empty object all equal absence, and `Tree::apply`
   stores an empty declaration as none. `selected`, `checked` and `expanded` are
@@ -1558,7 +1560,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":25}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":26}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1697,3 +1699,7 @@ on rollback) and whose changes set `NodeChange::accessibility` only; and the pop
 closed `initial_focus` enum, `first` (default) or `checked`. There is no new op, event,
 error code, change flag, Props or PropsPatch field. Natives publish the role and value
 (PICK-P3a) and apply the `checked` initial focus (PICK-P3b).
+
+Version 26 adds the `progressbar` accessibility role and complete numeric
+`accessibility.value` ranges (`now`, `min`, `max`), with finite safe magnitudes,
+ordered bounds and canonical zeros. Text-only values retain their v25 behavior.
