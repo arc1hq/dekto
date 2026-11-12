@@ -1263,27 +1263,45 @@ fn check_gallery_pickers(
 #[test]
 #[ignore = "release-only observational Picker re-render measurement"]
 fn closed_picker_quickjs_rerender_benchmark() -> TestResult {
-    let source = bundle_app(br"
+    // Stable children are the memoised path; fresh ones are an equal array with a new
+    // identity, so every render parses all 1,000 items again.
+    for fresh in [false, true] {
+        let (median, p95, samples) = closed_picker_rerender_samples(fresh)?;
+        let children = if fresh { "fresh" } else { "stable" };
+        eprintln!(
+            "closed Picker, 1000 {children} children, QuickJS body median_ms={median} p95_ms={p95} samples={samples}"
+        );
+    }
+    Ok(())
+}
+
+/// Median, p95 and count of 200 closed Picker body timings after 20 warm-ups.
+fn closed_picker_rerender_samples(fresh: bool) -> Result<(f64, f64, usize), Box<dyn StdError>> {
+    let entry = r"
 import {createElement as h, useState} from 'react';
 import {createRoot, Pressable} from './src/renderer.ts';
 import {Picker} from './src/picker.ts';
 const children = Array.from({length:1000}, (_, index) => h(Picker.Item, {key:index, label:`Choice ${index}`, value:index}));
 function App() {
   const [tick, setTick] = useState(0);
+  // The copy is outside the timed region: only its new identity matters.
+  const items = FRESH ? children.slice() : children;
   const start = performance.now();
-  const picker = Picker({children, selectedValue:999, accessibilityLabel:'Bench Picker'});
+  const picker = Picker({children:items, selectedValue:999, accessibilityLabel:'Bench Picker'});
   console.log('picker-ms:' + (performance.now() - start));
   return h(Pressable, {accessibilityLabel:'Rerender Picker', onPress:() => setTick(tick+1)}, picker);
 }
 createRoot(0).render(h(App));
-")?;
+"
+    .replace("FRESH", if fresh { "true" } else { "false" });
+    let source = bundle_app(entry.as_bytes())?;
     let mut config = options(&source);
     config.startup.roots = vec![NodeId::new(0)?];
     let (sender, receiver) = mpsc::channel();
     let handle = spawn(config, move |output| {
         let _ = sender.send(output);
     })?;
-    let result = (|| -> TestResult {
+    let result = (|| -> Result<(f64, f64, usize), Box<dyn StdError>> {
         let first = loop {
             match receiver.recv_timeout(DEADLINE)? {
                 Output::Batch(batch) => break batch,
@@ -1312,13 +1330,11 @@ createRoot(0).render(h(App));
             }
         }
         samples.sort_by(f64::total_cmp);
-        eprintln!(
-            "closed Picker, 1000 stable children, QuickJS body median_ms={} p95_ms={} samples={}",
-            samples.get(100).ok_or("missing median sample")?,
-            samples.get(190).ok_or("missing p95 sample")?,
-            samples.len()
-        );
-        Ok(())
+        Ok((
+            *samples.get(100).ok_or("missing median sample")?,
+            *samples.get(190).ok_or("missing p95 sample")?,
+            samples.len(),
+        ))
     })();
     handle.shutdown();
     handle.join()?;

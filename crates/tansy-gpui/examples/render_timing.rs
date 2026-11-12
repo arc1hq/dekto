@@ -4974,20 +4974,21 @@ fn report_pickers() -> Result<()> {
     use tansy_core::{Batch, PROTOCOL_VERSION};
     println!("picker,round,shape,metric,median_ms,p95_ms,samples");
     for round in 0..5 {
-        for picker in if round % 2 == 0 {
-            [false, true]
-        } else {
-            [true, false]
-        } {
+        let mut order = [
+            PickerShape::Buttons,
+            PickerShape::SameContent,
+            PickerShape::Closed,
+        ];
+        // Each round starts with a different shape, so no shape always runs first.
+        order.rotate_left(round % 3);
+        for shape in order {
             let mut native = Headless::new()?;
-            native
-                .handle()
-                .submit(picker_form(native.root(), picker)?)?;
+            native.handle().submit(picker_form(native.root(), shape)?)?;
             native.apply_next()?;
             let mut frames = Vec::new();
             let mut snapshots = Vec::new();
             let mut harness = shapes::AccessibilityHarness::new()?;
-            harness.apply(picker_form(tansy_core::NodeId::new(0)?, picker)?)?;
+            harness.apply(picker_form(tansy_core::NodeId::new(0)?, shape)?)?;
             for sample in 0..220 {
                 let frame = native.render_pass();
                 harness.apply(shapes::relabel(
@@ -5003,7 +5004,11 @@ fn report_pickers() -> Result<()> {
                     snapshots.push(snapshot.build + snapshot.emit);
                 }
             }
-            let name = if picker { "closed50" } else { "buttons50" };
+            let name = match shape {
+                PickerShape::Buttons => "buttons50",
+                PickerShape::SameContent => "buttons50_same_content",
+                PickerShape::Closed => "closed50",
+            };
             for (metric, samples) in [("quiet", &mut frames), ("snapshot", &mut snapshots)] {
                 let (median, p95) = quantiles(samples)?;
                 println!(
@@ -5044,14 +5049,28 @@ fn report_pickers() -> Result<()> {
     Ok(())
 }
 
+/// The controls `report_pickers` compares, fifty at a time.
+#[derive(Clone, Copy)]
+enum PickerShape {
+    /// A button whose only content is its label Text.
+    Buttons,
+    /// A button with exactly the closed Picker's nodes: the hidden content View, the
+    /// label Text and the chevron Text. Only the role and the value differ.
+    SameContent,
+    /// A closed Picker: a combobox with a value over the same hidden content.
+    Closed,
+}
+
 /// Fifty visible controls: Picker hides value/chevron content from accessibility.
 // Keep the paired controls in one linear op script so their topology is reviewable.
 #[allow(clippy::too_many_lines)]
-fn picker_form(root: tansy_core::NodeId, picker: bool) -> Result<tansy_core::Batch> {
+fn picker_form(root: tansy_core::NodeId, shape: PickerShape) -> Result<tansy_core::Batch> {
     use tansy_core::{
         Accessibility, AccessibilityRole, AccessibilityValue, Batch, Kind, Length, NonNegative, Op,
         PROTOCOL_VERSION, Props, Style,
     };
+    let picker = matches!(shape, PickerShape::Closed);
+    let content_nodes = !matches!(shape, PickerShape::Buttons);
     let mut ops = Vec::new();
     for index in 0..50 {
         let trigger = shapes::node(100 + index * 10)?;
@@ -5111,7 +5130,7 @@ fn picker_form(root: tansy_core::NodeId, picker: bool) -> Result<tansy_core::Bat
                 child: trigger,
             },
         ]);
-        let parent = if picker {
+        let parent = if content_nodes {
             ops.extend([
                 Op::Create {
                     id: content,
@@ -5150,7 +5169,7 @@ fn picker_form(root: tansy_core::NodeId, picker: bool) -> Result<tansy_core::Bat
                 child: raw,
             },
         ]);
-        if picker {
+        if content_nodes {
             let chevron = shapes::node(104 + index * 10)?;
             let glyph = shapes::node(105 + index * 10)?;
             ops.extend([

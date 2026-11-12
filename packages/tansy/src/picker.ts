@@ -4,6 +4,7 @@ import {
   Fragment,
   isValidElement,
   type ReactNode,
+  useMemo,
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
@@ -72,6 +73,82 @@ function checkChildTypes(child: unknown): void {
   }
 }
 
+/** A Picker's validated items, kept for as long as its `children` reference. */
+interface ParsedItems {
+  items: PickerItemProps[];
+  /** Zero-based item index by string value. */
+  strings: Map<string, number>;
+  /** Zero-based item index by number value, keyed by `String(value)`. */
+  numbers: Map<string, number>;
+}
+
+// QuickJS-NG hashes a number Map key from its float64 bits so that small integers
+// share a few buckets, which makes integer keys quadratic (1,000 inserts take 2 ms,
+// string keys 0.09 ms). A number's string form is unique per number and, like Map's
+// SameValueZero, maps -0 and 0 to one key.
+function indexOf(parsed: ParsedItems, value: string | number) {
+  return typeof value === "string"
+    ? parsed.strings.get(value)
+    : parsed.numbers.get(String(value));
+}
+
+const emptyItems = (): ParsedItems => ({
+  items: [],
+  strings: new Map(),
+  numbers: new Map(),
+});
+
+function addItem(parsed: ParsedItems, child: unknown): void {
+  if (child === null || child === undefined || typeof child === "boolean")
+    return;
+  if (!isValidElement<PickerItemProps>(child) || child.type !== PickerItem)
+    throw new TypeError("Picker children must be Picker.Item elements");
+  const item = child.props;
+  if (typeof item.label !== "string")
+    throw new TypeError("Picker.Item label must be a string");
+  validateValue(item.value);
+  if (indexOf(parsed, item.value) !== undefined)
+    throw new TypeError("Picker.Item values must be unique");
+  const key = String(item.value);
+  (typeof item.value === "string" ? parsed.strings : parsed.numbers).set(
+    key,
+    parsed.items.length,
+  );
+  parsed.items.push(item);
+}
+
+// Children.forEach costs several times the item checks themselves in QuickJS, so
+// arrays, elements and primitives, which it visits the same way in the same order,
+// are walked directly. False means some other object (a portal, lazy, iterable or
+// plain object) was found, which only React's own visitor handles.
+function addDirect(parsed: ParsedItems, child: unknown): boolean {
+  if (Array.isArray(child)) {
+    for (const nested of child) if (!addDirect(parsed, nested)) return false;
+    return true;
+  }
+  if (typeof child === "object" && child !== null && !isValidElement(child))
+    return false;
+  addItem(parsed, child);
+  return true;
+}
+
+function parseItems(children: ReactNode): ParsedItems {
+  checkChildTypes(children);
+  const direct = emptyItems();
+  if (addDirect(direct, children)) return direct;
+  // Starts over, so every item before the exotic child is checked by React's
+  // visitor too and the outcome is exactly the visitor's.
+  const visited = emptyItems();
+  try {
+    Children.forEach(children, (child) => addItem(visited, child));
+  } catch (error) {
+    if (error instanceof TypeError) throw error;
+    // React rejects object children before invoking the visitor.
+    throw new TypeError("Picker children must be Picker.Item elements");
+  }
+  return visited;
+}
+
 // The wire caps accessibility text at 4096 UTF-8 bytes and fails the whole batch over
 // it. The value is app data, so it is cut on a code-point boundary instead; the
 // visible text is never cut.
@@ -114,33 +191,14 @@ const styles = StyleSheet.create({
 export function Picker(props: PickerProps): ReactNode {
   const [open, setOpen] = useState(false);
   const token = useAnchorToken();
-  const items: PickerItemProps[] = [];
-  const values = new Set<string | number>();
   if (props.selectedValue !== undefined) validateValue(props.selectedValue);
-  checkChildTypes(props.children);
-  try {
-    Children.forEach(props.children, (child) => {
-      if (child === null || child === undefined || typeof child === "boolean")
-        return;
-      if (!isValidElement<PickerItemProps>(child) || child.type !== PickerItem)
-        throw new TypeError("Picker children must be Picker.Item elements");
-      const item = child.props;
-      if (typeof item.label !== "string")
-        throw new TypeError("Picker.Item label must be a string");
-      validateValue(item.value);
-      if (values.has(item.value))
-        throw new TypeError("Picker.Item values must be unique");
-      values.add(item.value);
-      items.push(item);
-    });
-  } catch (error) {
-    if (error instanceof TypeError) throw error;
-    // React rejects object children before invoking the visitor.
-    throw new TypeError("Picker children must be Picker.Item elements");
-  }
-  const selected = items.findIndex(
-    (item) => item.value === props.selectedValue,
-  );
+  // A render that throws caches nothing, so bad children throw on every render.
+  const parsed = useMemo(() => parseItems(props.children), [props.children]);
+  const { items } = parsed;
+  const selected =
+    props.selectedValue === undefined
+      ? -1
+      : (indexOf(parsed, props.selectedValue) ?? -1);
   const text = items[selected]?.label ?? props.placeholder ?? "";
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const enabled = props.enabled !== false;
@@ -196,24 +254,26 @@ export function Picker(props: PickerProps): ReactNode {
         ...(label === undefined ? {} : { accessibilityLabel: label }),
         onRequestClose: () => setOpen(false),
       },
-      createElement(
-        ScrollView,
-        null,
-        items.map((item, index) =>
-          createElement(Menu.Item, {
-            key: index,
-            title: item.label,
-            titleStyle: props.itemStyle,
-            role: "menuitemradio",
-            checked: index === selected,
-            disabled: item.enabled === false,
-            onPress: () => {
-              if (item.value !== props.selectedValue)
-                props.onValueChange?.(item.value, index);
-            },
-          }),
+      // AnchoredMenu renders nothing while closed, so rows are built only when open.
+      open &&
+        createElement(
+          ScrollView,
+          null,
+          items.map((item, index) =>
+            createElement(Menu.Item, {
+              key: index,
+              title: item.label,
+              titleStyle: props.itemStyle,
+              role: "menuitemradio",
+              checked: index === selected,
+              disabled: item.enabled === false,
+              onPress: () => {
+                if (item.value !== props.selectedValue)
+                  props.onValueChange?.(item.value, index);
+              },
+            }),
+          ),
         ),
-      ),
     ),
   );
 }

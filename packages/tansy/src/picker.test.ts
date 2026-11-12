@@ -22,8 +22,24 @@ function Controlled({spec, changed}) {
   const [value, setValue] = React.useState(spec.selectedValue);
   return h(Picker, {...spec, selectedValue: value, onValueChange(value, index) { changed(value, index); setValue(value); }}, spec.items.map((item, index) => h(Picker.Item, {key: index, ...item})));
 }
+const elements = (items) => items.map((item, index) => h(Picker.Item, {key: index, ...item}));
+// Same as Controlled, but its children keep one reference across its own renders.
+function StableControlled({spec, changed}) {
+  const [value, setValue] = React.useState(spec.selectedValue);
+  const children = React.useMemo(() => elements(spec.items), [spec.items]);
+  return h(Picker, {...spec, selectedValue: value, onValueChange(value, index) { changed(value, index); setValue(value); }}, children);
+}
+let reads = 0;
 globalThis.api = {
   controlled(spec, changed) { root.render(h(Controlled, {spec, changed})); },
+  stableControlled(spec, changed) { root.render(h(StableControlled, {spec, changed})); },
+  // Counts every element read from the array, which is what parsing items does.
+  counted(items) { return new Proxy(elements(items), {get(target, key, receiver) { if (typeof key === 'string' && /^[0-9]+$/.test(key)) reads++; return Reflect.get(target, key, receiver); }}); },
+  reads() { return reads; },
+  iterable(items) { return new Set(elements(items)); },
+  element(item) { return h(Picker.Item, item); },
+  // Through props, so createElement's dev key check never reads the array.
+  withChildren(props, children) { root.render(h(Picker, {...props, children})); },
   page({items = [], ...props}) { root.render(h(Picker, props, [null, false, items.map((item, index) => h(Picker.Item, {key: index, ...item})), undefined, true])); },
   item() { root.render(h(Picker.Item, {label: 'Lost', value: 'lost'})); },
   stray(child) { root.render(h(Picker, null, child === 'element' ? h(Text, null, 'stray') : child)); }
@@ -52,11 +68,21 @@ const script = await compile(false, source);
 interface Spec extends Omit<PickerProps, "children"> {
   items?: { label: unknown; value: unknown; enabled?: boolean }[];
 }
+type Item = NonNullable<Spec["items"]>[number];
 interface Api {
   controlled(
     spec: Spec,
     changed: (value: string | number, index: number) => void,
   ): void;
+  stableControlled(
+    spec: Spec,
+    changed: (value: string | number, index: number) => void,
+  ): void;
+  counted(items: Item[]): unknown;
+  reads(): number;
+  iterable(items: Item[]): unknown;
+  element(item: Item): unknown;
+  withChildren(props: Spec, children: unknown): void;
   page(spec: Spec): void;
   item(): void;
   stray(child: unknown): void;
@@ -135,6 +161,12 @@ function realm(code = script) {
     warnings,
     page: run(api.page),
     controlled: run(api.controlled),
+    stableControlled: run(api.stableControlled),
+    withChildren: run(api.withChildren),
+    counted: api.counted,
+    reads: api.reads,
+    iterable: api.iterable,
+    element: api.element,
     item: run(api.item),
     stray: run(api.stray),
     post(event: Event) {
@@ -646,37 +678,42 @@ test("large closed Picker validates each item once without mounting menu rows", 
   expect(runtime.batches).toHaveLength(1);
 });
 
-test("golden picker-open-choose", () => {
-  const runtime = realm();
-  const calls: unknown[] = [];
-  runtime.controlled(spec, (value, index) => {
-    calls.push([value, index]);
-  });
-  const layer = open(runtime);
-  const first = withRole(runtime.batches, "menuitemradio")[0];
-  if (!first) throw new Error("missing choice");
-  runtime.press(first.id);
-  expect(calls).toEqual([["s", 0]]);
-  expect(runtime.batches).toHaveLength(3);
-  expect(runtime.batches[2]?.ops).toContainEqual({
-    op: "remove",
-    parent: 0,
-    child: layer.id,
-  });
-  expect(runtime.errors).toEqual([]);
-  const golden = {
-    scenario: "picker-open-choose",
-    roots: [0],
-    batches: runtime.batches,
-  };
-  const path = new URL(
-    "../../../fixtures/reconciler/picker-open-choose.json",
-    import.meta.url,
-  );
-  if (process.env.TANSY_UPDATE_GOLDENS === "1")
-    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
-});
+// The stable variant re-renders with its cached items on open and on choose; its
+// batches must equal the fixture byte for byte too.
+test.each(["controlled", "stableControlled"] as const)(
+  "golden picker-open-choose (%s)",
+  (variant) => {
+    const runtime = realm();
+    const calls: unknown[] = [];
+    runtime[variant](spec, (value, index) => {
+      calls.push([value, index]);
+    });
+    const layer = open(runtime);
+    const first = withRole(runtime.batches, "menuitemradio")[0];
+    if (!first) throw new Error("missing choice");
+    runtime.press(first.id);
+    expect(calls).toEqual([["s", 0]]);
+    expect(runtime.batches).toHaveLength(3);
+    expect(runtime.batches[2]?.ops).toContainEqual({
+      op: "remove",
+      parent: 0,
+      child: layer.id,
+    });
+    expect(runtime.errors).toEqual([]);
+    const golden = {
+      scenario: "picker-open-choose",
+      roots: [0],
+      batches: runtime.batches,
+    };
+    const path = new URL(
+      "../../../fixtures/reconciler/picker-open-choose.json",
+      import.meta.url,
+    );
+    if (process.env.TANSY_UPDATE_GOLDENS === "1" && variant === "controlled")
+      writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
+    expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+  },
+);
 
 test("native request_close closes without changing selection", () => {
   const runtime = realm();
@@ -709,4 +746,168 @@ test("invalid selectedValue throws even without any items", () => {
       "TypeError: Picker value must be a string or finite number",
     );
   }
+});
+
+const { items: _items, ...label } = spec;
+
+test("a re-render with the same children reference reads no item again", () => {
+  const runtime = realm();
+  const children = runtime.counted(choices);
+  runtime.withChildren(label, children);
+  const parsed = runtime.reads();
+  expect(parsed).toBeGreaterThanOrEqual(choices.length);
+  runtime.withChildren({ ...label, selectedValue: "s" }, children);
+  expect(runtime.reads()).toBe(parsed);
+  // Cached items still answer the new selection and fill the menu when open.
+  expect(runtime.batches.at(-1)?.ops).toContainEqual({
+    op: "patch",
+    id: triggerOf(runtime).id,
+    props: {
+      accessibility: {
+        set: {
+          role: "combobox",
+          label: "Size",
+          value: { text: "Small" },
+          state: { expanded: false },
+        },
+      },
+    },
+  });
+  runtime.withChildren(
+    { ...label, selectedValue: "s", enabled: false },
+    children,
+  );
+  runtime.withChildren({ ...label, selectedValue: "s" }, children);
+  expect(runtime.batches).toHaveLength(4);
+  runtime.withChildren({ ...label, selectedValue: "s" }, children);
+  open(runtime);
+  expect(runtime.reads()).toBe(parsed);
+  expect(
+    withRole([runtime.batches.at(-1)], "menuitemradio").map(
+      (item) => item.props.accessibility?.state?.checked,
+    ),
+  ).toEqual([true, false, false]);
+  // A new reference to equal items is parsed again.
+  runtime.withChildren(label, runtime.counted(choices));
+  expect(runtime.reads()).toBeGreaterThanOrEqual(parsed * 2);
+  expect(runtime.errors).toEqual([]);
+});
+
+test.each([
+  [[{ label: "Again", value: "m" }], "Picker.Item values must be unique"],
+  [[{ label: 2, value: "two" }], "Picker.Item label must be a string"],
+  [[{ label: "Bad", value: Number.NaN }], "Picker value must be a string"],
+])(
+  "new bad children throw on the render that introduces them (%#)",
+  (extra, message) => {
+    const runtime = realm();
+    runtime.withChildren(label, runtime.counted(choices));
+    expect(runtime.batches).toHaveLength(1);
+    const bad = runtime.counted([...choices, ...extra]);
+    runtime.withChildren(label, bad);
+    expect(runtime.errors).toHaveLength(1);
+    expect(String(runtime.errors[0]?.[1])).toContain(`TypeError: ${message}`);
+    // A throwing render caches nothing: the same reference throws again.
+    runtime.withChildren(label, bad);
+    expect(runtime.errors).toHaveLength(2);
+    expect(String(runtime.errors[1]?.[1])).toContain(`TypeError: ${message}`);
+  },
+);
+
+test("an invalid selectedValue throws even when the children are cached", () => {
+  const runtime = realm();
+  const children = runtime.counted(choices);
+  runtime.withChildren(label, children);
+  Reflect.apply(runtime.withChildren, undefined, [
+    { ...label, selectedValue: Number.NaN },
+    children,
+  ]);
+  expect(String(runtime.errors[0]?.[1])).toContain(
+    "TypeError: Picker value must be a string or finite number",
+  );
+});
+
+test("iterable children, alone or nested in an array, are still read by React's visitor", () => {
+  for (const children of [
+    (runtime: ReturnType<typeof realm>) => runtime.iterable(choices),
+    (runtime: ReturnType<typeof realm>) => [
+      runtime.element({ label: "Tiny", value: "t" }),
+      runtime.iterable(choices),
+    ],
+  ]) {
+    const runtime = realm();
+    runtime.withChildren(label, children(runtime));
+    expect(triggerOf(runtime).props.accessibility?.value).toEqual({
+      text: "Medium",
+    });
+    open(runtime);
+    expect(
+      withRole(runtime.batches, "menuitemradio").length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(runtime.errors).toEqual([]);
+  }
+});
+
+test.each([
+  // A duplicate ahead of an iterable is still reported as a duplicate.
+  [
+    (runtime: ReturnType<typeof realm>) => [
+      runtime.element({ label: "Medium", value: "m" }),
+      runtime.counted(choices),
+      runtime.iterable(choices),
+    ],
+    "TypeError: Picker.Item values must be unique",
+  ],
+  // A plain object after valid items is rejected by React, then reported as ours.
+  [
+    (runtime: ReturnType<typeof realm>) => [
+      runtime.counted(choices),
+      { bad: true },
+    ],
+    "TypeError: Picker children must be Picker.Item elements",
+  ],
+  // So is a duplicate inside the iterable itself.
+  [
+    (runtime: ReturnType<typeof realm>) => [
+      runtime.counted(choices),
+      runtime.iterable(choices),
+    ],
+    "TypeError: Picker.Item values must be unique",
+  ],
+])("mixed children keep the visitor's errors (%#)", (children, message) => {
+  const runtime = realm();
+  runtime.withChildren(label, children(runtime));
+  expect(runtime.batches).toEqual([]);
+  expect(String(runtime.errors[0]?.[1])).toContain(message);
+});
+
+test("number values are distinct by number, never by their text", () => {
+  const values = [1, "1", 0.1 + 0.2, 0.3, 1e21, "1e+21", -1, 0, "-0"];
+  const items = values.map((value) => ({ label: `v${String(value)}`, value }));
+  for (const [selectedValue, label] of [
+    [0.3, "v0.3"],
+    [0.1 + 0.2, "v0.30000000000000004"],
+    ["1", "v1"],
+    [-0, "v0"],
+    ["-0", "v-0"],
+    [1e21, "v1e+21"],
+    [2, "Choose"],
+  ] as const) {
+    const runtime = realm();
+    runtime.page({ items, selectedValue, placeholder: "Choose" });
+    expect(triggerOf(runtime).props.accessibility?.value).toEqual({
+      text: label,
+    });
+    expect(runtime.errors).toEqual([]);
+  }
+  const runtime = realm();
+  runtime.page({
+    items: [
+      { label: "A", value: 1e21 },
+      { label: "B", value: 1000000000000000000000 },
+    ],
+  });
+  expect(String(runtime.errors[0]?.[1])).toContain(
+    "TypeError: Picker.Item values must be unique",
+  );
 });
