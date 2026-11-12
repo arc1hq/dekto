@@ -946,3 +946,43 @@ fn multiline_config_patch_preserves_live_state_and_reports_only_declaration() ->
     assert_eq!(change.input_reply, None);
     Ok(())
 }
+
+#[test]
+fn read_only_multiline_inputs_take_geometry_and_paragraph_moves() -> TestResult {
+    use tansy_core::editing::{ByteOffset, EditCommand, InputEditError};
+    let mut tree = Tree::new();
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    tree.apply(batch(vec![input_with(id, "ab\n\ncd", |props| {
+        props.editable = false;
+        props.multiline = Multiline::new(InputEnter::Newline, 1, None).ok();
+    })]))?;
+    let revision = tree.revision();
+    let head = |tree: &Tree| tree.edit_state(id).map(|state| state.selection().head.0);
+    assert_eq!(head(&tree), Some(6));
+    for (command, expected) in [
+        (EditCommand::ParagraphStart { extend: false }, 4),
+        (EditCommand::ParagraphStart { extend: false }, 3),
+        (EditCommand::ParagraphEnd { extend: true }, 6),
+        (
+            EditCommand::MoveTo {
+                offset: ByteOffset(1),
+                extend: false,
+            },
+            1,
+        ),
+    ] {
+        assert!(!command.edits_text());
+        tree.edit_input(id, command)?;
+        assert_eq!(head(&tree), Some(expected));
+    }
+    assert_eq!(tree.revision(), revision);
+    assert_eq!(
+        tree.edit_input(id, EditCommand::Paste { text: "x\ny" }),
+        Err(InputEditError::ReadOnly { id })
+    );
+    // Moves are not damage: a snapshot of the state still reports only its creation.
+    let mut snapshot = tree.edit_state(id).ok_or("missing input")?.clone();
+    assert_eq!(snapshot.take_damage(), Some(0..6));
+    assert_eq!(snapshot.take_damage(), None);
+    Ok(())
+}

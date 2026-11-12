@@ -2879,6 +2879,66 @@ mod tests {
     }
 
     #[test]
+    fn a_rolled_back_controlled_request_widens_input_damage_to_the_whole_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let mut tree = Tree::new();
+        tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![Op::Create {
+                id,
+                kind: Kind::TextInput(Box::new(crate::TextInputProps {
+                    value: Some("ab\ncd".into()),
+                    multiline: Some(crate::Multiline::new(crate::InputEnter::Newline, 1, None)?),
+                    ..crate::TextInputProps::default()
+                })),
+            }],
+        })?;
+        let slot = tree.slot(id)?;
+        let damage = |tree: &mut Tree| -> Result<Option<std::ops::Range<usize>>, &str> {
+            Ok(tree
+                .node_mut(slot)
+                .edit_state
+                .as_deref_mut()
+                .ok_or("input owns state")?
+                .take_damage())
+        };
+        damage(&mut tree)?;
+        let before = tree.clone();
+        // The request applies, then the duplicate creation rejects the whole batch.
+        let rejected = tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![
+                Op::SetInputState(crate::InputStateRequest::new(
+                    id,
+                    0,
+                    Some("ab\nXd".into()),
+                    None,
+                )?),
+                Op::Create {
+                    id,
+                    kind: Kind::Raw("duplicate".into()),
+                },
+            ],
+        });
+        assert!(rejected.is_err());
+        assert_eq!(tree, before);
+        assert_eq!(damage(&mut tree)?, Some(0..5));
+        // An accepted request reports only its own change.
+        tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![Op::SetInputState(crate::InputStateRequest::new(
+                id,
+                0,
+                Some("ab\nXd".into()),
+                None,
+            )?)],
+        })?;
+        assert_eq!(damage(&mut tree)?, Some(3..4));
+        Ok(())
+    }
+
+    #[test]
     fn an_exhausted_edit_revision_rejects_only_changing_requests()
     -> Result<(), Box<dyn std::error::Error>> {
         let id = NodeId::new(FIRST_NODE_ID)?;

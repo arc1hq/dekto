@@ -1,7 +1,9 @@
 //! Delta history: bounded records plus one bounded composition baseline.
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 
-use super::{EditEffect, EditError, EditState, MAX_TEXT_BYTES, Selection, validate_length};
+use super::{
+    Affixes, EditEffect, EditError, EditState, MAX_TEXT_BYTES, Selection, TextChange, check_length,
+};
 
 /// Includes a reserved one-field composition baseline in addition to delta payloads.
 pub(super) const MAX_HISTORY_BYTES: usize = 2 * MAX_TEXT_BYTES;
@@ -79,20 +81,7 @@ impl Entry {
                 origin,
             };
         }
-        let prefix = before
-            .chars()
-            .zip(after.chars())
-            .take_while(|(left, right)| left == right)
-            .map(|(character, _)| character.len_utf8())
-            .sum::<usize>();
-        debug_assert!(before.is_char_boundary(prefix) && after.is_char_boundary(prefix));
-        let suffix = before[prefix..]
-            .chars()
-            .rev()
-            .zip(after[prefix..].chars().rev())
-            .take_while(|(left, right)| left == right)
-            .map(|(character, _)| character.len_utf8())
-            .sum::<usize>();
+        let Affixes { prefix, suffix } = Affixes::between(before, after);
         Self {
             start: prefix,
             removed: before[prefix..before.len() - suffix].to_owned(),
@@ -174,6 +163,9 @@ impl History {
     }
 
     fn push(&mut self, mut entry: Entry) {
+        // Each typed line is its own undo unit. Only the new piece is checked, so a long
+        // typing group is never rescanned; an earlier LF already closed the group.
+        let ends_line = entry.origin == Origin::Typing && entry.inserted.contains('\n');
         if self.open
             && let Some(previous) = self.undo.back()
             && previous.origin == entry.origin
@@ -215,7 +207,7 @@ impl History {
                 self.undo.pop_back();
             }
         }
-        self.open = entry.origin != Origin::Separate;
+        self.open = entry.origin != Origin::Separate && !ends_line;
         self.undo.push_back(Arc::new(entry));
         debug_assert!(
             self.redo.is_empty(),
@@ -264,20 +256,31 @@ impl EditState {
             self.text.get(entry.start..entry.start + removed.len()),
             Some(removed.as_str())
         );
-        let mut candidate = self.text.clone();
-        candidate.replace_range(entry.start..entry.start + removed.len(), inserted);
-        if candidate.len() > MAX_TEXT_BYTES {
+        let resulting_length = self.text.len() - removed.len() + inserted.len();
+        if resulting_length > MAX_TEXT_BYTES {
             return Err(EditError::TextTooLong);
         }
-        if candidate.len() > max_bytes {
+        if resulting_length > max_bytes {
             return Err(EditError::TreeTextBudget);
         }
+        let utf16_len =
+            self.utf16_len - removed.encode_utf16().count() + inserted.encode_utf16().count();
         if !inserted.is_empty() {
-            validate_length(&candidate, self.max_length_utf16)?;
+            check_length(resulting_length, utf16_len, self.max_length_utf16)?;
         }
+        let mut candidate = self.text.clone();
+        candidate.replace_range(entry.start..entry.start + removed.len(), inserted);
+        let change = TextChange {
+            text: candidate,
+            unchanged: Affixes {
+                prefix: entry.start,
+                suffix: self.text.len() - entry.start - removed.len(),
+            },
+            utf16_len,
+        };
         let origin = self.origin;
         self.origin = Origin::Replay;
-        let result = self.publish(Some(candidate), selection, None);
+        let result = self.publish(Some(change), selection, None);
         self.origin = origin;
         let effect = result?;
         if redo {
@@ -299,9 +302,16 @@ impl EditState {
             return Err(EditError::TreeTextBudget);
         }
         // Cancellation restores the already admitted baseline, even after a lowered limit.
+        // It is rare and already copies the baseline, so an exact diff and a full UTF-16
+        // count cost no more than that copy.
+        let change = TextChange {
+            text: baseline.text.clone(),
+            unchanged: Affixes::between(&self.text, &baseline.text),
+            utf16_len: baseline.text.encode_utf16().count(),
+        };
         let origin = self.origin;
         self.origin = Origin::Replay;
-        let result = self.publish(Some(baseline.text.clone()), baseline.selection, None);
+        let result = self.publish(Some(change), baseline.selection, None);
         self.origin = origin;
         let effect = result?;
         self.history.baseline = None;

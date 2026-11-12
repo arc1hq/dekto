@@ -1,4 +1,7 @@
-//! Bounded, single-line native editing with scalar-safe IME ranges and grapheme moves.
+//! Bounded native editing with scalar-safe IME ranges and grapheme moves. Single-line
+//! state maps line separators to spaces; multiline state keeps paragraphs separated by
+//! LF and reports a conservative changed byte range for incremental layout
+//! ([`EditState::take_damage`]).
 //!
 //! Word commands skip ASCII punctuation separators using `AppKit`'s Latin boundaries.
 //! CJK and emoji retain UAX #29 segmentation and grapheme snapping: `AppKit` instead
@@ -8,6 +11,9 @@
 use std::ops::Range;
 
 mod history;
+#[cfg(test)]
+mod multiline_tests;
+mod paragraphs;
 #[cfg(test)]
 mod word_tests;
 mod words;
@@ -96,7 +102,7 @@ pub enum EditCommand<'a> {
     Replace {
         /// Explicit replacement range; `None` uses the mark, else the selection.
         range: Option<Range<Utf16Offset>>,
-        /// Inserted text, line separators normalized to spaces.
+        /// Inserted text, line separators normalized to spaces (LF when multiline).
         text: &'a str,
     },
     /// Clipboard insertion, always a separate undo unit.
@@ -118,7 +124,7 @@ pub enum EditCommand<'a> {
     ReplaceAndMark {
         /// Explicit replacement range; `None` uses the mark, else the selection.
         range: Option<Range<Utf16Offset>>,
-        /// Marked text, line separators normalized to spaces.
+        /// Marked text, line separators normalized to spaces (LF when multiline).
         text: &'a str,
         /// New selection relative to the inserted text; `None` is a caret after it.
         selected: Option<Range<Utf16Offset>>,
@@ -152,12 +158,35 @@ pub enum EditCommand<'a> {
         /// Keep the anchor (Shift).
         extend: bool,
     },
+    /// A geometry-derived move (a row, a page, a visual line edge), from the renderer.
+    /// The offset is clamped to EOF and rounded back to the start of the grapheme that
+    /// contains it. Like every move it closes the typing group and keeps the mark.
+    MoveTo {
+        /// Target caret in UTF-8 bytes of the current text; any value is accepted.
+        offset: ByteOffset,
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// To the start of the head's paragraph; from a paragraph start, to the start of
+    /// the previous paragraph. Single-line text is one paragraph.
+    ParagraphStart {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
+    /// To the end of the head's paragraph, before its LF; from a paragraph end, to the
+    /// end of the next paragraph. Single-line text is one paragraph.
+    ParagraphEnd {
+        /// Keep the anchor (Shift).
+        extend: bool,
+    },
     /// Moves to the preceding word start, skipping whitespace and ASCII separators.
+    /// LF counts as whitespace, so the move crosses paragraphs.
     MoveWordLeft {
         /// Keep the anchor (Shift).
         extend: bool,
     },
     /// Moves to the following word end, skipping whitespace and ASCII separators.
+    /// LF counts as whitespace, so the move crosses paragraphs.
     MoveWordRight {
         /// Keep the anchor (Shift).
         extend: bool,
@@ -166,7 +195,8 @@ pub enum EditCommand<'a> {
     BackspaceWord,
     /// Deletes the selection, else to the following word segment end.
     DeleteWord,
-    /// Deletes the selection, else to the start of this single line.
+    /// Deletes the selection, else to the start of the text. A multiline renderer sends
+    /// visual-line deletion as a ranged [`Self::Replace`] instead.
     BackspaceToStart,
     /// As [`EditState::select_all`].
     SelectAll,
@@ -344,8 +374,65 @@ pub fn utf8_range_to_utf16(text: &str, range: Range<ByteOffset>) -> Range<Utf16O
 pub(crate) struct ReplacedState {
     history: History,
     text: Option<String>,
+    utf16_len: usize,
     selection: Selection,
     revision: u64,
+}
+
+/// Byte lengths of a text's start and end that a change left untouched. They never
+/// overlap and both end on scalar boundaries of the text they describe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Affixes {
+    prefix: usize,
+    suffix: usize,
+}
+
+impl Affixes {
+    /// Nothing is known to be unchanged.
+    const NONE: Self = Self {
+        prefix: 0,
+        suffix: 0,
+    };
+
+    /// The longest common scalar prefix of `before` and `after`, then the longest common
+    /// scalar suffix of what remains. Linear in the shorter text.
+    // Prefix bytes are scalar boundaries of both texts, computed from these strings.
+    #[allow(clippy::indexing_slicing)]
+    fn between(before: &str, after: &str) -> Self {
+        let prefix = before
+            .chars()
+            .zip(after.chars())
+            .take_while(|(left, right)| left == right)
+            .map(|(character, _)| character.len_utf8())
+            .sum::<usize>();
+        debug_assert!(before.is_char_boundary(prefix) && after.is_char_boundary(prefix));
+        let suffix = before[prefix..]
+            .chars()
+            .rev()
+            .zip(after[prefix..].chars().rev())
+            .take_while(|(left, right)| left == right)
+            .map(|(character, _)| character.len_utf8())
+            .sum::<usize>();
+        Self { prefix, suffix }
+    }
+
+    /// What is unchanged across two consecutive changes: the shorter of each side.
+    /// A byte outside both changed ranges was never touched; the second change keeps
+    /// its own suffix in place, so the earlier suffix length still counts from EOF.
+    fn merge(self, later: Self) -> Self {
+        Self {
+            prefix: self.prefix.min(later.prefix),
+            suffix: self.suffix.min(later.suffix),
+        }
+    }
+}
+
+/// A new text for [`EditState::publish`], with what the change left untouched and the
+/// new text's UTF-16 length, both computed from the edit rather than the whole text.
+struct TextChange {
+    text: String,
+    unchanged: Affixes,
+    utf16_len: usize,
 }
 
 /// Owned mode-normalized text; all mutations are atomic and revisioned.
@@ -354,17 +441,53 @@ pub(crate) struct ReplacedState {
 /// unless its result fits the limit.
 /// IME endpoints may be scalar boundaries inside a grapheme. Native moves snap both
 /// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Equality compares editing state only, not the renderer's pending damage.
+#[derive(Clone, Debug)]
 pub struct EditState {
     multiline: bool,
     history: History,
     origin: Origin,
     text: String,
+    /// Always `text.encode_utf16().count()`, updated by each edit's delta so a UTF-16
+    /// limit never recounts the whole text per keystroke.
+    utf16_len: usize,
     selection: Selection,
     marked: Option<Range<ByteOffset>>,
     revision: u64,
     max_length_utf16: Option<usize>,
+    /// Untouched affixes of `text` since the last [`Self::take_damage`]; `None` when
+    /// the text has not changed since then.
+    damage: Option<Affixes>,
 }
+
+impl PartialEq for EditState {
+    fn eq(&self, other: &Self) -> bool {
+        // Destructuring makes a new field a compile error here until it is classified.
+        let Self {
+            multiline,
+            history,
+            origin,
+            text,
+            utf16_len,
+            selection,
+            marked,
+            revision,
+            max_length_utf16,
+            damage: _,
+        } = self;
+        *multiline == other.multiline
+            && *history == other.history
+            && *origin == other.origin
+            && *text == other.text
+            && *utf16_len == other.utf16_len
+            && *selection == other.selection
+            && *marked == other.marked
+            && *revision == other.revision
+            && *max_length_utf16 == other.max_length_utf16
+    }
+}
+
+impl Eq for EditState {}
 
 impl EditState {
     // Like a browser `maxlength`, a lowered limit never truncates or rejects the live
@@ -394,17 +517,55 @@ impl EditState {
         multiline: bool,
     ) -> Result<Self, EditError> {
         let text = normalize(text, multiline)?;
-        validate_length(&text, max_length_utf16)?;
+        let utf16_len = text.encode_utf16().count();
+        check_length(text.len(), utf16_len, max_length_utf16)?;
         Ok(Self {
             multiline,
             history: History::default(),
             origin: Origin::Typing,
             selection: Selection::caret(text.len()),
             text,
+            utf16_len,
             marked: None,
             revision: 0,
             max_length_utf16,
+            // A renderer may hold layout for an earlier node with the same identity.
+            damage: Some(Affixes::NONE),
         })
+    }
+
+    /// Takes the text's damage: a byte range of the current text outside which every
+    /// byte is unchanged since the previous take. Returns `None` when the text has not
+    /// changed since then; a fresh state reports its whole text.
+    ///
+    /// Guarantees, for the returned `start..end`:
+    /// - `start <= end <= text().len()`, and both are scalar boundaries of `text()`.
+    /// - `text()[..start]` equals the first `start` bytes of the text at the previous
+    ///   take, and `text()[end..]` equals that text's last `len - end` bytes.
+    /// - The range is conservative: it may cover unchanged bytes (rollback widens it
+    ///   to the whole text), and an empty range marks a pure deletion at `start`.
+    /// - Every text change merges in: typing, IME, paste, cut, deletion, undo, redo,
+    ///   composition cancel and accepted controlled requests. Selection and mark
+    ///   changes alone are not damage; they advance [`Self::revision`].
+    ///
+    /// Constant time; the next call returns `None` until the text changes again.
+    pub fn take_damage(&mut self) -> Option<Range<usize>> {
+        let unchanged = self.damage.take()?;
+        debug_assert!(unchanged.prefix + unchanged.suffix <= self.text.len());
+        Some(unchanged.prefix..self.text.len() - unchanged.suffix)
+    }
+
+    fn record_damage(&mut self, unchanged: Affixes) {
+        self.damage = Some(
+            self.damage
+                .map_or(unchanged, |damage| damage.merge(unchanged)),
+        );
+    }
+
+    /// The cached UTF-16 length, for tests that compare it with a full count.
+    #[cfg(test)]
+    pub(crate) fn utf16_len(&self) -> usize {
+        self.utf16_len
     }
 
     /// Returns the current normalized text without copying it.
@@ -581,10 +742,17 @@ impl EditState {
         selection: Selection,
     ) -> Result<ReplacedState, EditError> {
         debug_assert!(self.marked.is_none());
-        debug_assert!(text.as_ref().is_none_or(|text| *text != self.text
-            && validate_length(text, self.max_length_utf16).is_ok()
-            && !text.contains(['\r', '\u{2028}', '\u{2029}'])
-            && (self.multiline || !text.contains('\n'))));
+        debug_assert!(text.as_ref().is_none_or(|text| {
+            *text != self.text
+                && check_length(
+                    text.len(),
+                    text.encode_utf16().count(),
+                    self.max_length_utf16,
+                )
+                .is_ok()
+                && !text.contains(['\r', '\u{2028}', '\u{2029}'])
+                && (self.multiline || !text.contains('\n'))
+        }));
         let resulting = text.as_deref().unwrap_or(&self.text);
         debug_assert!(resulting.is_char_boundary(selection.anchor.0));
         debug_assert!(resulting.is_char_boundary(selection.head.0));
@@ -599,9 +767,18 @@ impl EditState {
             self.history.close();
             previous
         };
+        let utf16_len = self.utf16_len;
+        // A controlled request is a rare path that already costs O(text) to validate,
+        // so the exact prefix/suffix diff is affordable here.
+        let text = text.map(|text| {
+            self.record_damage(Affixes::between(&self.text, &text));
+            self.utf16_len = text.encode_utf16().count();
+            std::mem::replace(&mut self.text, text)
+        });
         let replaced = ReplacedState {
             history,
-            text: text.map(|text| std::mem::replace(&mut self.text, text)),
+            text,
+            utf16_len,
             selection: std::mem::replace(&mut self.selection, selection),
             revision: self.revision,
         };
@@ -611,11 +788,15 @@ impl EditState {
 
     /// Undoes [`Self::replace_state`] during batch rollback, restoring text, selection
     /// and revision exactly. The mark was absent before and after the replacement.
+    /// A restored text widens the damage to the whole text: the renderer may have
+    /// seen either side, and over-invalidation is always safe.
     pub(crate) fn restore_state(&mut self, replaced: ReplacedState) {
         debug_assert!(self.marked.is_none());
         self.history = replaced.history;
         if let Some(text) = replaced.text {
             self.text = text;
+            self.utf16_len = replaced.utf16_len;
+            self.damage = Some(Affixes::NONE);
         }
         self.selection = replaced.selection;
         self.revision = replaced.revision;
@@ -681,6 +862,32 @@ impl EditState {
             EditCommand::Home { extend } => self.home(extend),
             EditCommand::End { extend } => self.end(extend),
             EditCommand::SelectAll => self.select_all(),
+            EditCommand::MoveTo { offset, extend } => {
+                let offset = self.text.floor_char_boundary(offset.0);
+                self.move_to(self.floor_boundary(offset), extend)
+            }
+            EditCommand::ParagraphStart { extend } => {
+                let head = self.selection.head.0;
+                let start = paragraphs::start(&self.text, head);
+                // From a paragraph start, the previous paragraph starts before its LF.
+                let target = if start == head && head > 0 {
+                    paragraphs::start(&self.text, head - 1)
+                } else {
+                    start
+                };
+                self.move_to(target, extend)
+            }
+            EditCommand::ParagraphEnd { extend } => {
+                let head = self.selection.head.0;
+                let end = paragraphs::end(&self.text, head);
+                // From a paragraph end, the next paragraph begins after this LF.
+                let target = if end == head && head < self.text.len() {
+                    paragraphs::end(&self.text, head + 1)
+                } else {
+                    end
+                };
+                self.move_to(target, extend)
+            }
             EditCommand::MoveWordLeft { extend } => self.move_to(self.word_left(false), extend),
             EditCommand::MoveWordRight { extend } => self.move_to(self.word_right(false), extend),
             EditCommand::BackspaceWord => self.delete_to(self.word_left(true), false),
@@ -748,10 +955,7 @@ impl EditState {
         if deleting && words::decimal_point_before(&self.text, self.selection.head.0) {
             return self.previous_boundary(self.selection.head.0);
         }
-        let target = words::ranges(&self.text, deleting)
-            .take_while(|range| range.start < self.selection.head.0)
-            .last()
-            .map_or(0, |range| range.start);
+        let target = words::start_before(&self.text, self.selection.head.0, deleting).unwrap_or(0);
         let target = if deleting && words::decimal_point_before(&self.text, target) {
             self.previous_boundary(target)
         } else {
@@ -761,9 +965,8 @@ impl EditState {
     }
 
     fn word_right(&self, deleting: bool) -> usize {
-        let target = words::ranges(&self.text, deleting)
-            .find(|range| range.end > self.selection.head.0)
-            .map_or(self.text.len(), |range| range.end);
+        let target = words::end_after(&self.text, self.selection.head.0, deleting)
+            .unwrap_or(self.text.len());
         self.ceil_boundary(target)
     }
 
@@ -873,14 +1076,22 @@ impl EditState {
         if resulting_length > max_bytes {
             return Err(EditError::TreeTextBudget);
         }
-        let mut candidate = self.text.clone();
-        candidate.replace_range(range.start.0..range.end.0, &insertion);
+        // The endpoints are scalar boundaries within the text (asserted above).
+        #[allow(clippy::indexing_slicing)]
+        let removed_utf16 = self.text[range.start.0..range.end.0].encode_utf16().count();
+        let utf16_len = self.utf16_len - removed_utf16 + insertion.encode_utf16().count();
         // Live text may exceed a limit lowered after it was typed. An edit that inserts
         // nothing only shortens the text, so it is always admitted: the user can always
         // delete their way back under the limit.
         if !insertion.is_empty() {
-            validate_length(&candidate, self.max_length_utf16)?;
+            check_length(resulting_length, utf16_len, self.max_length_utf16)?;
         }
+        let mut candidate = self.text.clone();
+        candidate.replace_range(range.start.0..range.end.0, &insertion);
+        let unchanged = Affixes {
+            prefix: range.start.0,
+            suffix: self.text.len() - range.end.0,
+        };
         let selection = relative.map_or_else(
             || Selection::caret(range.start.0 + insertion.len()),
             |relative| {
@@ -893,19 +1104,31 @@ impl EditState {
         );
         let marked = (mark && !insertion.is_empty())
             .then(|| range.start..ByteOffset(range.start.0 + insertion.len()));
-        self.publish(Some(candidate), selection, marked)
+        self.publish(
+            Some(TextChange {
+                text: candidate,
+                unchanged,
+                utf16_len,
+            }),
+            selection,
+            marked,
+        )
     }
 
     /// Commits a candidate state; `None` text means the text is unchanged, so moves
     /// neither copy nor compare the (up to 1 MiB) buffer.
     fn publish(
         &mut self,
-        text: Option<String>,
+        change: Option<TextChange>,
         selection: Selection,
         marked: Option<Range<ByteOffset>>,
     ) -> Result<EditEffect, EditError> {
-        let text = text.filter(|text| *text != self.text);
-        let resulting = text.as_deref().unwrap_or(&self.text);
+        let change = change.filter(|change| change.text != self.text);
+        debug_assert!(change.as_ref().is_none_or(|change| change.unchanged.prefix
+            + change.unchanged.suffix
+            <= change.text.len()));
+        let text = change.as_ref().map(|change| change.text.as_str());
+        let resulting = text.unwrap_or(&self.text);
         debug_assert!(resulting.is_char_boundary(selection.anchor.0));
         debug_assert!(resulting.is_char_boundary(selection.head.0));
         debug_assert!(marked.as_ref().is_none_or(|range| range.start <= range.end
@@ -930,15 +1153,17 @@ impl EditState {
         }
         self.history.record(
             &self.text,
-            text.as_deref().unwrap_or(&self.text),
+            resulting,
             self.selection,
             selection,
             self.marked.is_some(),
             marked.is_some(),
             self.origin,
         );
-        if let Some(text) = text {
-            self.text = text;
+        if let Some(change) = change {
+            self.text = change.text;
+            self.utf16_len = change.utf16_len;
+            self.record_damage(change.unchanged);
         }
         self.selection = selection;
         self.marked = marked;
@@ -955,12 +1180,13 @@ fn grapheme_query<T>(answer: Result<T, GraphemeIncomplete>) -> T {
     })
 }
 
-fn validate_length(text: &str, limit: Option<usize>) -> Result<(), EditError> {
-    if text.len() > MAX_TEXT_BYTES {
+/// Checks a text's byte length and its UTF-16 length, both already known.
+fn check_length(bytes: usize, utf16_len: usize, limit: Option<usize>) -> Result<(), EditError> {
+    if bytes > MAX_TEXT_BYTES {
         return Err(EditError::TextTooLong);
     }
     if let Some(limit) = limit
-        && text.encode_utf16().count() > limit
+        && utf16_len > limit
     {
         return Err(EditError::MaxLengthExceeded { limit });
     }
