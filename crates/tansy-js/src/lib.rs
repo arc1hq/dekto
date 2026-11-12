@@ -68,6 +68,18 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    /// Development budgets with a 256 MiB heap for React's debug data and transient
+    /// work. Stack and event budgets match the production defaults.
+    #[must_use]
+    pub fn development() -> Self {
+        Self {
+            memory_bytes: 256 * 1024 * 1024,
+            ..Self::default()
+        }
+    }
+}
+
 /// One classic script and the already-registered native roots it receives.
 #[derive(Debug, Clone)]
 pub struct Options {

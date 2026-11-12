@@ -21,6 +21,7 @@ function Heavy() {
   if (globalThis.shape === "fibers")
     // Elements fit; the reconciler's fibers and host instances do not.
     return rows(globalThis.rowCount);
+  if (globalThis.shape === "null") throw null;
   throw new Error("ordinary render failure");
 }
 

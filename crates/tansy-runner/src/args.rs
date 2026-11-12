@@ -9,6 +9,8 @@ pub struct Arguments {
     pub window: tansy_gpui::Options,
     /// Enable commit latency measurement.
     pub timings: bool,
+    /// Use the larger development heap for React debug bundles.
+    pub development: bool,
 }
 
 /// Parse failures and help requests, distinguished for conventional exit statuses.
@@ -16,7 +18,7 @@ pub struct Arguments {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--timings]"
+        "usage: tansy-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--timings] [--development]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -28,6 +30,15 @@ pub enum UsageError {
 }
 
 impl Arguments {
+    /// Selects only the explicitly requested heap budget.
+    pub(crate) fn limits(&self) -> tansy_js::Limits {
+        if self.development {
+            tansy_js::Limits::development()
+        } else {
+            tansy_js::Limits::default()
+        }
+    }
+
     /// Parses arguments excluding the executable name, preserving non-UTF-8 bundle paths.
     ///
     /// # Errors
@@ -47,6 +58,7 @@ impl Arguments {
             bundle: bundle.into(),
             window: tansy_gpui::Options::default(),
             timings: false,
+            development: false,
         };
         let mut seen = std::collections::HashSet::new();
         while let Some(argument) = arguments.next() {
@@ -57,6 +69,7 @@ impl Arguments {
             match flag {
                 "--help" => return Err(UsageError::Help),
                 "--timings" => result.timings = true,
+                "--development" => result.development = true,
                 "--title" => {
                     result.window.title = arguments
                         .next()

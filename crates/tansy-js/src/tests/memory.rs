@@ -146,6 +146,26 @@ fn an_ordinary_render_error_keeps_its_behaviour() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_null_reported_by_react_names_heap_exhaustion() -> TestResult {
+    let app = App::start("globalThis.shape='null'", SMALL_HEAP)?;
+    app.press()?;
+    let outputs = until_stopped(&app.receiver)?;
+    assert_eq!(
+        stop_reason(&outputs),
+        Some(&StopReason::OutOfMemory {
+            limit_bytes: SMALL_HEAP
+        }),
+        "{outputs:?}"
+    );
+    assert_eq!(
+        console_text(&outputs),
+        ["Tansy React error: out of memory (JS heap exhausted; engine threw null)"]
+    );
+    app.handle.join()?;
+    Ok(())
+}
+
 fn run_to_stop(source: &str, memory_bytes: usize) -> Result<Vec<Output>, Box<dyn StdError>> {
     let (sender, receiver) = mpsc::channel();
     let handle = spawn(limited(source, memory_bytes), move |output| {
@@ -740,6 +760,69 @@ fn starved_runs_shorter_than_the_limit_are_never_stopped() -> TestResult {
         totals.starved_entries,
         u64::from(runs * (STARVED_ENTRIES_LIMIT - 1)),
         "{totals:?}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "large dev gallery needs optimized QuickJS: run with --release --ignored"]
+fn development_gallery_handles_repeated_presses() -> TestResult {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/gallery/dist/gallery.development.js");
+    let source = std::fs::read_to_string(path)?;
+    let mut config = options(&source);
+    config.limits = Limits::development();
+    config.startup.roots = vec![NodeId::new(0)?];
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(config, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let result = (|| -> TestResult {
+        let next_batch = || -> Result<Batch, Box<dyn StdError>> {
+            loop {
+                match receiver.recv_timeout(DEADLINE)? {
+                    Output::Batch(batch) => return Ok(batch),
+                    Output::Acknowledged(_) | Output::Ready => {}
+                    other => return Err(format!("gallery failed: {other:?}").into()),
+                }
+            }
+        };
+        let first = next_batch()?;
+        assert!(first.ops.len() > 80_000, "gallery mount was incomplete");
+        let button = first
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Create {
+                    id,
+                    kind: Kind::View(props),
+                } if props.press => Some(*id),
+                _ => None,
+            })
+            .ok_or("missing gallery button")?;
+        // No forced collection between presses: retain the normal engine GC policy.
+        for _ in 0..20 {
+            handle.event(Event {
+                node: button,
+                kind: EventKind::Press,
+            })?;
+            let batch = next_batch()?;
+            assert!(!batch.ops.is_empty());
+        }
+        let usage = handle.collected_heap()?.recv_timeout(DEADLINE)?;
+        eprintln!("development gallery after 20 presses: {usage:?}");
+        Ok(())
+    })();
+    handle.shutdown();
+    handle.join()?;
+    result?;
+    let remaining: Vec<_> = receiver.try_iter().collect();
+    assert!(
+        matches!(
+            remaining.as_slice(),
+            [Output::Stopped(StopReason::Shutdown)]
+        ),
+        "{remaining:?}"
     );
     Ok(())
 }

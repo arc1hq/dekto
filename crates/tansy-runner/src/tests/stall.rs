@@ -147,7 +147,7 @@ struct Frozen {
 #[allow(clippy::unwrap_used, clippy::too_many_lines)]
 fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
     let source = bundle()?;
-    let session = Rc::new(RefCell::new(Session::new(None)));
+    let session = Rc::new(RefCell::new(Session::new(None, false)));
     let events = session.clone();
     let mut native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
     let (submitted, batches) = mpsc::channel::<ThreadId>();

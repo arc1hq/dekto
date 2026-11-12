@@ -20,7 +20,7 @@ fn production_and_development_counter() -> Result {
             let _ = events.send(event);
         })?;
         let (submitted, batches) = mpsc::channel();
-        let mut session = Session::new(None);
+        let mut session = Session::new(None, false);
         let handler = session.output_handler(renderer.handle());
         let output = move |output| {
             let batch = matches!(output, Output::Batch(_));

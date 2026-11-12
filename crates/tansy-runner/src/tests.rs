@@ -92,7 +92,7 @@ fn fatal_decode_version_and_evaluation_exception_preserve_frame() -> TestResult 
         let (sender, outputs) = mpsc::channel();
         let runtime = tansy_js::spawn(options(source), move |output| {
             let ready = matches!(output, Output::Ready | Output::Stopped(_));
-            output_received(output, &native, &failure, None);
+            output_received(output, &native, &failure, None, false);
             if ready {
                 let _ = sender.send(());
             }
@@ -143,7 +143,7 @@ fn heap_exhaustion_marks_failure_and_preserves_frame() -> TestResult {
             Output::Stopped(reason) => Some(reason.clone()),
             _ => None,
         };
-        output_received(output, &native, &failure, None);
+        output_received(output, &native, &failure, None, false);
         if let Some(reason) = stopped {
             let _ = sender.send(reason);
         }
@@ -285,7 +285,7 @@ fn overflowing_events_are_dropped_and_latch_the_warning() -> TestResult {
 #[test]
 fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
     let renderer = Headless::new()?;
-    let mut session = Session::new(None);
+    let mut session = Session::new(None, false);
     assert!(matches!(session.phase, Phase::Starting));
     let mut invalid = options("");
     invalid.limits.memory_bytes = 0;
@@ -295,7 +295,7 @@ fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
     assert!(matches!(session.phase, Phase::Finished(Outcome::Failed)));
 
     let renderer = Headless::new()?;
-    let mut session = Session::new(None);
+    let mut session = Session::new(None, false);
     session.start(options("while(true){}"), renderer.handle());
     assert!(matches!(session.phase, Phase::Running(_)));
     assert_eq!(session.finish(Ok(())), Outcome::Success);
@@ -306,7 +306,7 @@ fn session_start_failure_and_returned_loop_are_idempotent() -> TestResult {
 #[test]
 fn render_diagnostics_are_warnings_that_leave_the_session_running() -> TestResult {
     let renderer = Headless::new()?;
-    let mut session = Session::new(None);
+    let mut session = Session::new(None, false);
     session.start(options("while(true){}"), renderer.handle());
     let mut lines = Vec::new();
     render_diagnostic(
@@ -339,11 +339,11 @@ fn output_labels_are_stable_lowercase() {
     ] {
         assert_eq!(console_level(level), label);
     }
-    assert_eq!(stop_reason(&StopReason::Decode), "invalid batch");
-    assert_eq!(stop_reason(&StopReason::Apply), "batch rejected");
+    assert_eq!(stop_reason(&StopReason::Decode, false), "invalid batch");
+    assert_eq!(stop_reason(&StopReason::Apply, false), "batch rejected");
     assert_eq!(
-        stop_reason(&StopReason::OutOfMemory { limit_bytes: 1 }),
-        "JS heap exhausted"
+        stop_reason(&StopReason::OutOfMemory { limit_bytes: 1 }, true),
+        "JS heap exhausted (out of memory)"
     );
 }
 
@@ -352,7 +352,7 @@ fn output_labels_are_stable_lowercase() {
 // Channel receivers remain live until the session has joined.
 #[allow(clippy::unwrap_used)]
 fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
-    let session = Rc::new(RefCell::new(Session::new(None)));
+    let session = Rc::new(RefCell::new(Session::new(None, false)));
     let events = session.clone();
     let mut native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
     let (entered, blocked) = mpsc::channel();
@@ -413,7 +413,7 @@ mod windowed;
 #[test]
 fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish() -> TestResult {
     let native = Headless::new()?;
-    let mut session = Session::new(None);
+    let mut session = Session::new(None, false);
     session.start(
         options("__tansy.acknowledge({version:__tansy.startup.version})"),
         native.handle(),
@@ -502,7 +502,7 @@ fn text_event(
 fn latest_routing_and_session_retirement_free_pending_text_budget() -> TestResult {
     use tansy_core::{Event, EventKind};
     let native = Headless::new()?;
-    let mut session = Session::new(None);
+    let mut session = Session::new(None, false);
     let (entered, paused) = mpsc::channel();
     let (release, resume) = mpsc::channel();
     session.start_with_output(
@@ -687,5 +687,35 @@ fn missing_assets_allows_bundle_startup_and_data_but_denies_bundle_images() -> T
     assert!(matches!(outputs.recv()?, Output::Ready));
     runtime.shutdown();
     runtime.join()?;
+    Ok(())
+}
+
+#[test]
+fn development_flag_selects_only_the_development_heap() -> TestResult {
+    let production = Arguments::parse(["bundle.development.js"].map(Into::into))?;
+    let development = Arguments::parse(["bundle.js", "--development"].map(Into::into))?;
+    assert!(!production.development);
+    assert!(development.development);
+    let production = production.limits();
+    let development = development.limits();
+    assert_eq!(production.memory_bytes, 128 * 1024 * 1024);
+    assert_eq!(development.memory_bytes, 256 * 1024 * 1024);
+    assert_eq!(production.stack_bytes, development.stack_bytes);
+    assert_eq!(production.message_capacity, development.message_capacity);
+    assert_eq!(
+        Arguments::parse(["bundle", "--development", "--development"].map(Into::into)).err(),
+        Some(UsageError::Syntax)
+    );
+    let reason = StopReason::OutOfMemory {
+        limit_bytes: production.memory_bytes,
+    };
+    assert_eq!(
+        stop_reason(&reason, false),
+        "JS heap exhausted (out of memory); for development bundles, retry with --development (256 MiB heap)"
+    );
+    assert_eq!(
+        stop_reason(&reason, true),
+        "JS heap exhausted (out of memory)"
+    );
     Ok(())
 }

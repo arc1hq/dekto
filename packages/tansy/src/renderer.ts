@@ -540,7 +540,11 @@ function session(host: Host) {
     const report = (error: unknown, info: unknown) => {
       // Before logging: under heap exhaustion the log itself may fail to allocate.
       host.caught(error);
-      console.error("Tansy React error", error, info);
+      if (error === null)
+        console.error(
+          "Tansy React error: out of memory (JS heap exhausted; engine threw null)",
+        );
+      else console.error("Tansy React error", error, info);
     };
     const root = reconciler.createContainer(
       container,

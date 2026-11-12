@@ -91,16 +91,18 @@ struct Session {
     overflow: Overflow,
     stopping: Arc<AtomicBool>,
     measurement: Option<timings::Timings>,
+    development: bool,
 }
 
 impl Session {
-    fn new(measurement: Option<timings::Timings>) -> Self {
+    fn new(measurement: Option<timings::Timings>, development: bool) -> Self {
         Self {
             phase: Phase::Starting,
             failed: Arc::default(),
             overflow: Overflow::default(),
             stopping: Arc::default(),
             measurement,
+            development,
         }
     }
 
@@ -114,10 +116,11 @@ impl Session {
         let failure = self.failed.clone();
         let measurement = self.measurement.clone();
         let stopping = self.stopping.clone();
+        let development = self.development;
         move |output| {
             // Teardown interruptions must not turn a successful session into failure.
             if !stopping.load(Ordering::Acquire) {
-                output_received(output, &sink, &failure, measurement.as_ref());
+                output_received(output, &sink, &failure, measurement.as_ref(), development);
             }
         }
     }
@@ -305,12 +308,15 @@ fn bundle_image_roots(
 /// absent timestamps are acquired only on the enabled path.
 pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome, Error> {
     let source = read_bundle(&arguments.bundle)?;
+    let limits = arguments.limits();
     arguments.window.image_roots = Some(bundle_image_roots(&arguments.bundle)?);
     stack::check()?;
-    let session =
-        Rc::new(RefCell::new(Session::new(arguments.timings.then(|| {
-            timings::Timings::new(started.unwrap_or_else(Instant::now))
-        }))));
+    let session = Rc::new(RefCell::new(Session::new(
+        arguments
+            .timings
+            .then(|| timings::Timings::new(started.unwrap_or_else(Instant::now))),
+        arguments.development,
+    )));
     let events = session.clone();
     let errors = session.clone();
     let retired = session.clone();
@@ -350,7 +356,7 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
                         version: tansy_core::PROTOCOL_VERSION,
                         roots: vec![root],
                     },
-                    limits: tansy_js::Limits::default(),
+                    limits,
                 },
                 renderer,
             );
@@ -377,6 +383,7 @@ fn output_received(
     handle: &tansy_gpui::Handle,
     failure: &AtomicBool,
     sink_measurement: Option<&timings::Timings>,
+    development: bool,
 ) {
     match output {
         Output::Batch(batch) => {
@@ -402,7 +409,7 @@ fn output_received(
         }
         Output::Stopped(reason) if reason != StopReason::Shutdown => {
             failure.store(true, Ordering::Release);
-            eprintln!("[fatal] JS stopped: {}", stop_reason(&reason));
+            eprintln!("[fatal] JS stopped: {}", stop_reason(&reason, development));
         }
         Output::Ready => {
             if let Some(timings) = &sink_measurement {
@@ -426,13 +433,16 @@ fn console_level(level: ConsoleLevel) -> &'static str {
     }
 }
 
-fn stop_reason(reason: &StopReason) -> &'static str {
+fn stop_reason(reason: &StopReason, development: bool) -> &'static str {
     match reason {
         StopReason::Shutdown => "shutdown",
         StopReason::Decode => "invalid batch",
         StopReason::Version => "protocol version mismatch",
         StopReason::Apply => "batch rejected",
         StopReason::Engine => "engine failure",
-        StopReason::OutOfMemory { .. } => "JS heap exhausted",
+        StopReason::OutOfMemory { .. } if !development => {
+            "JS heap exhausted (out of memory); for development bundles, retry with --development (256 MiB heap)"
+        }
+        StopReason::OutOfMemory { .. } => "JS heap exhausted (out of memory)",
     }
 }

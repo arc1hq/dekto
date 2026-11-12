@@ -246,7 +246,7 @@ struct Harness {
 impl Harness {
     fn start(config: &Config) -> Result<Self> {
         let source = format!("{}{}", config.prelude(), bundle()?);
-        let session = Rc::new(RefCell::new(Session::new(None)));
+        let session = Rc::new(RefCell::new(Session::new(None, false)));
         let events = session.clone();
         let native = Headless::with_events(move |event| events.borrow_mut().event(event))?;
         let (sender, seen) = mpsc::channel();

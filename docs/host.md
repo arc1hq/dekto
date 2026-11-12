@@ -42,7 +42,11 @@ delivered. `fatal` is called at most once. Recovery is a fresh runtime.
 When the engine heap reaches `Limits::memory_bytes`, the session stops with
 `StopReason::OutOfMemory { limit_bytes }` and no further JS runs. `fatal` is not
 called: running it would need the heap that just ran out. The last applied native
-tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted`.
+tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted (out of memory)`.
+Without `--development`, the report also suggests that flag for development bundles.
+React's caught `null` is logged as `Tansy React error: out of memory (JS heap exhausted; engine threw null)`,
+rather than an unexplained `error null`. As above, a deliberate thrown `null` has the
+same interpretation.
 
 - QuickJS signals a refused allocation by throwing `InternalError: out of memory`, or
   `null` when it cannot even allocate that error. Native treats either value as heap
@@ -124,6 +128,25 @@ tree stays on screen and the runner logs `[fatal] JS stopped: JS heap exhausted`
   - `Handle::retire(nodes)` discards every pending latest value of those nodes, on all four channels, and frees its budget. Call it with the destroyed, channel-owning nodes of an applied batch (`ChangeSet::retired_channels`, which includes sliders and windowed lists); a destroyed slider's pending `value_change` or windowed list's pending `list_range` is never delivered. It never wakes JS and costs O(1) when no latest value is pending. Values JS already received for a destroyed node are discarded by JS (rule 5).
 - Native producers post every event, slider events included, through `Handle::event`. After a batch applies, the main thread posts its input replies and then `ChangeSet::slider_events` (first one `sync: true` `value_change` per controlled slider owed a request reply, then one `sync: false` `value_change` per subscribed or controlled slider whose range patch changed its value, in op order), ahead of the focus events the same batch causes.
 - The first apply fatal uses a dedicated one-slot channel and bypasses event capacity. Fatal delivery takes priority; later events and retires return `Stopped`, and queued events may be discarded. Duplicate fatals are ignored.
+
+## Development heap
+
+`tansy-runner <bundle.js> --development` explicitly selects a **256 MiB** heap through
+`Limits::development()`. Without the flag the heap stays **128 MiB**, regardless of
+the bundle's filename or contents. Stack and event budgets are identical in both modes.
+This flag does not change the bundle: build with development React separately, for
+example `pnpm build` then
+`cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.development.js --development`.
+
+The gallery's 5,000 eagerly mounted List rows retain about **123 MB at mount and
+125 MB after a press** in development, versus **77 MB** in production (engine allocator
+bytes after full GC, decimal MB). React development adds fiber debug fields, frozen
+objects with separate shapes, and owner-stack Errors. That leaves too little space
+under 128 MiB for transient work: the default budget fails while allocating a shape,
+and 160, 192 and 256 MiB complete the mount/press probe. The development budget of
+256 MiB provides roughly another retained heap's worth of transient headroom without
+changing production limits or disabling React diagnostics. This is a finite budget,
+not a guarantee that every development app fits; exhaustion remains fatal in both modes.
 
 ## Environment
 
