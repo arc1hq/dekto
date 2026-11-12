@@ -152,6 +152,58 @@ fn memory_and_stack_failures_are_reported() -> TestResult {
 }
 
 #[test]
+fn maximum_stack_budget_reports_overflow_and_can_continue() -> TestResult {
+    let mut config = options(
+        r"
+        try {
+            function recurse() { return recurse() + 1; }
+            recurse();
+        } catch (error) {
+            console.log(error.name, error.message);
+        }
+        setTimeout(() => console.log('after overflow'), 0);
+        ",
+    );
+    // Exercise the largest accepted budget, including error construction and a
+    // subsequent native turn, on the real dedicated thread rather than a test thread.
+    config.limits.stack_bytes = 1024 * 1024;
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(config, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let result = (|| -> TestResult {
+        let mut messages = Vec::new();
+        loop {
+            match receiver.recv_timeout(Duration::from_secs(5))? {
+                Output::Console {
+                    level: ConsoleLevel::Log,
+                    text,
+                } => {
+                    let finished = text == "after overflow";
+                    messages.push(text);
+                    if finished {
+                        break;
+                    }
+                }
+                Output::Ready => {}
+                unexpected => return Err(format!("unexpected output: {unexpected:?}").into()),
+            }
+        }
+        assert_eq!(
+            messages,
+            [
+                "RangeError Maximum call stack size exceeded",
+                "after overflow"
+            ]
+        );
+        Ok(())
+    })();
+    handle.shutdown();
+    handle.join()?;
+    result
+}
+
+#[test]
 fn console_inspects_value_classes_without_throwing() -> TestResult {
     let outputs = evaluate(
         r"

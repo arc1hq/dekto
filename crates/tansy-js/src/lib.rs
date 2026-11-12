@@ -52,7 +52,7 @@ pub struct Limits {
     /// Up to 64 KiB of it (at most a sixteenth) is held back from the bundle so that
     /// the engine can always stop JS, however full the bundle leaves the rest.
     pub memory_bytes: usize,
-    /// Maximum engine stack usage, below the OS thread stack size.
+    /// Maximum engine stack usage (at most 1 MiB), below the 4 MiB OS thread stack.
     pub stack_bytes: usize,
     /// Maximum queued ordered events. Delivery never waits for JS.
     pub message_capacity: usize,
@@ -62,7 +62,13 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             memory_bytes: 128 * 1024 * 1024,
-            stack_bytes: 512 * 1024,
+            // Unoptimised QuickJS interpreter frames need about 630 KiB for the
+            // gallery's React commit traversal; release needs less than 90 KiB.
+            stack_bytes: if cfg!(debug_assertions) {
+                1024 * 1024
+            } else {
+                512 * 1024
+            },
             message_capacity: 1024,
         }
     }

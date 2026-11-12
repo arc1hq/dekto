@@ -765,13 +765,11 @@ fn starved_runs_shorter_than_the_limit_are_never_stopped() -> TestResult {
 }
 
 #[test]
-#[ignore = "debug QuickJS exceeds the engine stack: cargo test --release -p tansy-js gallery_ -- --ignored"]
 fn development_gallery_handles_repeated_presses() -> TestResult {
     gallery_presses("gallery.development.js", Limits::development(), None)
 }
 
 #[test]
-#[ignore = "debug QuickJS exceeds the engine stack: cargo test --release -p tansy-js gallery_ -- --ignored"]
 fn production_gallery_retained_heap_stays_below_32_mib() -> TestResult {
     // GAL-W measured 24,940,208 allocator bytes after one press; 32 MiB allows
     // 8,614,224 bytes (34.5%) of headroom while rejecting the eager 77 MB mount.
