@@ -67,31 +67,12 @@ export type SectionListProps<T> = Omit<
   };
 
 type RowKind = "leading" | "header" | "item" | "footer" | "trailing";
-interface SectionEntry<T> {
-  section: Section<T>;
-  start: number;
-  end: number;
-  itemsStart: number;
-  scope: string;
-  header: boolean;
-  footer: boolean;
-}
 interface SectionRow<T> {
-  entry: SectionEntry<T>;
+  section: Section<T>;
+  /** The owning section's position in `sections`. */
+  owner: number;
   kind: RowKind;
   index: number;
-}
-
-function rowKind<T>(entry: SectionEntry<T>, position: number): RowKind {
-  const local = position - entry.itemsStart;
-  if (local < 0)
-    return entry.header && position === entry.itemsStart - 1
-      ? "header"
-      : "leading";
-  if (local < entry.section.data.length) return "item";
-  return entry.footer && local === entry.section.data.length
-    ? "footer"
-    : "trailing";
 }
 
 // Length prefixes make arbitrary user keys (including delimiters) unambiguous.
@@ -99,122 +80,208 @@ function part(key: string): string {
   return `${key.length}:${key}`;
 }
 
-/** Private O(sections) index; no item data or descriptors are flattened. */
+/**
+ * Private O(sections) index. It retains one section reference and one number per
+ * section, and no per-section object, scope string or metadata: at 10k sections
+ * those made up most of the JS heap a SectionList added. No item data or
+ * descriptors are flattened.
+ */
+export interface SectionIndex<T> {
+  readonly sections: readonly Section<T>[];
+  readonly count: number;
+  readonly header: boolean;
+  readonly footer: boolean;
+  readonly separator: boolean;
+  /** First row of the section at `owner`; requires owner < sections.length. */
+  start(owner: number): number;
+  /** One past the last row of the section at `owner`; same requirement. */
+  end(owner: number): number;
+  /** The section owning `index`, skipping zero-row sections; requires index < count. */
+  locate(index: number): number;
+  /** The kind of the row `offset` rows after the first item of `section`. */
+  kind(section: Section<T>, offset: number): RowKind;
+  /** Requires owner < sections.length and start(owner) <= index < end(owner). */
+  row(owner: number, index: number): SectionRow<T>;
+}
+
+/** Builds the index in O(sections); throws on duplicate keys in development. */
 export function sectionIndex<T>(
-  sections: readonly Section<T>[],
+  declared: readonly Section<T>[],
   header: boolean,
   footer: boolean,
   separator: boolean,
-) {
-  const entries: SectionEntry<T>[] = [];
-  const metadata: ListRowMetadata[] = [];
+): SectionIndex<T> {
+  // A shallow copy (one reference per section) keeps a previous index, which the
+  // next render diffs against, intact when the app mutates its array in place.
+  const sections = declared.slice();
+  // ends[owner] is one past the section's last row. Float64 holds every row
+  // count exactly; a typed array costs 8 bytes per section instead of an object.
+  const ends = new Float64Array(sections.length);
   const keys =
     process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;
+  const leading = (separator ? 1 : 0) + (header ? 1 : 0);
+  const decorations = leading + (footer ? 1 : 0) + (separator ? 1 : 0);
   let count = 0;
-  for (const section of sections) {
+  for (let owner = 0; owner < sections.length; owner++) {
+    const section = sections[owner] as Section<T>;
     if (keys?.has(section.key))
       throw new Error(
         `SectionList received duplicate section key: ${section.key}`,
       );
     keys?.add(section.key);
-    const start = count;
-    const decoration = () =>
-      metadata.push({ index: count++, kind: "decoration" });
-    if (separator) decoration();
-    if (header) metadata.push({ index: count++, kind: "header" });
-    const itemsStart = count;
-    count += section.data.length;
-    if (footer) decoration();
-    if (separator) decoration();
-    entries.push({
-      section,
-      start,
-      end: count,
-      itemsStart,
-      header,
-      footer,
-      scope: part(section.key),
-    });
+    count += decorations + section.data.length;
+    ends[owner] = count;
   }
+  // Callers pass owners below sections.length (= ends.length), so the reads exist.
+  const end = (owner: number) => ends[owner] as number;
+  const start = (owner: number) =>
+    owner === 0 ? 0 : (ends[owner - 1] as number);
+  const kind = (section: Section<T>, offset: number): RowKind => {
+    if (offset < 0) return header && offset === -1 ? "header" : "leading";
+    if (offset < section.data.length) return "item";
+    return footer && offset === section.data.length ? "footer" : "trailing";
+  };
   // Binary search skips zero-row sections, including adjacent empty sections.
   const locate = (index: number): number => {
     let lower = 0;
-    let upper = entries.length;
+    let upper = ends.length;
     while (lower < upper) {
       const middle = Math.floor((lower + upper) / 2);
-      if ((entries[middle] as SectionEntry<T>).end <= index) lower = middle + 1;
+      if (end(middle) <= index) lower = middle + 1;
       else upper = middle;
     }
     return lower;
   };
-  const row = (entryIndex: number, index: number): SectionRow<T> => {
-    // Source callers establish bounds; zero-row entries are skipped by locate/cursors.
-    const entry = entries[entryIndex] as SectionEntry<T>;
-    return {
-      entry,
-      kind: rowKind(entry, index),
-      index: index - entry.itemsStart,
-    };
+  return {
+    sections,
+    count,
+    header,
+    footer,
+    separator,
+    start,
+    end,
+    locate,
+    kind,
+    row: (owner, index) => {
+      const section = sections[owner] as Section<T>;
+      const offset = index - start(owner) - leading;
+      return { section, owner, kind: kind(section, offset), index: offset };
+    },
   };
-  return { count, metadata, locate, row, entries };
+}
+
+/**
+ * The sparse row metadata native receives, built once per index with stickiness
+ * already applied, so no second table is mapped from it. One entry per header and
+ * decoration, in row order.
+ */
+export function sectionMetadata<T>(
+  index: SectionIndex<T>,
+  sticky: boolean,
+): ListRowMetadata[] {
+  const metadata: ListRowMetadata[] = [];
+  const separator = index.separator ? 1 : 0;
+  for (let owner = 0; owner < index.sections.length; owner++) {
+    const start = index.start(owner);
+    const end = index.end(owner);
+    if (index.separator) metadata.push({ index: start, kind: "decoration" });
+    if (index.header)
+      metadata.push(
+        sticky
+          ? { index: start + separator, kind: "header", sticky: true }
+          : { index: start + separator, kind: "header" },
+      );
+    if (index.footer)
+      metadata.push({ index: end - separator - 1, kind: "decoration" });
+    if (index.separator) metadata.push({ index: end - 1, kind: "decoration" });
+  }
+  return metadata;
+}
+
+/** The section of a reader's latest read and what reads of its rows share. */
+interface Visit<T> {
+  owner: number;
+  section: Section<T>;
+  /** Rows [start, end) belong to this section. */
+  start: number;
+  end: number;
+  /** Row of the section's first item. */
+  itemsStart: number;
+  scope: string;
 }
 
 /** Private adapter with independent forward/reverse streaming readers. */
 export function sectionSource<T>(
-  index: ReturnType<typeof sectionIndex<T>>,
+  index: SectionIndex<T>,
   keyExtractor: (item: T, index: number) => string,
 ): RowSource<SectionRow<T>> {
+  const leading = (index.separator ? 1 : 0) + (index.header ? 1 : 0);
+  // Each reader keeps only the section of its latest read, so a walk builds the
+  // scope string and offsets once per section it crosses rather than once per row,
+  // and nothing is retained per section.
   const reader = (
-    entryAt: (position: number) => SectionEntry<T>,
+    sectionOf: (row: number, from: number | undefined) => number,
   ): RowReader => {
+    let visit: Visit<T> | undefined;
+    const enter = (row: number): Visit<T> => {
+      if (visit !== undefined && row >= visit.start && row < visit.end)
+        return visit;
+      const owner = sectionOf(row, visit?.owner);
+      // sectionOf returns an owner whose rows contain `row`, so it is in range.
+      const section = index.sections[owner] as Section<T>;
+      const start = index.start(owner);
+      visit = {
+        owner,
+        section,
+        start,
+        end: index.end(owner),
+        itemsStart: start + leading,
+        scope: part(section.key),
+      };
+      return visit;
+    };
     return {
-      keyAt: (position) => {
-        const entry = entryAt(position);
-        const kind = rowKind(entry, position);
+      keyAt: (row) => {
+        const { section, itemsStart, scope } = enter(row);
+        const offset = row - itemsStart;
+        const kind = index.kind(section, offset);
         return (
-          entry.scope +
+          scope +
           part(kind) +
           part(
             kind === "item"
-              ? (entry.section.keyExtractor ?? keyExtractor)(
-                  entry.section.data[position - entry.itemsStart] as T,
-                  position - entry.itemsStart,
+              ? (section.keyExtractor ?? keyExtractor)(
+                  section.data[offset] as T,
+                  offset,
                 )
               : "",
           )
         );
       },
-      identityAt: (position) => {
-        const entry = entryAt(position);
-        return rowKind(entry, position) === "item"
-          ? entry.section.data[position - entry.itemsStart]
-          : entry.section;
+      identityAt: (row) => {
+        const { section, itemsStart } = enter(row);
+        const offset = row - itemsStart;
+        return index.kind(section, offset) === "item"
+          ? section.data[offset]
+          : section;
       },
-      identityScopeAt: (position) => {
-        const entry = entryAt(position);
-        return entry.scope + rowKind(entry, position);
+      identityScopeAt: (row) => {
+        const { section, itemsStart, scope } = enter(row);
+        return scope + index.kind(section, row - itemsStart);
       },
     };
   };
-  const entryAt = (position: number) =>
-    index.entries[index.locate(position)] as SectionEntry<T>;
   return {
     count: index.count,
     snapshot: {},
-    itemAt: (position) => index.row(index.locate(position), position),
-    ...reader(entryAt),
+    itemAt: (row) => index.row(index.locate(row), row),
+    ...reader((row) => index.locate(row)),
     cursor(start) {
-      let entryIndex: number | undefined;
-      return reader((position) => {
-        entryIndex ??= index.locate(start);
-        while ((index.entries[entryIndex] as SectionEntry<T>).end <= position)
-          entryIndex++;
-        while (
-          (index.entries[entryIndex] as SectionEntry<T>).start > position ||
-          (index.entries[entryIndex] as SectionEntry<T>).end <= position
-        )
-          entryIndex--;
-        return index.entries[entryIndex] as SectionEntry<T>;
+      return reader((row, from) => {
+        let owner = from ?? index.locate(start);
+        while (index.end(owner) <= row) owner++;
+        while (index.start(owner) > row || index.end(owner) <= row) owner--;
+        return owner;
       });
     },
   };
@@ -235,12 +302,7 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
   );
   const sticky = props.stickySectionHeadersEnabled !== false;
   const rowMetadata = useMemo(
-    () =>
-      index.metadata.map((entry) =>
-        entry.kind === "header" && sticky
-          ? { ...entry, sticky: true as const }
-          : entry,
-      ),
+    () => sectionMetadata(index, sticky),
     [index, sticky],
   );
   return createElement(IndexedList<SectionRow<T>>, {
@@ -254,7 +316,7 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
           ? (props.getItemAccessibility?.(itemInfo(row)) ?? {})
           : {},
     renderItem: ({ item: row }) => {
-      const section = row.entry.section;
+      const section = row.section;
       if (row.kind === "header")
         return props.renderSectionHeader?.({ section });
       if (row.kind === "footer")
@@ -277,19 +339,14 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
         );
       }
       const Separator = props.SectionSeparatorComponent;
-      const sectionPosition = index.locate(row.entry.start);
       return Separator
         ? createElement(Separator, {
             section,
             edge: row.kind,
             leadingSection:
-              row.kind === "leading"
-                ? props.sections[sectionPosition - 1]
-                : section,
+              row.kind === "leading" ? index.sections[row.owner - 1] : section,
             trailingSection:
-              row.kind === "trailing"
-                ? props.sections[sectionPosition + 1]
-                : section,
+              row.kind === "trailing" ? index.sections[row.owner + 1] : section,
           })
         : null;
     },
@@ -298,8 +355,8 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
 
 function itemInfo<T>(row: SectionRow<T>): SectionItemInfo<T> {
   return {
-    item: row.entry.section.data[row.index] as T,
+    item: row.section.data[row.index] as T,
     index: row.index,
-    section: row.entry.section,
+    section: row.section,
   };
 }

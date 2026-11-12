@@ -597,6 +597,11 @@ compares `malloc_size` with the same app holding the same items without a List.
 It measured +3.2 MiB after the mount and at most +4.2 MiB while scrolling. The
 peak heap before the cycle collector runs is higher, about +18 MiB while
 scrolling 100k items, so `Limits::memory_bytes` must leave room for it.
+A windowed SectionList adds an O(sections) part on top, gated at 4 MiB for 10k
+sections by `windowed_section_lists_million_item_live_heap` (ignored; run it in
+release). For 1M items in 10k sections it measured +1.6 MiB, about 167 bytes per
+section, in both sizing modes: the sticky row metadata entry, one section
+reference and one number.
 
 #### Default
 

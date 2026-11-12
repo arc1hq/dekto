@@ -478,3 +478,243 @@ fn the_collected_heap_waits_for_scheduled_work() -> TestResult {
     );
     Ok(())
 }
+
+/// The section prefix/metadata allowance is separate from the bounded reservoir.
+const SECTION_TARGET_BYTES: usize = 4 * 1024 * 1024;
+
+/// Allocator/last-window variation allowed when N grows with H held constant.
+const RETENTION_MARGIN_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Copy, Debug)]
+struct SectionCase {
+    items: u32,
+    sections: u32,
+    measured: bool,
+}
+
+#[derive(Debug)]
+struct SectionSample {
+    checkpoint: String,
+    above_data: usize,
+}
+
+fn section_live(
+    bundle: &str,
+    case: SectionCase,
+    data_only: bool,
+    through: u32,
+) -> Result<Vec<SectionSample>, Box<dyn StdError>> {
+    let SectionCase {
+        items,
+        sections,
+        measured,
+    } = case;
+    let mode = if data_only { "data" } else { "list" };
+    let mut config = options(&format!(
+        "globalThis.sectionedHeap={{count:{items},sections:{sections},measured:{measured},mode:'{mode}'}};{bundle}"
+    ));
+    // One million app-owned item objects plus React's transient garbage must fit;
+    // the live-over-data gate below remains independent of this peak allowance.
+    config.limits.memory_bytes = 512 * 1024 * 1024;
+    config.startup.roots = vec![NodeId::new(0)?];
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(config, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let mut logged = Vec::new();
+    let measured_samples =
+        (|| {
+            let first = next_batch(&receiver, &mut logged)?.ok_or("out of memory at mount")?;
+            let initial = collected(&handle)?;
+            // A callback-free React root can itself become garbage; then subtracting
+            // that baseline would incorrectly charge the app's N objects to the list.
+            assert!(
+                initial.obj_count >= i64::from(items),
+                "app data was collected"
+            );
+            eprintln!(
+                "SECTION BASE {case:?} data_only={data_only} bytes={} {}",
+                live_bytes(&initial)?,
+                counts(&initial)
+            );
+            let mut samples = vec![SectionSample {
+                checkpoint: "initial".into(),
+                above_data: live_bytes(&initial)?,
+            }];
+            if data_only {
+                return Ok(samples);
+            }
+            let count = items + sections;
+            let config = first
+                .ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Create {
+                        kind: Kind::View(props),
+                        ..
+                    } => props.list.as_deref(),
+                    _ => None,
+                })
+                .ok_or("SectionList did not declare a list config")?;
+            assert!(config.windowed);
+            assert_eq!(
+                config.row_metadata.entries().len(),
+                usize::try_from(sections)?
+            );
+            assert!(config.row_metadata.entries().iter().all(|entry| {
+                entry.kind() == tansy_core::ListRowKind::Header && entry.sticky()
+            }));
+            let mut scroll = Scroll::declared(&first, count)?;
+            assert!(
+                first
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, Op::ListRows(rows) if rows.count() == count))
+            );
+            for rows in CHECKPOINTS.into_iter().chain([count]) {
+                if rows > through.min(count) {
+                    continue;
+                }
+                assert!(scroll.cover(&handle, &receiver, &mut logged, rows)?);
+                samples.push(SectionSample {
+                    checkpoint: format!("through-{rows}"),
+                    above_data: live_bytes(&collected(&handle)?)?,
+                });
+            }
+            // Distant seeks exercise eviction and sticky predecessor pins independently
+            // of the sequential prefix; the return must release the distant reservoir.
+            for (checkpoint, start) in [("far", count - MAX_REQUEST_ROWS), ("back", 0)] {
+                scroll.next = start;
+                assert!(scroll.cover(&handle, &receiver, &mut logged, start + MAX_REQUEST_ROWS)?);
+                samples.push(SectionSample {
+                    checkpoint: checkpoint.into(),
+                    above_data: live_bytes(&collected(&handle)?)?,
+                });
+            }
+            Ok::<_, Box<dyn StdError>>(samples)
+        })();
+    handle.shutdown();
+    handle.join()?;
+    assert!(logged.is_empty(), "SectionList logged: {logged:?}");
+    measured_samples
+}
+
+fn section_above_data(
+    bundle: &str,
+    case: SectionCase,
+    through: u32,
+) -> Result<Vec<SectionSample>, Box<dyn StdError>> {
+    let baseline = section_live(bundle, case, true, through)?;
+    let [baseline] = baseline.as_slice() else {
+        return Err("expected one section data baseline".into());
+    };
+    let mut samples = section_live(bundle, case, false, through)?;
+    for sample in &mut samples {
+        sample.above_data = sample.above_data.saturating_sub(baseline.above_data);
+    }
+    Ok(samples)
+}
+
+fn section_gate(items: u32, sections: u32, through: u32) -> TestResult {
+    let bundle = bundle_app(include_bytes!("sectioned-heap.js"))?;
+    let mut failures = Vec::new();
+    for measured in [false, true] {
+        let started = Instant::now();
+        let control = section_above_data(
+            &bundle,
+            SectionCase {
+                items,
+                sections: 1,
+                measured,
+            },
+            through,
+        )?;
+        let sectioned = section_above_data(
+            &bundle,
+            SectionCase {
+                items,
+                sections,
+                measured,
+            },
+            through,
+        )?;
+        assert_eq!(control.len(), sectioned.len());
+        for (control, sample) in control.iter().zip(&sectioned) {
+            // The final sequential checkpoint has H extra headers; match by order,
+            // since equal item counts have slightly different logical row counts.
+            let metadata = sample.above_data.saturating_sub(control.above_data);
+            eprintln!(
+                "SECTION items={items} sections={sections} measured={measured} checkpoint={} live_over_data={} list_part={} section_addition={metadata}",
+                sample.checkpoint, sample.above_data, control.above_data
+            );
+            if control.above_data > TARGET_BYTES || metadata > SECTION_TARGET_BYTES {
+                failures.push(format!(
+                    "{items}/{sections} measured={measured}: {sample:?}, control {control:?}"
+                ));
+            }
+        }
+        eprintln!(
+            "SECTION runtime items={items} sections={sections} measured={measured}: {:.2}s",
+            started.elapsed().as_secs_f64()
+        );
+    }
+    if !failures.is_empty() {
+        return Err(format!("SectionList heap targets exceeded: {failures:?}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn windowed_section_lists_stay_within_the_live_heap_targets() -> TestResult {
+    section_gate(10_000, 100, GATE_ROWS)
+}
+
+#[test]
+#[ignore = "release acceptance measurement: 100k-row scrolls at 100k/1M plus fixed-H retention comparison"]
+fn windowed_section_lists_million_item_live_heap() -> TestResult {
+    // Collect every checkpoint even when a target fails, so the acceptance report
+    // includes both sizing modes and the independent N-retention investigation.
+    let mut failures = Vec::new();
+    for (items, sections) in [(100_000, 1_000), (1_000_000, 10_000)] {
+        if let Err(error) = section_gate(items, sections, 100_000) {
+            failures.push(error.to_string());
+        }
+    }
+    let bundle = bundle_app(include_bytes!("sectioned-heap.js"))?;
+    for measured in [false, true] {
+        let smaller = section_above_data(
+            &bundle,
+            SectionCase {
+                items: 100_000,
+                sections: 1_000,
+                measured,
+            },
+            GATE_ROWS,
+        )?;
+        let larger = section_above_data(
+            &bundle,
+            SectionCase {
+                items: 1_000_000,
+                sections: 1_000,
+                measured,
+            },
+            GATE_ROWS,
+        )?;
+        assert_eq!(smaller.len(), larger.len());
+        for (smaller, larger) in smaller.iter().zip(&larger) {
+            let growth = larger.above_data.saturating_sub(smaller.above_data);
+            eprintln!(
+                "RETENTION measured={measured} checkpoint={} 100k={} 1M={} growth={growth}",
+                larger.checkpoint, smaller.above_data, larger.above_data
+            );
+            if growth > RETENTION_MARGIN_BYTES {
+                failures.push(format!("N-dependent retention: {smaller:?} vs {larger:?}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "SectionList acceptance failures: {failures:?}"
+    );
+    Ok(())
+}

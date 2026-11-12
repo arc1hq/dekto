@@ -8,6 +8,7 @@ import {
   requestedListWindow,
   stickyBoundaries,
 } from "./list.js";
+import type { ListRowMetadata } from "./protocol.js";
 
 const props = {
   data: ["a", "b"],
@@ -284,6 +285,21 @@ test("the governing sticky row skips decorations and stops at nonsticky headers"
   );
   expect(governing).toEqual([null, null, 2, 2, 2, 2, null, null, 12, 12]);
   expect(governingStickyRow(stickyBoundaries(undefined), 5)).toBeNull();
+});
+
+test("a table of boundaries only is its own sticky boundary index, not a copy", () => {
+  const headers: ListRowMetadata[] = [
+    { index: 0, kind: "header", sticky: true },
+    { index: 4, kind: "header" },
+    { index: 7, kind: "item", sticky: true },
+  ];
+  expect(stickyBoundaries(headers)).toBe(headers);
+  const decorated: ListRowMetadata[] = [
+    ...headers,
+    { index: 9, kind: "decoration" },
+  ];
+  expect(stickyBoundaries(decorated)).not.toBe(decorated);
+  expect(stickyBoundaries(decorated)).toEqual(headers);
 });
 
 test("windowed Lists reject a logical count above the wire cap before rendering", () => {

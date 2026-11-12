@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { governingStickyRow, stickyBoundaries } from "./list.js";
 import type { ListRowMetadata } from "./protocol.js";
-import { type Section, sectionIndex } from "./section-list.js";
+import { type Section, sectionIndex, sectionMetadata } from "./section-list.js";
 import {
   expectGolden,
   mountedRuns,
@@ -221,10 +221,7 @@ test("at 1M items in 10k sections the pin reads O(log H) boundaries", () => {
     key: String(index),
     data: { length: 100 } as readonly string[],
   }));
-  const { metadata } = sectionIndex(large, true, true, true);
-  const sticky = metadata.map((entry) =>
-    entry.kind === "header" ? { ...entry, sticky: true as const } : entry,
-  );
+  const sticky = sectionMetadata(sectionIndex(large, true, true, true), true);
   let reads = 0;
   const boundaries = new Proxy(stickyBoundaries(sticky), {
     get(target, property, receiver) {
@@ -246,26 +243,36 @@ test("at 1M items in 10k sections the pin reads O(log H) boundaries", () => {
   }
 });
 
-test("a range request reads no metadata entry: the boundary index is built once per table", () => {
-  const app = runtime();
-  const rows = Array.from({ length: 1_000_000 }, (_, index) => `r${index}`);
-  let reads = 0;
-  const table: ListRowMetadata[] = Array.from(
-    { length: 10_000 },
-    (_, index) => ({ index: index * 100, kind: "header", sticky: true }),
-  );
-  const metadata = new Proxy(table, {
-    get(target, property, receiver) {
-      if (typeof property === "string" && /^\d+$/.test(property)) reads++;
-      return Reflect.get(target, property, receiver);
-    },
+for (const decorated of [false, true])
+  test(`a range request never scans the table${decorated ? " past decorations" : ""}: the boundary index is built once per table`, () => {
+    const app = runtime();
+    const rows = Array.from({ length: 1_000_000 }, (_, index) => `r${index}`);
+    let reads = 0;
+    const table: ListRowMetadata[] = Array.from(
+      { length: 10_000 },
+      (_, index): ListRowMetadata[] => [
+        { index: index * 100, kind: "header", sticky: true },
+        ...(decorated
+          ? [{ index: index * 100 + 99, kind: "decoration" as const }]
+          : []),
+      ],
+    ).flat();
+    const metadata = new Proxy(table, {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property)) reads++;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    app.indexed(rows, metadata, { estimatedItemExtent: 20, windowed: true });
+    reads = 0;
+    app.request(900_050, 900_060);
+    // A table of boundaries only is the boundary index itself, so the pin's binary
+    // search reads it; with decorations the index is a copy and reads none of it.
+    expect(reads).toBeLessThanOrEqual(
+      decorated ? 0 : Math.ceil(Math.log2(table.length + 1)) + 1,
+    );
+    expect(mountedRuns(app.batches.at(-1))).toEqual([
+      { start: 900_000, count: 1 },
+      { start: 900_050, count: 10 },
+    ]);
   });
-  app.indexed(rows, metadata, { estimatedItemExtent: 20, windowed: true });
-  reads = 0;
-  app.request(900_050, 900_060);
-  expect(reads).toBe(0);
-  expect(mountedRuns(app.batches.at(-1))).toEqual([
-    { start: 900_000, count: 1 },
-    { start: 900_050, count: 10 },
-  ]);
-});

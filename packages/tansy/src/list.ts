@@ -234,16 +234,16 @@ export function listWindowRuns(
 /**
  * Headers and sticky entries of a metadata table, in index order: the boundaries of
  * native's sticky index. Built once per table so that each window's sticky pin is a
- * binary search, not a scan past decorations.
+ * binary search, not a scan past decorations. A table that holds only boundaries
+ * (a SectionList without footers or separators) is returned as is, not copied.
  */
 export function stickyBoundaries(
   metadata: readonly ListRowMetadata[] | undefined,
 ): readonly ListRowMetadata[] {
-  return (
-    metadata?.filter(
-      (entry) => entry.kind === "header" || entry.sticky === true,
-    ) ?? []
-  );
+  if (metadata === undefined) return [];
+  const boundary = (entry: ListRowMetadata) =>
+    entry.kind === "header" || entry.sticky === true;
+  return metadata.every(boundary) ? metadata : metadata.filter(boundary);
 }
 
 /**

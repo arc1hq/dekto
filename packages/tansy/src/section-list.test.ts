@@ -1,7 +1,12 @@
 import { expect, test } from "vitest";
 import { IndexedList, List } from "./list.js";
 import { diffRows } from "./list-diff.js";
-import { type Section, sectionIndex, sectionSource } from "./section-list.js";
+import {
+  type Section,
+  sectionIndex,
+  sectionMetadata,
+  sectionSource,
+} from "./section-list.js";
 import { expectGolden, runtime } from "./section-list.test-helper.js";
 
 const sections = [
@@ -186,7 +191,7 @@ test("seeded section edits match naive flattening, including raw identity collis
       ].map((kind) => ({ section: section.key, kind })),
     );
     expect(next.count).toBe(naive.length);
-    expect(nextIndex.metadata).toEqual(
+    expect(sectionMetadata(nextIndex, false)).toEqual(
       naive.flatMap((row, index) =>
         row.kind === "item"
           ? []
