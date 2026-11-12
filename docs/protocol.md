@@ -601,7 +601,9 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   posts `request_close` to the topmost modal, after the focused node's key-down event.
   Shift is allowed; repeats and key-up post nothing. This also works with no focus.
 - A modal layer has the implicit accessibility role Dialog and the modal flag;
-  declared roles still win, including `dialog` and `alertdialog`. Its declared label
+  declared roles still win, including `dialog` and `alertdialog` (on macOS the pinned
+  AccessKit adapter publishes both as AXWindow/AXDialog, so assistive tech cannot tell
+  them apart there; checked on screen at c56e36d). Its declared label
   is its name, and its bounds are the layer's window-filling box. While a topmost
   modal exists, the accessibility root publishes only that layer and shown layers
   after it in paint order. Nothing below it is published. Closing (`open: false`)
