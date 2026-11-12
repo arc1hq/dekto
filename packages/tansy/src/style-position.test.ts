@@ -99,8 +99,9 @@ const invalid: [string, unknown][] = [
   ["top", "--5%"],
   ["top", "-%"],
   ["top", "%"],
-  ["top", "+5%"],
-  ["top", "1e3%"],
+  // "+5%" and "1e3%" are valid signed percentages; these near misses are not.
+  ["top", "+-5%"],
+  ["top", "1e%"],
   ["top", "5 %"],
   ["top", "5"],
   ["top", "-auto"],

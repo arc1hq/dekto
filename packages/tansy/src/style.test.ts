@@ -184,6 +184,106 @@ test.each(invalid)(
     );
   },
 );
+/** The wire length of one `"N%"` string on an unsigned key (`width`) or a signed one (`top`). */
+function percentLength(key: "width" | "top", value: string): unknown {
+  const style = normalizeStyle({ [key]: value } as ViewStyle, "View");
+  return key === "width" ? style.width : style.inset?.[0];
+}
+const anySignPercents: [string, number][] = [
+  ["5e-7%", 5e-7],
+  ["1E2%", 100],
+  ["1e+2%", 100],
+  ["1e-2%", 0.01],
+  ["2.5e-3%", 0.0025],
+  [".5%", 0.5],
+  [".5e1%", 5],
+  ["0%", 0],
+  ["007.50%", 7.5],
+  ["16777216%", 2 ** 24],
+  ["1.6777216e7%", 2 ** 24],
+  ["1e-400%", 0],
+];
+test.each(anySignPercents)(
+  "percent %s is accepted on both key kinds",
+  (value, percent) => {
+    expect(percentLength("width", value)).toEqual({ percent });
+    expect(percentLength("top", value)).toEqual({ percent });
+  },
+);
+const signedOnlyPercents: [string, number][] = [
+  ["-5e-7%", -5e-7],
+  ["+5%", 5],
+  ["+1e+2%", 100],
+  ["-.5%", -0.5],
+  ["-1.6777216e7%", -(2 ** 24)],
+  ["-0%", 0],
+  ["-0e5%", 0],
+  ["-1e-400%", 0],
+];
+test.each(signedOnlyPercents)(
+  "signed percent %s is accepted only on a signed key",
+  (value, percent) => {
+    const inset = percentLength("top", value);
+    expect(inset).toEqual({ percent });
+    // toEqual treats -0 and +0 alike; the wire must carry +0.
+    expect(Object.is((inset as { percent: number }).percent, percent)).toBe(
+      true,
+    );
+    expect(() => percentLength("width", value)).toThrow(
+      `View style.width: invalid value ${value}`,
+    );
+  },
+);
+test.each([
+  "%",
+  ".%",
+  "5.%",
+  "-.%",
+  "e5%",
+  ".e5%",
+  "5e%",
+  "5E+%",
+  "5e-%",
+  "5ee2%",
+  "5e--2%",
+  "5e2.5%",
+  "5..5%",
+  "5.5.5%",
+  " 5%",
+  "5 %",
+  "5e 2%",
+  "5%%",
+  "Infinity%",
+  "-Infinity%",
+  "NaN%",
+  "0x10%",
+  "0b1%",
+  "1_0%",
+  "\u0665%",
+  "--5%",
+  "+-5%",
+  "-+5%",
+  "++5%",
+  "16777217%",
+  "1.6777217e7%",
+  "1e+21%",
+  "1e999%",
+  "-16777217%",
+])("percent %s is rejected on both key kinds", (value) => {
+  for (const key of ["width", "top"] as const)
+    expect(() => percentLength(key, value)).toThrow(
+      `View style.${key}: invalid value ${value}`,
+    );
+});
+test("percentages built from ordinary numbers round-trip, exponent forms included", () => {
+  // The case this guards: String() prints the product in exponent form.
+  expect(String(5e-9 * 100)).toMatch(/e-/);
+  for (const fraction of [5e-9, 1e-7, 0.5, 1]) {
+    const percent = fraction * 100;
+    expect(percentLength("width", `${percent}%`)).toEqual({ percent });
+    expect(percentLength("top", `${-percent}%`)).toEqual({ percent: -percent });
+  }
+});
 test("View rejects text style keys even from untyped JS", () => {
   expect(() => normalizeStyle({ color: "#fff" }, "View")).toThrow(
     new TypeError("View style.color: unsupported on View"),

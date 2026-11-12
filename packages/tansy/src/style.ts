@@ -349,7 +349,56 @@ function numeric(
     return invalid(component, key, value);
   return value;
 }
-/** `signed` admits negative points and a leading `-` in `"N%"`, for box offsets. */
+/** Index just past the run of ASCII digits starting at `index`. */
+function skipDigits(text: string, index: number): number {
+  let cursor = index;
+  for (let code = text.charCodeAt(cursor); code >= 48 && code <= 57; )
+    code = text.charCodeAt(++cursor);
+  return cursor;
+}
+/**
+ * The number before `%` in a `"N%"` length, or undefined when it is not one. The
+ * grammar is CSS's `<number>`, which covers every finite `String(number)`, including
+ * exponent forms such as `5e-7` and `1e+21`: an optional sign only when `signed`,
+ * then `D`, `D.D` or `.D`, then optionally `e`/`E`, an optional sign and `D`. The
+ * scan reads character codes in place, so a valid length allocates only the slice
+ * that `Number` parses. The caller guarantees the final `%`, which no step of the
+ * grammar matches, so every scan stops at or before it.
+ */
+function percentage(text: string, signed: boolean): number | undefined {
+  const end = text.length - 1;
+  let cursor = 0;
+  const first = text.charCodeAt(0);
+  // 43 is "+", 45 is "-".
+  if (signed && (first === 43 || first === 45)) cursor++;
+  const integerStart = cursor;
+  cursor = skipDigits(text, cursor);
+  const integerDigits = cursor - integerStart;
+  // 46 is ".".
+  if (text.charCodeAt(cursor) === 46) {
+    const fractionStart = cursor + 1;
+    cursor = skipDigits(text, fractionStart);
+    // A dot needs digits after it: CSS rejects "5." and a lone ".".
+    if (cursor === fractionStart) return undefined;
+  } else if (integerDigits === 0) return undefined;
+  const marker = text.charCodeAt(cursor);
+  // 69 is "E", 101 is "e".
+  if (marker === 69 || marker === 101) {
+    cursor++;
+    const exponentSign = text.charCodeAt(cursor);
+    if (exponentSign === 43 || exponentSign === 45) cursor++;
+    const exponentStart = cursor;
+    cursor = skipDigits(text, exponentStart);
+    if (cursor === exponentStart) return undefined;
+  }
+  if (cursor !== end) return undefined;
+  const amount = Number(text.slice(0, end));
+  if (!Number.isFinite(amount) || Math.abs(amount) > MAX_LAYOUT_POINTS)
+    return undefined;
+  // "-0%" and underflows such as "-1e-400%" parse as -0; the wire carries +0.
+  return amount === 0 ? 0 : amount;
+}
+/** `signed` admits negative points and a leading sign in `"N%"`, for box offsets. */
 function length(
   value: unknown,
   component: string,
@@ -358,19 +407,9 @@ function length(
 ): Length {
   if (value === "auto") return value;
   if (typeof value === "string" && value.endsWith("%")) {
-    const negative = signed && value.startsWith("-");
-    const digits = value.slice(negative ? 1 : 0, -1);
-    let decimal = false;
-    let count = 0;
-    for (const character of digits) {
-      if (character === "." && !decimal) decimal = true;
-      else if (character >= "0" && character <= "9") count++;
-      else return invalid(component, key, value);
-    }
-    const magnitude = Number(digits);
-    if (!count || !Number.isFinite(magnitude) || magnitude > MAX_LAYOUT_POINTS)
-      return invalid(component, key, value);
-    return { percent: negative ? -magnitude : magnitude };
+    const percent = percentage(value, signed);
+    if (percent === undefined) return invalid(component, key, value);
+    return { percent };
   }
   return { points: numeric(value, component, key, signed) };
 }

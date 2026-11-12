@@ -2070,10 +2070,9 @@ declares role `progressbar` and the numeric value `{now, min: 0, max: 1}`, which
 publishes as one ProgressIndicator. The fill is accessibility-hidden and absent from
 the semantic tree. Its width is the fraction of the track's content box as a percent
 length. `value` clamps finite numbers to 0..1, so rounding just past an end never
-throws; NaN, infinities and non-numbers throw during render. Fractions whose
-percentage would print in exponent notation (below 1e-8) draw an empty fill,
-because a `"N%"` length admits only plain decimals. The declared value keeps the
-exact fraction.
+throws; NaN, infinities and non-numbers throw during render. Very small fractions
+print in exponent notation (`"5e-7%"`); `"N%"` lengths accept the CSS number grammar
+including exponents (STYLE-EXP), so the fill uses the fraction directly.
 
 Fill changes snap: width has no native transition, and a static bar requests no
 frames. The fill keeps radius 2 whatever the track's radius, and the overflow clip is

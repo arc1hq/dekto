@@ -432,15 +432,12 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     );
   // Math.max(-0, 0) is +0, so a clamped -0 is already canonical.
   const fraction = Math.min(Math.max(value, 0), 1);
-  const percent = fraction * 100;
-  // Below 1e-6 String() switches to exponent notation, which a "N%" length rejects;
-  // such a fill is far below one device pixel of any layout-sized track.
   const fill = createElement(View, {
     accessibilityElementsHidden: true,
     style: [
       progressStyles.fill,
       {
-        width: `${percent < 1e-6 ? 0 : percent}%`,
+        width: `${fraction * 100}%`,
         backgroundColor: color ?? ACCENT,
       },
     ],

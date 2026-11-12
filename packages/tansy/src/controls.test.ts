@@ -1341,8 +1341,8 @@ test("ProgressBar clamps finite values to 0..1 and its fill matches the value", 
     [2, 1, 100],
     [Number.MAX_VALUE, 1, 100],
     [-Number.MAX_VALUE, 0, 0],
-    // Its percentage would print in exponent form, which no "N%" length accepts.
-    [5e-9, 5e-9, 0],
+    // Its percentage prints in exponent form ("5e-7%"), which the fill still carries.
+    [5e-9, 5e-9, 5e-9 * 100],
     [1e-6, 1e-6, 1e-6 * 100],
   ] as const) {
     const runtime = realm();
