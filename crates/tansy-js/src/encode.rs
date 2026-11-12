@@ -123,6 +123,10 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
 fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     let code = match reason {
+        Reason::ListMetadata { id } => {
+            object.set("id", id.get())?;
+            "list_metadata"
+        }
         Reason::ListRows { id } => {
             object.set("id", id.get())?;
             "list_rows"
@@ -137,20 +141,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             limit,
             value,
         } => {
-            object.set(
-                "resource",
-                match resource {
-                    Resource::ImageBytes => "image_bytes",
-                    Resource::BatchImageBytes => "batch_image_bytes",
-                    Resource::TotalImageBytes => "total_image_bytes",
-                    Resource::Depth => "depth",
-                    Resource::Nodes => "nodes",
-                    Resource::Ops => "ops",
-                    Resource::TextBytes => "text_bytes",
-                    Resource::TotalTextBytes => "total_text_bytes",
-                    Resource::BatchTextBytes => "batch_text_bytes",
-                },
-            )?;
+            object.set("resource", resource_name(*resource))?;
             object.set("limit", *limit)?;
             object.set("value", *value)?;
             "limit"
@@ -294,4 +285,21 @@ fn node_reason<'code>(
 ) -> rquickjs::Result<&'code str> {
     object.set("id", id.get())?;
     Ok(code)
+}
+
+fn resource_name(resource: Resource) -> &'static str {
+    match resource {
+        Resource::ListMetadataEntries => "list_metadata_entries",
+        Resource::BatchListMetadataEntries => "batch_list_metadata_entries",
+        Resource::TotalListMetadataEntries => "total_list_metadata_entries",
+        Resource::ImageBytes => "image_bytes",
+        Resource::BatchImageBytes => "batch_image_bytes",
+        Resource::TotalImageBytes => "total_image_bytes",
+        Resource::Depth => "depth",
+        Resource::Nodes => "nodes",
+        Resource::Ops => "ops",
+        Resource::TextBytes => "text_bytes",
+        Resource::TotalTextBytes => "total_text_bytes",
+        Resource::BatchTextBytes => "batch_text_bytes",
+    }
 }

@@ -434,3 +434,263 @@ mod tests {
         }
     }
 }
+
+/// Maximum sparse metadata entries in one list declaration.
+pub const MAX_LIST_METADATA_ENTRIES: usize = 65_536;
+
+/// Maximum submitted entries, including repeated replacements, in one batch.
+pub const MAX_BATCH_LIST_METADATA_ENTRIES: usize = 262_144;
+
+/// Reserved retained-tree budget; accounting is enforced by the next stage.
+pub const MAX_TOTAL_LIST_METADATA_ENTRIES: usize = 262_144;
+
+/// Classification of a logical row; unspecified rows are ordinary items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum ListRowKind {
+    /// Ordinary item, explicitly present only when sticky.
+    Item,
+    /// Section boundary, optionally sticky.
+    Header,
+    /// Non-item content which cannot stick.
+    Decoration,
+}
+
+/// Compact validated metadata for one logical row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "MetadataEntryWire", into = "MetadataEntryWire")
+)]
+pub struct ListRowMetadata {
+    index: u32,
+    kind: ListRowKind,
+    sticky: bool,
+}
+
+impl ListRowMetadata {
+    /// Constructs a valid entry, rejecting redundant items and sticky decorations.
+    ///
+    /// # Errors
+    /// Returns `ListMetadata` for invalid indices or kind/sticky combinations.
+    pub fn new(index: u32, kind: ListRowKind, sticky: bool) -> Result<Self, ValueError> {
+        if index >= MAX_LIST_COUNT
+            || (kind == ListRowKind::Item && !sticky)
+            || (kind == ListRowKind::Decoration && sticky)
+        {
+            return Err(ValueError::ListMetadata);
+        }
+        Ok(Self {
+            index,
+            kind,
+            sticky,
+        })
+    }
+
+    /// Logical index in the full flattened row order.
+    #[must_use]
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
+    /// Logical row classification.
+    #[must_use]
+    pub fn kind(self) -> ListRowKind {
+        self.kind
+    }
+
+    /// Whether this row may stick.
+    #[must_use]
+    pub fn sticky(self) -> bool {
+        self.sticky
+    }
+}
+
+/// Immutable bounded sorted table. Cloning shares entries with the undo journal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListMetadata(std::sync::Arc<[ListRowMetadata]>);
+
+impl ListMetadata {
+    /// Validates length and ordering before copying borrowed entries.
+    ///
+    /// # Errors
+    /// Returns `ListMetadata` for oversized, unsorted or duplicate entries.
+    pub fn new(entries: &[ListRowMetadata]) -> Result<Self, ValueError> {
+        if entries.len() > MAX_LIST_METADATA_ENTRIES
+            || entries
+                .iter()
+                .zip(entries.iter().skip(1))
+                .any(|(previous, next)| previous.index >= next.index)
+        {
+            return Err(ValueError::ListMetadata);
+        }
+        Ok(Self(entries.into()))
+    }
+
+    /// Sorted entries; empty tables canonically represent absence.
+    #[must_use]
+    pub fn entries(&self) -> &[ListRowMetadata] {
+        &self.0
+    }
+
+    /// Whether the declaration has no overrides.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetadataEntryWire {
+    index: u32,
+    kind: ListRowKind,
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "metadata_sticky"
+    )]
+    sticky: bool,
+}
+
+#[cfg(feature = "serde")]
+fn metadata_sticky<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if <bool as serde::Deserialize>::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("sticky must be true"))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MetadataEntryWire> for ListRowMetadata {
+    type Error = ValueError;
+    fn try_from(value: MetadataEntryWire) -> Result<Self, Self::Error> {
+        Self::new(value.index, value.kind, value.sticky)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<ListRowMetadata> for MetadataEntryWire {
+    fn from(value: ListRowMetadata) -> Self {
+        Self {
+            index: value.index,
+            kind: value.kind,
+            sticky: value.sticky,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for ListMetadata {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(self.entries(), serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ListMetadata {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = bounded::<D, ListRowMetadata, MAX_LIST_METADATA_ENTRIES>(deserializer)?;
+        Self::new(&entries).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+// Tests deliberately unwrap valid setup and assert rejection results.
+#[allow(clippy::unwrap_used)]
+mod metadata_tests {
+    use super::*;
+    use crate::{Batch, ListConfig, Op, PROTOCOL_VERSION, Patch, PropsPatch, Tree};
+    use serde_json::json;
+
+    #[test]
+    fn compact_validated_shared_metadata() {
+        assert!(size_of::<ListRowMetadata>() <= 16);
+        let entry = ListRowMetadata::new(0, ListRowKind::Header, true).unwrap();
+        let table = ListMetadata::new(&[entry]).unwrap();
+        let shared = table.clone();
+        assert!(std::sync::Arc::ptr_eq(&table.0, &shared.0));
+        assert!(ListMetadata::new(&[entry, entry]).is_err());
+        assert!(ListMetadata::new(&vec![entry; MAX_LIST_METADATA_ENTRIES + 1]).is_err());
+        let oversized = (0..=MAX_LIST_METADATA_ENTRIES)
+            .map(|index| json!({"index": index, "kind": "header"}))
+            .collect::<Vec<_>>();
+        assert!(serde_json::from_value::<ListMetadata>(json!(oversized)).is_err());
+        println!("ListRowMetadata={}", size_of::<ListRowMetadata>());
+        assert!(ListRowMetadata::new(MAX_LIST_COUNT, ListRowKind::Header, false).is_err());
+        assert!(ListRowMetadata::new(0, ListRowKind::Item, false).is_err());
+        assert!(ListRowMetadata::new(0, ListRowKind::Decoration, true).is_err());
+        let config: ListConfig =
+            serde_json::from_value(json!({"axis":"vertical","item_extent":20,"row_metadata":[]}))
+                .unwrap();
+        assert!(
+            serde_json::to_value(config)
+                .unwrap()
+                .get("row_metadata")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn replacement_reset_and_rollback_restore_shared_table() {
+        let mut tree = Tree::new();
+        let original: Batch = serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":0,"kind":"header"}]}}}}]})).unwrap();
+        tree.apply(original).unwrap();
+        let before = tree.clone();
+        let replacement = json!({"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":1,"kind":"item","sticky":true}]}}}});
+        let failing = serde_json::from_value(
+            json!({"version":PROTOCOL_VERSION,"ops":[replacement,{"op":"destroy","id":70000}]}),
+        )
+        .unwrap();
+        assert!(tree.apply(failing).is_err());
+        assert_eq!(tree, before);
+        tree.apply(
+            serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[replacement]}))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_ne!(tree, before);
+        tree.apply(serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20}}}}]})).unwrap()).unwrap();
+        let config = ListConfig {
+            axis: crate::ListAxis::Vertical,
+            windowed: false,
+            extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0).unwrap()),
+            overscan: None,
+            row_metadata: ListMetadata::new(
+                &(0..65_536)
+                    .map(|index| ListRowMetadata::new(index, ListRowKind::Header, false).unwrap())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        };
+        let batch = Batch {
+            version: PROTOCOL_VERSION,
+            ops: (0..5)
+                .map(|_| Op::Patch {
+                    id: NodeId::new(65536).unwrap(),
+                    props: PropsPatch {
+                        list: Some(Box::new(Patch::Set(config.clone()))),
+                        ..PropsPatch::default()
+                    },
+                })
+                .collect(),
+        };
+        assert!(serde_json::from_value::<Batch>(serde_json::to_value(&batch).unwrap()).is_err());
+        let before = tree.clone();
+        let error = tree.apply(batch).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::ApplyError::Batch {
+                reason: Reason::Limit {
+                    resource: crate::Resource::BatchListMetadataEntries,
+                    ..
+                }
+            }
+        ));
+        assert_eq!(tree, before);
+    }
+}

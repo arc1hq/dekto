@@ -588,7 +588,8 @@ export function createEmitter(
       list?.item_extent !== previousList?.item_extent ||
       list?.estimated_item_extent !== previousList?.estimated_item_extent ||
       list?.overscan !== previousList?.overscan ||
-      list?.windowed !== previousList?.windowed;
+      list?.windowed !== previousList?.windowed ||
+      !sameRowMetadata(list?.row_metadata, previousList?.row_metadata);
     if (list?.windowed !== previousList?.windowed)
       committedRows.delete(instance);
     if (instance.type === "View" && instance.id !== null && props.rows)
@@ -789,4 +790,21 @@ export function createEmitter(
         ops.push({ op: "text", id: nativeId(instance), text });
     },
   };
+}
+
+/** Empty metadata and absence have the same native meaning. */
+function sameRowMetadata(
+  left: import("./protocol.js").ListConfig["row_metadata"],
+  right: import("./protocol.js").ListConfig["row_metadata"],
+): boolean {
+  if (left === right) return true;
+  if ((left?.length ?? 0) !== (right?.length ?? 0)) return false;
+  return (left ?? []).every((entry, index) => {
+    const previous = right?.[index];
+    return (
+      entry.index === previous?.index &&
+      entry.kind === previous.kind &&
+      entry.sticky === previous.sticky
+    );
+  });
 }

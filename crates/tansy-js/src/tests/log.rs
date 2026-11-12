@@ -688,6 +688,7 @@ fn destroyed_windowed_list_retires_sealed_and_tail_ranges() -> TestResult {
     };
     let extent = tansy_core::ItemExtent::new(40.0)?;
     let config = |windowed| tansy_core::ListConfig {
+        row_metadata: tansy_core::ListMetadata::default(),
         windowed,
         axis: tansy_core::ListAxis::Vertical,
         extent: tansy_core::ListExtent::Fixed(extent),

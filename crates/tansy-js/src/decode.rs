@@ -28,6 +28,7 @@ pub(crate) enum Budget {
     TextBytes,
     BatchTextBytes,
     ArrayEntries,
+    BatchListMetadataEntries,
 }
 impl std::fmt::Display for Budget {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -38,6 +39,7 @@ impl std::fmt::Display for Budget {
             Self::TextBytes => "text_bytes",
             Self::BatchTextBytes => "batch_text_bytes",
             Self::ArrayEntries => "array entries",
+            Self::BatchListMetadataEntries => "batch_list_metadata_entries",
         })
     }
 }
@@ -158,6 +160,9 @@ pub(crate) struct Keys {
     load: Persistent<Atom<'static>>,
     error: Persistent<Atom<'static>>,
 
+    row_metadata: Persistent<Atom<'static>>,
+    sticky: Persistent<Atom<'static>>,
+    index: Persistent<Atom<'static>>,
     list_rows: Persistent<Atom<'static>>,
     windowed: Persistent<Atom<'static>>,
     mounted: Persistent<Atom<'static>>,
@@ -299,6 +304,9 @@ impl Keys {
             load: key("load")?,
             error: key("error")?,
 
+            row_metadata: key("row_metadata")?,
+            sticky: key("sticky")?,
+            index: key("index")?,
             list_rows: key("list_rows")?,
             windowed: key("windowed")?,
             mounted: key("mounted")?,
@@ -409,6 +417,7 @@ struct Decoder<'keys, const STRICT: bool = true> {
     keys: &'keys Keys,
     text_left: usize,
     image_left: usize,
+    metadata_left: std::cell::Cell<usize>,
 }
 fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
     if value.is_array() || value.is_function() {
@@ -1477,6 +1486,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.overscan,
                 &self.keys.estimated_item_extent,
                 &self.keys.windowed,
+                &self.keys.row_metadata,
             ],
         )?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
@@ -1518,6 +1528,12 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             None
         };
         Ok(Box::new(ListConfig {
+            row_metadata: if present & (1 << 5) != 0 {
+                self.metadata(self.get(&object, &self.keys.row_metadata)?)
+                    .field("row_metadata")?
+            } else {
+                tansy_core::ListMetadata::default()
+            },
             windowed: if present & (1 << 4) != 0 {
                 if !boolean(self.get(&object, &self.keys.windowed)?).field("windowed")? {
                     return Err(fail(Reason::UnknownVariant)).field("windowed");
@@ -1531,6 +1547,49 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             overscan,
         }))
     }
+    fn metadata(&self, value: Value<'_>) -> Result<tansy_core::ListMetadata, DecodeError> {
+        let (array, length) = self.array(value, tansy_core::MAX_LIST_METADATA_ENTRIES)?;
+        let remaining = self
+            .metadata_left
+            .get()
+            .checked_sub(length)
+            .ok_or_else(|| fail(Reason::Budget(Budget::BatchListMetadataEntries)))?;
+        self.metadata_left.set(remaining);
+        let mut entries = Vec::with_capacity(length);
+        for position in 0..length {
+            let decode = || {
+                let position_u32 = u32::try_from(position).map_err(|_| fail(Reason::Integer))?;
+                let (object, present) = self.scan(
+                    array.get(position_u32).map_err(engine)?,
+                    &[&self.keys.index, &self.keys.kind, &self.keys.sticky],
+                )?;
+                let index = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
+                let kind =
+                    match text(self.get(&object, &self.keys.kind).field("kind")?, 32)?.as_str() {
+                        "item" => tansy_core::ListRowKind::Item,
+                        "header" => tansy_core::ListRowKind::Header,
+                        "decoration" => tansy_core::ListRowKind::Decoration,
+                        _ => return Err(fail(Reason::UnknownVariant)).field("kind"),
+                    };
+                let sticky = if present & (1 << 2) != 0 {
+                    if !boolean(self.get(&object, &self.keys.sticky)?).field("sticky")? {
+                        return Err(fail(Reason::UnknownVariant)).field("sticky");
+                    }
+                    true
+                } else {
+                    false
+                };
+                tansy_core::ListRowMetadata::new(index, kind, sticky)
+                    .map_err(Reason::from)
+                    .map_err(fail)
+            };
+            entries.push(decode().index(position)?);
+        }
+        tansy_core::ListMetadata::new(&entries)
+            .map_err(Reason::from)
+            .map_err(fail)
+    }
+
     /// A hover or pressed overlay: the `Style` shape, stored boxed only when non-empty.
     fn overlay(&self, value: Value<'_>) -> Result<Overlay, DecodeError> {
         self.style(value).map(Overlay::new)
@@ -2466,6 +2525,7 @@ pub(crate) fn acknowledgement(
         keys,
         text_left: 0,
         image_left: 0,
+        metadata_left: std::cell::Cell::new(0),
     };
     let object = decoder
         .fields(value, &[&keys.version])
@@ -2491,6 +2551,7 @@ fn batch_impl<const STRICT: bool>(value: Value<'_>, keys: &Keys) -> Result<Batch
         keys,
         text_left: MAX_BATCH_TEXT_BYTES,
         image_left: tansy_core::MAX_BATCH_IMAGE_BYTES,
+        metadata_left: std::cell::Cell::new(tansy_core::MAX_BATCH_LIST_METADATA_ENTRIES),
     };
     let object = decoder.fields(value, &[&keys.version, &keys.ops])?;
     let version = version(decoder.get(&object, &keys.version)?).field("version")?;

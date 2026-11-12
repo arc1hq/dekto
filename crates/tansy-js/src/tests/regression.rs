@@ -109,6 +109,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
             high_water: Some(id),
         },
         Reason::ListRows { id },
+        Reason::ListMetadata { id },
         Reason::Missing { id },
         Reason::Kind { id },
         Reason::Attached { id, parent },
@@ -117,6 +118,9 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
         Reason::NotChild { parent, child: id },
     ];
     for resource in [
+        Resource::ListMetadataEntries,
+        Resource::BatchListMetadataEntries,
+        Resource::TotalListMetadataEntries,
         Resource::Depth,
         Resource::Nodes,
         Resource::Ops,

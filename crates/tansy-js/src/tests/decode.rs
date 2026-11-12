@@ -1348,3 +1348,42 @@ fn inset_and_position_decode_errors_name_their_path_and_send_nothing() -> TestRe
     }
     Ok(())
 }
+
+#[test]
+fn metadata_live_arrays_check_length_and_batch_budget_before_entry_getters() -> TestResult {
+    for expression in [
+        format!("Array({})", tansy_core::MAX_LIST_METADATA_ENTRIES + 1),
+        "new Proxy([], {get(target, key) {if(key === 'length') return 65537; return Reflect.get(target,key)}})".to_owned(),
+    ] {
+        let outputs = evaluate(&format!("__tansy.acknowledge({{version:__tansy.startup.version}});const entries={expression};Object.defineProperty(entries,'0',{{get(){{console.log('entry accessed');throw Error('entry')}}}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',item_extent:20,row_metadata:entries}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}"))?;
+        assert_eq!(console_text(&outputs), ["true"]);
+        assert!(outputs.iter().all(|output| !matches!(output, Output::Batch(_))));
+    }
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version});const entries=Array.from({length:65536},(_,index)=>({index,kind:'header'}));const hostile=Array(65536);Object.defineProperty(hostile,'0',{get(){console.log('entry accessed');throw Error('entry')}});const config=table=>({axis:'vertical',item_extent:20,row_metadata:table});const patch=table=>({op:'patch',id:65536,props:{list:{set:config(table)}}});try{__tansy.commit({version:__tansy.startup.version,ops:[patch(entries),patch(entries),patch(entries),patch(entries),patch(hostile)]})}catch(error){console.log(error instanceof TypeError,error.message.includes('batch_list_metadata_entries'))}",
+    )?;
+    assert_eq!(console_text(&outputs), ["true true"]);
+    Ok(())
+}
+
+#[test]
+fn metadata_live_rejects_hostile_entries_and_nonfinite_values() -> TestResult {
+    for expression in [
+        "[{get index(){throw Error('hostile')},kind:'header'}]",
+        "[{index:NaN,kind:'header'}]",
+        "[{index:Infinity,kind:'header'}]",
+        "[{index:0,kind:'header',sticky:undefined}]",
+        "[{index:0,kind:'header'}, {index:0,kind:'header'}]",
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',item_extent:20,row_metadata:{expression}}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
+        ))?;
+        assert_eq!(console_text(&outputs), ["true"]);
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_)))
+        );
+    }
+    Ok(())
+}

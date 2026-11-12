@@ -664,7 +664,7 @@ fn estimated_list_flat_wire_is_strict_and_round_trips() {
     let config: ListConfig = serde_json::from_value(wire.clone()).unwrap();
     assert!(matches!(config.extent, ListExtent::Estimated(_)));
     assert_eq!(serde_json::to_value(config).unwrap(), wire);
-    assert_eq!(size_of::<ListConfig>(), 40);
+    assert_eq!(size_of::<ListConfig>(), 56);
     // Protocol v20's out-of-line layer adds one pointer to each record.
     assert_eq!(size_of::<Op>(), 128);
     assert_eq!(size_of::<Props>(), 64);

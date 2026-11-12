@@ -399,6 +399,7 @@ fn modal_open_cancels_background_windowed_list_tab() -> TestResult {
                 PAGE,
                 Props {
                     list: Some(Box::new(ListConfig {
+                        row_metadata: tansy_core::ListMetadata::default(),
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),

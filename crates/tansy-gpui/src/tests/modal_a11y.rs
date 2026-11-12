@@ -317,6 +317,7 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
     let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let list = Props {
         list: Some(Box::new(ListConfig {
+            row_metadata: tansy_core::ListMetadata::default(),
             windowed: true,
             axis: ListAxis::Vertical,
             extent: ListExtent::Fixed(ItemExtent::new(20.0)?),

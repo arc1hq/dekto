@@ -452,6 +452,7 @@ fn serde_wire_keeps_input_fields_flat_and_allocates_only_when_one_changes() -> T
 fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
     let id = NodeId::new(FIRST_NODE_ID)?;
     let list = ListConfig {
+        row_metadata: tansy_core::ListMetadata::default(),
         windowed: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0)?),

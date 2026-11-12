@@ -584,6 +584,7 @@ fn text_wire_shape_has_no_scroll() {
 fn rust_text_cannot_carry_or_patch_list() {
     let node = id(65536);
     let config = ListConfig {
+        row_metadata: tansy_core::ListMetadata::default(),
         windowed: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0).unwrap()),
@@ -595,7 +596,7 @@ fn rust_text_cannot_carry_or_patch_list() {
         ops: vec![Op::Create {
             id: node,
             kind: Kind::Text(Props {
-                list: Some(Box::new(config)),
+                list: Some(Box::new(config.clone())),
                 ..Props::default()
             }),
         }],

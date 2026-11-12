@@ -10,6 +10,7 @@ const ROW: u64 = 65_537;
 
 fn config(windowed: bool) -> Result<ListConfig, tansy_core::ValueError> {
     Ok(ListConfig {
+        row_metadata: tansy_core::ListMetadata::default(),
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(10.0)?),
         overscan: None,

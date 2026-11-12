@@ -1,4 +1,4 @@
-# Tansy protocol version 22
+# Tansy protocol version 23
 
 ## Ownership and transport
 
@@ -216,6 +216,27 @@ A Rust-built Text with a list, or a non-keep list patch on Text, fails apply
 with `kind`. Omitted list means ordinary View; patches use `keep`, `reset`
 (removes the list) or `{"set":CONFIG}`. A real retained change sets the `list`
 change-set flag.
+
+Version 23 adds optional `row_metadata` to both fixed and estimated declarations,
+in mounted and windowed mode. Entries are exact `{index,kind,sticky?}` objects:
+`index` is a u32 below `MAX_LIST_COUNT` (2^24), and entries must be strictly
+increasing and unique. `kind` is `item`, `header` or `decoration`. Present `sticky`
+must be exactly `true`; absence means false. An explicit `item` must stick;
+`decoration` cannot stick; `header` may be nonsticky. Unknown keys and explicit
+null/undefined are rejected. Unspecified rows are ordinary nonsticky items.
+An empty array canonicalizes to absence. A list patch replaces the whole table;
+leaving `row_metadata` out removes it. JS suppresses canonically unchanged tables.
+
+A table has at most 65,536 entries. A batch may submit at most 262,144 entries,
+counting repeated replacements. Live decoding checks both caps before accessing
+entries or allocating their native table. Core stores compact immutable shared
+entries so undo-journal config clones do not duplicate the table.
+
+SEC-1 validates and stores this declaration only. Final row-count validation,
+retained-tree accounting and the reserved `list_metadata {id}` reason are SEC-2.
+Metadata always uses full logical coordinates, independent of `list_rows.mounted`.
+It is not automatically splice-remapped. The renderer currently ignores metadata:
+it adds no sticky placement or accessibility behavior.
 
 A list View is itself the scroll container along `axis`. Combining it with
 `scroll` other than `"none"` is an apply `conflict` error with payload `{id}`.
@@ -1232,17 +1253,20 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name       | Limit                     | Includes                                                                                                                                                              |
-| ----------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| depth             | 256                       | Ancestors between a reachable node and its window root                                                                                                                |
-| nodes             | 100000                    | Roots, attached and detached nodes                                                                                                                                    |
-| ops               | 100000                    | All operations in one batch                                                                                                                                           |
-| text_bytes        | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                      |
-| total_text_bytes  | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels and hints                                                                            |
-| image_bytes       | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                      |
-| batch_image_bytes | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                            |
-| total_image_bytes | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                              |
-| batch_text_bytes  | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label and hint in creates/patches, once per op |
+| Budget name                 | Limit                     | Includes                                                                                                                                                              |
+| --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| list_metadata_entries       | 65536                     | Entries in one sparse table                                                                                                                                           |
+| batch_list_metadata_entries | 262144                    | Submitted entries across creates and replacements                                                                                                                     |
+| total_list_metadata_entries | 262144                    | Reserved retained-tree budget (SEC-2)                                                                                                                                 |
+| depth                       | 256                       | Ancestors between a reachable node and its window root                                                                                                                |
+| nodes                       | 100000                    | Roots, attached and detached nodes                                                                                                                                    |
+| ops                         | 100000                    | All operations in one batch                                                                                                                                           |
+| text_bytes                  | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                      |
+| total_text_bytes            | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels and hints                                                                            |
+| image_bytes                 | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                      |
+| batch_image_bytes           | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                            |
+| total_image_bytes           | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                              |
+| batch_text_bytes            | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label and hint in creates/patches, once per op |
 
 - Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
@@ -1253,32 +1277,32 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":22}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":23}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code            | Level           | Additional reason payload                                                                                                                       | Trigger                                                                                               |
-| --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| list_rows       | op/batch        | id:ID                                                                                                                                           | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                    |
-| image_request   | op              | id:ID                                                                                                                                           | Request decreased or changed source reused its request                                                |
-| slider_mode     | op              | id:ID                                                                                                                                           | Conflicting create values, mounted value patch, or request on uncontrolled Slider                     |
-| slider_revision | op              | id:ID                                                                                                                                           | Ahead, duplicate or exhausted controlled Slider request                                               |
-| slider_range    | op/native       | id:ID                                                                                                                                           | Slider maximum is below minimum; native invalid numeric input                                         |
-| image_source    | op              | id:ID                                                                                                                                           | Required Image source cannot be reset                                                                 |
-| version         | batch           | actual:u32, expected:u32                                                                                                                        | Unsupported batch version                                                                             |
-| limit           | batch/op/native | resource:depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
-| revision        | batch/native    | none                                                                                                                                            | Revision cannot increment                                                                             |
-| id              | op/native       | id:ID, high_water?:ID                                                                                                                           | Create reserved/not increasing; root registration non-root/duplicate                                  |
-| missing         | op              | id:ID                                                                                                                                           | Reference absent, including retired ID                                                                |
-| kind            | op              | id:ID                                                                                                                                           | Patch root/raw, scroll/list on Text, layer on non-View, text non-raw, destroy root, attach root child |
-| input_mode      | op              | id:ID                                                                                                                                           | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
-| input_text      | op              | id:ID                                                                                                                                           | Input text or selection violates line-separator, UTF-16 length or scalar-boundary constraints         |
-| input_revision  | op              | id:ID                                                                                                                                           | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
-| conflict        | op              | id:ID                                                                                                                                           | View has both list and non-none scroll after a create or patch                                        |
-| attached        | op              | id:ID, parent:ID                                                                                                                                | Attach/destroy requires detached target                                                               |
-| child_kind      | op              | parent:ID, child:ID                                                                                                                             | Matrix violation, or a layer View attached or patched under a non-root                                |
-| cycle           | op              | parent:ID, child:ID                                                                                                                             | Attachment creates cycle                                                                              |
-| not_child       | op              | parent:ID, child:ID                                                                                                                             | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
+| code            | Level           | Additional reason payload                                                                                                                                                                                                     | Trigger                                                                                               |
+| --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| list_rows       | op/batch        | id:ID                                                                                                                                                                                                                         | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                    |
+| image_request   | op              | id:ID                                                                                                                                                                                                                         | Request decreased or changed source reused its request                                                |
+| slider_mode     | op              | id:ID                                                                                                                                                                                                                         | Conflicting create values, mounted value patch, or request on uncontrolled Slider                     |
+| slider_revision | op              | id:ID                                                                                                                                                                                                                         | Ahead, duplicate or exhausted controlled Slider request                                               |
+| slider_range    | op/native       | id:ID                                                                                                                                                                                                                         | Slider maximum is below minimum; native invalid numeric input                                         |
+| image_source    | op              | id:ID                                                                                                                                                                                                                         | Required Image source cannot be reset                                                                 |
+| version         | batch           | actual:u32, expected:u32                                                                                                                                                                                                      | Unsupported batch version                                                                             |
+| limit           | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
+| revision        | batch/native    | none                                                                                                                                                                                                                          | Revision cannot increment                                                                             |
+| id              | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                         | Create reserved/not increasing; root registration non-root/duplicate                                  |
+| missing         | op              | id:ID                                                                                                                                                                                                                         | Reference absent, including retired ID                                                                |
+| kind            | op              | id:ID                                                                                                                                                                                                                         | Patch root/raw, scroll/list on Text, layer on non-View, text non-raw, destroy root, attach root child |
+| input_mode      | op              | id:ID                                                                                                                                                                                                                         | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
+| input_text      | op              | id:ID                                                                                                                                                                                                                         | Input text or selection violates line-separator, UTF-16 length or scalar-boundary constraints         |
+| input_revision  | op              | id:ID                                                                                                                                                                                                                         | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
+| conflict        | op              | id:ID                                                                                                                                                                                                                         | View has both list and non-none scroll after a create or patch                                        |
+| attached        | op              | id:ID, parent:ID                                                                                                                                                                                                              | Attach/destroy requires detached target                                                               |
+| child_kind      | op              | parent:ID, child:ID                                                                                                                                                                                                           | Matrix violation, or a layer View attached or patched under a non-root                                |
+| cycle           | op              | parent:ID, child:ID                                                                                                                                                                                                           | Attachment creates cycle                                                                              |
+| not_child       | op              | parent:ID, child:ID                                                                                                                                                                                                           | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 `input_mode` (op, id) rejects mixed or changed input modes; `input_text` (op, id) rejects line-separator, UTF-16 length or selection-boundary constraints; `input_revision` (op, id) rejects a `set_input_state` revision JS cannot have observed. Per-string/aggregate byte excesses retain the standard `limit` code.
@@ -1358,3 +1382,9 @@ Version 20 adds the retained, patchable, View-only `layer` declaration (`modal` 
 Version 21 adds the creation-fixed optional `multiline` TextInput config, bounded visible line declarations, LF text in multiline mode and mode-aware native separator normalization. Controlled revisions, selections, events and byte budgets are unchanged. Renderer wrapping, multiline key handling and the public JS component API follow in later stages.
 
 Version 22 adds the `position` (`relative` or `absolute`) and `inset` Style fields, with the signed SignedLength value (points, percent or auto; finite, magnitude at most 2^24), in every style and overlay. JS adds `position`, `top`, `right`, `bottom`, `left` and the `inset` shorthand and sends complete four-edge tuples. No new ops, errors, events or change-set flags: both fields set `NodeChange::layout_style`. The renderer maps both to Taffy (no wire change).
+
+Version 23 adds bounded sparse `row_metadata` on every list declaration, compact
+shared core storage, submitted-entry accounting and strict entry validation.
+It reserves `list_metadata {id}` and the retained metadata budget for SEC-2's
+final-count and retained-tree validation. Renderer and public component support
+follow separately; no new op or event is introduced.

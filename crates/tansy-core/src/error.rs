@@ -5,6 +5,12 @@ use crate::NodeId;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Resource {
+    /// Entries in one list metadata table.
+    ListMetadataEntries,
+    /// Submitted metadata entries, including replacements.
+    BatchListMetadataEntries,
+    /// Reserved retained metadata entry budget.
+    TotalListMetadataEntries,
     /// Bytes in one image source.
     ImageBytes,
     /// Source bytes carried by a batch.
@@ -28,6 +34,9 @@ pub enum Resource {
 impl std::fmt::Display for Resource {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::ListMetadataEntries => "list_metadata_entries",
+            Self::BatchListMetadataEntries => "batch_list_metadata_entries",
+            Self::TotalListMetadataEntries => "total_list_metadata_entries",
             Self::ImageBytes => "image_bytes",
             Self::BatchImageBytes => "batch_image_bytes",
             Self::TotalImageBytes => "total_image_bytes",
@@ -49,6 +58,12 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Reserved final list metadata/count mismatch (validated in SEC-2).
+    #[error("invalid list metadata at {id:?}")]
+    ListMetadata {
+        /// Rejected list.
+        id: NodeId,
+    },
     /// Invalid windowed rows revision, splice, run or final child binding.
     #[error("invalid list rows at {id:?}")]
     ListRows {

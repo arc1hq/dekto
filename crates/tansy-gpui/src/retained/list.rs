@@ -168,11 +168,29 @@ pub(super) struct Windowed {
     /// Bounded by mounted children, for focus/hit coordinate conversion only.
     identities: HashMap<NodeId, LogicalRow>,
     geometry: Option<anchor::Geometry>,
-    config: tansy_core::ListConfig,
+    config: WindowedConfig,
     direction: i8,
     shown: bool,
     request_viewport: f64,
     last_posted: Option<PostedRange>,
+}
+
+// Metadata has no renderer behavior yet; retain only the existing geometry declaration.
+#[derive(Clone, Copy, PartialEq)]
+struct WindowedConfig {
+    axis: ListAxis,
+    extent: tansy_core::ListExtent,
+    overscan: Option<tansy_core::Overscan>,
+}
+
+impl From<&tansy_core::ListConfig> for WindowedConfig {
+    fn from(config: &tansy_core::ListConfig) -> Self {
+        Self {
+            axis: config.axis,
+            extent: config.extent,
+            overscan: config.overscan,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -190,7 +208,7 @@ fn live_axis(tree: &Tree, id: NodeId) -> ListAxis {
 }
 
 impl Windowed {
-    fn new(config: tansy_core::ListConfig, count: u32) -> Self {
+    fn new(config: WindowedConfig, count: u32) -> Self {
         Self {
             axis: config.axis,
             rows: core_invariant(LogicalRows::new(count, config.extent.get())),
@@ -430,8 +448,8 @@ fn bound_row(state: &Windowed, id: NodeId) -> LogicalRow {
 
 /// Whether a windowed list's rows take measured extents (an estimate) or the
 /// declared fixed extent.
-fn measured_extent(config: &tansy_core::ListConfig) -> bool {
-    matches!(config.extent, tansy_core::ListExtent::Estimated(_))
+fn measured_extent(extent: tansy_core::ListExtent) -> bool {
+    matches!(extent, tansy_core::ListExtent::Estimated(_))
 }
 
 fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
@@ -906,11 +924,9 @@ impl Renderer {
         };
         // Fixed and measured logical rows mean different things, so switching discards
         // every remembered extent and the offset, as a toggle does.
-        if self
-            .windowed_lists
-            .get(&node.id())
-            .is_some_and(|state| measured_extent(&state.config) != measured_extent(config))
-        {
+        if self.windowed_lists.get(&node.id()).is_some_and(|state| {
+            measured_extent(state.config.extent) != measured_extent(config.extent)
+        }) {
             self.windowed_lists.remove(&node.id());
         }
         let declaration = tree
@@ -925,12 +941,15 @@ impl Renderer {
         let splices = if fresh { &[] } else { splices };
         let mut state = self.windowed_lists.remove(&node.id()).unwrap_or_else(|| {
             self.reset_list_offset(node.id());
-            Windowed::new(*config, declaration.count())
+            Windowed::new(WindowedConfig::from(config), declaration.count())
         });
-        debug_assert_eq!(measured_extent(&state.config), measured_extent(config));
-        if state.config != *config {
+        debug_assert_eq!(
+            measured_extent(state.config.extent),
+            measured_extent(config.extent)
+        );
+        if state.config != WindowedConfig::from(config) {
             state.last_posted = None;
-            state.config = *config;
+            state.config = WindowedConfig::from(config);
         }
         if state.axis != config.axis {
             self.reset_list_offset(node.id());

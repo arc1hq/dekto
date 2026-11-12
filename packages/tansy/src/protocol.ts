@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 22 as const;
+export const PROTOCOL_VERSION = 23 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -70,10 +70,23 @@ export interface Accessibility {
   hidden?: boolean;
   state?: AccessibilityState;
 }
+/** Sparse logical row classification. Ordinary explicit items must stick. */
+export type ListRowMetadata = { index: number } & (
+  | { kind: "item"; sticky: true }
+  | { kind: "header"; sticky?: true }
+  | { kind: "decoration"; sticky?: never }
+);
+/** Maximum entries per list metadata declaration. */
+export const MAX_LIST_METADATA_ENTRIES = 65_536;
+/** Submitted entries per batch, counting repeated replacements. */
+export const MAX_BATCH_LIST_METADATA_ENTRIES = 262_144;
+/** Reserved retained-tree metadata budget, enforced by SEC-2. */
+export const MAX_TOTAL_LIST_METADATA_ENTRIES = 262_144;
 /** Exclusive fixed or naturally measured native list declaration. */
 export type ListConfig = {
   axis: "vertical" | "horizontal";
   windowed?: true;
+  row_metadata?: ListRowMetadata[];
   overscan?: number;
 } & (
   | { item_extent: number; estimated_item_extent?: never }
@@ -471,6 +484,9 @@ export type Reason =
         | "batch_text_bytes"
         | "image_bytes"
         | "batch_image_bytes"
+        | "list_metadata_entries"
+        | "batch_list_metadata_entries"
+        | "total_list_metadata_entries"
         | "total_image_bytes";
       limit: number;
       value: number;
@@ -486,6 +502,7 @@ export type Reason =
         | "slider_mode"
         | "slider_revision"
         | "list_rows"
+        | "list_metadata"
         | "input_mode"
         | "input_text"
         | "input_revision"

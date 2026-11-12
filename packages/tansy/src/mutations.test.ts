@@ -374,3 +374,39 @@ test("a destroyed windowed list cannot leave a pending rows declaration", () => 
   emitter.flush();
   expect(batches[0]?.ops.some((op) => op.op === "list_rows")).toBe(false);
 });
+
+test("list metadata equality suppresses equivalent tables, replaces and removes tables", () => {
+  const { emitter, root, batches } = harness();
+  const list = {
+    axis: "vertical",
+    item_extent: 20,
+    row_metadata: [{ index: 0, kind: "header", sticky: true }],
+  } as const;
+  const initial = { list: { ...list, row_metadata: [...list.row_metadata] } };
+  const parent = makeElement("View", initial);
+  emitter.place(root, parent);
+  emitter.flush();
+  const equivalent = {
+    list: { ...list, row_metadata: [...list.row_metadata] },
+  };
+  emitter.update(parent, "View", parent.props, equivalent);
+  emitter.flush();
+  expect(batches).toHaveLength(1);
+  const changed = {
+    list: { ...list, row_metadata: [{ index: 1, kind: "header" as const }] },
+  };
+  emitter.update(parent, "View", parent.props, changed);
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { list: { set: changed.list } } },
+  ]);
+  const empty = { list: { ...list, row_metadata: [] } };
+  emitter.update(parent, "View", parent.props, empty);
+  emitter.flush();
+  expect(batches).toHaveLength(3);
+  emitter.update(parent, "View", parent.props, {
+    list: { axis: "vertical", item_extent: 20 },
+  });
+  emitter.flush();
+  expect(batches).toHaveLength(3);
+});

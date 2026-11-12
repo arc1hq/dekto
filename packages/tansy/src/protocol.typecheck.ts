@@ -594,3 +594,38 @@ export type MultilineTypeChecks = [
   >,
   Reject<{ enter: "other" } extends Wire.Multiline ? true : false>,
 ];
+
+/** Explicit item metadata must stick; decorations never stick. */
+export type RowMetadataChecks = [
+  Assert<
+    { index: number; kind: "header" } extends Wire.ListRowMetadata
+      ? true
+      : false
+  >,
+  Assert<
+    { index: number; kind: "item"; sticky: true } extends Wire.ListRowMetadata
+      ? true
+      : false
+  >,
+  Reject<
+    { index: number; kind: "item" } extends Wire.ListRowMetadata ? true : false
+  >,
+  Reject<
+    {
+      index: number;
+      kind: "decoration";
+      sticky: true;
+    } extends Wire.ListRowMetadata
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      index: number;
+      kind: "header";
+      sticky: false;
+    } extends Wire.ListRowMetadata
+      ? true
+      : false
+  >,
+];

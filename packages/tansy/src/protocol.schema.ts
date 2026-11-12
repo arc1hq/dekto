@@ -2,10 +2,12 @@ import { z } from "zod";
 /** Every wire change requires a matching native version. */
 import {
   MAX_ACCESSIBILITY_TEXT_BYTES,
+  MAX_BATCH_LIST_METADATA_ENTRIES,
   MAX_IMAGE_DATA_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
   MAX_LIST_COUNT,
+  MAX_LIST_METADATA_ENTRIES,
   MAX_LIST_RUNS,
   MAX_LIST_SPLICES,
   MAX_REQUEST_ROWS,
@@ -45,6 +47,43 @@ export const fontWeight = z.enum(["normal", "medium", "bold"]);
 export const overflow = z.enum(["visible", "hidden"]);
 export const scroll = z.enum(["none", "vertical", "horizontal", "both"]);
 const listIndex = z.int().min(0).max(0xffffffff);
+export const rowMetadata = z
+  .array(
+    z.union([
+      z.strictObject({
+        index: z
+          .int()
+          .min(0)
+          .max(MAX_LIST_COUNT - 1),
+        kind: z.literal("item"),
+        sticky: z.literal(true),
+      }),
+      z
+        .strictObject({
+          index: z
+            .int()
+            .min(0)
+            .max(MAX_LIST_COUNT - 1),
+          kind: z.literal("header"),
+          sticky: z.literal(true).optional(),
+        })
+        .refine((value) => !("sticky" in value) || value.sticky === true),
+      z.strictObject({
+        index: z
+          .int()
+          .min(0)
+          .max(MAX_LIST_COUNT - 1),
+        kind: z.literal("decoration"),
+      }),
+    ]),
+  )
+  .max(MAX_LIST_METADATA_ENTRIES)
+  .refine((entries) =>
+    entries.every(
+      (entry, index) =>
+        index === 0 || (entries[index - 1]?.index ?? Infinity) < entry.index,
+    ),
+  );
 export const list = z.union([
   z
     .strictObject({
@@ -52,11 +91,13 @@ export const list = z.union([
       item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
       overscan: nonnegative.optional(),
       windowed: z.literal(true).optional(),
+      row_metadata: rowMetadata.optional(),
     })
     .refine(
       (value) =>
         (!("overscan" in value) || value.overscan !== undefined) &&
-        (!("windowed" in value) || value.windowed !== undefined),
+        (!("windowed" in value) || value.windowed !== undefined) &&
+        (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
   z
     .strictObject({
@@ -64,11 +105,13 @@ export const list = z.union([
       estimated_item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
       overscan: nonnegative.optional(),
       windowed: z.literal(true).optional(),
+      row_metadata: rowMetadata.optional(),
     })
     .refine(
       (value) =>
         (!("overscan" in value) || value.overscan !== undefined) &&
-        (!("windowed" in value) || value.windowed !== undefined),
+        (!("windowed" in value) || value.windowed !== undefined) &&
+        (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
 ]);
 export const cursor = z.enum(["default", "pointer", "text"]);
@@ -451,10 +494,25 @@ export const op = z.union([
   setInputState,
 ]);
 /** Exact wire decoder; numeric validity is checked here, arena semantics in Rust. */
-export const batchSchema = z.strictObject({
-  version: z.number().int().min(0).max(4294967295),
-  ops: z.array(op),
-});
+export const batchSchema = z
+  .strictObject({
+    version: z.number().int().min(0).max(4294967295),
+    ops: z.array(op),
+  })
+  .refine((batch) => {
+    let entries = 0;
+    for (const operation of batch.ops) {
+      if (operation.op === "create" && "view" in operation.kind)
+        entries += operation.kind.view.list?.row_metadata?.length ?? 0;
+      if (
+        operation.op === "patch" &&
+        operation.props.list &&
+        typeof operation.props.list === "object"
+      )
+        entries += operation.props.list.set.row_metadata?.length ?? 0;
+    }
+    return entries <= MAX_BATCH_LIST_METADATA_ENTRIES;
+  });
 export const startupSchema = z.strictObject({
   version: z.number().int().min(0).max(4294967295),
   roots: z.array(id),
@@ -617,6 +675,9 @@ export const reasonSchema = z.union([
       "batch_text_bytes",
       "image_bytes",
       "batch_image_bytes",
+      "list_metadata_entries",
+      "batch_list_metadata_entries",
+      "total_list_metadata_entries",
       "total_image_bytes",
     ]),
     limit: z.int().nonnegative(),
@@ -631,6 +692,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("slider_mode"), id }),
   z.strictObject({ code: z.literal("slider_revision"), id }),
   z.strictObject({ code: z.literal("list_rows"), id }),
+  z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({
     code: z.enum([

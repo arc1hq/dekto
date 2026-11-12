@@ -521,7 +521,7 @@ fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
 /// nothing sends no batch; an empty batch is legal and still advances the revision.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "serde", serde(from = "BatchWire"))]
 pub struct Batch {
     /// Must equal `PROTOCOL_VERSION`.
     pub version: u32,
@@ -1399,10 +1399,12 @@ impl ListExtent {
 }
 
 /// Validated list declaration; offsets and measurements remain native state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "ListWire", into = "ListWire"))]
 pub struct ListConfig {
+    /// Sparse immutable row classifications, empty when absent.
+    pub row_metadata: crate::ListMetadata,
     /// Mount only the logical rows declared by `list_rows`.
     pub windowed: bool,
     /// Axis along which rows advance and scroll.
@@ -1427,6 +1429,8 @@ enum ListWire {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixedListWire {
+    #[serde(default, skip_serializing_if = "crate::ListMetadata::is_empty")]
+    row_metadata: crate::ListMetadata,
     #[serde(
         default,
         skip_serializing_if = "std::ops::Not::not",
@@ -1447,6 +1451,8 @@ struct FixedListWire {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EstimatedListWire {
+    #[serde(default, skip_serializing_if = "crate::ListMetadata::is_empty")]
+    row_metadata: crate::ListMetadata,
     #[serde(
         default,
         skip_serializing_if = "std::ops::Not::not",
@@ -1468,12 +1474,14 @@ impl From<ListWire> for ListConfig {
     fn from(value: ListWire) -> Self {
         match value {
             ListWire::Fixed(value) => Self {
+                row_metadata: value.row_metadata,
                 axis: value.axis,
                 extent: ListExtent::Fixed(value.item_extent),
                 overscan: value.overscan,
                 windowed: value.windowed,
             },
             ListWire::Estimated(value) => Self {
+                row_metadata: value.row_metadata,
                 axis: value.axis,
                 extent: ListExtent::Estimated(value.estimated_item_extent),
                 overscan: value.overscan,
@@ -1488,12 +1496,14 @@ impl From<ListConfig> for ListWire {
     fn from(value: ListConfig) -> Self {
         match value.extent {
             ListExtent::Fixed(item_extent) => Self::Fixed(FixedListWire {
+                row_metadata: value.row_metadata,
                 axis: value.axis,
                 item_extent,
                 overscan: value.overscan,
                 windowed: value.windowed,
             }),
             ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
+                row_metadata: value.row_metadata,
                 axis: value.axis,
                 estimated_item_extent,
                 overscan: value.overscan,
@@ -2373,4 +2383,67 @@ fn decode_windowed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
     } else {
         Err(serde::de::Error::custom("windowed must be true or absent"))
     }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchWire {
+    version: u32,
+    #[serde(deserialize_with = "decode_batch_ops")]
+    ops: Vec<Op>,
+}
+
+#[cfg(feature = "serde")]
+impl From<BatchWire> for Batch {
+    fn from(wire: BatchWire) -> Self {
+        Self {
+            version: wire.version,
+            ops: wire.ops,
+        }
+    }
+}
+
+pub(crate) fn submitted_metadata_entries(op: &Op) -> usize {
+    let config = match op {
+        Op::Create {
+            kind: Kind::View(props),
+            ..
+        } => props.list.as_deref(),
+        Op::Patch { props, .. } => props.list.as_deref().and_then(|patch| match patch {
+            Patch::Set(config) => Some(config),
+            Patch::Keep | Patch::Reset => None,
+        }),
+        _ => None,
+    };
+    config.map_or(0, |config| config.row_metadata.entries().len())
+}
+
+#[cfg(feature = "serde")]
+fn decode_batch_ops<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Op>, D::Error> {
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = Vec<Op>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("operations within the submitted metadata budget")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut ops = Vec::new();
+            let mut entries = 0usize;
+            while let Some(op) = sequence.next_element::<Op>()? {
+                entries = entries.saturating_add(submitted_metadata_entries(&op));
+                if entries > crate::MAX_BATCH_LIST_METADATA_ENTRIES {
+                    return Err(serde::de::Error::custom(crate::ValueError::ListMetadata));
+                }
+                ops.push(op);
+            }
+            Ok(ops)
+        }
+    }
+    deserializer.deserialize_seq(Visitor)
 }

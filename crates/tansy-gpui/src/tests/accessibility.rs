@@ -148,6 +148,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    row_metadata: tansy_core::ListMetadata::default(),
                     windowed: false,
                     axis: ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
@@ -752,6 +753,7 @@ const TEXT_RAW: u64 = 400_000;
 
 fn list_config(extent: f64, overscan: Option<f64>) -> Result<ListConfig, Box<dyn Error>> {
     Ok(ListConfig {
+        row_metadata: tansy_core::ListMetadata::default(),
         windowed: false,
         axis: ListAxis::Vertical,
         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),

@@ -1,0 +1,1210 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "header",
+                      "sticky": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "header",
+                      "sticky": null
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "header",
+                      "extra": 0
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "unknown"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "item"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "decoration",
+                      "sticky": true
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 16777216,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": -1,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0.5,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 1,
+                      "kind": "header"
+                    },
+                    {
+                      "index": 0,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "header"
+                    },
+                    {
+                      "index": 0,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "header",
+                      "sticky": true
+                    },
+                    {
+                      "index": 1,
+                      "kind": "decoration"
+                    },
+                    {
+                      "index": 2,
+                      "kind": "item",
+                      "sticky": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65537
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65538
+          },
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65539
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20.0,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": [65537, 65538, 65539]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65540,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "estimated_item_extent": 20.0,
+                  "windowed": true,
+                  "row_metadata": [
+                    {
+                      "index": 0,
+                      "kind": "header",
+                      "sticky": true
+                    },
+                    {
+                      "index": 1,
+                      "kind": "decoration"
+                    },
+                    {
+                      "index": 2,
+                      "kind": "item",
+                      "sticky": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "op": "list_rows",
+            "id": 65540,
+            "revision": 1,
+            "count": 3,
+            "mounted": [],
+            "splices": [
+              {
+                "at": 0,
+                "remove": 0,
+                "insert": 3
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20.0,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": [65537, 65538, 65539]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 20.0,
+                "windowed": true,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 1,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "id": 70000
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "missing",
+          "id": 70000
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": []
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20.0,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": [65537, 65538, 65539]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 20.0,
+                "windowed": true,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 1,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20.0,
+                "row_metadata": [
+                  {
+                    "index": 1,
+                    "kind": "header"
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": [65537, 65538, 65539]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 20.0,
+                "windowed": true,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": []
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20.0
+              }
+            }
+          },
+          "parent": null,
+          "children": [65537, 65538, 65539]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 20.0,
+                "windowed": true,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "item_extent": 20.0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20.0
+              }
+            }
+          },
+          "parent": null,
+          "children": [65537, 65538, 65539]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 20.0,
+                "windowed": true,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 1,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 2,
+                    "kind": "item",
+                    "sticky": true
+                  }
+                ]
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

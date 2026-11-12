@@ -12,6 +12,9 @@ pub enum ValueError {
     /// Invalid windowed rows wire shape or bound.
     #[error("invalid list rows declaration")]
     ListRows,
+    /// Invalid sparse list metadata.
+    #[error("invalid list metadata")]
+    ListMetadata,
     /// A transition duration must be whole milliseconds in the supported range.
     #[error("transition_duration: {value} must be an integer in 0..={max}", max = MAX_TRANSITION_DURATION_MS)]
     TransitionDuration {

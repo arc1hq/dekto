@@ -747,8 +747,10 @@ impl Tree {
         let mut creates = 0usize;
         let mut created_images = false;
         let mut image_bytes = 0usize;
+        let mut metadata_entries = 0usize;
         for op in &batch.ops {
             charge_batch_image(op, &mut image_bytes).map_err(fail)?;
+            charge_batch_metadata(op, &mut metadata_entries).map_err(fail)?;
             creates += usize::from(matches!(op, Op::Create { .. }));
             created_images |= matches!(
                 op,
@@ -2685,6 +2687,7 @@ mod tests {
         for count in [2_000_u32, 20_000] {
             let mut tree = Tree::new();
             let config = crate::ListConfig {
+                row_metadata: crate::ListMetadata::default(),
                 windowed: true,
                 axis: crate::ListAxis::Vertical,
                 extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
@@ -2693,7 +2696,7 @@ mod tests {
             let mut ops = vec![Op::Create {
                 id: list,
                 kind: Kind::View(Props {
-                    list: Some(Box::new(config)),
+                    list: Some(Box::new(config.clone())),
                     ..Props::default()
                 }),
             }];
@@ -2751,6 +2754,7 @@ mod tests {
         let list = NodeId::new(FIRST_NODE_ID)?;
         for count in [100_u32, 2_000] {
             let config = crate::ListConfig {
+                row_metadata: crate::ListMetadata::default(),
                 windowed: false,
                 axis: crate::ListAxis::Vertical,
                 extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
@@ -2760,7 +2764,7 @@ mod tests {
             let mut ops = vec![Op::Create {
                 id: list,
                 kind: Kind::View(Props {
-                    list: Some(Box::new(config)),
+                    list: Some(Box::new(config.clone())),
                     ..Props::default()
                 }),
             }];
@@ -2789,6 +2793,7 @@ mod tests {
                             id: list,
                             props: crate::PropsPatch {
                                 list: Some(Box::new(Patch::Set(crate::ListConfig {
+                                    row_metadata: crate::ListMetadata::default(),
                                     windowed,
                                     ..config
                                 }))),
@@ -3168,4 +3173,14 @@ pub enum SliderReply {
     Ack,
     /// A stale request needs the latest native state.
     Resync,
+}
+
+fn charge_batch_metadata(op: &Op, entries: &mut usize) -> Result<(), Reason> {
+    *entries = entries.saturating_add(crate::protocol::submitted_metadata_entries(op));
+    limit(
+        Resource::BatchListMetadataEntries,
+        *entries,
+        crate::MAX_BATCH_LIST_METADATA_ENTRIES,
+    )?;
+    Ok(())
 }
