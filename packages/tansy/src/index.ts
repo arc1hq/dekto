@@ -11,8 +11,19 @@ export {
   Switch,
   type SwitchProps,
 } from "./controls.js";
+export type { ContextMenuRequestEvent } from "./events.js";
 export type { Fatal, Host } from "./host.js";
 export { List, type ListProps } from "./list.js";
+export {
+  Menu,
+  type MenuAlign,
+  type MenuItemProps,
+  type MenuPlacement,
+  type MenuPoint,
+  type MenuProps,
+  type MenuSeparatorProps,
+  type MenuSide,
+} from "./menu.js";
 export { Modal, type ModalProps } from "./modal.js";
 export * from "./protocol.js";
 export type {

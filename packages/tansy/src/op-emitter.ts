@@ -15,7 +15,12 @@ import {
   type TextInputNodeProps,
   type TextSelection,
 } from "./protocol.js";
-import type { HostProps, ListRows } from "./shadow-tree.js";
+import type {
+  AnchorToken,
+  HostLayer,
+  HostProps,
+  ListRows,
+} from "./shadow-tree.js";
 import {
   type ChildNode,
   type ElementNode,
@@ -214,6 +219,45 @@ function warnSlider(instance: SliderNode, props: HostProps): void {
   }
 }
 
+/** Only View and Text carry the wire `context_menu` interest. */
+export function validateContextMenu(type: string, props: HostProps): void {
+  if (props.onContextMenu && type !== "View" && type !== "Text")
+    throw new TypeError(`${type} does not support onContextMenu`);
+}
+
+/** The anchor token of a popover declaration, if it names its anchor by token. */
+function anchorToken(layer: HostLayer | undefined): AnchorToken | undefined {
+  if (!layer || !("popover" in layer)) return undefined;
+  const { anchor } = layer.popover;
+  return "target" in anchor ? anchor : undefined;
+}
+
+/** The wire declaration of `layer`, its anchor token resolved to the anchor's ID. */
+function wireLayer(layer: HostLayer): Layer {
+  if (!("popover" in layer)) return layer;
+  const { anchor } = layer.popover;
+  if (!("target" in anchor)) return { popover: { ...layer.popover, anchor } };
+  // Menu renders its anchor in the same commit as its layer, and a destroyed anchor
+  // keeps its ID, so a token without a created element is a component bug.
+  const id = anchor.target?.id;
+  if (id === undefined || id === null)
+    throw new Error(
+      "Tansy internal invariant: popover anchor token names no created host element",
+    );
+  return { popover: { ...layer.popover, anchor: { node: id } } };
+}
+
+/**
+ * A live popover layer anchored by token: the anchor ID native holds (null when the
+ * declaration must be sent again) and this batch's create or patch props of the layer,
+ * which the flush completes once every host element of the commit has an ID.
+ */
+interface AnchoredLayer {
+  sent: number | null;
+  created: Props | null;
+  patched: PropsPatch | null;
+}
+
 function validateIndicator(props: HostProps): void {
   if (props.children !== undefined && props.children !== null)
     throw new TypeError("ActivityIndicator cannot contain children");
@@ -239,6 +283,34 @@ export function createEmitter(
   const live = new Map<number, ChildNode>();
   const pendingRows = new Set<ElementNode>();
   const committedRows = new Map<ElementNode, ListRows>();
+  // Visited at every flush: one entry per open token-anchored menu, never per child.
+  const anchored = new Map<ElementNode, AnchoredLayer>();
+  function resolveAnchors(): void {
+    for (const [instance, entry] of anchored) {
+      const layer = instance.props.layer;
+      const token = anchorToken(layer);
+      if (!layer || !token)
+        throw new Error(
+          "Tansy internal invariant: anchored layer lost its anchor token",
+        );
+      const id = token.target?.id ?? null;
+      if (entry.created || entry.sent === null || entry.sent !== id) {
+        // Throws on a token that names no created element, so `id` is not null below.
+        const declaration = wireLayer(layer);
+        if (entry.created) entry.created.layer = declaration;
+        else if (entry.patched) entry.patched.layer = { set: declaration };
+        else
+          ops.push({
+            op: "patch",
+            id: nativeId(instance),
+            props: { layer: { set: declaration } },
+          });
+      }
+      entry.sent = id;
+      entry.created = null;
+      entry.patched = null;
+    }
+  }
   // Defer declarations until every child mutation and list-mode patch is queued.
   // Core validates run totals only after applying the complete atomic batch.
   function emitRows(): void {
@@ -315,6 +387,7 @@ export function createEmitter(
       live.set(nativeId(current), current);
       const props: TextInputNodeProps & Props = {};
       if (current.type !== "Raw") {
+        if (current.props.anchor) current.props.anchor.target = current;
         if (Object.keys(current.style).length) props.style = current.style;
         if (Object.keys(current.hoverStyle).length)
           props.hover_style = current.hoverStyle;
@@ -355,17 +428,27 @@ export function createEmitter(
           if (current.props.onSubmit) props.submit = true;
         }
         if (current.props.onPress) props.press = true;
+        if (current.props.onContextMenu) props.context_menu = true;
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
           props.list = current.props.list;
-        if (current.type === "View" && current.props.layer) {
-          props.layer = current.props.layer;
+        const layer = current.type === "View" ? current.props.layer : undefined;
+        if (layer) {
+          if (anchorToken(layer))
+            anchored.set(current, {
+              sent: null,
+              created: props,
+              patched: null,
+            });
+          else props.layer = wireLayer(layer);
           if (
             process.env.NODE_ENV !== "production" &&
             !current.accessibility?.label
           )
             console.warn(
-              "Modal: set accessibilityLabel so assistive technology can name the dialog",
+              "popover" in layer
+                ? "Menu: set accessibilityLabel so assistive technology can name the menu"
+                : "Modal: set accessibilityLabel so assistive technology can name the dialog",
             );
         }
         const scroll = current.props.scroll ?? "none";
@@ -483,6 +566,7 @@ export function createEmitter(
         throw new Error("Tansy internal invariant: empty traversal");
       if (current.id !== null) live.delete(current.id);
       if (current.type !== "Raw") {
+        anchored.delete(current);
         pendingRows.delete(current);
         committedRows.delete(current);
       }
@@ -522,6 +606,9 @@ export function createEmitter(
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
+    validateContextMenu(instance.type, props);
+    if (props.anchor && props.anchor !== instance.props.anchor)
+      props.anchor.target = instance;
     // Only the internal Layer host type carries a layer, and React never changes a
     // fiber's host type in place.
     if ((props.layer === undefined) !== (instance.props.layer === undefined))
@@ -577,6 +664,8 @@ export function createEmitter(
       Boolean(props.focusable) !== Boolean(instance.props.focusable);
     const pressChanged =
       Boolean(props.onPress) !== Boolean(instance.props.onPress);
+    const contextMenuChanged =
+      Boolean(props.onContextMenu) !== Boolean(instance.props.onContextMenu);
     const hiddenChanged =
       Boolean(props.hidden) !== Boolean(instance.props.hidden);
     const scroll = props.scroll ?? "none";
@@ -707,6 +796,18 @@ export function createEmitter(
         inputPatch.error = { set: Boolean(props.onError) };
     }
     instance.props = props;
+    // A token-anchored layer sends its declaration at flush, with the anchor resolved.
+    let entry = anchored.get(instance);
+    if (instance.id !== null && anchorToken(props.layer)) {
+      if (!entry) {
+        entry = { sent: null, created: null, patched: null };
+        anchored.set(instance, entry);
+      }
+      if (layerChanged) entry.sent = null;
+    } else if (entry) {
+      anchored.delete(instance);
+      entry = undefined;
+    }
     const request =
       instance.type === "TextInput"
         ? inputRequest(instance)
@@ -727,6 +828,7 @@ export function createEmitter(
         focusableChanged ||
         pressedChanged ||
         pressChanged ||
+        contextMenuChanged ||
         hiddenChanged ||
         scrollChanged ||
         listChanged ||
@@ -751,10 +853,14 @@ export function createEmitter(
           ? { set: pressedStyle }
           : "reset";
       if (pressChanged) patch.press = { set: Boolean(props.onPress) };
+      if (contextMenuChanged)
+        patch.context_menu = props.onContextMenu ? { set: true } : "reset";
       if (hiddenChanged)
         patch.hidden = { set: instance.hidden || Boolean(props.hidden) };
       if (listChanged) patch.list = list ? { set: list } : "reset";
-      if (layerChanged && props.layer) patch.layer = { set: props.layer };
+      if (entry) entry.patched = patch;
+      else if (layerChanged && props.layer)
+        patch.layer = { set: wireLayer(props.layer) };
       if (scrollChanged)
         patch.scroll = scroll === "none" ? "reset" : { set: scroll };
       if (accessibilityChanged)
@@ -764,6 +870,7 @@ export function createEmitter(
     if (request && !requestFirst) ops.push(request);
   }
   function flush(): void {
+    resolveAnchors();
     emitRows();
     const batch = ops;
     ops = [];
@@ -810,8 +917,8 @@ function sameRowMetadata(
 
 /** Compare wire declarations without making object identity a native mutation. */
 function equalLayer(
-  left: Layer | undefined,
-  right: Layer | undefined,
+  left: HostLayer | undefined,
+  right: HostLayer | undefined,
 ): boolean {
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
@@ -824,12 +931,17 @@ function equalLayer(
   if (!("popover" in right)) return false;
   const previous = left.popover;
   const next = right.popover;
+  // Tokens compare by identity; the flush resolves a token's anchor ID separately.
+  const before = previous.anchor;
+  const after = next.anchor;
   const anchorEqual =
-    "node" in previous.anchor
-      ? "node" in next.anchor && previous.anchor.node === next.anchor.node
-      : "point" in next.anchor &&
-        previous.anchor.point[0] === next.anchor.point[0] &&
-        previous.anchor.point[1] === next.anchor.point[1];
+    before === after ||
+    ("node" in before
+      ? "node" in after && before.node === after.node
+      : "point" in before &&
+        "point" in after &&
+        before.point[0] === after.point[0] &&
+        before.point[1] === after.point[1]);
   return (
     anchorEqual &&
     previous.side === next.side &&

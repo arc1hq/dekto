@@ -1,0 +1,287 @@
+import {
+  createContext,
+  createElement,
+  Fragment,
+  type ReactNode,
+  useContext,
+  useState,
+} from "react";
+import type { AccessibilityProps } from "./accessibility.js";
+import { RootPortalContext } from "./modal.js";
+import type { AccessibilityState, PopoverLayer } from "./protocol.js";
+import {
+  Pressable,
+  type PressableProps,
+  Text,
+  View,
+  type ViewProps,
+} from "./renderer.js";
+import type { AnchorToken, HostProps } from "./shadow-tree.js";
+import {
+  type StyleInput,
+  StyleSheet,
+  type TextStyle,
+  type ViewStyle,
+} from "./style.js";
+
+export type MenuSide = "top" | "bottom" | "left" | "right";
+export type MenuAlign = "start" | "center" | "end";
+/** `"<side>-<align>"`, or `"<side>"` for the centre of that side. */
+export type MenuPlacement = MenuSide | `${MenuSide}-${MenuAlign}`;
+/** A point in window logical points, such as a context-menu request's page point. */
+export interface MenuPoint {
+  x: number;
+  y: number;
+}
+
+interface MenuOptions extends Pick<AccessibilityProps, "accessibilityLabel"> {
+  children?: ReactNode;
+  /** Whether the menu is open. Only an open menu mounts its layer. Defaults to false. */
+  visible?: boolean;
+  /** Side of the anchor the menu opens on, and its alignment. Defaults to `"bottom-start"`. */
+  placement?: MenuPlacement;
+  /** Gap between the anchor and the menu, from 0 to 2^24 points. Defaults to 0. */
+  offset?: number;
+  /** Makes the menu at least as wide as its anchor (top and bottom sides only). */
+  matchAnchorWidth?: boolean;
+  /**
+   * Called when the open menu should close: Escape, a press outside it, window
+   * deactivation, a lost anchor, or a press on an enabled item (after its `onPress`).
+   */
+  onRequestClose?: () => void;
+  /** Style of the menu box, over the default white bordered box. */
+  style?: StyleInput<ViewStyle>;
+}
+
+export interface MenuProps extends MenuOptions {
+  /**
+   * What the menu opens from: an element, rendered inside one plain anchor View (an
+   * extra flex item of its parent), or a window point, as for a context menu.
+   */
+  anchor: ReactNode | MenuPoint;
+}
+
+/** Internal: a menu anchored to a token one of the caller's own host elements carries. */
+export interface AnchoredMenuProps extends MenuOptions {
+  anchor: AnchorToken | MenuPoint;
+}
+
+export interface MenuItemProps
+  extends Pick<AccessibilityProps, "accessibilityLabel"> {
+  /** The item's text. `children` replaces it for a custom row. */
+  title?: string;
+  children?: ReactNode;
+  /** Called on press, before the menu's `onRequestClose`. */
+  onPress?: () => void;
+  /** Removes press and focus, so keyboard navigation skips the item; drawn faded. */
+  disabled?: boolean;
+  /** Makes the item a `menuitemcheckbox` (or a checked `menuitemradio`) with this state. */
+  checked?: boolean;
+  /** `"menuitemradio"` for one choice of a group; `checked` is then its state. */
+  role?: "menuitemradio";
+  /** Style of the item row, over the default. */
+  style?: StyleInput<ViewStyle>;
+  /** Style of the `title` text. */
+  titleStyle?: StyleInput<TextStyle>;
+}
+
+export interface MenuSeparatorProps {
+  style?: StyleInput<ViewStyle>;
+}
+
+const SIDES: readonly string[] = ["top", "bottom", "left", "right"];
+const ALIGNS: readonly string[] = ["start", "center", "end"];
+const isSide = (value: string | undefined): value is MenuSide =>
+  value !== undefined && SIDES.includes(value);
+const isAlign = (value: string): value is MenuAlign => ALIGNS.includes(value);
+// The wire bound on popover points and offsets.
+const MAX_POINTS = 2 ** 24;
+
+/** Wire side and align of a placement; anything else would fail the whole batch. */
+export function parsePlacement(
+  placement: MenuPlacement,
+): Pick<Required<PopoverLayer>, "side" | "align"> {
+  const parts = typeof placement === "string" ? placement.split("-") : [];
+  const [side, align = "center", ...rest] = parts;
+  if (!isSide(side) || !isAlign(align) || rest.length)
+    throw new TypeError(
+      `Menu placement must be "<side>" or "<side>-<align>" (top|bottom|left|right, start|center|end): ${JSON.stringify(placement)}`,
+    );
+  return { side, align };
+}
+
+function bounded(name: string, value: number, minimum: number): number {
+  if (!(typeof value === "number" && value >= minimum && value <= MAX_POINTS))
+    throw new TypeError(
+      `Menu ${name} must be a number from ${minimum} to 2^24: ${String(value)}`,
+    );
+  return value;
+}
+
+function isPoint(anchor: unknown): anchor is MenuPoint {
+  // A React element, portal, array or promise never has an `x` key.
+  return typeof anchor === "object" && anchor !== null && "x" in anchor;
+}
+
+const newToken = (): AnchorToken => ({ target: null });
+
+/** Internal: a token that lives as long as the calling component. */
+export function useAnchorToken(): AnchorToken {
+  return useState(newToken)[0];
+}
+
+/**
+ * Internal: `props` for a View or Pressable that is itself the anchor `token` names,
+ * so a component can anchor a menu to its own box without a wrapper View.
+ */
+export function anchorProps<Props extends ViewProps | PressableProps>(
+  props: Props,
+  token: AnchorToken,
+): Props {
+  return { ...props, anchor: token };
+}
+
+/** Present inside a menu; `close` is the menu's `onRequestClose`. */
+const MenuContext = createContext<{ close: (() => void) | undefined } | null>(
+  null,
+);
+
+const BORDER = "#c6c6c8";
+
+const styles = StyleSheet.create({
+  menu: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: BORDER,
+    borderRadius: 6,
+    padding: 4,
+    minWidth: 160,
+  },
+  item: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 3,
+    paddingRight: 12,
+    borderRadius: 4,
+  },
+  // Text colour does not inherit from a View, so the highlight keeps dark text.
+  highlight: { backgroundColor: "#d5e3fb" },
+  disabled: { opacity: 0.4 },
+  mark: { width: 20, alignItems: "center" },
+  separator: { height: 1, marginVertical: 4, backgroundColor: BORDER },
+});
+
+/**
+ * Internal: a menu whose anchor is a token or a point. `Menu` renders this, and so can
+ * another package component whose own host element carries the token.
+ */
+export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
+  const portal = useContext(RootPortalContext);
+  if (!portal)
+    throw new Error("Menu must be rendered inside a Tansy createRoot tree");
+  const { anchor, onRequestClose } = props;
+  const host: HostProps = {
+    layer: {
+      popover: {
+        anchor: isPoint(anchor)
+          ? {
+              point: [
+                bounded("anchor x", anchor.x, -MAX_POINTS),
+                bounded("anchor y", anchor.y, -MAX_POINTS),
+              ],
+            }
+          : anchor,
+        ...parsePlacement(props.placement ?? "bottom-start"),
+        offset: bounded("offset", props.offset ?? 0, 0),
+        match_width: props.matchAnchorWidth === true,
+        navigation: "menu",
+      },
+    },
+    style: [styles.menu, props.style],
+    // Native focuses the menu itself on a pointer open, so no item is highlighted.
+    focusable: true,
+  };
+  if (!props.visible) return null;
+  if (props.accessibilityLabel !== undefined)
+    host.accessibilityLabel = props.accessibilityLabel;
+  if (onRequestClose) host.onRequestClose = onRequestClose;
+  return portal(
+    createElement(
+      MenuContext.Provider,
+      { value: { close: onRequestClose } },
+      createElement("Popover", host, props.children),
+    ),
+  );
+}
+
+/**
+ * A dropdown or context menu in a native popover layer above the window. Opening and
+ * closing are one commit each; placement, dismissal and keyboard navigation are native.
+ */
+export function Menu(props: MenuProps): ReactNode {
+  const token = useAnchorToken();
+  const { anchor, ...options } = props;
+  // The menu keeps its place in the tree when the anchor kind changes, so the layer
+  // is patched rather than remounted.
+  const point = isPoint(anchor);
+  return createElement(
+    Fragment,
+    null,
+    point ? null : createElement("View", { anchor: token }, anchor),
+    createElement(AnchoredMenu, { ...options, anchor: point ? anchor : token }),
+  );
+}
+
+/** One choice of a menu: a focusable row highlighted by native focus. */
+function MenuItem(props: MenuItemProps): ReactNode {
+  const menu = useContext(MenuContext);
+  if (!menu) throw new TypeError("Menu.Item must be rendered inside a Menu");
+  const { checked, onPress } = props;
+  const disabled = props.disabled === true;
+  const radio = props.role === "menuitemradio";
+  const state: AccessibilityState = { disabled };
+  if (checked !== undefined || radio) state.checked = checked === true;
+  const row: PressableProps = {
+    style: [styles.item, props.style, disabled && styles.disabled],
+    focusable: !disabled,
+    accessibilityRole: radio
+      ? "menuitemradio"
+      : checked === undefined
+        ? "menuitem"
+        : "menuitemcheckbox",
+    accessibilityState: state,
+  };
+  if (!disabled) {
+    const { close } = menu;
+    row.onPress = () => {
+      onPress?.();
+      close?.();
+    };
+    row.focusStyle = styles.highlight;
+  }
+  if (props.accessibilityLabel !== undefined)
+    row.accessibilityLabel = props.accessibilityLabel;
+  // The mark column is decoration: the checked state is declared on the row.
+  return createElement(
+    Pressable,
+    row,
+    createElement(
+      View,
+      { style: styles.mark, accessibilityElementsHidden: true },
+      checked ? createElement(Text, null, "✓") : null,
+    ),
+    props.children ??
+      createElement(Text, { style: props.titleStyle }, props.title),
+  );
+}
+
+/** A non-focusable line between groups of items. */
+function MenuSeparator(props: MenuSeparatorProps): ReactNode {
+  return createElement(View, {
+    style: [styles.separator, props.style],
+    accessibilityRole: "none",
+  });
+}
+
+Menu.Item = MenuItem;
+Menu.Separator = MenuSeparator;

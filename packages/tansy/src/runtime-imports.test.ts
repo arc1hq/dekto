@@ -46,6 +46,12 @@ test("entry runtime imports stay within declared dependencies", () => {
   ).toEqual([]);
 });
 
+test("Menu reaches only React and the reconciler at runtime", () => {
+  expect(runtimeDependencies(new URL("./menu.ts", import.meta.url))).toEqual(
+    new Set(["react", "react-reconciler"]),
+  );
+});
+
 test("runtime scanner follows validation module into zod", () => {
   expect(
     runtimeDependencies(new URL("./validate.ts", import.meta.url)),

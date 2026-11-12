@@ -3,6 +3,7 @@ import {
   type AccessibilityProps,
   accessibilityDeclaration,
 } from "./accessibility.js";
+import type { ContextMenuRequestEvent } from "./events.js";
 import type { FocusProps } from "./focus-props.js";
 import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
@@ -12,6 +13,7 @@ import type {
   ListConfig,
   ListRun,
   Multiline,
+  PopoverLayer,
   Scroll,
   Style,
   TextSelection,
@@ -30,6 +32,25 @@ export interface ListRows {
 export interface ListRangeRequest extends ListWindow {
   readonly revision: number;
 }
+
+/**
+ * Names the host element a popover is anchored to. The emitter records the latest
+ * created host element carrying it and resolves a popover's anchor to that element's
+ * ID at flush, whatever order React created them in. A destroyed element keeps its
+ * ID, so a menu whose anchor unmounted still names it and native reports it lost.
+ */
+export interface AnchorToken {
+  target: ElementNode | null;
+}
+
+/** A layer declaration as JS components write it: a popover may name its anchor by token. */
+export type HostLayer =
+  | Exclude<Layer, { popover: PopoverLayer }>
+  | {
+      popover: Omit<PopoverLayer, "anchor"> & {
+        anchor: PopoverLayer["anchor"] | AnchorToken;
+      };
+    };
 
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps
@@ -53,6 +74,10 @@ export interface HostProps
   pressedStyle?: StyleInput<ViewStyle | TextStyle>;
   hidden?: boolean;
   onPress?: () => void;
+  /** View and Text only: sets the retained `context_menu` interest while present. */
+  onContextMenu?: (event: ContextMenuRequestEvent) => void;
+  /** Set by Menu (and package components) on the host element a popover anchors to. */
+  anchor?: AnchorToken;
   /** Set by ScrollView on its viewport View; a Text with it is rejected. */
   scroll?: Scroll;
   list?: ListConfig;
@@ -63,11 +88,12 @@ export interface HostProps
    */
   onListRange?: (request: ListRangeRequest) => void;
   /**
-   * Set only by Modal on its internal `Layer` host element, which must be a direct
-   * child of a root; any other host element carrying it is rejected.
+   * Set only by Modal and Menu on their internal `Layer` and `Popover` host elements,
+   * which must be direct children of a root; any other host element carrying it is
+   * rejected.
    */
-  layer?: Layer;
-  /** Set by Modal on its layer: called on a native `request_close`. */
+  layer?: HostLayer;
+  /** Set by Modal and Menu on their layer: called on a native `request_close`. */
   onRequestClose?: () => void;
   /** Set by Modal on its layer: called on a native `show`. */
   onShow?: () => void;

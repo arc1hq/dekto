@@ -3,7 +3,7 @@ import { jsx } from "react/jsx-runtime";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
 import type { AccessibilityProps } from "./accessibility.js";
-import { dispatchAtPriority } from "./events.js";
+import { type ContextMenuRequestEvent, dispatchAtPriority } from "./events.js";
 import { fatalMessage } from "./fatal.js";
 import type { FocusProps } from "./focus-props.js";
 import type { Host } from "./host.js";
@@ -66,6 +66,13 @@ export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
   pressedStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
   onPress?: () => void;
+  /**
+   * Called on a secondary click, or a Control-click, on this View or a descendant
+   * without its own handler, with the point in window logical points. That press
+   * moves no focus and delivers no `onPress`. Render a `Menu` at the point to show a
+   * context menu.
+   */
+  onContextMenu?: (event: ContextMenuRequestEvent) => void;
 }
 /** Uncontrolled single-line native input; later defaultValue changes are ignored. */
 export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
@@ -234,6 +241,8 @@ export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
   pressedStyle?: StyleInput<TextStyle>;
   hidden?: boolean;
   onPress?: () => void;
+  /** As `ViewProps.onContextMenu`; on a nested Text it applies to that span. */
+  onContextMenu?: (event: ContextMenuRequestEvent) => void;
 }
 /**
  * React Native's `Pressable` shape: a View with `onPress` and styles for its hovered
@@ -246,6 +255,8 @@ export interface PressableProps
     AccessibilityProps {
   children?: ReactNode;
   onPress?: () => void;
+  /** As `ViewProps.onContextMenu`. */
+  onContextMenu?: (event: ContextMenuRequestEvent) => void;
   style?: StyleInput<ViewStyle>;
   hoverStyle?: StyleInput<ViewStyle>;
   pressedStyle?: StyleInput<ViewStyle>;
@@ -455,6 +466,13 @@ function session(host: Host) {
         case "press":
           handler = props.onPress;
           break;
+        case "context_menu": {
+          const callback = props.onContextMenu;
+          if (callback)
+            handler = () =>
+              callback({ nativeEvent: { pageX: event.x, pageY: event.y } });
+          break;
+        }
         case "change_text": {
           if (instance.type !== "TextInput") break;
           instance.native = {

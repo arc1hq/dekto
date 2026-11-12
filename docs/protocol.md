@@ -737,6 +737,32 @@ No new op, error code or Startup shape is introduced. Popovers have no animation
 `show` and `dismiss` remain modal-only. Placement and native popover behaviour ship
 in later stages; the modal behaviour above describes modals only.
 
+#### JS `Menu` and `onContextMenu`
+
+`Menu` (`visible`, default false; `anchor`; `placement`, default `"bottom-start"`;
+`offset`; `matchAnchorWidth`; `onRequestClose`; `accessibilityLabel`; `style`) mounts
+one popover layer View through the root portal Modal uses, only while visible, with
+`navigation: "menu"` and `focusable: true`; it always sends `side`, `align`, `offset`,
+`match_width` and `navigation`. Opening is one batch (the layer's creates and its
+root append) and closing is one batch (remove and destroy). An element `anchor` is
+rendered inside one plain anchor View, an extra flex item of its parent, and the
+layer's `anchor` is `{"node":ID}` of that View: the emitter resolves an internal
+token at flush, so the ID is right whichever host instance was created first, and a
+destroyed anchor keeps naming its old ID (native treats it as lost). A `{x, y}`
+anchor sends `{"point":[x,y]}`. `placement` is `"<side>"` (centre aligned) or
+`"<side>-<align>"`; an invalid placement, a negative, non-finite or oversize
+`offset`, and a non-finite or out-of-range point throw `TypeError` during render,
+before any batch. `Menu.Item` (`title` or `children`, `onPress`, `disabled`,
+`checked`, `role="menuitemradio"`, `accessibilityLabel`, `style`, `titleStyle`) is a
+focusable pressable with role `menuitem`, `menuitemcheckbox` when `checked` is set, or
+`menuitemradio`, whose highlight is its `focus_style`; pressing an enabled item calls
+its `onPress`, then the menu's `onRequestClose`. A disabled item declares `disabled`
+and has neither `press` nor `focusable`. `Menu.Separator` is a non-focusable View with
+role `none`. `onContextMenu` on View, Text (spans included) and Pressable sets
+`context_menu: true`; removing it sends `"reset"`. A `context_menu` event calls it with
+`{ nativeEvent: { pageX: x, pageY: y } }`; render a `Menu` at that point for a context
+menu. Any other host kind given `onContextMenu` throws `TypeError` in JS.
+
 ## Focus and keyboard
 
 Version 7 adds retained `focusable` (boolean, default false) and `focus_style`

@@ -1,0 +1,211 @@
+{
+  "scenario": "menu-anchor-rebind",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "border_width": 1,
+                "border_color": [198, 198, 200, 255],
+                "border_radius": 6,
+                "min_width": {
+                  "points": 160
+                },
+                "padding": [4, 4, 4, 4]
+              },
+              "focusable": true,
+              "accessibility": {
+                "label": "Pick"
+              },
+              "layer": {
+                "popover": {
+                  "anchor": {
+                    "node": 65539
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 0,
+                  "match_width": false,
+                  "navigation": "menu"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "raw": "Pick"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65537
+        }
+      ]
+    },
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "destroy",
+          "id": 65539
+        }
+      ]
+    },
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "raw": "Again"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65542
+        },
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "layer": {
+              "set": {
+                "popover": {
+                  "anchor": {
+                    "node": 65542
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 0,
+                  "match_width": false,
+                  "navigation": "menu"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        }
+      ]
+    }
+  ]
+}

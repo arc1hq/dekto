@@ -1,0 +1,427 @@
+{
+  "scenario": "menu-open-choose",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "page"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "File"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "border_width": 1,
+                "border_color": [198, 198, 200, 255],
+                "border_radius": 6,
+                "min_width": {
+                  "points": 160
+                },
+                "padding": [4, 4, 4, 4]
+              },
+              "focusable": true,
+              "accessibility": {
+                "label": "File"
+              },
+              "layer": {
+                "popover": {
+                  "anchor": {
+                    "node": 65539
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 4,
+                  "match_width": false,
+                  "navigation": "menu"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "border_radius": 4,
+                "padding": [3, 12, 3, 0]
+              },
+              "focus_style": {
+                "background": [213, 227, 251, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "menuitem"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                },
+                "align": "center"
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "raw": "New"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "border_radius": 4,
+                "padding": [3, 12, 3, 0]
+              },
+              "focus_style": {
+                "background": [213, 227, 251, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "menuitemcheckbox",
+                "state": {
+                  "checked": true
+                }
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                },
+                "align": "center"
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "raw": "✓"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65550,
+          "child": 65551
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "raw": "Sidebar"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65548
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "view": {
+              "style": {
+                "height": {
+                  "points": 1
+                },
+                "background": [198, 198, 200, 255],
+                "margin": [4, 0, 4, 0]
+              },
+              "accessibility": {
+                "role": "none"
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65554
+        },
+        {
+          "op": "create",
+          "id": 65555,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "row",
+                "align": "center",
+                "border_radius": 4,
+                "opacity": 0.4,
+                "padding": [3, 12, 3, 0]
+              },
+              "accessibility": {
+                "role": "menuitem",
+                "state": {
+                  "disabled": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65556,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 20
+                },
+                "align": "center"
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65555,
+          "child": 65556
+        },
+        {
+          "op": "create",
+          "id": 65557,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65558,
+          "kind": {
+            "raw": "Close"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "append",
+          "parent": 65555,
+          "child": 65557
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65555
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65543
+        }
+      ]
+    },
+    {
+      "version": 24,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65543
+        },
+        {
+          "op": "destroy",
+          "id": 65543
+        }
+      ]
+    }
+  ]
+}

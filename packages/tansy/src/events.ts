@@ -4,6 +4,11 @@ import {
   DiscreteEventPriority,
 } from "react-reconciler/constants.js";
 
+/** Passed to `onContextMenu`: the request point in window logical points. */
+export interface ContextMenuRequestEvent {
+  nativeEvent: { pageX: number; pageY: number };
+}
+
 const priorities = {
   discrete: DiscreteEventPriority,
   continuous: ContinuousEventPriority,

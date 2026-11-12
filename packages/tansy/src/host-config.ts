@@ -2,7 +2,7 @@ import { createContext } from "react";
 import { DefaultEventPriority } from "react-reconciler/constants.js";
 import { disabledHostConfig } from "./disabled-host-config.js";
 import type { SupportedHostConfig } from "./host-config-types.js";
-import type { createEmitter } from "./op-emitter.js";
+import { type createEmitter, validateContextMenu } from "./op-emitter.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -35,7 +35,7 @@ export function createHostConfig(
     getRootHostContext: () => "Root",
     // Children of a layer report the public component name in their errors.
     getChildHostContext: (_context: string, type: string) =>
-      type === "Layer" ? "Modal" : type,
+      type === "Layer" ? "Modal" : type === "Popover" ? "Menu" : type,
     getPublicInstance: () => null,
     createInstance: (
       type: string,
@@ -43,15 +43,21 @@ export function createHostConfig(
       _root: RootNode,
       context: string,
     ) => {
-      if (type === "Layer") {
-        // Only a portal into the root container (Modal's) has the root context;
-        // native would reject the batch with `child_kind` anyway.
+      if (type === "Layer" || type === "Popover") {
+        const component = type === "Layer" ? "Modal" : "Menu";
+        // Only a portal into the root container (Modal's or Menu's) has the root
+        // context; native would reject the batch with `child_kind` anyway.
         if (context !== "Root")
           throw new TypeError(
-            "Layer must be a direct child of a root; render a Modal instead",
+            `${type} must be a direct child of a root; render a ${component} instead`,
           );
-        if (props.layer === undefined)
-          throw new TypeError("Layer needs a layer declaration");
+        if (
+          props.layer === undefined ||
+          (type === "Popover" && !("popover" in props.layer))
+        )
+          throw new TypeError(
+            `${type} needs a ${type.toLowerCase()} declaration`,
+          );
         return makeElement("View", props);
       }
       if (props.layer !== undefined)
@@ -78,6 +84,7 @@ export function createHostConfig(
         throw new TypeError(
           "Text cannot contain View; use nested Text for spans",
         );
+      validateContextMenu(type, props);
       if (type === "Text" && props.scroll !== undefined)
         throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
       return makeElement(type, props);
