@@ -225,6 +225,15 @@ enum Visit {
         slot: Slot,
         context: Context,
     },
+    /// Enters one header with `context.parent` holding its absolute origin.
+    Pinned {
+        slot: Slot,
+        context: Context,
+    },
+    Sticky {
+        slot: Slot,
+        context: Context,
+    },
     /// A border after the node's children, as GPUI's `div` did, or a scroll indicator.
     Quad(DeferredId),
 }
@@ -378,6 +387,7 @@ impl Renderer {
             counters,
             focus,
             animation,
+            list_indices,
             ..
         } = self;
         animation.begin_recording();
@@ -397,6 +407,7 @@ impl Renderer {
             &mut Traversal {
                 nodes,
                 animation,
+                list_indices,
                 layout,
                 hits,
                 counters,
@@ -434,6 +445,7 @@ impl Renderer {
 }
 
 struct Traversal<'a> {
+    list_indices: &'a std::collections::HashMap<tansy_core::NodeId, super::list::RowIndex>,
     animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
@@ -637,106 +649,143 @@ fn begin_stack(scratch: &mut Scratch, root: Slot, origin: Origin) -> Vec<Visit> 
     stack
 }
 
+/// Values every visit of one recording reads, computed once per frame.
+#[derive(Clone, Copy)]
+struct Pass {
+    root: Slot,
+    scale: f32,
+    viewport: Bounds<Pixels>,
+    looping: bool,
+}
+
 fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
     let mut stack = begin_stack(scratch, root, origin);
-    let scale = traversal.scale;
-    let viewport = traversal.hits.viewport();
-    let looping = traversal.animation.looping();
+    let pass = Pass {
+        root,
+        scale: traversal.scale,
+        viewport: traversal.hits.viewport(),
+        looping: traversal.animation.looping(),
+    };
     while let Some(visit) = stack.pop() {
-        let (slot, context) = match visit {
+        let (slot, context, pinned) = match visit {
             Visit::Quad(deferred) => {
                 scratch.replay(deferred);
                 continue;
             }
-            Visit::Enter { slot, context } => (slot, context),
-        };
-        traversal.counters.painted += 1;
-        let state = traversal.nodes.get_mut(slot);
-        let placement = traversal.layout.placed(state.layout, context.row_root);
-        let Some(modal) = traversal.animation.modal_sample(state, root) else {
-            continue;
-        };
-        let mut parent = context.parent;
-        parent.y += modal.offset * f32::from(viewport.size.height) * scale;
-        let (absolute, bounds) = parent.place(placement, scale);
-        stamp(&mut state.painted, traversal.frame, bounds);
-        let decoration = traversal.animation.displayed(state.id, &state.decoration);
-        let opacity = match state.content {
-            Content::Root => context.opacity,
-            Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_) => {
-                context.opacity * decoration.opacity * modal.opacity
+            Visit::Enter { slot, context } => (slot, context, false),
+            Visit::Sticky { slot, context } => {
+                record_sticky(traversal, scratch, &mut stack, slot, context);
+                continue;
             }
+            Visit::Pinned { slot, context } => (slot, context, true),
         };
-        if modal.occludes {
-            traversal.hits.occlude(
-                state.id,
-                viewport,
-                scratch.clips.bounds(context.clip).unwrap_or(viewport),
-            );
-        }
-        record_decoration(
-            scratch,
-            &mut stack,
-            &decoration,
-            bounds,
-            opacity,
-            context.clip,
-        );
-        let visited = Visited {
-            slot,
-            bounds,
-            absolute,
-            opacity,
-            context,
-        };
-        record_native_leaf(traversal, scratch, &visited, looping);
-        let state = traversal.nodes.get_mut(slot);
-        match &state.content {
-            Content::Root | Content::View | Content::Image(_) => {
-                if state.interest.any()
-                    && matches!(state.content, Content::View | Content::Image(_))
-                {
-                    let clip = scratch.clips.bounds(context.clip).unwrap_or(viewport);
-                    traversal.hits.push(
-                        state.id,
-                        bounds,
-                        clip,
-                        RegionKind::View,
-                        state.interest.press,
-                    );
-                }
-                if state.clips {
-                    visit_clipping(traversal, &mut stack, scratch, &visited);
-                } else if let Some(clip) = context.clip {
-                    let list = std::mem::take(&mut state.children);
-                    let children = Context {
-                        parent: absolute,
-                        row_root: false,
-                        opacity,
-                        ..context
-                    };
-                    let clip = scratch.clips.get(clip);
-                    push_children(traversal, &mut stack, slot, &list, children, clip);
-                    traversal.nodes.get_mut(slot).children = list;
-                } else {
-                    // Outside every clip nothing is culled: the pre-clipping fast path.
-                    let children = Context {
-                        parent: absolute,
-                        row_root: false,
-                        opacity,
-                        ..context
-                    };
-                    stack.extend(state.children.iter().rev().map(|&slot| Visit::Enter {
-                        slot,
-                        context: children,
-                    }));
-                }
-            }
-            Content::Paragraph(_) => record_paragraph(traversal, scratch, &visited, viewport),
-            Content::Input(_) => record_input(traversal, scratch, &visited, viewport),
-        }
+        record_node(traversal, scratch, &mut stack, pass, slot, context, pinned);
     }
     scratch.stack = stack;
+}
+
+/// Records one node and queues its descendants. A `pinned` header takes
+/// `context.parent` as its absolute origin instead of placing itself relative to it.
+/// Keep this the only call site: a second one (such as a pinned copy) stops its
+/// single-caller helpers inlining into the loop, which every node then pays for.
+fn record_node(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    stack: &mut Vec<Visit>,
+    pass: Pass,
+    slot: Slot,
+    context: Context,
+    pinned: bool,
+) {
+    let Pass {
+        root,
+        scale,
+        viewport,
+        looping,
+    } = pass;
+    traversal.counters.painted += 1;
+    let state = traversal.nodes.get_mut(slot);
+    let placement = traversal.layout.placed(state.layout, context.row_root);
+    let Some(modal) = traversal.animation.modal_sample(state, root) else {
+        return;
+    };
+    let (absolute, bounds) = if pinned {
+        (
+            context.parent,
+            layout::snapped(context.parent.x, context.parent.y, placement, scale),
+        )
+    } else {
+        let mut parent = context.parent;
+        parent.y += modal.offset * f32::from(viewport.size.height) * scale;
+        parent.place(placement, scale)
+    };
+    stamp(&mut state.painted, traversal.frame, bounds);
+    let decoration = traversal.animation.displayed(state.id, &state.decoration);
+    let opacity = match state.content {
+        Content::Root => context.opacity,
+        Content::View | Content::Image(_) | Content::Paragraph(_) | Content::Input(_) => {
+            context.opacity * decoration.opacity * modal.opacity
+        }
+    };
+    if modal.occludes {
+        traversal.hits.occlude(
+            state.id,
+            viewport,
+            scratch.clips.bounds(context.clip).unwrap_or(viewport),
+        );
+    }
+    record_decoration(scratch, stack, &decoration, bounds, opacity, context.clip);
+    let visited = Visited {
+        slot,
+        bounds,
+        absolute,
+        opacity,
+        context,
+    };
+    record_native_leaf(traversal, scratch, &visited, looping);
+    let state = traversal.nodes.get_mut(slot);
+    match &state.content {
+        Content::Root | Content::View | Content::Image(_) => {
+            if state.interest.any() && matches!(state.content, Content::View | Content::Image(_)) {
+                let clip = scratch.clips.bounds(context.clip).unwrap_or(viewport);
+                traversal.hits.push(
+                    state.id,
+                    bounds,
+                    clip,
+                    RegionKind::View,
+                    state.interest.press,
+                );
+            }
+            if state.clips {
+                visit_clipping(traversal, stack, scratch, &visited);
+            } else if let Some(clip) = context.clip {
+                let list = std::mem::take(&mut state.children);
+                let children = Context {
+                    parent: absolute,
+                    row_root: false,
+                    opacity,
+                    ..context
+                };
+                let clip = scratch.clips.get(clip);
+                push_children(traversal, stack, slot, &list, children, clip);
+                traversal.nodes.get_mut(slot).children = list;
+            } else {
+                // Outside every clip nothing is culled: the pre-clipping fast path.
+                let children = Context {
+                    parent: absolute,
+                    row_root: false,
+                    opacity,
+                    ..context
+                };
+                stack.extend(state.children.iter().rev().map(|&slot| Visit::Enter {
+                    slot,
+                    context: children,
+                }));
+            }
+        }
+        Content::Paragraph(_) => record_paragraph(traversal, scratch, &visited, viewport),
+        Content::Input(_) => record_input(traversal, scratch, &visited, viewport),
+    }
 }
 
 /// Records that `frame` paints a node at `bounds`, and whether the frame before
@@ -1024,9 +1073,153 @@ fn visit_clipping(
             }));
         }
     }
+    let header = if children.row_root {
+        queue_sticky(traversal, stack, slot, children)
+    } else {
+        None
+    };
+    let queued = stack.len();
     let list = std::mem::take(&mut traversal.nodes.get_mut(slot).children);
     push_children(traversal, stack, slot, &list, children, inner);
     traversal.nodes.get_mut(slot).children = list;
+    if let Some(header) = header {
+        unqueue_row(stack, queued, header);
+    }
+}
+
+/// Queues the sticky pass of a list with a placement, beneath its rows so it runs
+/// after them, and returns the realized header those rows must not paint again.
+#[cold]
+#[inline(never)]
+fn queue_sticky(
+    traversal: &Traversal<'_>,
+    stack: &mut Vec<Visit>,
+    slot: Slot,
+    children: Context,
+) -> Option<Slot> {
+    let placement = traversal
+        .list_indices
+        .get(&traversal.nodes.get(slot).id)
+        .and_then(super::list::RowIndex::sticky_placement)?;
+    stack.push(Visit::Sticky {
+        slot,
+        context: children,
+    });
+    placement.node.and_then(|node| traversal.nodes.slot(node))
+}
+
+/// Drops the header's ordinary enter among the rows queued from `queued` on, so the
+/// shared child queue carries no per-child check; O(rows queued), once per list.
+#[cold]
+#[inline(never)]
+fn unqueue_row(stack: &mut Vec<Visit>, queued: usize, header: Slot) {
+    // `queued` is the stack length taken just before this list's rows were pushed.
+    debug_assert!(queued <= stack.len(), "rows are queued after `queued`");
+    let rows = stack.get(queued..).unwrap_or_default();
+    if let Some(position) = rows
+        .iter()
+        .position(|visit| matches!(visit, Visit::Enter { slot, .. } if *slot == header))
+    {
+        stack.remove(queued + position);
+    }
+}
+
+/// Runs after ordinary rows, before indicators and the list border. The translated
+/// enter uses the ordinary traversal, so text, input frames, focus rings and hits
+/// all consume the same absolute origin and effective clip.
+#[cold]
+#[inline(never)]
+fn record_sticky(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    stack: &mut Vec<Visit>,
+    slot: Slot,
+    mut context: Context,
+) {
+    let state = traversal.nodes.get(slot);
+    let placement = traversal
+        .list_indices
+        .get(&state.id)
+        .and_then(super::list::RowIndex::sticky_placement)
+        .unwrap_or_else(|| unreachable!("sticky visits require a placement"));
+    let scale = traversal.scale;
+    let border = traversal.layout.border(state.layout);
+    let padding = traversal.layout.padding(state.layout);
+    let leading = gpui::point(
+        px((context.parent.x + border.left + padding.left) / scale),
+        px((context.parent.y + border.top + padding.top) / scale),
+    );
+    let occupied = placement.occupied;
+    let bounds = Bounds {
+        origin: leading
+            + gpui::point(
+                px(crate::style::number(occupied.x)),
+                px(crate::style::number(occupied.y)),
+            ),
+        size: gpui::size(
+            px(crate::style::number(occupied.width)),
+            px(crate::style::number(occupied.height)),
+        ),
+    };
+    let clip = scratch
+        .clips
+        .bounds(context.clip)
+        .unwrap_or_else(|| traversal.hits.viewport())
+        .intersect(&bounds);
+    if clip.is_empty() {
+        return;
+    }
+    let owner = context
+        .scroller
+        .unwrap_or_else(|| unreachable!("sticky list has a scroll region"));
+    traversal.hits.sticky_scroller(owner, bounds, clip);
+    traversal.hits.occlude_sticky(state.id, bounds, clip);
+    context.clip = Some(scratch.clips.push(clip));
+    if !placement.ready {
+        let decoration = traversal.animation.displayed(state.id, &state.decoration);
+        let placeholder = Decoration {
+            background: decoration.background,
+            ..Decoration::NONE
+        };
+        if let Some(quad) = background(&placeholder, bounds, context.opacity) {
+            scratch.quad(ClippedQuad {
+                quad,
+                clip: context.clip,
+            });
+        }
+        return;
+    }
+    let header = placement
+        .node
+        .and_then(|node| traversal.nodes.slot(node))
+        .unwrap_or_else(|| unreachable!("ready sticky placement has a realized header"));
+    let natural = traversal
+        .layout
+        .placed(traversal.nodes.get(header).layout, true);
+    let horizontal = super::props(
+        traversal
+            .tree
+            .get(state.id)
+            .unwrap_or_else(|| unreachable!("realized list is live")),
+    )
+    .and_then(|props| props.list.as_ref())
+    .unwrap_or_else(|| unreachable!("sticky placement belongs to a list"))
+    .axis
+        == tansy_core::ListAxis::Horizontal;
+    let mut absolute = Origin {
+        x: context.parent.x + natural.x,
+        y: context.parent.y + natural.y,
+    };
+    if horizontal {
+        absolute.x = f32::from(leading.x) * scale + crate::style::number(placement.origin) * scale;
+    } else {
+        absolute.y = f32::from(leading.y) * scale + crate::style::number(placement.origin) * scale;
+    }
+    context.parent = absolute;
+    stack.push(Visit::Pinned {
+        slot: header,
+        context,
+    });
 }
 
 /// Queues the `children` of `parent` in paint order with `context`, skipping those
@@ -1243,3 +1436,7 @@ fn paint_quad_run(run: &[ClippedQuad], clips: &Clips, window: &mut Window) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "../tests/sticky_paint.rs"]
+mod sticky_paint;

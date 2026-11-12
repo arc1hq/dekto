@@ -5895,8 +5895,25 @@ mod sticky_tests {
                     cx.update(|_, cx| {
                         let renderer = &entity.read(cx).renderer;
                         assert!(renderer.nodes.slot(id(FIRST)).is_some());
-                        assert!(renderer.painted_bounds(id(FIRST)).is_none());
-                        assert_eq!(renderer.hit_regions(), 5);
+                        assert_eq!(
+                            renderer.painted_bounds(id(FIRST)),
+                            Some(gpui::Bounds {
+                                origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                                size: if horizontal {
+                                    gpui::size(gpui::px(20.0), gpui::px(100.0))
+                                } else {
+                                    gpui::size(gpui::px(100.0), gpui::px(20.0))
+                                },
+                            })
+                        );
+                        // Five ordinary rows, one occluder and exactly one header hit.
+                        assert_eq!(renderer.hit_regions(), 7);
+                        assert_eq!(
+                            renderer
+                                .hits
+                                .hover_target_scan(gpui::point(gpui::px(10.0), gpui::px(10.0))),
+                            Some(id(FIRST))
+                        );
                         assert_eq!(renderer.row_work.remaining, 32);
                         assert!(
                             renderer

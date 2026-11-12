@@ -1177,3 +1177,58 @@ measured shapes are level: in the quietest round `list_windowed_measured`
 `mount_frame` was 0.082/0.082 ms, and the fixed control shapes, which never reach
 the memo, move with them by the same few percent in every round. All `counters` and
 `wcounters` rows are identical to base.
+
+## Fixed sticky painting and input (SEC-7)
+
+`retained/paint.rs` queues a list-local `Visit::Sticky` after ordinary rows and
+before deferred scroll indicators and the list border. The ordinary child walk
+skips that placement's node, including when its natural row is visible. The
+sticky visit bypasses ordinary row culling and enters the same subtree once at
+an absolute translated origin. Natural Taffy geometry is unchanged; main-axis
+placement is taken directly from the viewport-relative f64 origin before
+narrowing, avoiding cancellation against a distant natural row coordinate.
+The occupied rectangle is intersected with the list and ancestor clips. Cross
+margins, padding, outer scrolling and backing scale are applied once. Missing
+or unready headers draw only the list background in that rectangle.
+
+`HitIndex::occlude_sticky` shares the pointer occlusion used by modal `occlude`,
+without raising the modal wheel floor. The list's scroll region is repeated over
+the occupied rectangle above ordinary-row scrollers, with the original outer
+link. Header descendant scrollers and pointer regions follow it. Thus a handlerless
+or transparent header still blocks row presses/hover, wheel reaches its list and
+outer chain, and a row pressed before scrolling under the header cannot complete
+there. The existing bounded rehover recording handles a stationary pointer.
+Modal occlusion retains its existing wheel floor and stays above list overlays.
+
+The translated traversal stamps `Painted` bounds and records paragraph, image,
+focus-ring and input geometry through their existing paths. A header TextInput's
+paint, pointer mapping, caret and IME bounds therefore read one translated input
+frame, with no new per-node storage. Tests live in `src/tests/sticky_paint.rs`,
+registered from the paint module to keep this stage inside its owned paths.
+
+S8 must use the presented bounds for header focus/reveal and reserve sticky
+occupancy for ordinary-row reveals; gap-aware Tab order remains its responsibility.
+S12 must publish one header identity with these transformed bounds and clipping;
+this stage creates no accessibility node or duplicate identity and does not change
+the separate accessibility geometry traversal. Measured lists (SEC-6) publish the
+same placement and take the same overlay path; their paint and hit tests are a
+follow-up (SEC-7M). Do not ship the sticky public API until focus/reveal and
+accessibility integration are complete.
+
+Sticky paint keeps the ordinary traversal context unchanged: a dedicated pinned
+visit interprets its parent origin as absolute for that header alone, and neither
+state is inherited by descendants. Non-list clipping nodes bypass the
+sticky-placement map lookup.
+
+Sticky paint adds no work to the visit every node pays (SEC-7R2). The sticky visit,
+the placement lookup and the header's removal from its list's queue are cold,
+out-of-line functions; the shared child queue (`push_children`) is the base code
+with no per-child check. Instead, the list path removes the header's ordinary
+enter from the rows it just queued, O(rows queued) once per sticky list per frame.
+The per-node body (`record_node`) has exactly one call site, in the loop, so it
+and its single-caller helpers (native leaves, decorations, paragraphs, inputs)
+inline there; a pinned enter differs only by one flag on that inlined path. Do
+not give that body a second caller, for example a const-generic pinned copy:
+measured release frames then lose that inlining and every node pays for calls
+(+30-70% on `5000 siblings` frames). Forcing `#[inline(always)]` on the helpers
+instead was still +6-24% on the same rows.

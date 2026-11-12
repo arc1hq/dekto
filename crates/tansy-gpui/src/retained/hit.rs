@@ -4,7 +4,8 @@
 //! hover overlay or declare a cursor, clipped to the window's content mask and to every
 //! clipping ancestor; later-painted regions are on top. Nodes without such interest add
 //! no region and so never occlude one, for hover as for press. The topmost modal
-//! always adds an occluding border-box region, even without pointer interest.
+//! always adds an occluding border-box region, even without pointer interest. Sticky
+//! headers likewise occlude their occupied rectangle before descendant regions.
 //!
 //! Press semantics follow the GPUI element renderer exactly: a primary-button
 //! press-down marks every pressable region under the pointer; the release then offers
@@ -207,12 +208,22 @@ impl HitIndex {
 
     /// The topmost modal blocks pointer regions and wheel containers below it.
     pub(super) fn occlude(&mut self, node: NodeId, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        self.occlude_sticky(node, bounds, clip);
+        self.scroll_floor = self.scrollers.len();
+    }
+
+    /// Blocks underlying pointer regions while preserving the enclosing wheel chain.
+    pub(super) fn occlude_sticky(
+        &mut self,
+        node: NodeId,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+    ) {
         self.push(node, bounds, clip, RegionKind::View, false);
         let Some(region) = self.regions.last_mut() else {
             unreachable!("push added the occluding region");
         };
         region.occludes = true;
-        self.scroll_floor = self.scrollers.len();
     }
 
     /// Records a painted scroll container inside `outer`.
@@ -233,6 +244,21 @@ impl HitIndex {
             outer,
         });
         index
+    }
+
+    /// Repeats the owning list above scrollers in ordinary rows under its header.
+    /// The original outer link avoids offering the wheel to the same list twice.
+    pub(super) fn sticky_scroller(
+        &mut self,
+        owner: ScrollerIndex,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+    ) {
+        let region = self
+            .scrollers
+            .get(owner.0 as usize)
+            .unwrap_or_else(|| unreachable!("sticky owner was registered in this frame"));
+        self.push_scroller(region.container, bounds, clip, region.outer);
     }
 
     /// The scroll containers wheel input at `position` is offered to, innermost first:
