@@ -48,14 +48,24 @@ impl Decoration {
     };
 }
 
-/// Whether paint visits children inside a list in order of position along the
-/// container's main axis, which lets it binary-search the visible range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Generation-stamped split and geometry check for binary-search paint culling.
+/// Both sequences retain tree order, so merging candidates preserves hit order.
+#[derive(Debug)]
 pub(super) struct ChildOrder {
     /// Layout generation the check ran against; any later layout invalidates it.
     pub(super) generation: u64,
     /// Children's extents along the main axis never move backwards.
     pub(super) monotonic: bool,
+    /// In-flow children and positioned exceptions, each retaining tree indices.
+    pub(super) flow: Vec<OrderedChild>,
+    pub(super) side: Vec<OrderedChild>,
+}
+
+/// A child and its position in its parent's tree order, independent of layout order.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OrderedChild {
+    pub(super) index: usize,
+    pub(super) slot: Slot,
 }
 
 /// The pointer input a node takes a hit region for.
@@ -130,7 +140,7 @@ pub(super) struct NodeState {
     /// node by 16 bytes.
     pub(super) scroll: Option<Box<ScrollState>>,
     /// Cached child-order check used by culled paint.
-    pub(super) order: Option<ChildOrder>,
+    pub(super) order: Option<Box<ChildOrder>>,
     pub(super) marks: Marks,
     pub(super) painted: Option<Painted>,
 }
@@ -358,6 +368,6 @@ mod size_tests {
 
     #[test]
     fn node_state_size_stays_compact() {
-        assert_eq!(size_of::<NodeState>(), 208);
+        assert_eq!(size_of::<NodeState>(), 200);
     }
 }

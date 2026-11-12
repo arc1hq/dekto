@@ -471,6 +471,20 @@ crates/tansy-gpui/src/retained/tests.rs:132;
 crates/tansy-gpui/src/tests/scroll.rs:482). Upstream ask: public style conversion and
 snapping helpers, plus a documented mask coordinate/shape contract.
 
+Long clipped child lists cache a split per layout generation. Absolute children and
+children declaring any non-zero point/percent inset in their base or hover/pressed/focus
+styles go into a side list (even when the overlay is inactive). Direct native-list rows
+are exempt because their own position/inset is ignored. The remaining flow extents must
+have non-decreasing starts and ends; negative margins and overflowing descendants still
+trigger the geometry fallback. At most 128 side children are probed per frame; larger
+sets scan the original child list once. This caps exception work while allowing the
+100 exceptions in the 10,000-row `many_absolute` benchmark. Both paths are O(N) worst
+case, never quadratic. Ordered flow candidates and side entries merge by tree index
+using iterators and the retained traversal stack, preserving paint and hit order without
+per-frame allocation. A stable clipped frame examines O(log N + visible + side) extents.
+`render_timing --position-only` reports mount, unchanged and scroll frames for 10,000
+rows with no absolute children, one middle absolute child, or every hundredth absolute.
+
 ### 11. Retained shaping, alignment hit tests and headless probes
 
 GPUI rotates and clears two layout-cache generations each frame

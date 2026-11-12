@@ -730,6 +730,9 @@ fn print_multiline_metric(metric: &str, phase: &str, samples: &mut [Duration]) -
 }
 
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--position-only") {
+        return report_position();
+    }
     if std::env::args().any(|argument| argument == "--multiline-only") {
         report_multiline_typing(false)?;
         return report_multiline_typing(true);
@@ -2185,6 +2188,67 @@ fn report_windowed_lists() -> Result<()> {
             println!(
                 "ratio,{shape},{metric},{small:.3},{large:.3},{:.2}",
                 large / small
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Ten thousand children make accidental linear culling visible.
+const POSITION_ROWS: usize = 10_000;
+
+fn measure_position(mode: shapes::PositionedRows) -> Result<[Vec<Duration>; 3]> {
+    let (mut mount, mut unchanged, mut scroll) = (Vec::new(), Vec::new(), Vec::new());
+    for sample in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let list = shapes::position_list(POSITION_ROWS, window.root(), mode)?;
+        let start = Instant::now();
+        for batch in list.batches {
+            window.handle().submit(batch)?;
+            window.apply_next()?;
+        }
+        let mounted = start.elapsed();
+        let middle = f32::from(u16::try_from(POSITION_ROWS / 2)?) * 20.0;
+        if !window.scroll_node(list.viewport, 0.0, -middle) {
+            return Err("not painted".into());
+        }
+        for update in 0..UPDATES {
+            let delta = if update % 2 == 0 { -37.0 } else { 37.0 };
+            let before = window.frames();
+            let start = Instant::now();
+            window.scroll_node(list.viewport, 0.0, delta);
+            let elapsed = start.elapsed();
+            if window.frames() != before + 1 {
+                return Err("scroll must draw one frame".into());
+            }
+            let still = window.render_pass();
+            if sample >= MOUNT_WARMUP && update >= UPDATE_WARMUP {
+                scroll.push(elapsed);
+                unchanged.push(still);
+            }
+        }
+        if sample >= MOUNT_WARMUP {
+            mount.push(mounted);
+        }
+    }
+    Ok([mount, unchanged, scroll])
+}
+fn report_position() -> Result<()> {
+    for (shape, mode) in [
+        ("plain", shapes::PositionedRows::Plain),
+        ("one_absolute", shapes::PositionedRows::OneAbsolute),
+        ("many_absolute", shapes::PositionedRows::ManyAbsolute),
+    ] {
+        let [mut mount, mut unchanged, mut scroll] = measure_position(mode)?;
+        for (metric, values) in [
+            ("first_mount", &mut mount),
+            ("no_change_frame", &mut unchanged),
+            ("scroll_frame", &mut scroll),
+        ] {
+            let (median, p95) = quantiles(values)?;
+            println!(
+                "{POSITION_ROWS},{shape},{metric},{median:.3},{p95:.3},{}",
+                values.len()
             );
         }
     }

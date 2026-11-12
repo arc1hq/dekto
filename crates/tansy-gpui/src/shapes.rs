@@ -329,6 +329,62 @@ pub fn scroll_list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList,
     hover_list(rows, root, base, &RowOverlays::default())
 }
 
+/// Positioned-row distribution in the paint-culling benchmark.
+#[derive(Clone, Copy, Debug)]
+pub enum PositionedRows {
+    /// Every row participates in flow.
+    Plain,
+    /// Only the middle row is pinned to the content's top right.
+    OneAbsolute,
+    /// Every hundredth row is pinned to the content's top right.
+    ManyAbsolute,
+}
+
+/// Builds the scroll benchmark with positioned rows, preserving identities and tree order.
+///
+/// # Errors
+/// Returns an identity or numeric value error if the requested shape cannot be represented.
+pub fn position_list(
+    rows: usize,
+    root: NodeId,
+    mode: PositionedRows,
+) -> Result<ScrollList, ValueError> {
+    let mut list = scroll_list(rows, root, 0)?;
+    let targets: std::collections::HashSet<_> = list
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| match mode {
+            PositionedRows::Plain => false,
+            PositionedRows::OneAbsolute => *index == rows / 2,
+            PositionedRows::ManyAbsolute => index % 100 == 0,
+        })
+        .map(|(_, &id)| id)
+        .collect();
+    let zero = tansy_core::SignedLength::Points(tansy_core::Finite::new(0.0)?);
+    for batch in &mut list.batches {
+        for operation in &mut batch.ops {
+            if let Op::Create {
+                id,
+                kind: Kind::View(props),
+            } = operation
+                && targets.contains(id)
+            {
+                let mut style = (*props.style).clone();
+                style.position = Some(tansy_core::Position::Absolute);
+                style.inset = Some(Edges {
+                    top: zero,
+                    right: zero,
+                    bottom: tansy_core::SignedLength::Auto,
+                    left: tansy_core::SignedLength::Auto,
+                });
+                props.style = style.into();
+            }
+        }
+    }
+    Ok(list)
+}
+
 /// Hover and pressed overlays every row of a `hover_list` declares.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowOverlays {

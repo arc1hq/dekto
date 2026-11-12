@@ -21,11 +21,12 @@
 //!
 //! Culling. Under a clip, a child whose subtree extent (`LayoutTree::extent`) does not
 //! touch the clip is skipped with its whole subtree. For long child lists the visible
-//! range is found by binary search over the children's extents along the container's
-//! main axis, valid when those extents never move backwards. That is checked once per
-//! layout generation per container by one linear pass (negative margins, relative or
-//! absolute children and overflowing descendants can break it); when it fails, every
-//! child is tested in turn. A child's extent includes its absolute descendants.
+//! range is found by binary search over a cached in-flow sequence. Absolute children
+//! and children declaring non-zero insets (including overlays) form a separate side
+//! list. Both sets are merged by tree index, preserving paint and hit order. The split
+//! and monotonic geometry check are rebuilt once per layout generation. More than 128
+//! side children, or non-monotonic flow extents (negative margins or overflow), use a
+//! linear scan. A child's extent includes its absolute descendants.
 //!
 //! Hover. Recording a frame also records its hit regions. Content can move under a
 //! stationary pointer (a scroll, a commit), so before emitting, the frame resolves hover
@@ -37,7 +38,7 @@ use super::{
     Counters, Renderer,
     hit::{HitIndex, RegionKind, ScrollerIndex},
     layout::{self, Extent, LayoutTree, Origin},
-    nodes::{ChildOrder, Content, Decoration, Nodes, Painted, Slot},
+    nodes::{ChildOrder, Content, Decoration, Nodes, OrderedChild, Painted, Slot},
     scroll,
 };
 use gpui::{
@@ -49,6 +50,22 @@ use tansy_core::Tree;
 
 /// Child lists this short are tested child by child; ordering checks cost more.
 const LINEAR_CHILDREN: usize = 16;
+
+/// Caps exception probes; larger sets use one linear scan, never repeated searches.
+const MAX_SIDE_CHILDREN: usize = 128;
+
+fn positioned_style(style: &tansy_core::Style) -> bool {
+    style.position == Some(tansy_core::Position::Absolute)
+        || style.inset.is_some_and(|edges| {
+            [edges.top, edges.right, edges.bottom, edges.left]
+                .into_iter()
+                .any(|edge| match edge {
+                    tansy_core::SignedLength::Auto => false,
+                    tansy_core::SignedLength::Points(value)
+                    | tansy_core::SignedLength::Percent(value) => value.get() != 0.0,
+                })
+        })
+}
 
 /// A clip rectangle recorded in the current frame's `Clips`. Four bytes, so the paint
 /// stack stays small: its entries are written once per painted node.
@@ -509,50 +526,76 @@ impl Traversal<'_> {
         }
     }
 
-    /// Indices of `children` (of `parent`, positioned from `origin`) whose extents may
-    /// touch `clip`; a superset of the visible children, which callers test one by one.
+    /// Reuses a generation-stamped split; scroll-only frames never inspect styles.
+    // The box is taken from and returned to the node, preserving its allocation each frame.
+    #[allow(clippy::unnecessary_box_returns)]
+    fn child_order(&mut self, parent: Slot, children: &[Slot], row_root: bool) -> Box<ChildOrder> {
+        let generation = self.layout.generation();
+        let mut order = self.nodes.get_mut(parent).order.take().unwrap_or_else(|| {
+            Box::new(ChildOrder {
+                generation: generation.wrapping_sub(1),
+                monotonic: false,
+                flow: Vec::new(),
+                side: Vec::new(),
+            })
+        });
+        if order.generation != generation {
+            order.generation = generation;
+            order.flow.clear();
+            order.side.clear();
+            for (index, &slot) in children.iter().enumerate() {
+                let node = self
+                    .tree
+                    .get(self.nodes.get(slot).id)
+                    .unwrap_or_else(|| unreachable!("derived child names a live tree node"));
+                let positioned = !row_root
+                    && super::props(node).is_some_and(|props| {
+                        // Include inactive overlays conservatively: activating one cannot
+                        // leave a moved child in the searchable flow list.
+                        std::iter::once(&*props.style)
+                            .chain(
+                                [
+                                    props.hover_style.style(),
+                                    props.pressed_style.style(),
+                                    props.focus_style.style(),
+                                ]
+                                .into_iter()
+                                .flatten(),
+                            )
+                            .any(positioned_style)
+                    });
+                let child = OrderedChild { index, slot };
+                if positioned {
+                    order.side.push(child);
+                } else {
+                    order.flow.push(child);
+                }
+            }
+            let horizontal = self.layout.is_row(self.nodes.get(parent).layout);
+            order.monotonic = order.side.len() <= MAX_SIDE_CHILDREN
+                && self.monotonic(&order.flow, horizontal, row_root);
+        }
+        order
+    }
+
+    /// Binary search only the checked flow sequence, independent of positioned boxes.
     fn candidates(
         &mut self,
-        parent: Slot,
-        children: &[Slot],
+        children: &[OrderedChild],
         origin: Origin,
         clip: Area,
+        horizontal: bool,
         row_root: bool,
     ) -> Range<usize> {
-        let all = 0..children.len();
-        if children.len() <= LINEAR_CHILDREN {
-            return all;
-        }
-        let generation = self.layout.generation();
-        let horizontal = self.layout.is_row(self.nodes.get(parent).layout);
-        let cached = self
-            .nodes
-            .get(parent)
-            .order
-            .filter(|order| order.generation == generation);
-        let order = if let Some(order) = cached {
-            order
-        } else {
-            let order = ChildOrder {
-                generation,
-                monotonic: self.monotonic(children, horizontal, row_root),
-            };
-            self.nodes.get_mut(parent).order = Some(order);
-            order
-        };
-        if !order.monotonic {
-            return all;
-        }
         let visible = clip.span(horizontal);
-        // Both ends are non-decreasing, so each predicate is true on a prefix only.
-        let first = children.partition_point(|&child| {
-            self.child_area(child, origin, row_root)
+        let first = children.partition_point(|child| {
+            self.child_area(child.slot, origin, row_root)
                 .span(horizontal)
                 .end
                 < visible.start
         });
-        let last = children.partition_point(|&child| {
-            self.child_area(child, origin, row_root)
+        let last = children.partition_point(|child| {
+            self.child_area(child.slot, origin, row_root)
                 .span(horizontal)
                 .start
                 <= visible.end
@@ -560,12 +603,14 @@ impl Traversal<'_> {
         first..last.max(first)
     }
 
-    /// Whether the children's extents along the main axis never move backwards.
-    fn monotonic(&mut self, children: &[Slot], horizontal: bool, row_root: bool) -> bool {
+    /// Overflow and negative margins still require a geometry-based fallback.
+    fn monotonic(&mut self, children: &[OrderedChild], horizontal: bool, row_root: bool) -> bool {
         let origin = Origin { x: 0.0, y: 0.0 };
         let mut previous: Option<Span> = None;
-        for &child in children {
-            let span = self.child_area(child, origin, row_root).span(horizontal);
+        for child in children {
+            let span = self
+                .child_area(child.slot, origin, row_root)
+                .span(horizontal);
             if previous.is_some_and(|before| span.start < before.start || span.end < before.end) {
                 return false;
             }
@@ -973,17 +1018,61 @@ fn push_children(
     clip: Bounds<Pixels>,
 ) {
     let area = Area::of_clip(clip, traversal.scale);
-    let range = traversal.candidates(parent, children, context.parent, area, context.row_root);
-    let Some(candidates) = children.get(range) else {
-        unreachable!("partition points lie within the child list");
-    };
-    for &slot in candidates.iter().rev() {
-        if traversal
-            .child_area(slot, context.parent, context.row_root)
-            .touches(area)
-        {
-            stack.push(Visit::Enter { slot, context });
+    if children.len() <= LINEAR_CHILDREN {
+        for &slot in children.iter().rev() {
+            push_visible(traversal, stack, slot, context, area);
         }
+        return;
+    }
+    let order = traversal.child_order(parent, children, context.row_root);
+    if order.monotonic {
+        let horizontal = traversal.layout.is_row(traversal.nodes.get(parent).layout);
+        let range = traversal.candidates(
+            &order.flow,
+            context.parent,
+            area,
+            horizontal,
+            context.row_root,
+        );
+        let Some(flow) = order.flow.get(range) else {
+            unreachable!("partition points lie within the flow list");
+        };
+        let mut flow = flow.iter().rev().peekable();
+        let mut side = order.side.iter().rev().peekable();
+        // Both sequences retain tree order. Merge backwards for the traversal stack;
+        // no sort, duplicate visits or per-frame allocation is needed.
+        while flow.peek().is_some() || side.peek().is_some() {
+            let take_flow = match (flow.peek(), side.peek()) {
+                (Some(flow), Some(side)) => flow.index > side.index,
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            let child = if take_flow { flow.next() } else { side.next() };
+            let Some(child) = child else {
+                unreachable!("the selected merge sequence is nonempty");
+            };
+            push_visible(traversal, stack, child.slot, context, area);
+        }
+    } else {
+        for &slot in children.iter().rev() {
+            push_visible(traversal, stack, slot, context, area);
+        }
+    }
+    traversal.nodes.get_mut(parent).order = Some(order);
+}
+
+fn push_visible(
+    traversal: &mut Traversal<'_>,
+    stack: &mut Vec<Visit>,
+    slot: Slot,
+    context: Context,
+    area: Area,
+) {
+    if traversal
+        .child_area(slot, context.parent, context.row_root)
+        .touches(area)
+    {
+        stack.push(Visit::Enter { slot, context });
     }
 }
 

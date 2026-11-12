@@ -622,3 +622,170 @@ fn a_modal_layer_keeps_filling_the_root_whatever_position_it_declares() -> TestR
     }
     Ok(())
 }
+
+#[test]
+fn positioned_child_culling_is_bounded_and_large_side_sets_scan() -> TestResult {
+    for (rows, mode, relative, bounded) in [
+        (
+            10_000,
+            shapes::PositionedRows::OneAbsolute,
+            false,
+            Some(200),
+        ),
+        (10_000, shapes::PositionedRows::OneAbsolute, true, Some(200)),
+        (
+            10_000,
+            shapes::PositionedRows::ManyAbsolute,
+            false,
+            Some(400),
+        ),
+        (20_000, shapes::PositionedRows::ManyAbsolute, false, None),
+    ] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut list = shapes::position_list(rows, id(0), mode)?;
+        if relative {
+            for operation in list.batches.iter_mut().flat_map(|batch| &mut batch.ops) {
+                if let Op::Create {
+                    kind: Kind::View(props),
+                    ..
+                } = operation
+                    && props.style.position == Some(Position::Absolute)
+                {
+                    let mut style = (*props.style).clone();
+                    style.position = Some(Position::Relative);
+                    style.inset = Some(inset([at(-100_000.0), AUTO, AUTO, AUTO]));
+                    props.style = style.into();
+                }
+            }
+        }
+        for batch in list.batches {
+            commit(cx, &entity, batch.ops)?;
+        }
+        for scroll in [false, true] {
+            let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+            if scroll {
+                cx.simulate_event(gpui::ScrollEvent {
+                    position: point(px(300.0), px(200.0)),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-100_000.0))),
+                    ..Default::default()
+                });
+            } else {
+                entity.update(cx, |_, cx| cx.notify());
+            }
+            let after = cx.update(|_, cx| entity.read(cx).renderer.counters());
+            let reads = after.extent_reads - before.extent_reads;
+            if let Some(limit) = bounded {
+                // Includes each painted row's paragraph as well as the parent probes.
+                assert!(reads < limit, "{rows} {mode:?}: {reads}");
+            } else {
+                assert!(reads >= 20_000, "large side set must scan: {reads}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn split_children_merge_in_tree_order_and_rebuild_after_style_patches() -> TestResult {
+    let mut native = Headless::new()?;
+    let mut ops = clipped_rows()?;
+    // Side children precede, interrupt and follow the visible flow range.
+    for (row, top, colour) in [
+        (100, 20.0, [255, 0, 0, 255]),
+        (103, 20.0, [0, 255, 0, 255]),
+        (139, 20.0, [0, 0, 255, 255]),
+        (138, 200.0, [255, 255, 0, 255]),
+    ] {
+        let style = absolute([at(top), AUTO, AUTO, at(0.0)], sized(100.0, 20.0));
+        let operation = ops
+            .iter_mut()
+            .find(|op| matches!(op, Op::Create { id, .. } if *id == node(row)))
+            .ok_or("missing row")?;
+        *operation = create(
+            row,
+            pressable(Style {
+                background: Some(colour.into()),
+                ..style
+            }),
+        );
+    }
+    let flow = ops
+        .iter_mut()
+        .find(|op| matches!(op, Op::Create { id, .. } if *id == node(102)))
+        .ok_or("missing flow row")?;
+    *flow = create(
+        102,
+        pressable(Style {
+            background: Some([255, 255, 0, 255].into()),
+            shrink: Some(NonNegative::new(0.0)?),
+            ..sized(200.0, 20.0)
+        }),
+    );
+    apply(&mut native, ops)?;
+    let expected = [
+        [255, 0, 0, 255],
+        [255, 255, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+    ]
+    .map(|colour| crate::style::color(colour.into()));
+    let colours = native.read_window(|window| {
+        window
+            .painted_quads()
+            .into_iter()
+            .filter_map(|quad| quad.background.as_solid())
+            .filter(|colour| expected.contains(colour))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(colours, expected);
+    assert_eq!(clicks(&mut native, (10.0, 25.0)), vec![node(139)]);
+    assert!(native.painted_bounds(node(138)).is_none());
+    assert_eq!(bounds(&mut native, 100)?.1, 20.0);
+    assert_eq!(bounds(&mut native, 103)?.1, 20.0);
+    // The cached side child becomes in-flow and leaves the clip.
+    apply(
+        &mut native,
+        vec![patch_style(
+            139,
+            Style {
+                position: Some(Position::Relative),
+                ..sized(100.0, 20.0)
+            },
+        )],
+    )?;
+    assert!(native.painted_bounds(node(139)).is_none());
+    assert_eq!(clicks(&mut native, (10.0, 25.0)), vec![node(103)]);
+    // A previously offscreen flow child becomes relative with an inset reaching back in.
+    apply(
+        &mut native,
+        vec![patch_style(
+            137,
+            Style {
+                position: Some(Position::Relative),
+                inset: Some(inset([at(-690.0), AUTO, AUTO, at(0.0)])),
+                ..sized(100.0, 20.0)
+            },
+        )],
+    )?;
+    assert!(native.painted_bounds(node(137)).is_some());
+    apply(
+        &mut native,
+        vec![patch_style(
+            136,
+            absolute([at(95.0), AUTO, AUTO, at(0.0)], sized(100.0, 20.0)),
+        )],
+    )?;
+    assert_eq!(bounds(&mut native, 136)?.1, 95.0);
+    Ok(())
+}
+
+fn patch_style(number: u64, style: Style) -> Op {
+    Op::Patch {
+        id: node(number),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(style.into()),
+            ..tansy_core::PropsPatch::default()
+        },
+    }
+}

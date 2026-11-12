@@ -255,7 +255,7 @@ fn reserve_leaves_other_trees_alone() {
 
 #[test]
 fn node_state_keeps_its_compact_size_with_list_placement() {
-    assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 208);
+    assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 200);
 }
 
 #[test]
