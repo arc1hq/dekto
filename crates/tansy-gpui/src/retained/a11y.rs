@@ -222,7 +222,10 @@ struct Realized {
     /// Whether some ancestor scrolls, so the node can be revealed.
     scrolled: bool,
     /// Its one-based position when it is a direct list row.
-    row: Option<usize>,
+    row: Option<lists::RowSemantics>,
+    clip: Option<Bounds<Pixels>>,
+    ancestor_clip: Bounds<Pixels>,
+    placement: Option<super::layout::Placement>,
 }
 
 #[derive(Clone)]
@@ -338,6 +341,9 @@ impl Snapshot {
             origin,
             scrolled: false,
             row: None,
+            clip: None,
+            ancestor_clip: bounds,
+            placement: None,
         })];
         while let Some(work) = pending.pop() {
             match work {
@@ -390,6 +396,8 @@ impl Snapshot {
             origin,
             scrolled,
             row,
+            clip,
+            ..
         } = work;
         let state = renderer.nodes.get(slot);
         if state.hidden {
@@ -398,16 +406,18 @@ impl Snapshot {
         let core = tree
             .get(state.id)
             .unwrap_or_else(|| unreachable!("retained nodes name live core nodes"));
-        let (absolute, bounds) = origin.place(renderer.placement(slot), scale);
+        let (absolute, bounds) = origin.place(
+            work.placement.unwrap_or_else(|| renderer.placement(slot)),
+            scale,
+        );
+        let bounds = clip.map_or(bounds, |clip| bounds.intersect(&clip));
+        let ancestor_clip = if state.clips {
+            work.ancestor_clip.intersect(&bounds)
+        } else {
+            work.ancestor_clip
+        };
         let list = renderer.is_list(slot);
-        let child_origin = state.scroll.as_deref().map_or(absolute, |scroll| {
-            if list {
-                // Row placements already carry the list's offset.
-                absolute
-            } else {
-                absolute.scrolled(scroll.drawing_offset(), scale)
-            }
-        });
+        let child_origin = scrolled_origin(state, absolute, list, scale);
         let properties = props(core);
         let declaration = properties.and_then(|props| props.accessibility.as_deref());
         // A hidden subtree, the focused node included, is skipped whole, so no
@@ -416,32 +426,12 @@ impl Snapshot {
             return;
         }
         let focused_row = lists::focused_row(focused_rows, state.id);
-        let rows = list.then(|| renderer.accessible_rows(tree, slot, focused_row));
+        let rows = list.then(|| lists::published_rows(tree, renderer, slot, focused_row));
         let clips = state.clips
             && !rows
                 .as_ref()
                 .is_some_and(|rows| lists::publishes_focus(rows, focused_row));
-        let semantic = semantic_role(core, properties, list, row.is_some(), state.clips)
-            .map_or_else(
-                // A declared `none` drops the node's semantics but not its clip: without
-                // the boundary, scrolled-out descendants would pass common_filter. Keyed
-                // on the node's own clip, not the focus waiver, so focus never re-parents
-                // a list's rows.
-                || {
-                    // Indicators are leaves, so retaining their clip cannot protect descendants.
-                    (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
-                        .then(|| Node::new(Role::Group))
-                },
-                |role| {
-                    let text = realized_text(tree, state);
-                    let summary = text
-                        .is_none()
-                        .then(|| switch_summary(tree, core, role, declaration))
-                        .flatten();
-                    let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
-                    Some(describe(role, text, declaration))
-                },
-            );
+        let semantic = realized_semantic(tree, state, core, list, row);
         let parent = if let Some(mut node) = semantic {
             if properties.is_some_and(|props| props.layer.is_some()) {
                 node.set_modal();
@@ -454,7 +444,7 @@ impl Snapshot {
             if let Some(rows) = &rows {
                 node.set_size_of_set(rows.visible);
             }
-            if let Some(position) = row {
+            if let Some(position) = row.and_then(|row| row.position) {
                 node.set_position_in_set(position);
             }
             let (actions, slider) = realized_actions(&mut node, core, state, scrolled);
@@ -471,7 +461,18 @@ impl Snapshot {
         };
         let scrolled = scrolled || state.scroll.is_some();
         if let Some(rows) = rows {
-            lists::queue_rows(rows, parent, child_origin, pending);
+            lists::queue_rows(
+                tree,
+                renderer,
+                slot,
+                rows,
+                parent,
+                child_origin,
+                ancestor_clip,
+                clip,
+                scale,
+                pending,
+            );
         } else {
             queue_children(
                 renderer,
@@ -480,6 +481,8 @@ impl Snapshot {
                     origin: child_origin,
                     scrolled,
                     row: None,
+                    placement: None,
+                    ancestor_clip,
                     ..work
                 },
                 pending,
@@ -596,6 +599,61 @@ fn input_semantics(node: &mut Node, core: tansy_core::NodeRef<'_>) {
             node.set_placeholder(input.placeholder.clone());
         }
     }
+}
+
+/// Lists already include their offset in row placement; ordinary scrollers do not.
+fn scrolled_origin(state: &super::NodeState, absolute: Origin, list: bool, scale: f32) -> Origin {
+    state.scroll.as_deref().map_or(absolute, |scroll| {
+        if list {
+            // Row placements already carry the list's offset.
+            absolute
+        } else {
+            absolute.scrolled(scroll.drawing_offset(), scale)
+        }
+    })
+}
+
+/// Constructs semantics separately from traversal, so row roles share the ordinary declaration policy.
+fn realized_semantic(
+    tree: &Tree,
+    state: &super::NodeState,
+    core: tansy_core::NodeRef<'_>,
+    list: bool,
+    row: Option<lists::RowSemantics>,
+) -> Option<Node> {
+    let properties = props(core);
+    let declaration = properties.and_then(|props| props.accessibility.as_deref());
+    semantic_role(core, properties, list, row.is_some(), state.clips)
+        .map(|role| {
+            if declaration
+                .and_then(|declaration| declaration.role)
+                .is_none()
+            {
+                row.map_or(role, |row| row.role)
+            } else {
+                role
+            }
+        })
+        .map_or_else(
+            // A declared `none` drops the node's semantics but not its clip: without
+            // the boundary, scrolled-out descendants would pass common_filter. Keyed
+            // on the node's own clip, not the focus waiver, so focus never re-parents
+            // a list's rows.
+            || {
+                // Indicators are leaves, so retaining their clip cannot protect descendants.
+                (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
+                    .then(|| Node::new(Role::Group))
+            },
+            |role| {
+                let text = realized_text(tree, state);
+                let summary = text
+                    .is_none()
+                    .then(|| switch_summary(tree, core, role, declaration))
+                    .flatten();
+                let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
+                Some(describe(role, text, declaration))
+            },
+        )
 }
 
 /// Queue only root layers at or above the modal; all other child lists keep their
@@ -928,7 +986,11 @@ impl Publication {
 }
 
 mod actions;
-mod lists;
+pub(super) mod lists;
+
+#[cfg(test)]
+#[path = "../tests/sticky_a11y.rs"]
+mod sticky_a11y;
 
 pub(crate) use actions::{AccessibilityAction, ActionTarget, Target};
 

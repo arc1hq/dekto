@@ -32,45 +32,266 @@ pub(super) struct EstimatedRow {
     /// The list's border-box origin, which `placement` is relative to.
     pub(super) origin: Origin,
     pub(super) placement: Placement,
-    /// One-based visible rank.
-    pub(super) position: usize,
+    semantics: RowSemantics,
+    clip: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 /// Queues a list's published `rows` under the list's published ancestor `parent`, in
 /// visible order. Every row of a list can be revealed by the list itself.
+// The queue needs the list's coordinate system and clip as well as semantic ancestry.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn queue_rows(
+    tree: &Tree,
+    renderer: &Renderer,
+    slot: crate::retained::nodes::Slot,
     rows: AccessibleRows,
     parent: Option<Index>,
     origin: Origin,
+    clip: gpui::Bounds<gpui::Pixels>,
+    inherited_clip: Option<gpui::Bounds<gpui::Pixels>>,
+    scale: f32,
     pending: &mut Vec<Work>,
 ) {
-    pending.extend(rows.rows.into_iter().rev().map(|row| match row.layout {
-        RowGeometry::Placeholder {
-            row: logical,
-            placement,
-        } => Work::Placeholder(PlaceholderRow {
-            list: row.id,
-            row: logical,
-            parent,
-            origin,
-            placement,
-            position: row.position,
-        }),
-        RowGeometry::Realized(slot) => Work::Realized(Realized {
-            slot,
-            parent,
-            origin,
-            scrolled: true,
-            row: Some(row.position),
-        }),
-        RowGeometry::Estimated(placement) => Work::Estimated(EstimatedRow {
-            id: row.id,
-            parent,
-            origin,
-            placement,
-            position: row.position,
-        }),
-    }));
+    let section = renderer.section_accessibility(slot);
+    for row in rows.rows.into_iter().rev() {
+        let (kind, position, pinned) = if let Some(sticky) = &section.index.sticky {
+            let logical = section.row(row.position);
+            let kind = sticky.index.kind(logical);
+            (
+                kind,
+                (kind == tansy_core::ListRowKind::Item)
+                    .then(|| section.item_rank(logical, row.position - 1) + 1),
+                sticky.placement.filter(|pin| pin.row == logical),
+            )
+        } else {
+            (tansy_core::ListRowKind::Item, Some(row.position), None)
+        };
+        if kind == tansy_core::ListRowKind::Decoration {
+            if matches!(row.layout, RowGeometry::Placeholder { .. }) {
+                continue;
+            }
+            let core = tree
+                .get(row.id)
+                .unwrap_or_else(|| unreachable!("mounted decoration is live"));
+            let meaningful = props(core)
+                .is_some_and(|props| props.accessibility.is_some() || props.press)
+                || !summary(tree, core).is_empty();
+            if !meaningful {
+                continue;
+            }
+        }
+        let semantics = RowSemantics {
+            position,
+            role: match kind {
+                tansy_core::ListRowKind::Header => Role::Heading,
+                tansy_core::ListRowKind::Item => Role::ListItem,
+                tansy_core::ListRowKind::Decoration => Role::Group,
+            },
+        };
+        let transformed =
+            pinned.map(|pin| pinned_geometry(tree, renderer, slot, origin, clip, scale, &row, pin));
+        match row.layout {
+            RowGeometry::Placeholder {
+                row: logical,
+                placement,
+            } => pending.push(Work::Placeholder(PlaceholderRow {
+                list: row.id,
+                row: logical,
+                parent,
+                origin,
+                placement: transformed.map_or(placement, |value| value.0),
+                semantics,
+                clip: transformed.map(|value| value.1).or(inherited_clip),
+            })),
+            RowGeometry::Realized(slot) => pending.push(Work::Realized(Realized {
+                slot,
+                parent,
+                origin,
+                scrolled: true,
+                ancestor_clip: clip,
+                row: Some(semantics),
+                placement: transformed.map(|value| value.0),
+                clip: transformed.map(|value| value.1).or(inherited_clip),
+            })),
+            RowGeometry::Estimated(placement) => pending.push(Work::Estimated(EstimatedRow {
+                id: row.id,
+                parent,
+                origin,
+                placement: transformed.map_or(placement, |value| value.0),
+                semantics,
+                clip: transformed.map(|value| value.1).or(inherited_clip),
+            })),
+        }
+    }
+}
+
+// Geometry needs both the logical placement and the enclosing list coordinate system.
+#[allow(clippy::too_many_arguments)]
+fn pinned_geometry(
+    tree: &Tree,
+    renderer: &Renderer,
+    slot: crate::retained::nodes::Slot,
+    origin: Origin,
+    clip: gpui::Bounds<gpui::Pixels>,
+    scale: f32,
+    row: &crate::retained::list::AccessibleRow,
+    pin: crate::retained::list_sticky::StickyPlacement,
+) -> (Placement, gpui::Bounds<gpui::Pixels>) {
+    let state = renderer.nodes.get(slot);
+    let border = renderer.layout.border(state.layout);
+    let padding = renderer.layout.padding(state.layout);
+    let leading = Origin {
+        x: origin.x + border.left + padding.left,
+        y: origin.y + border.top + padding.top,
+    };
+    let occupied = pin.occupied;
+    let bounds = gpui::Bounds {
+        origin: gpui::point(
+            gpui::px(leading.x / scale + crate::style::number(occupied.x)),
+            gpui::px(leading.y / scale + crate::style::number(occupied.y)),
+        ),
+        size: gpui::size(
+            gpui::px(crate::style::number(occupied.width)),
+            gpui::px(crate::style::number(occupied.height)),
+        ),
+    }
+    .intersect(&clip);
+    let mut placement = match row.layout {
+        RowGeometry::Realized(slot) => renderer.placement(slot),
+        RowGeometry::Estimated(placement) | RowGeometry::Placeholder { placement, .. } => placement,
+    };
+    if matches!(row.layout, RowGeometry::Placeholder { .. }) {
+        placement = Placement {
+            x: leading.x - origin.x + crate::style::number(occupied.x) * scale,
+            y: leading.y - origin.y + crate::style::number(occupied.y) * scale,
+            width: crate::style::number(occupied.width) * scale,
+            height: crate::style::number(occupied.height) * scale,
+        };
+        return (placement, bounds);
+    }
+    let horizontal = tree
+        .get(state.id)
+        .and_then(props)
+        .and_then(|props| props.list.as_ref())
+        .is_some_and(|config| config.axis == tansy_core::ListAxis::Horizontal);
+    if horizontal {
+        placement.x = leading.x - origin.x + crate::style::number(pin.origin) * scale;
+    } else {
+        placement.y = leading.y - origin.y + crate::style::number(pin.origin) * scale;
+    }
+    (placement, bounds)
+}
+
+/// Item rank and default semantic role are independent of layout rank.
+#[derive(Clone, Copy)]
+pub(super) struct RowSemantics {
+    pub(super) position: Option<usize>,
+    pub(super) role: Role,
+}
+
+/// Read-only list indices used by accessibility without sibling enumeration.
+pub(in crate::retained) struct SectionRows<'a> {
+    pub(in crate::retained) index: &'a crate::retained::list_index::RowIndex,
+    pub(in crate::retained) logical: Option<&'a crate::retained::list_logical::LogicalRows>,
+}
+
+impl SectionRows<'_> {
+    fn row(&self, position: usize) -> LogicalRow {
+        if let Some(logical) = self.logical {
+            logical
+                .select(u32::try_from(position - 1).unwrap_or_else(|_| unreachable!("row cap")))
+                .unwrap_or_else(|| unreachable!("visible rank"))
+        } else {
+            let id = self
+                .index
+                .select(position - 1)
+                .unwrap_or_else(|| unreachable!("visible rank"));
+            LogicalRow(
+                u32::try_from(
+                    self.index
+                        .core_position(id)
+                        .unwrap_or_else(|| unreachable!("indexed row")),
+                )
+                .unwrap_or_else(|_| unreachable!("row cap")),
+            )
+        }
+    }
+
+    fn item_rank(&self, row: LogicalRow, visible: usize) -> usize {
+        self.index.sticky.as_ref().map_or(visible, |state| {
+            state
+                .index
+                .visible_item_rank(
+                    row,
+                    u32::try_from(visible).unwrap_or_else(|_| unreachable!("row cap")),
+                )
+                .0 as usize
+        })
+    }
+}
+
+/// Adds the pin to the existing bounded publication, preserving logical order and focus.
+pub(super) fn published_rows(
+    tree: &Tree,
+    renderer: &Renderer,
+    slot: crate::retained::nodes::Slot,
+    focused: Option<NodeId>,
+) -> AccessibleRows {
+    let mut rows = renderer.accessible_rows(tree, slot, focused);
+    let section = renderer.section_accessibility(slot);
+    if let Some(pin) = section.index.sticky_placement() {
+        let position = section.logical.map_or_else(
+            || {
+                let id = section
+                    .index
+                    .logical_node(pin.row)
+                    .unwrap_or_else(|| unreachable!("mounted pin"));
+                section.index.rank(id)
+            },
+            |logical| {
+                logical
+                    .rank(pin.row)
+                    .unwrap_or_else(|_| unreachable!("logical pin")) as usize
+            },
+        ) + 1;
+        if !rows.rows.iter().any(|row| row.position == position) {
+            if let Some(id) = pin.node {
+                let row = renderer
+                    .accessible_rows(tree, slot, Some(id))
+                    .rows
+                    .into_iter()
+                    .find(|row| row.position == position)
+                    .unwrap_or_else(|| unreachable!("a displayed mounted pin is publishable"));
+                rows.rows.push(row);
+            } else {
+                let list = renderer.nodes.get(slot).id;
+                rows.rows.push(crate::retained::list::AccessibleRow {
+                    id: list,
+                    position,
+                    layout: RowGeometry::Placeholder {
+                        row: pin.row,
+                        placement: Placement {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 0.0,
+                            height: 0.0,
+                        },
+                    },
+                });
+            }
+            rows.rows.sort_unstable_by_key(|row| row.position);
+        }
+    }
+    let end = section
+        .logical
+        .map_or(section.index.row_count(), |logical| {
+            logical.count() as usize
+        });
+    rows.visible = section.item_rank(
+        LogicalRow(u32::try_from(end).unwrap_or_else(|_| unreachable!("row cap"))),
+        rows.visible,
+    );
+    rows
 }
 
 /// Each list on the focus target's ancestor path, with its direct row that holds the
@@ -118,17 +339,21 @@ pub(super) struct PlaceholderRow {
     parent: Option<Index>,
     origin: Origin,
     placement: Placement,
-    position: usize,
+    semantics: RowSemantics,
+    clip: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 impl Snapshot {
     /// Publishes only arithmetic geometry and busy semantics for an unmounted row.
     pub(super) fn placeholder(&mut self, row: PlaceholderRow, scale: f32) {
-        let mut node = gpui::accesskit::Node::new(Role::ListItem);
+        let mut node = describe(row.semantics.role, None, None);
         node.set_busy();
         let (_, bounds) = row.origin.place(row.placement, scale);
+        let bounds = row.clip.map_or(bounds, |clip| bounds.intersect(&clip));
         node.set_bounds(physical_bounds(bounds, scale));
-        node.set_position_in_set(row.position);
+        if let Some(position) = row.semantics.position {
+            node.set_position_in_set(position);
+        }
         let actions = Actions::of(false, None, false, true);
         actions.advertise(&mut node);
         // Placeholders deliberately bypass append's core-id uniqueness assertion:
@@ -179,7 +404,7 @@ impl Snapshot {
         }
         let role = match declared.and_then(|declaration| declaration.role) {
             Some(declared) => declared_role(declared),
-            None => Some(Role::ListItem),
+            None => Some(row.semantics.role),
         };
         // A transparent row lends its semantics to descendants, and without layout
         // there are none to publish.
@@ -187,10 +412,15 @@ impl Snapshot {
             return;
         };
         let (_, bounds) = row.origin.place(row.placement, scale);
-        let bounds = physical_bounds(bounds, scale);
+        let bounds = physical_bounds(
+            row.clip.map_or(bounds, |clip| bounds.intersect(&clip)),
+            scale,
+        );
         let mut node = unrealized(tree, core, role, declared);
         node.set_bounds(bounds);
-        node.set_position_in_set(row.position);
+        if let Some(position) = row.semantics.position {
+            node.set_position_in_set(position);
+        }
         let (actions, slider) = unrealized_actions(&mut node, core);
         let index = self.append(row.id, node, actions, row.parent);
         if slider {

@@ -1235,3 +1235,38 @@ not give that body a second caller, for example a const-generic pinned copy:
 measured release frames then lose that inlining and every node pays for calls
 (+30-70% on `5000 siblings` frames). Forcing `#[inline(always)]` on the helpers
 instead was still +6-24% on the same rows.
+
+## Section accessibility publication (SEC-12)
+
+Section metadata changes accessibility membership, independently of layout rank:
+only item rows carry `position_in_set`, and the list's `size_of_set` counts visible
+items. For a logical prefix, visible item count is its visible layout count minus
+metadata non-item count plus collapsed non-item count. `StickyIndex` stores a Fenwick
+summary over metadata markers; mounted visibility changes update one marker in
+O(log H). Metadata generations initialize this summary from native indexed visibility.
+Existing rebuild/rebind walks replay visibility without an additional row scan.
+Accessibility-hidden items retain membership; display-hidden mounted items do not.
+Unmounted visibility remains visible by default.
+
+Publication merges the current pin with viewport rows, neighbours and focus, deduplicates
+it, and keeps logical order. The same header identity and its descendants use translated
+geometry clipped to the occupied rectangle and ancestor viewports. Its absolute main
+origin is list border-box origin + leading border/padding + `StickyPlacement.origin`;
+the cross origin remains the natural row origin. Occupancy is leading padding origin
+plus `occupied`, intersected with ancestor clips. Large main-axis prefixes are never
+subtracted after narrowing to f32. Natural layout is unchanged.
+
+Unmounted headers publish childless, busy, unnamed Heading nodes with only
+ScrollIntoView. Item placeholders remain busy ListItems with item ranks. Unmounted
+decorations are omitted; mounted decorations require meaningful semantics and never
+receive an item position. ScrollIntoView validates live core/binding identities and
+reveals a pinned header's displayed occupied box through outer scrollers, excluding
+its owning list, so the request does not jump back to its natural row.
+
+Headless tests cover item membership, hidden markers/items, both axes and extent modes,
+windowed and mounted pins with descendants, far focus, plain-list tree equality and
+bounded publication for one million rows / ten thousand sections. S14 must compare
+live Swift AX-tool frames/order/uniqueness/actions against the painted SEC-7 header,
+and test VoiceOver navigation and announcements. macOS VoiceOver counts published
+children rather than honoring logical set-size fields; neither complete spoken logical
+counts nor announcements on every wheel scroll are guaranteed.

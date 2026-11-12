@@ -36,6 +36,7 @@ struct Boundary {
 pub(super) struct StickyIndex {
     boundaries: Vec<Boundary>,
     non_items: Vec<LogicalRow>,
+    collapsed: CollapsedMarkers,
 }
 
 impl StickyIndex {
@@ -56,6 +57,7 @@ impl StickyIndex {
                 });
             }
         }
+        index.collapsed = CollapsedMarkers::new(index.non_items.len());
         index
     }
 
@@ -100,6 +102,34 @@ impl StickyIndex {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Updates one mounted marker without inspecting other metadata entries.
+    pub(super) fn set_collapsed(&mut self, row: LogicalRow, collapsed: bool) {
+        let position = partition(&self.non_items, |marker| *marker < row);
+        if self.non_items.get(position) == Some(&row) {
+            self.collapsed.set(position, collapsed);
+        }
+    }
+
+    /// Visible items before `row`, given the layout's visible prefix count.
+    pub(super) fn visible_item_rank(&self, row: LogicalRow, visible: u32) -> ItemRank {
+        let markers = self.non_item_rank(row);
+        ItemRank(visible - (markers - self.collapsed.prefix(markers as usize)))
+    }
+
+    /// Metadata kind, with undeclared rows retaining item membership.
+    pub(super) fn kind(&self, row: LogicalRow) -> ListRowKind {
+        if self.non_item_rank(LogicalRow(row.0 + 1)) == self.non_item_rank(row) {
+            ListRowKind::Item
+        } else if self
+            .governing(row)
+            .is_some_and(|boundary| boundary.row == row)
+        {
+            ListRowKind::Header
+        } else {
+            ListRowKind::Decoration
         }
     }
 
@@ -173,6 +203,27 @@ pub(super) struct StickyState {
 }
 
 impl StickyState {
+    /// Initializes a new metadata generation from indexed visibility. Existing
+    /// generations receive individual collapse edits instead of rescanning markers.
+    pub(super) fn synchronize_visibility(
+        state: &mut Option<Box<Self>>,
+        metadata: &ListMetadata,
+        mut visible: impl FnMut(LogicalRow) -> bool,
+    ) {
+        let changed = state
+            .as_ref()
+            .is_none_or(|state| !std::ptr::eq(state.metadata.entries(), metadata.entries()));
+        Self::synchronize(state, metadata);
+        if changed && let Some(state) = state {
+            for entry in metadata.entries() {
+                if entry.kind() != ListRowKind::Item {
+                    let row = LogicalRow(entry.index());
+                    state.index.set_collapsed(row, !visible(row));
+                }
+            }
+        }
+    }
+
     /// Reuses the immutable table identity even when an unrelated commit rebuilds
     /// mounted rows. Empty metadata requires no sticky allocation.
     pub(super) fn synchronize(state: &mut Option<Box<Self>>, metadata: &ListMetadata) {
@@ -260,5 +311,54 @@ impl StickyPlacement {
             occupied,
             ready: false,
         }
+    }
+}
+
+/// Fenwick counts over metadata marker positions, never over logical item rows.
+#[derive(Debug, Default)]
+struct CollapsedMarkers {
+    values: Vec<bool>,
+    counts: Vec<u32>,
+}
+
+impl CollapsedMarkers {
+    fn new(count: usize) -> Self {
+        Self {
+            values: vec![false; count],
+            counts: vec![0; count + 1],
+        }
+    }
+
+    // Positions come only from non_items, with exactly one value and count leaf per marker.
+    #[allow(clippy::indexing_slicing)]
+    fn set(&mut self, position: usize, collapsed: bool) {
+        debug_assert!(position < self.values.len());
+        if self.values[position] == collapsed {
+            return;
+        }
+        self.values[position] = collapsed;
+        let mut cursor = position + 1;
+        while cursor < self.counts.len() {
+            if collapsed {
+                self.counts[cursor] += 1;
+            } else {
+                self.counts[cursor] -= 1;
+            }
+            cursor += cursor.isolate_lowest_one();
+        }
+    }
+
+    // Prefix ends are metadata partition results and cannot exceed the leaf count.
+    #[allow(clippy::indexing_slicing)]
+    fn prefix(&self, mut end: usize) -> u32 {
+        debug_assert!(end <= self.values.len());
+        let mut total = 0;
+        while end > 0 {
+            #[cfg(test)]
+            COMPARISONS.with(|count| count.set(count.get() + 1));
+            total += self.counts[end];
+            end &= end - 1;
+        }
+        total
     }
 }

@@ -240,11 +240,18 @@ impl Renderer {
         let target = match target.into() {
             ActionTarget::Node(target) => target,
             ActionTarget::Placeholder { list, row } => {
-                return action == AccessibilityAction::ScrollIntoView
-                    && self.in_focus_scope(tree, list)
-                    && self.revealable(tree, list)
-                    && !accessibility_hidden(tree, list)
-                    && self.reveal_placeholder(tree, list, row);
+                if action != AccessibilityAction::ScrollIntoView
+                    || !self.in_focus_scope(tree, list)
+                    || !self.revealable(tree, list)
+                    || accessibility_hidden(tree, list)
+                {
+                    return false;
+                }
+                if let Some((slot, pin)) = self.pinned_placeholder(list, row) {
+                    self.reveal_accessibility_pin(tree, slot, pin);
+                    return true;
+                }
+                return self.reveal_placeholder(tree, list, row);
             }
         };
         match action {
@@ -262,7 +269,7 @@ impl Renderer {
             }
             AccessibilityAction::ScrollIntoView => {
                 let revealed = self.actionable(tree, target);
-                if revealed {
+                if revealed && !self.accessibility_pinned(tree, target) {
                     self.focus.reveal = Some(target);
                 }
                 revealed
@@ -277,6 +284,57 @@ impl Renderer {
                 self.accessibility_adjust(tree, target, Adjustment::To(value))
             }
         }
+    }
+
+    /// The current pin already occupies its displayed box; revealing its natural
+    /// row would jump away from the section the user is reading.
+    fn accessibility_pinned(&mut self, tree: &Tree, target: NodeId) -> bool {
+        let mut child = tree.get(target);
+        while let Some(node) = child {
+            let Some(parent) = node.parent() else {
+                return false;
+            };
+            if let Some(pin) = self
+                .list_indices
+                .get(&parent.id())
+                .and_then(super::super::list::RowIndex::sticky_placement)
+                .filter(|pin| pin.node == Some(node.id()))
+            {
+                let slot = self
+                    .nodes
+                    .slot(parent.id())
+                    .unwrap_or_else(|| unreachable!("displayed list is realized"));
+                self.reveal_accessibility_pin(tree, slot, pin);
+                return true;
+            }
+            child = Some(parent);
+        }
+        false
+    }
+
+    /// Reveal the displayed occupied box in outer scrollers, excluding its owner.
+    fn reveal_accessibility_pin(
+        &mut self,
+        tree: &Tree,
+        slot: super::super::nodes::Slot,
+        pin: super::super::list_sticky::StickyPlacement,
+    ) {
+        let state = self.nodes.get(slot);
+        let border = self.layout.border(state.layout);
+        let padding = self.layout.padding(state.layout);
+        let scale = f64::from(self.scale.unwrap_or(1.0));
+        // Ordinary outer scrolling changes presentation without a core revision.
+        self.a11y_dirty = true;
+        self.reveal_rect(
+            tree,
+            slot,
+            super::super::focus::RevealRect {
+                left: f64::from(border.left + padding.left) / scale + pin.occupied.x,
+                top: f64::from(border.top + padding.top) / scale + pin.occupied.y,
+                width: pin.occupied.width,
+                height: pin.occupied.height,
+            },
+        );
     }
 
     fn accessibility_adjust(

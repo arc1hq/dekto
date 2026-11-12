@@ -450,12 +450,16 @@ fn rebind(
     old: &RunBinding,
     binding: &RunBinding,
     map: &SpliceMap,
+    mut sticky: Option<&mut super::list_sticky::StickyIndex>,
 ) -> (Vec<(LogicalRow, bool)>, HashMap<NodeId, LogicalRow>) {
     let mut unmounted = Vec::new();
     for slot in 0..old.mounted() {
         let row = old
             .row(MountedSlot(slot))
             .unwrap_or_else(|| unreachable!("binding slots are dense"));
+        if let Some(sticky) = &mut sticky {
+            sticky.set_collapsed(row, false);
+        }
         if let Mapped::Kept(mapped) = map.map_row(row)
             && !binding.is_mounted(mapped)
         {
@@ -480,7 +484,11 @@ fn rebind(
         {
             collapse_edits.extend(unmounted.next());
         }
-        collapse_edits.push((row, props(live(tree, id)).is_some_and(|props| props.hidden)));
+        let collapsed = props(live(tree, id)).is_some_and(|props| props.hidden);
+        if let Some(sticky) = &mut sticky {
+            sticky.set_collapsed(row, collapsed);
+        }
+        collapse_edits.push((row, collapsed));
     }
     collapse_edits.extend(unmounted);
     (collapse_edits, identities)
@@ -1035,7 +1043,12 @@ impl Renderer {
             state.rows = core_invariant(LogicalRows::new(state.rows.count(), config.extent.get()));
         }
         let map = core_invariant(state.rows.splice_map(splices));
-        let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map);
+        let sticky = self
+            .list_indices
+            .get_mut(&node.id())
+            .and_then(|index| index.sticky.as_mut())
+            .map(|state| &mut state.index);
+        let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map, sticky);
         let estimate = config.extent.get();
         let offset = main_axis(self.list_offset(node.id()), config.axis);
         // Every commit (range answers, hides and unhides, estimate patches, splices)
@@ -1112,6 +1125,16 @@ impl Renderer {
 
     fn rebuild_list_index(&mut self, node: NodeRef<'_>, configuration_changed: bool) {
         self.counters.list_rebuilds += 1;
+        let mut sticky = self
+            .list_indices
+            .get_mut(&node.id())
+            .and_then(|index| index.sticky.take());
+        if sticky.is_none()
+            && let Some(restore) = self.list_restores.get_mut(&node.id())
+            && let PresentedRows::Snapshot(old) = &mut restore.old
+        {
+            sticky = old.sticky.take();
+        }
         let previous = self.list_indices.get(&node.id()).or_else(|| {
             self.list_restores
                 .get(&node.id())
@@ -1142,9 +1165,22 @@ impl Renderer {
                 && matches!(index.mode, ExtentMode::Estimated(_))
         });
         let mut index = RowIndex::rebuild(
-            node.children().map(|child| {
+            node.children().enumerate().map(|(position, child)| {
                 self.counters.child_reads += 1;
-                (child.id(), !props(child).is_some_and(|props| props.hidden))
+                let visible = !props(child).is_some_and(|props| props.hidden);
+                let logical = self.windowed_lists.get(&node.id()).map_or_else(
+                    || {
+                        LogicalRow(
+                            u32::try_from(position)
+                                .unwrap_or_else(|_| unreachable!("core row cap")),
+                        )
+                    },
+                    |state| bound_row(state, child.id()),
+                );
+                if let Some(sticky) = &mut sticky {
+                    sticky.index.set_collapsed(logical, !visible);
+                }
+                (child.id(), visible)
             }),
             mode,
             retained,
@@ -1154,23 +1190,24 @@ impl Renderer {
         } else {
             self.estimated_lists.remove(&node.id());
         }
-        // Move the O(H) index across mounted-order rebuilds; cloning it here would
-        // turn reservoir-only commits into metadata work.
-        index.sticky = self
-            .list_indices
-            .get_mut(&node.id())
-            .and_then(|old| old.sticky.take());
-        if index.sticky.is_none()
-            && let Some(restore) = self.list_restores.get_mut(&node.id())
-            && let PresentedRows::Snapshot(old) = &mut restore.old
-        {
-            index.sticky = old.sticky.take();
-        }
+        index.sticky = sticky;
         let metadata = &props(node)
             .and_then(|props| props.list.as_deref())
             .unwrap_or_else(|| unreachable!("list config"))
             .row_metadata;
-        super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
+        let mut sticky = index.sticky.take();
+        super::list_sticky::StickyState::synchronize_visibility(&mut sticky, metadata, |row| {
+            self.windowed_lists.get(&node.id()).map_or_else(
+                || {
+                    index
+                        .logical_node(row)
+                        .and_then(|id| index.row_info(id))
+                        .is_none_or(|info| info.0)
+                },
+                |state| core_invariant(state.rows.row_info(row)).visible,
+            )
+        });
+        index.sticky = sticky;
         self.list_indices.insert(node.id(), index);
     }
 
@@ -1243,7 +1280,23 @@ impl Renderer {
                     .list_indices
                     .get_mut(&node.id())
                     .unwrap_or_else(|| unreachable!("list index"));
-                super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
+                let mut sticky = index.sticky.take();
+                super::list_sticky::StickyState::synchronize_visibility(
+                    &mut sticky,
+                    metadata,
+                    |row| {
+                        self.windowed_lists.get(&node.id()).map_or_else(
+                            || {
+                                index
+                                    .logical_node(row)
+                                    .and_then(|id| index.row_info(id))
+                                    .is_none_or(|info| info.0)
+                            },
+                            |state| core_invariant(state.rows.row_info(row)).visible,
+                        )
+                    },
+                );
+                index.sticky = sticky;
             }
         }
         // Detach each old parent once before releasing any moved islands. This also
@@ -1460,6 +1513,26 @@ impl Renderer {
         let (previous, _) = index
             .row_info(row)
             .unwrap_or_else(|| unreachable!("a list's core children are indexed"));
+        let logical = self.windowed_lists.get(&list).map_or_else(
+            || {
+                LogicalRow(
+                    u32::try_from(
+                        index
+                            .core_position(row)
+                            .unwrap_or_else(|| unreachable!("indexed row")),
+                    )
+                    .unwrap_or_else(|_| unreachable!("core row cap")),
+                )
+            },
+            |state| bound_row(state, row),
+        );
+        if let Some(sticky) = self
+            .list_indices
+            .get_mut(&list)
+            .and_then(|index| index.sticky.as_mut())
+        {
+            sticky.index.set_collapsed(logical, !visible);
+        }
         // A rebuild earlier in this commit already read the final visibility.
         if previous == visible {
             return;
@@ -3405,6 +3478,40 @@ impl Renderer {
         self.accessible_mounted_rows(tree, slot, focused, geometry)
     }
 
+    /// Validates a still-unmounted pin against current logical visibility and binding.
+    pub(super) fn pinned_placeholder(
+        &self,
+        list: NodeId,
+        row: LogicalRow,
+    ) -> Option<(Slot, super::list_sticky::StickyPlacement)> {
+        let state = self.windowed_lists.get(&list)?;
+        if state.binding.is_mounted(row) || !state.rows.row_info(row).is_ok_and(|info| info.visible)
+        {
+            return None;
+        }
+        let pin = self.list_indices.get(&list)?.sticky_placement()?;
+        (pin.row == row && pin.node.is_none()).then(|| {
+            (
+                self.nodes
+                    .slot(list)
+                    .unwrap_or_else(|| unreachable!("displayed list")),
+                pin,
+            )
+        })
+    }
+
+    /// Reads section row identity, visibility prefixes and geometry without scanning siblings.
+    pub(super) fn section_accessibility(&self, slot: Slot) -> super::a11y::lists::SectionRows<'_> {
+        let id = self.nodes.get(slot).id;
+        super::a11y::lists::SectionRows {
+            index: self
+                .list_indices
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("list index")),
+            logical: self.windowed_lists.get(&id).map(|state| &state.rows),
+        }
+    }
+
     fn accessible_mounted_rows(
         &self,
         tree: &Tree,
@@ -3461,8 +3568,9 @@ impl Renderer {
             if position >= geometry.length {
                 return;
             }
-            let realized = if geometry.estimated {
-                // Admission leaves holes; a rank offset no longer identifies an island.
+            let realized = if geometry.estimated || index.sticky.is_some() {
+                // Measured admission leaves holes, and a sticky island can precede
+                // the window. Identity lookup still guarantees each slot names id.
                 self.nodes.slot(id)
             } else {
                 rank.checked_sub(window_start)
