@@ -77,3 +77,5 @@ layer patch on every other kind, Raw and a root; and the `dialog` and `alertdial
 `request_close`, `show` and `dismiss` events, rejecting contradictory or missing priority,
 payload fields and unknown or miscased kinds; Rust also re-encodes them with the live
 QuickJS encoder.
+
+`style-position.json` covers the v22 `position` and `inset` Style fields on Views, paragraphs and overlays: every SignedLength kind (auto, points, percent), negative values, the 2^24 bounds in both units and both signs, set/reset/keep patches, and decode errors for magnitudes above the bound, tuples of three, five and zero entries, `null` (field and entry), bare strings and objects for the tuple, numbers, empty objects, two keys, unknown keys, `null` and string values inside an entry, miscased or unknown `auto` spellings, and unknown, miscased, `null` and numeric positions, in creates and in style and overlay patches. JSON cannot carry non-finite numbers (serde_json refuses `1e999`), so NaN and the infinities are tested in each language's unit tests instead.

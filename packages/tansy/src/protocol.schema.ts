@@ -135,6 +135,12 @@ export const length = z.union([
   z.strictObject({ points: nonnegative }),
   z.strictObject({ percent: nonnegative }),
 ]);
+export const signedLength = z.union([
+  z.literal("auto"),
+  z.strictObject({ points: finite }),
+  z.strictObject({ percent: finite }),
+]);
+export const position = z.enum(["relative", "absolute"]);
 export const styleSchema = z
   .strictObject({
     direction,
@@ -143,6 +149,8 @@ export const styleSchema = z
     gap: nonnegative,
     padding: edges(nonnegative),
     margin: edges(finite),
+    position,
+    inset: z.tuple([signedLength, signedLength, signedLength, signedLength]),
     width: length,
     height: length,
     min_width: length,

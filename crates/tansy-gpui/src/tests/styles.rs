@@ -41,6 +41,8 @@ fn style_defaults_and_families() -> TestResult {
         cursor: None,
         transition_duration: None,
         transition_easing: None,
+        position: None,
+        inset: None,
     };
     let mapped = legacy::layout(&input);
     assert_eq!(mapped.flex_direction, Some(FlexDirection::Row));

@@ -4,9 +4,9 @@ use tansy_core::{
     Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
     Justify, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
-    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Props, PropsPatch,
-    Scroll, Style, TextAlign, TextInputPatch, TextSelection, TransitionDuration, TransitionEasing,
-    ValueError, editing::Utf16Offset,
+    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Position, Props,
+    PropsPatch, Scroll, SignedLength, Style, TextAlign, TextInputPatch, TextSelection,
+    TransitionDuration, TransitionEasing, ValueError, editing::Utf16Offset,
 };
 
 /// One presence bit per key of a scan list, in list order. The props patch list has
@@ -230,6 +230,8 @@ pub(crate) struct Keys {
     gap: Persistent<Atom<'static>>,
     padding: Persistent<Atom<'static>>,
     margin: Persistent<Atom<'static>>,
+    position: Persistent<Atom<'static>>,
+    inset: Persistent<Atom<'static>>,
     width: Persistent<Atom<'static>>,
     height: Persistent<Atom<'static>>,
     min_width: Persistent<Atom<'static>>,
@@ -369,6 +371,8 @@ impl Keys {
             gap: key("gap")?,
             padding: key("padding")?,
             margin: key("margin")?,
+            position: key("position")?,
+            inset: key("inset")?,
             width: key("width")?,
             height: key("height")?,
             min_width: key("min_width")?,
@@ -2020,6 +2024,26 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         }
     }
 
+    fn signed_length(&self, value: Value<'_>) -> Result<SignedLength, DecodeError> {
+        if value.is_string() {
+            return if text(value, 32)? == "auto" {
+                Ok(SignedLength::Auto)
+            } else {
+                Err(fail(Reason::UnknownVariant))
+            };
+        }
+        let (object, present) = self.scan(value, &[&self.keys.points, &self.keys.percent])?;
+        match present {
+            1 => Ok(SignedLength::Points(
+                finite(self.get(&object, &self.keys.points).field("points")?).field("points")?,
+            )),
+            2 => Ok(SignedLength::Percent(
+                finite(self.get(&object, &self.keys.percent).field("percent")?).field("percent")?,
+            )),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
     fn tuple<T>(
         &self,
         value: Value<'_>,
@@ -2043,6 +2067,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
     fn margin(&self, value: Value<'_>) -> Result<Edges, DecodeError> {
         self.tuple(value, finite).map(Edges::from)
+    }
+    fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
+        self.tuple(value, |edge| self.signed_length(edge))
+            .map(Edges::from)
     }
     // Keep the complete fixed schema together so field order and presence bits agree.
     #[allow(clippy::too_many_lines)]
@@ -2079,6 +2107,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.cursor,
                 &self.keys.transition_duration,
                 &self.keys.transition_easing,
+                &self.keys.position,
+                &self.keys.inset,
             ],
         )?;
         let mut result = Style::default();
@@ -2282,6 +2312,18 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("transition_easing")?,
             );
         }
+        if present & (1 << 29) != 0 {
+            result.position = Some(
+                position(self.get(&object, &self.keys.position).field("position")?)
+                    .field("position")?,
+            );
+        }
+        if present & (1 << 30) != 0 {
+            result.inset = Some(
+                self.inset(self.get(&object, &self.keys.inset).field("inset")?)
+                    .field("inset")?,
+            );
+        }
         Ok(result)
     }
 }
@@ -2329,6 +2371,13 @@ fn font_weight(value: Value<'_>) -> Result<FontWeight, DecodeError> {
         "normal" => Ok(FontWeight::Normal),
         "medium" => Ok(FontWeight::Medium),
         "bold" => Ok(FontWeight::Bold),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+fn position(value: Value<'_>) -> Result<Position, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "relative" => Ok(Position::Relative),
+        "absolute" => Ok(Position::Absolute),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

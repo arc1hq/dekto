@@ -59,7 +59,9 @@ fn overlays_override_only_the_effective_transition_and_do_not_change_target_layo
 fn compact_transition_storage_preserves_protocol_sizes() {
     assert_eq!(size_of::<Option<TransitionDuration>>(), 2);
     assert_eq!(size_of::<Option<TransitionEasing>>(), 1);
-    assert_eq!(size_of::<Style>(), 352);
+    // Protocol v22's `position` fits in padding; the four signed inset lengths add 64.
+    // Style is out of line, so Props, PropsPatch and Op do not grow with it.
+    assert_eq!(size_of::<Style>(), 416);
     // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
     assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<PropsPatch>(), 120);

@@ -57,6 +57,16 @@ export type ContractTypeChecks = [
   Reject<{ scroll: { set: "up" } } extends PropsPatch ? true : false>,
   Reject<{ overflow: "scroll" } extends Style ? true : false>,
   Reject<{ cursor: "hand" } extends Style ? true : false>,
+  Reject<{ position: "fixed" } extends Style ? true : false>,
+  Reject<{ inset: ["auto", "auto", "auto"] } extends Style ? true : false>,
+  Reject<{ inset: [0, 0, 0, 0] } extends Style ? true : false>,
+  Reject<
+    {
+      inset: [{ points: 1; percent: 1 }, "auto", "auto", "auto"];
+    } extends Style
+      ? true
+      : false
+  >,
   Reject<{ hover_style: null } extends Props ? true : false>,
   Reject<
     { pressed_style: { cursor: "grab" } } extends TextNodeProps ? true : false

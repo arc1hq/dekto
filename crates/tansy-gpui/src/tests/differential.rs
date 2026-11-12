@@ -231,6 +231,9 @@ fn style() -> impl Strategy<Value = Style> {
             cursor: None,
             transition_duration: None,
             transition_easing: None,
+            // No renderer maps position or inset until stage P1b.
+            position: None,
+            inset: None,
         },
     )
 }

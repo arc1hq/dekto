@@ -1288,3 +1288,63 @@ fn multiline_serde_serialization_round_trips_through_live_decoder() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn inset_and_position_decode_errors_name_their_path_and_send_nothing() -> TestResult {
+    let auto = "'auto','auto','auto'";
+    for (style, message) in [
+        (
+            format!("{{inset:[{{points:NaN}},{auto}]}}"),
+            "ops[0].kind.view.style.inset[0].points: NaN must be finite",
+        ),
+        (
+            format!("{{inset:[{auto},{{percent:Infinity}}]}}"),
+            "ops[0].kind.view.style.inset[3].percent: inf must be finite",
+        ),
+        (
+            "{inset:['auto',{points:-Infinity},'auto','auto']}".to_owned(),
+            "ops[0].kind.view.style.inset[1].points: -inf must be finite",
+        ),
+        (
+            "{inset:['auto','auto',{percent:-16777217},'auto']}".to_owned(),
+            "ops[0].kind.view.style.inset[2].percent: magnitude of -16777217 exceeds 16777216",
+        ),
+        (
+            format!("{{inset:[{auto}]}}"),
+            "ops[0].kind.view.style.inset: expected four tuple entries, got 3",
+        ),
+        (
+            format!("{{inset:[{{points:1,percent:1}},{auto}]}}"),
+            "ops[0].kind.view.style.inset[0]: expected exactly one variant",
+        ),
+        (
+            format!("{{inset:['none',{auto}]}}"),
+            "ops[0].kind.view.style.inset[0]: unknown variant",
+        ),
+        (
+            "{position:'fixed'}".to_owned(),
+            "ops[0].kind.view.style.position: unknown variant",
+        ),
+        (
+            "{position:null}".to_owned(),
+            "ops[0].kind.view.style.position: expected string",
+        ),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{style}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
+        ))?;
+        assert!(
+            outputs.iter().any(
+                |output| matches!(output, Output::Console { text, .. } if *text == format!("true {message}"))
+            ),
+            "{style}: {outputs:?}"
+        );
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_))),
+            "{style}: {outputs:?}"
+        );
+    }
+    Ok(())
+}

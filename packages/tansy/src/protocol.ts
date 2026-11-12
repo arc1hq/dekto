@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 21 as const;
+export const PROTOCOL_VERSION = 22 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -92,8 +92,16 @@ export type Length =
   | "auto"
   | { points: number; percent?: never }
   | { percent: number; points?: never };
+/** A box offset: signed and finite, magnitude at most 2^24. */
+export type SignedLength =
+  | "auto"
+  | { points: number; percent?: never }
+  | { percent: number; points?: never };
 export type Color = [number, number, number, number];
 export type Edges = [number, number, number, number];
+/** Clockwise top, right, bottom, left. */
+export type Inset = [SignedLength, SignedLength, SignedLength, SignedLength];
+export type Position = "relative" | "absolute";
 /** Optional keys may be omitted; the decoder rejects explicit undefined. */
 export interface Style {
   direction?: Direction;
@@ -102,6 +110,8 @@ export interface Style {
   gap?: number;
   padding?: Edges;
   margin?: Edges;
+  position?: Position;
+  inset?: Inset;
   width?: Length;
   height?: Length;
   min_width?: Length;

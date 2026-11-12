@@ -1,4 +1,4 @@
-# Tansy protocol version 21
+# Tansy protocol version 22
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":21,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":21}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":22,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":22}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -572,7 +572,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":21,"ops":[]}`. Both fields are required.
+A Batch is `{"version":22,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -595,7 +595,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 21,
+  "version": 22,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -607,14 +607,16 @@ Initial mount example:
 
 ## Style values
 
-| Type                       | Wire examples                                | Constraints                                            |
-| -------------------------- | -------------------------------------------- | ------------------------------------------------------ |
-| Length                     | `"auto"`, `{"points":12}`, `{"percent":150}` | Finite nonnegative numbers; magnitude at most 16777216 |
-| Color                      | `[255,0,0,255]`                              | Four integer channels in 0..255, straight RGBA         |
-| Padding                    | `[1,2,3,4]`                                  | Top/right/bottom/left, finite nonnegative points       |
-| Margin                     | `[-1,0,0,0]`                                 | Top/right/bottom/left, finite signed points            |
-| Opacity                    | `0.5`                                        | Finite in inclusive 0..1                               |
-| Other numeric style values | `12`                                         | Finite nonnegative                                     |
+| Type                       | Wire examples                                  | Constraints                                            |
+| -------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
+| Length                     | `"auto"`, `{"points":12}`, `{"percent":150}`   | Finite nonnegative numbers; magnitude at most 16777216 |
+| SignedLength               | `"auto"`, `{"points":-4}`, `{"percent":-50}`   | Finite signed numbers; magnitude at most 16777216      |
+| Color                      | `[255,0,0,255]`                                | Four integer channels in 0..255, straight RGBA         |
+| Padding                    | `[1,2,3,4]`                                    | Top/right/bottom/left, finite nonnegative points       |
+| Margin                     | `[-1,0,0,0]`                                   | Top/right/bottom/left, finite signed points            |
+| Inset                      | `[{"points":0},"auto","auto",{"percent":-10}]` | Top/right/bottom/left, each a SignedLength             |
+| Opacity                    | `0.5`                                          | Finite in inclusive 0..1                               |
+| Other numeric style values | `12`                                           | Finite nonnegative                                     |
 
 - Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
 - Measurements are logical points, independent of device scale.
@@ -630,6 +632,8 @@ Initial mount example:
 | align                                        | `"start"`, `"center"`, `"end"`, `"stretch"`                                           | stretch                                   |
 | gap                                          | nonnegative number                                                                    | 0                                         |
 | padding, margin                              | Edges                                                                                 | [0,0,0,0]                                 |
+| position                                     | `"relative"`, `"absolute"`                                                            | relative                                  |
+| inset                                        | Inset                                                                                 | ["auto","auto","auto","auto"]             |
 | width, height                                | Length                                                                                | auto                                      |
 | min_width, min_height, max_width, max_height | Length                                                                                | auto                                      |
 | grow, shrink                                 | nonnegative number                                                                    | 0, 1 respectively                         |
@@ -652,6 +656,8 @@ Initial mount example:
 - Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
 - Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. Margin edges interpolate linearly in points with the same timing, interruption, visibility and reduce-motion rules; each frame restyles only the animating node before layout, so siblings, hit regions and accessibility bounds follow its layout. Margin changes inside measured (estimated-mode) list rows snap to avoid per-frame remeasurement; inside fixed-extent rows they animate without changing the row extent. Only point-to-point edges animate. Protocol v17 Edges accept finite point values only; auto and percentage margins are not representable (unsupported units fail validation rather than transitioning).
 - Text-only fields on Views are stored without effect, and so is `overflow` on Text.
+- `position` and `inset` (v22) are layout fields on View and Text, including in overlays. `relative` keeps the box in flow and `inset` offsets it after flow layout without moving siblings; `absolute` takes it out of flow and places it by `inset` against its parent's padding box. Paint and hit order stay tree order; there is no `zIndex`. A list's direct children (rows) store both without effect, like their main-axis sizes. They are not animatable: a declared transition never animates them and they change instantly like every non-animatable field (there is no per-field transition list, so there is nothing to reject). **Until the Taffy mapping lands (stage P1b), the renderer stores both without effect**; core decodes, validates, stores, merges overlays and flags them as layout changes now.
+- Decode rejects a non-finite inset value or one with magnitude above 2^24 in either unit, a tuple without exactly four entries, `null` anywhere, an object with zero, two or unknown keys, and any `position` other than the two names. Unlike width percentages, inset percentages can grow a box: an absolute box with both opposing insets set and an auto size in that axis is as large as its containing block minus both insets, so negative percentages multiply size along an ancestor path. The renderer's percentage growth bound must count them (stage P1b).
 - `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
 - Text fields inherit through nested Text only.
@@ -1134,7 +1140,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":21}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":22}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1237,3 +1243,5 @@ Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, j
 Version 20 adds the retained, patchable, View-only `layer` declaration (`modal` with `animation` and `open`), the root-only attachment rule for layer Views (`child_kind` on attach and patch, `kind` on non-Views), the `NodeChange::layer` flag, the ordered discrete payload-free `request_close`, `show` and `dismiss` events, and the `dialog` and `alertdialog` roles. Native modal behaviour is a later stage.
 
 Version 21 adds the creation-fixed optional `multiline` TextInput config, bounded visible line declarations, LF text in multiline mode and mode-aware native separator normalization. Controlled revisions, selections, events and byte budgets are unchanged. Renderer wrapping, multiline key handling and the public JS component API follow in later stages.
+
+Version 22 adds the `position` (`relative` or `absolute`) and `inset` Style fields, with the signed SignedLength value (points, percent or auto; finite, magnitude at most 2^24), in every style and overlay. JS adds `position`, `top`, `right`, `bottom`, `left` and the `inset` shorthand and sends complete four-edge tuples. No new ops, errors, events or change-set flags: both fields set `NodeChange::layout_style`. The renderer ignores both until its Taffy mapping lands.

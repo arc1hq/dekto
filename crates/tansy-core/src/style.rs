@@ -124,6 +124,31 @@ pub enum Length {
     Auto,
 }
 
+/// Box offsets: points, percentages or auto, each signed and finite with magnitude
+/// at most 2^24. Unlike `Length`, negative values are legal, as box offsets need.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum SignedLength {
+    /// Logical pixels, independent of device scale.
+    Points(Finite),
+    /// Percentage of the containing block's matching axis.
+    Percent(Finite),
+    /// No offset from this edge.
+    Auto,
+}
+
+/// How a box takes part in its parent's layout.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum Position {
+    /// In flow; `inset` offsets the laid-out box without moving siblings.
+    Relative,
+    /// Out of flow, placed by `inset` against the parent's padding box.
+    Absolute,
+}
+
 /// RGBA channels in 0..=255; alpha is also an integer channel.
 #[derive(Debug, Clone, PartialEq, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -259,6 +284,10 @@ style! {
     pub padding: Option<Edges<NonNegative>> => decode_style_padding => "decode_style_padding",
     /// Clockwise finite logical-point margins, including negative values; defaults to zero.
     pub margin: Option<Edges> => decode_style_margin => "decode_style_margin",
+    /// Flow participation; defaults to relative.
+    pub position: Option<Position> => decode_style_position => "decode_style_position",
+    /// Clockwise signed box offsets; defaults to auto on every edge.
+    pub inset: Option<Edges<SignedLength>> => decode_style_inset => "decode_style_inset",
     /// Width in logical points; defaults to auto.
     pub width: Option<Length> => decode_style_width => "decode_style_width",
     /// Height in logical points; defaults to auto.
@@ -329,6 +358,10 @@ impl Style {
             padding,
             // Offsets and sizes the margin box.
             margin,
+            // Takes the box out of flow, or keeps it in.
+            position,
+            // Offsets the box; on an absolute box with opposing edges set, sizes it.
+            inset,
             // Box size.
             width,
             height,
@@ -369,6 +402,8 @@ impl Style {
             && *gap == other.gap
             && *padding == other.padding
             && *margin == other.margin
+            && *position == other.position
+            && *inset == other.inset
             && *width == other.width
             && *height == other.height
             && *min_width == other.min_width

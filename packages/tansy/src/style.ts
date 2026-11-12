@@ -1,5 +1,6 @@
 import {
   type Color,
+  type Inset,
   type Length,
   MAX_TRANSITION_DURATION_MS,
   type Style,
@@ -10,6 +11,8 @@ import {
 export const MAX_LAYOUT_POINTS = 2 ** 24;
 
 export type Dimension = number | "auto" | `${number}%`;
+/** A box offset: points, `"N%"` or `"auto"`; unlike a dimension it may be negative. */
+export type Offset = number | "auto" | `${number}%`;
 interface EdgesStyle {
   padding?: number;
   paddingHorizontal?: number;
@@ -27,6 +30,14 @@ interface EdgesStyle {
   marginLeft?: number;
 }
 interface LayoutStyle extends EdgesStyle {
+  /** "absolute" takes the box out of flow, placed against its parent's padding box. */
+  position?: "relative" | "absolute";
+  /** All four offsets; `top`, `right`, `bottom` and `left` override it per edge. */
+  inset?: Offset;
+  top?: Offset;
+  right?: Offset;
+  bottom?: Offset;
+  left?: Offset;
   flexDirection?: "row" | "column";
   justifyContent?:
     | "flex-start"
@@ -113,10 +124,17 @@ function numeric(
     return invalid(component, key, value);
   return value;
 }
-function length(value: unknown, component: string, key: string): Length {
+/** `signed` admits negative points and a leading `-` in `"N%"`, for box offsets. */
+function length(
+  value: unknown,
+  component: string,
+  key: string,
+  signed = false,
+): Length {
   if (value === "auto") return value;
   if (typeof value === "string" && value.endsWith("%")) {
-    const digits = value.slice(0, -1);
+    const negative = signed && value.startsWith("-");
+    const digits = value.slice(negative ? 1 : 0, -1);
     let decimal = false;
     let count = 0;
     for (const character of digits) {
@@ -124,12 +142,12 @@ function length(value: unknown, component: string, key: string): Length {
       else if (character >= "0" && character <= "9") count++;
       else return invalid(component, key, value);
     }
-    const percent = Number(digits);
-    if (!count || !Number.isFinite(percent) || percent > MAX_LAYOUT_POINTS)
+    const magnitude = Number(digits);
+    if (!count || !Number.isFinite(magnitude) || magnitude > MAX_LAYOUT_POINTS)
       return invalid(component, key, value);
-    return { percent };
+    return { percent: negative ? -magnitude : magnitude };
   }
-  return { points: numeric(value, component, key) };
+  return { points: numeric(value, component, key, signed) };
 }
 /** CSS numeric colors only; named colors deliberately require explicit hex. */
 export function parseColor(
@@ -331,6 +349,18 @@ handlers.textAlign = (output, value, component, key) => {
       invalid(component, key, value);
   }
 };
+handlers.position = (output, value, component, key) => {
+  switch (value) {
+    case "relative":
+      output.position = "relative";
+      return;
+    case "absolute":
+      output.position = "absolute";
+      return;
+    default:
+      invalid(component, key, value);
+  }
+};
 handlers.overflow = (output, value, component, key) => {
   switch (value) {
     case "visible":
@@ -404,6 +434,7 @@ const edgeKeys = new Set([
   "marginBottom",
   "marginLeft",
 ]);
+const insetKeys = new Set(["inset", "top", "right", "bottom", "left"]);
 /** The props that take a style; errors name the prop that held the bad value. */
 export type StyleProp = "style" | "focusStyle" | "hoverStyle" | "pressedStyle";
 /** Inline objects take one own-key pass; registered objects reuse per-kind results. */
@@ -455,6 +486,7 @@ function normalizeUncached(
   } else flat = input || {};
   const output: Style = {};
   const edges: Record<string, number> = Object.create(null);
+  const insets: Record<string, Inset[number]> = Object.create(null);
   let flex: number | undefined;
   for (const key of Object.keys(flat)) {
     const value: unknown = Reflect.get(flat, key);
@@ -465,6 +497,10 @@ function normalizeUncached(
     }
     if (edgeKeys.has(key)) {
       edges[key] = numeric(value, component, label, key.startsWith("margin"));
+      continue;
+    }
+    if (insetKeys.has(key)) {
+      insets[key] = length(value, component, label, true);
       continue;
     }
     const handler = handlers[key];
@@ -513,14 +549,28 @@ function normalizeUncached(
       ];
     }
   }
+  // Like the edge families, one side completes the whole wire tuple.
+  if (
+    insets.inset !== undefined ||
+    insets.top !== undefined ||
+    insets.right !== undefined ||
+    insets.bottom !== undefined ||
+    insets.left !== undefined
+  )
+    output.inset = [
+      insets.top ?? insets.inset ?? "auto",
+      insets.right ?? insets.inset ?? "auto",
+      insets.bottom ?? insets.inset ?? "auto",
+      insets.left ?? insets.inset ?? "auto",
+    ];
   return output;
 }
 const edgeFamilies = ["padding", "margin"] as const;
 
 /**
  * Normalizes a hover or pressed overlay that native applies over `base`, field by wire
- * field. Padding and margin are one wire field each and `flex` sets three, so an
- * overlay that touches them sends those fields resolved from `[base, overlay]`: a
+ * field. Padding, margin and inset are one wire field each and `flex` sets three, so
+ * an overlay that touches them sends those fields resolved from `[base, overlay]`: a
  * hover `paddingTop` keeps the base's other edges instead of zeroing them.
  */
 export function normalizeOverlay(
@@ -533,6 +583,7 @@ export function normalizeOverlay(
   if (
     own.padding === undefined &&
     own.margin === undefined &&
+    own.inset === undefined &&
     own.grow === undefined &&
     own.shrink === undefined &&
     own.basis === undefined
@@ -545,6 +596,8 @@ export function normalizeOverlay(
     completed.padding = merged.padding;
   if (own.margin !== undefined && merged.margin !== undefined)
     completed.margin = merged.margin;
+  if (own.inset !== undefined && merged.inset !== undefined)
+    completed.inset = merged.inset;
   if (own.grow !== undefined && merged.grow !== undefined)
     completed.grow = merged.grow;
   if (own.shrink !== undefined && merged.shrink !== undefined)

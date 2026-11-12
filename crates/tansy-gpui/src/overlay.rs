@@ -169,6 +169,10 @@ pub(crate) fn reach(style: &Style) -> Reach {
         // Timing declarations alone change neither target geometry nor paint.
         transition_duration: _,
         transition_easing: _,
+        // Stored without renderer effect until the Taffy mapping (stage P1b), which
+        // classifies them as layout.
+        position: _,
+        inset: _,
     } = style;
     Reach {
         layout: direction.is_some()
