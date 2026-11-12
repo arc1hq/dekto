@@ -44,7 +44,9 @@ pub(super) fn valid_anchor(
     for _ in 0..256 {
         #[cfg(test)]
         VALIDATION_STEPS.with(|steps| steps.set(steps.get() + 1));
-        if node.id() == popover || props(node).is_some_and(|props| props.hidden) {
+        if node.id() == popover
+            || props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
+        {
             return false;
         }
         if let Some(parent) = node.parent() {

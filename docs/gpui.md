@@ -1763,3 +1763,40 @@ open (4,481,024 bytes below the gate). Development peak grows from 47,836,584 to
 53,198,200 under its existing development limit. Both bundles mount through the
 runner Session/headless path in one frame without render diagnostics. Desktop,
 VoiceOver and real NSPopUpButton parity remain the separate P6 check.
+
+## Menu regression fixes (MENU-FIX)
+
+Pointer movement means a change from the surface's last stored pointer position.
+A replay at the same position returns before hit testing, hover recomputation or
+menu highlighting. This is the general movement rule, including for future tooltip
+handling. A later changed position still follows the menu item under the pointer;
+layout re-hover keeps its existing independent path. This covers macOS GPUI's
+held-button synthetic MouseMove replay without a timer or JS work.
+
+Up/Down/Home/End consume menu navigation but preserve focus when no descendant is
+focusable. Type-ahead searches after focus for a single-character prefix, so a
+repeated single-character search cycles matching items. Longer prefixes first test
+the focused item: typing "save" over Save / Save as keeps Save selected. A failed
+match still preserves focus, and expiry remains strictly greater than one second.
+These rules supersede MENU-S4/S5's unconditional search-after-focus wording.
+
+Production key dispatch supplies `Keystroke::key_char` to type-ahead when present,
+falling back to `key`; JS key events and activation/control defaults retain `key`.
+At the pinned Zed revision `58e29b637c8670770817245e05e08bd9bd19b408`,
+`crates/gpui/src/platform/keystroke.rs:22-32` documents the ASCII-equivalent key
+versus typed character. `crates/gpui_macos/src/events.rs:464-473` builds `key_char`
+with Shift/Option modifiers, and `crates/gpui_macos/src/window.rs:2813-2817`
+uses it for text insertion. Thus Shift+1 searches "!", and non-ASCII layouts use
+their typed character, without changing the key name sent to JS.
+
+Anchor validation also rejects a node inside a closed modal, immediately at apply,
+including while the modal's exit animation can still paint. It uses the same
+at-most-256-step ancestor walk as hidden-anchor validation. Invalid popovers draw
+and block nothing and post one request_close per new/valid-to-invalid transition;
+reopening the modal rearms that transition. This extends MENU-S2's invalid list.
+
+Deterministic regressions cover empty-menu navigation, stationary pointer replay
+and subsequent movement, growing prefixes and repeated-character cycling, typed
+punctuation/non-ASCII input with unchanged JS key-down/up names, and closed-modal
+anchors on mount and close/reopen transitions. Existing MENU-S4b control-key tests
+remain unchanged.

@@ -1449,23 +1449,23 @@ fn menu_type_ahead_uses_fake_clock_wrap_and_native_focus_without_js() -> TestRes
     renderer.key(&tree, "a", plain, true, false);
     assert_eq!(
         renderer.focus.target,
-        Some(id(70004)),
+        Some(id(70001)),
         "exactly one second extends"
     );
-    assert_eq!(renderer.focus.reveal, Some(id(70004)));
+    assert_eq!(renderer.focus.reveal, Some(id(70001)));
     assert!(renderer.focus.visible);
     app.background_executor
         .advance_clock(Duration::from_millis(1001));
     renderer.key(&tree, "S", plain, true, true);
     assert_eq!(
         renderer.focus.target,
-        Some(id(70001)),
+        Some(id(70004)),
         "expiry restarts and wraps case-insensitively"
     );
     renderer.key(&tree, "z", plain, true, false);
     assert_eq!(
         renderer.focus.target,
-        Some(id(70001)),
+        Some(id(70004)),
         "no match preserves focus"
     );
     app.background_executor
@@ -1473,13 +1473,13 @@ fn menu_type_ahead_uses_fake_clock_wrap_and_native_focus_without_js() -> TestRes
     renderer.key(&tree, "s", plain, true, false);
     assert_eq!(
         renderer.focus.target,
-        Some(id(70004)),
+        Some(id(70001)),
         "search starts after current item"
     );
     renderer.key(&tree, "e", plain, true, false);
     assert_eq!(
         renderer.focus.target,
-        Some(id(70004)),
+        Some(id(70001)),
         "hidden and unfocusable names are skipped"
     );
     Ok(())
@@ -1536,7 +1536,7 @@ fn menu_type_ahead_space_extends_or_activates_and_modifiers_do_not_extend() -> T
         renderer.key(&tree, "s", plain, true, false);
         renderer.key(&tree, "z", modifiers, true, false);
         renderer.key(&tree, "a", plain, true, false);
-        assert_eq!(renderer.focus.target, Some(id(70004)));
+        assert_eq!(renderer.focus.target, Some(id(70001)));
     }
     let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Tab)?;
     renderer.key(&tree, "s", plain, true, false);
@@ -1675,7 +1675,7 @@ fn menu_type_ahead_buffer_survives_commit_but_not_popover_removal() -> TestResul
     })?;
     renderer.apply(&tree, &changes);
     renderer.key(&tree, "a", plain, true, false);
-    assert_eq!(renderer.focus.target, Some(id(70004)));
+    assert_eq!(renderer.focus.target, Some(id(70001)));
     let changes = tree.apply(Batch {
         version: tansy_core::PROTOCOL_VERSION,
         ops: vec![Op::Remove {
@@ -1695,5 +1695,299 @@ fn menu_type_ahead_buffer_survives_commit_but_not_popover_removal() -> TestResul
         Some(id(70004)),
         "new popover starts a new prefix after its initially focused Save"
     );
+    Ok(())
+}
+
+/// Navigation without an eligible item preserves the layer as the key recipient.
+#[test]
+fn menu_navigation_without_items_preserves_layer_focus() -> TestResult {
+    use tansy_core::Modifiers;
+    for name in ["down", "up", "home", "end"] {
+        let mut tree = tansy_core::Tree::default();
+        tree.add_root(id(0))?;
+        let mut renderer = super::super::Renderer::new(&tree, id(0));
+        let mut config = declaration(PopoverAnchor::Point(
+            [Finite::new(0.0).unwrap_or_else(|error| unreachable!("fixture point: {error}")); 2],
+        ));
+        config.navigation = PopoverNavigation::Menu;
+        let mut layer = menu(config);
+        layer.focusable = true;
+        // One separator: not focusable.
+        let ops = vec![
+            view(70000, layer),
+            append(0, 70000),
+            view(70001, Props::default()),
+            append(70000, 70001),
+        ];
+        let changes = tree.apply(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops,
+        })?;
+        renderer.apply(&tree, &changes);
+        assert_eq!(
+            renderer.focus.target,
+            Some(id(70000)),
+            "pointer open focuses the layer"
+        );
+        renderer.focus_events();
+        renderer.key(&tree, name, Modifiers::default(), true, false);
+        let events = renderer.focus_events();
+        assert_eq!(
+            renderer.focus.target,
+            Some(id(70000)),
+            "{name}: focus left the menu layer; events {events:?}"
+        );
+    }
+    Ok(())
+}
+
+/// GPUI replays held-button `MouseMove` events; these must preserve keyboard focus.
+#[test]
+fn menu_same_position_pointer_move_preserves_keyboard_focus() -> TestResult {
+    let mut native = Headless::new()?;
+    apply(&mut native, navigation_ops(PopoverNavigation::Menu))?;
+    native.move_pointer((10.0, 10.0));
+    native.key("down", tansy_core::Modifiers::default(), true, false);
+    native.render_pass();
+    native.take_events();
+    // Same position: no motion happened.
+    native.move_pointer((10.0, 10.0));
+    let focus: Vec<_> = native
+        .take_events()
+        .iter()
+        .filter(|event| event.kind == EventKind::Focus)
+        .map(|event| event.node)
+        .collect();
+    assert!(
+        focus.is_empty(),
+        "a same-position move re-selected {focus:?}"
+    );
+    native.move_pointer((11.0, 10.0));
+    assert!(
+        native
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(70001) && event.kind == EventKind::Focus)
+    );
+    Ok(())
+}
+
+/// Extending a matching prefix must not alternate between Save and Save as.
+#[test]
+fn menu_longer_type_ahead_prefix_preserves_matching_focus() -> TestResult {
+    use tansy_core::Modifiers;
+    let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+    let plain = Modifiers::default();
+    let mut seen = Vec::new();
+    for key in ["s", "a", "v", "e"] {
+        renderer.key(&tree, key, plain, true, false);
+        seen.push(renderer.focus.target);
+    }
+    // Extending a matching prefix keeps Save selected.
+    assert_eq!(
+        seen,
+        vec![Some(id(70001)); 4],
+        "focus per keystroke of \"save\""
+    );
+    Ok(())
+}
+
+/// An anchor inside a closed modal cannot keep a popover blocking the window.
+#[test]
+fn menu_anchor_inside_closed_modal_is_invalid() -> TestResult {
+    let mut tree = tansy_core::Tree::default();
+    tree.add_root(id(0))?;
+    let mut renderer = super::super::Renderer::new(&tree, id(0));
+    let mut config = declaration(PopoverAnchor::Node(id(65537)));
+    config.navigation = PopoverNavigation::Menu;
+    let ops = vec![
+        view(
+            65536,
+            Props {
+                layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer {
+                    open: false,
+                    ..tansy_core::ModalLayer::default()
+                }))),
+                ..Props::default()
+            },
+        ),
+        append(0, 65536),
+        view(65537, Props::default()),
+        append(65536, 65537),
+        view(70000, menu(config)),
+        append(0, 70000),
+    ];
+    let changes = tree.apply(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    renderer.apply(&tree, &changes);
+    assert!(!renderer.shown(&tree, id(65537)), "anchor is not shown");
+    assert_eq!(
+        renderer.topmost_blocking, None,
+        "a popover anchored inside a closed modal still blocks"
+    );
+    assert_eq!(
+        renderer
+            .focus_events()
+            .iter()
+            .filter(|event| event.node == id(70000) && event.kind == EventKind::RequestClose)
+            .count(),
+        1
+    );
+    assert!(
+        !renderer
+            .popovers
+            .get(&id(70000))
+            .ok_or("missing popover")?
+            .valid
+    );
+    Ok(())
+}
+
+#[test]
+fn menu_repeated_single_character_cycles_matching_items() -> TestResult {
+    let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+    for expected in [70001, 70004, 70001] {
+        renderer.key(&tree, "s", tansy_core::Modifiers::default(), true, false);
+        assert_eq!(renderer.focus.target, Some(id(expected)));
+    }
+    Ok(())
+}
+
+#[test]
+fn menu_type_ahead_uses_typed_character_and_preserves_js_key_names() -> TestResult {
+    use std::{cell::RefCell, rc::Rc};
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let emitted = events.clone();
+    let mut app = gpui::TestAppContext::single();
+    let executor = app.background_executor.clone();
+    let (entity, cx) = app.add_window_view(move |window, cx| {
+        let mut tree = tansy_core::Tree::default();
+        tree.add_root(id(0))
+            .unwrap_or_else(|error| unreachable!("fixture root: {error}"));
+        crate::application::Surface::new(
+            tree,
+            id(0),
+            crate::Options::default().background,
+            Rc::new(move |event| emitted.borrow_mut().push(event)),
+            window,
+            cx,
+        )
+    });
+    let mut ops = navigation_ops(PopoverNavigation::Menu);
+    for (node, label) in [(70001, "!Alert"), (70004, "ๆThai")] {
+        ops.push(Op::Patch {
+            id: id(node),
+            props: PropsPatch {
+                accessibility: Some(Box::new(Patch::Set(tansy_core::Accessibility {
+                    label: tansy_core::AccessibilityText::new(label.to_owned())?,
+                    ..Default::default()
+                }))),
+                ..Default::default()
+            },
+        });
+    }
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.apply(
+                Batch {
+                    version: tansy_core::PROTOCOL_VERSION,
+                    ops,
+                },
+                cx,
+            )
+        })
+    })?;
+    for (name, character, shift, expected) in [
+        ("1", Some("!"), true, 70001),
+        ("q", Some("ๆ"), false, 70004),
+        ("!", None, false, 70001),
+    ] {
+        executor.advance_clock(std::time::Duration::from_millis(1001));
+        events.borrow_mut().clear();
+        let keystroke = gpui::Keystroke {
+            key: name.to_owned(),
+            key_char: character.map(str::to_owned),
+            modifiers: gpui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+        };
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        assert!(
+            events
+                .borrow()
+                .iter()
+                .any(|event| event.node == id(expected) && event.kind == EventKind::Focus)
+        );
+        for down in [true, false] {
+            assert!(events.borrow().iter().any(|event| match &event.kind {
+                EventKind::KeyDown { key, .. } if down => key.as_str() == name,
+                EventKind::KeyUp { key, .. } if !down => key.as_str() == name,
+                _ => false,
+            }));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn closing_anchor_modal_hides_popover_and_requests_close_once_per_loss() -> TestResult {
+    let mut native = Headless::new()?;
+    apply(
+        &mut native,
+        vec![
+            view(
+                65536,
+                Props {
+                    layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer::default()))),
+                    ..Default::default()
+                },
+            ),
+            append(0, 65536),
+            view(
+                65537,
+                Props {
+                    style: sized(40.0, 20.0).into(),
+                    ..Default::default()
+                },
+            ),
+            append(65536, 65537),
+            view(70000, menu(declaration(PopoverAnchor::Node(id(65537))))),
+            append(0, 70000),
+        ],
+    )?;
+    assert!(native.painted_bounds(id(70000)).is_some());
+    native.take_events();
+    for (open, expected) in [(false, 1), (false, 0), (true, 0), (false, 1)] {
+        apply(
+            &mut native,
+            vec![Op::Patch {
+                id: id(65536),
+                props: PropsPatch {
+                    layer: Some(Box::new(Patch::Set(Layer::Modal(tansy_core::ModalLayer {
+                        open,
+                        ..Default::default()
+                    })))),
+                    ..Default::default()
+                },
+            }],
+        )?;
+        assert_eq!(native.painted_bounds(id(70000)).is_some(), open);
+        assert_eq!(
+            native
+                .take_events()
+                .iter()
+                .filter(|event| event.node == id(70000) && event.kind == EventKind::RequestClose)
+                .count(),
+            expected
+        );
+    }
     Ok(())
 }

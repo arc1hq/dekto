@@ -1004,7 +1004,7 @@ fn dispatch_key(
         let menu_consumed =
             surface
                 .renderer
-                .key(&surface.tree, &keystroke.key, modifiers, down, repeat);
+                .key_with_character(&surface.tree, keystroke, modifiers, down, repeat);
         // After the key's own events, so JS sees `key_down` before the value it caused.
         if down && !menu_consumed {
             surface

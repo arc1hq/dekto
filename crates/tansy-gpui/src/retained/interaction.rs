@@ -152,8 +152,11 @@ fn path(node: NodeRef<'_>) -> Vec<NodeRef<'_>> {
 
 impl Renderer {
     /// The pointer moved to `position` in window coordinates. Returns whether a frame
-    /// must be drawn; a move that keeps hover on the same node costs one hit query.
+    /// must be drawn. Replayed positions do not recompute hover or menu focus.
     pub(crate) fn pointer_moved(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
+        if self.interaction.pointer == Some(position) {
+            return false;
+        }
         self.interaction.pointer = Some(position);
         let target = self.hits.hover_target(position);
         let focus_changed = self.menu_pointer_focus(tree, position, target);

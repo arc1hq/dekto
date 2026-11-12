@@ -5,6 +5,14 @@ use crate::overlay::State;
 use std::collections::HashMap;
 use tansy_core::{Event, EventKind, Key, Modifiers, NodeId, NodeRef, Tree};
 
+/// Separates the JS key name from the text used only by native type-ahead.
+#[derive(Clone, Copy)]
+struct KeyInput<'a> {
+    name: &'a str,
+    text: &'a str,
+    modifiers: Modifiers,
+}
+
 /// Controls retain editing/value keys when embedded in menus.
 fn is_editing_control(node: NodeRef<'_>) -> bool {
     matches!(
@@ -349,6 +357,10 @@ impl Renderer {
         if character == ' ' && state.type_ahead.prefix.is_empty() {
             return false;
         }
+        // A repeated single-character search cycles rather than building "ss".
+        if state.type_ahead.prefix.chars().eq(character.to_lowercase()) {
+            state.type_ahead.prefix.clear();
+        }
         state.type_ahead.append(character, now);
         let prefix = &state.type_ahead.prefix;
         if state.type_ahead.overflow {
@@ -363,6 +375,17 @@ impl Renderer {
             .unwrap_or(root);
         let mut cursor = start;
         let mut search = super::a11y::PrefixSearch::new();
+        if prefix.chars().count() > 1
+            && start.id() != menu
+            && can_focus(start)
+            && super::a11y::navigation_name_matches(tree, start, prefix, &mut search)
+        {
+            // Keeping the item is still a keyboard selection, so focus becomes visible.
+            let destination = Some(start.id());
+            self.change_focus(tree, destination, true);
+            self.focus.reveal = destination;
+            return true;
+        }
         loop {
             cursor = next(cursor, root);
             if cursor.id() != menu
@@ -743,6 +766,45 @@ impl Renderer {
         down: bool,
         repeat: bool,
     ) -> bool {
+        self.key_input(
+            tree,
+            KeyInput {
+                name,
+                text: name,
+                modifiers,
+            },
+            down,
+            repeat,
+        )
+    }
+
+    /// Uses typed text for menu search while preserving key names for JS and defaults.
+    pub(crate) fn key_with_character(
+        &mut self,
+        tree: &Tree,
+        keystroke: &gpui::Keystroke,
+        modifiers: Modifiers,
+        down: bool,
+        repeat: bool,
+    ) -> bool {
+        self.key_input(
+            tree,
+            KeyInput {
+                name: &keystroke.key,
+                text: keystroke.key_char.as_deref().unwrap_or(&keystroke.key),
+                modifiers,
+            },
+            down,
+            repeat,
+        )
+    }
+
+    fn key_input(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
+        let KeyInput {
+            name,
+            text,
+            modifiers,
+        } = input;
         let key = Key::new(name.to_owned()).ok();
         if down {
             self.focus.last_input = LastInput::Keyboard;
@@ -779,7 +841,7 @@ impl Renderer {
                     kind: EventKind::RequestClose,
                 });
             }
-            if self.menu_type_ahead(tree, name, modifiers) {
+            if self.menu_type_ahead(tree, text, modifiers) {
                 return true;
             }
             if let Some(menu) = self.menu_scope()
@@ -789,9 +851,10 @@ impl Renderer {
                             .and_then(|id| tree.get(id))
                             .is_some_and(is_editing_control)))
             {
-                let destination = self.menu_destination(tree, menu, name);
-                self.change_focus(tree, destination, true);
-                self.focus.reveal = destination;
+                if let Some(destination) = self.menu_destination(tree, menu, name) {
+                    self.change_focus(tree, Some(destination), true);
+                    self.focus.reveal = Some(destination);
+                }
                 return true;
             } else if name == "tab" {
                 if self.menu_scope().is_none() {

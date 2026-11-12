@@ -781,8 +781,10 @@ View-only, direct-root-child rules and atomic rollback apply to popovers too.
 An equal declaration leaves `NodeChange::layer` clear; any real change sets it.
 No new op, error code or Startup shape is introduced. Popovers have no animation;
 `show` and `dismiss` remain modal-only. Native places the content-sized box against
-its anchor, flipping and snapping inside the window. Invalid anchors paint and
-block nothing and request close once per new/valid-to-invalid transition.
+its anchor, flipping and snapping inside the window. Missing, detached, foreign-root,
+root, hidden, self/subtree anchors and anchors inside a closed (`open: false`) modal
+are invalid. Native checks at most 256 ancestor steps per popover per relevant
+batch. Invalid anchors paint and block nothing and request close once per new/valid-to-invalid transition.
 
 The topmost blocking layer is the last shown open modal or valid popover in layer
 paint order. Only that popover blocks pointer and wheel input across the window,
@@ -886,7 +888,8 @@ Native focus and keyboard behavior follows these rules.
   opening focuses the layer itself if focusable, without focus-visible; absent an
   eligible target, focus clears. Up/Down move among focusable descendants in
   pre-order, skipping hidden subtrees and wrapping; from the layer Down goes first
-  and Up last. Home/End select first/last. Repeats move too. These keys make focus
+  and Up last. Home/End select first/last. If no item is focusable, these keys keep
+  the current focus without Blur. Repeats move too. These keys make focus
   visible and reveal the target through scroll ancestors. Tab/Shift+Tab and
   Left/Right do no menu traversal, while key events still reach the focused node.
   A focused TextInput keeps printable keys, Space and all editing keys, including
@@ -896,13 +899,17 @@ Native focus and keyboard behavior follows these rules.
   focused slider. A menu-consumed key runs no control default. Tab popovers and
   windows without popovers retain their ordinary control key behavior.
   Printable key-downs without Control/Alt/platform/function append to a per-popover
-  type-ahead buffer; more than 1 s since its previous key on the executor clock
-  restarts it (no timer). Search starts after focus and wraps, choosing the first
-  focusable item whose declared label, else bounded subtree text (512 nodes,
-  4096 bytes), has the case-insensitive prefix; no match preserves focus. Space
+  type-ahead buffer, using the platform's typed character when present and falling
+  back to the key name; more than 1 s since its previous key on the executor clock
+  restarts it (no timer). Repeating a single-character prefix keeps that prefix and
+  cycles matches. Single-character search starts after focus and wraps; a longer
+  prefix tests the focused item first and keeps it if it still matches, otherwise
+  searches forward and wraps, choosing the first focusable item whose declared label,
+  else bounded subtree text (512 nodes, 4096 bytes), has the case-insensitive prefix; no match preserves focus. Space
   extends a non-empty, unexpired buffer, otherwise activates as below; Enter retains
-  activation below. Real pointer movement inside the placed box
-  focuses the innermost focusable hit ancestor with focus-visible, or the focusable
+  activation below. A pointer move at the last stored position does nothing: it
+  recomputes neither hover nor menu focus. Real pointer movement inside the placed
+  box focuses the innermost focusable hit ancestor with focus-visible, or the focusable
   layer over padding/separators. Leaving preserves focus. Layout re-hover does not
   move focus. One item boundary crossing emits at most one blur/focus pair. Closing
   restores the saved trigger through the return chain; a menu above a dialog
