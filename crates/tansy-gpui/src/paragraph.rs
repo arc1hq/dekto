@@ -22,6 +22,11 @@ pub(crate) struct Paragraph {
     pub(crate) hover_ranges: Vec<Range<usize>>,
     /// Innermost such span for the range at the same index.
     pub(crate) hover_targets: Vec<NodeId>,
+    /// Sorted, disjoint byte ranges of `content` owned by a span declaring
+    /// `context_menu`, the paragraph root included.
+    pub(crate) context_menu_ranges: Vec<Range<usize>>,
+    /// Innermost such `Text` for the range at the same index.
+    pub(crate) context_menu_targets: Vec<NodeId>,
 }
 
 struct Span<'a> {
@@ -30,6 +35,7 @@ struct Span<'a> {
     weight: gpui::FontWeight,
     target: Option<NodeId>,
     hover: Option<NodeId>,
+    context_menu: Option<NodeId>,
     opacity: f32,
 }
 
@@ -51,6 +57,8 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
         targets: Vec::new(),
         hover_ranges: Vec::new(),
         hover_targets: Vec::new(),
+        context_menu_ranges: Vec::new(),
+        context_menu_targets: Vec::new(),
     };
     let paragraph_id = node.id();
     let mut pending = vec![Span {
@@ -59,6 +67,7 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
         weight: gpui::FontWeight::NORMAL,
         target: None,
         hover: None,
+        context_menu: None,
         opacity: 1.0,
     }];
     while let Some(span) = pending.pop() {
@@ -77,11 +86,8 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
                     .map_or(span.color, style::color);
                 let weight = overlay::field(props, active, |style| style.font_weight)
                     .map_or(span.weight, |value| style::weight(Some(value)));
-                let target = if props.press {
-                    Some(node.id())
-                } else {
-                    span.target
-                };
+                let target = innermost(props.press, node.id(), span.target);
+                let context_menu = innermost(props.context_menu, node.id(), span.context_menu);
                 // The paragraph itself is hovered through its own region, not a range.
                 let hover = if node.id() != paragraph_id && overlay::hover_relevant(props) {
                     Some(node.id())
@@ -103,32 +109,11 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
                     weight,
                     target,
                     hover,
+                    context_menu,
                     opacity,
                 }));
             }
-            NodeKind::Element(Kind::Raw(content)) => {
-                let start = paragraph.content.len();
-                paragraph.content.push_str(content);
-                paragraph.runs.push(TextRun {
-                    len: content.len(),
-                    color: span.color.opacity(span.opacity),
-                    font: Font {
-                        weight: span.weight,
-                        ..Default::default()
-                    },
-                    #[cfg(test)]
-                    underline: crate::tests::probe::underline(),
-                    ..Default::default()
-                });
-                if let Some(target) = span.target {
-                    paragraph.ranges.push(start..paragraph.content.len());
-                    paragraph.targets.push(target);
-                }
-                if let Some(hover) = span.hover {
-                    paragraph.hover_ranges.push(start..paragraph.content.len());
-                    paragraph.hover_targets.push(hover);
-                }
-            }
+            NodeKind::Element(Kind::Raw(content)) => paragraph.push_run(&span, content),
             NodeKind::Root
             | NodeKind::Element(
                 Kind::View(_)
@@ -142,4 +127,45 @@ pub(crate) fn styled(node: NodeRef<'_>, activity: impl Fn(NodeId) -> Activity) -
         }
     }
     paragraph
+}
+
+impl Paragraph {
+    /// Appends one raw run drawn as `span`, and its range to every interest the span
+    /// carries.
+    fn push_run(&mut self, span: &Span<'_>, content: &str) {
+        let start = self.content.len();
+        self.content.push_str(content);
+        self.runs.push(TextRun {
+            len: content.len(),
+            color: span.color.opacity(span.opacity),
+            font: Font {
+                weight: span.weight,
+                ..Default::default()
+            },
+            #[cfg(test)]
+            underline: crate::tests::probe::underline(),
+            ..Default::default()
+        });
+        let range = start..self.content.len();
+        let interests = [
+            (span.target, &mut self.ranges, &mut self.targets),
+            (span.hover, &mut self.hover_ranges, &mut self.hover_targets),
+            (
+                span.context_menu,
+                &mut self.context_menu_ranges,
+                &mut self.context_menu_targets,
+            ),
+        ];
+        for (target, ranges, targets) in interests {
+            if let Some(target) = target {
+                ranges.push(range.clone());
+                targets.push(target);
+            }
+        }
+    }
+}
+
+/// `node` when it declares the interest itself, else the enclosing span that does.
+fn innermost(declares: bool, node: NodeId, enclosing: Option<NodeId>) -> Option<NodeId> {
+    if declares { Some(node) } else { enclosing }
 }

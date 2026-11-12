@@ -33,10 +33,14 @@ proptest! {
     /// The grid returns exactly the regions a linear scan finds, topmost first, for
     /// regions of every size (including the large ones it scans on every query); hover
     /// by grid and by scan both resolve to the topmost region; a press-down marks and
-    /// targets only pressable regions.
+    /// targets only pressable regions; a context-menu press resolves to the topmost
+    /// region its live check accepts, passing through the rest, and marks nothing.
     #[test]
     fn grid_matches_linear_scan(
-        regions in prop::collection::vec((bounds(), prop::bool::ANY), 0..300),
+        regions in prop::collection::vec(
+            (bounds(), prop::bool::ANY, prop::bool::ANY),
+            0..300,
+        ),
         probes in prop::collection::vec((-50_i16..1350, -50_i16..1010), 1..64),
     ) {
         let mut index = HitIndex::default();
@@ -46,10 +50,14 @@ proptest! {
         };
         index.begin(viewport);
         let mut pressable = std::collections::HashSet::new();
-        for (offset, (region, press)) in regions.iter().enumerate() {
+        let mut interested = std::collections::HashSet::new();
+        for (offset, (region, press, context_menu)) in regions.iter().enumerate() {
             let node = id(65_536 + u64::try_from(offset)?);
             if *press {
                 pressable.insert(node);
+            }
+            if *context_menu {
+                interested.insert(node);
             }
             index.push(node, *region, viewport, RegionKind::View, *press);
         }
@@ -59,6 +67,25 @@ proptest! {
             prop_assert_eq!(index.indexed(position), expected.clone());
             prop_assert_eq!(index.hover_target(position), expected.first().copied());
             prop_assert_eq!(index.hover_target_scan(position), expected.first().copied());
+            let context_menu = expected.iter().copied().find(|node| interested.contains(node));
+            prop_assert_eq!(
+                index.context_target(position, |node| interested.contains(&node)),
+                context_menu
+            );
+            // A target the live check rejects passes to the next interested region.
+            let next = expected
+                .iter()
+                .copied()
+                .filter(|node| interested.contains(node))
+                .nth(1);
+            prop_assert_eq!(
+                index.context_target(position, |node| {
+                    interested.contains(&node) && Some(node) != context_menu
+                }),
+                next
+            );
+            // A context-menu press marks nothing, so a release completes no press.
+            prop_assert_eq!(index.release(position, true), None);
             let press = expected.iter().copied().find(|node| pressable.contains(node));
             prop_assert_eq!(index.press(position), press);
             // The release here delivers to the same target the press-down pressed.

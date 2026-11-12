@@ -20,6 +20,7 @@
 //! frame only when hover changes.
 pub(crate) mod a11y;
 mod animation;
+mod context_menu;
 mod element;
 mod focus;
 mod hit;
@@ -896,6 +897,7 @@ impl Renderer {
             press: props.press,
             hover: props.focusable || overlay::hover_relevant(props),
             slider: matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
+            context_menu: props.context_menu,
         };
         let hidden = props.hidden || layer_closed(props);
         let hidden_changed = state.hidden != hidden;

@@ -1,8 +1,9 @@
 //! The single GPUI element that draws a surface. It requests one window-filling layout
 //! node from GPUI and lays out, paints and hit-tests the tree itself.
 //!
-//! Pointer input reaches JS only as a completed press and as the events its native
-//! state changes post (`change_text`, `value_change`, `slide_start`, `slide_end`):
+//! Pointer input reaches JS only as a completed press, a `context_menu` request and
+//! the events its native state changes post (`change_text`, `value_change`,
+//! `slide_start`, `slide_end`):
 //! moves, exits, wheel deltas and press-down change native hover, press, scroll,
 //! input selection and slider value state and at most request a repaint. The cursor goes through GPUI's own per-hitbox cursor requests,
 //! as `div` sets `mouse_cursor`: one hitbox covers the surface and each frame requests
@@ -231,6 +232,15 @@ impl Element for SurfaceElement {
                             surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
                         }
                         if surface.renderer.consume_popover_press(event.position) {
+                            return (surface.renderer.focus_events(), surface.event.clone());
+                        }
+                        // A context-menu press (secondary, or Control + primary as
+                        // macOS treats it) never presses, focuses or moves a caret.
+                        if event.button == MouseButton::Right
+                            || (event.button == MouseButton::Left && event.modifiers.control)
+                        {
+                            let Surface { tree, renderer, .. } = surface;
+                            renderer.context_press(tree, event.position);
                             return (surface.renderer.focus_events(), surface.event.clone());
                         }
                         if event.button != MouseButton::Left {

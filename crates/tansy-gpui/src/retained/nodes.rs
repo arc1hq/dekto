@@ -70,6 +70,8 @@ pub(super) struct OrderedChild {
 
 /// The pointer input a node takes a hit region for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Independent interests a node may combine freely; they are not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct Interest {
     /// Native press events are delivered to it.
     pub(super) press: bool,
@@ -78,12 +80,14 @@ pub(super) struct Interest {
     /// It is a Slider: it draws its track, fill and thumb, and a press on it drags its
     /// value, so it takes a region even when it declares nothing else.
     pub(super) slider: bool,
+    /// It declares `context_menu`, so a secondary press can resolve to it.
+    pub(super) context_menu: bool,
 }
 
 impl Interest {
     /// Whether it needs a hit region at all.
     pub(super) fn any(self) -> bool {
-        self.press || self.hover || self.slider
+        self.press || self.hover || self.slider || self.context_menu
     }
 }
 
@@ -160,6 +164,7 @@ impl NodeState {
                 press: false,
                 hover: false,
                 slider: false,
+                context_menu: false,
             },
             hidden: false,
             clips: false,

@@ -1,9 +1,10 @@
 //! Pointer hit testing in Rust over the interactive regions of the last painted frame.
 //!
-//! Regions are the border boxes of `View`s and paragraphs that take presses, have a
-//! hover overlay or declare a cursor, clipped to the window's content mask and to every
-//! clipping ancestor; later-painted regions are on top. Nodes without such interest add
-//! no region and so never occlude one, for hover as for press. The topmost modal
+//! Regions are the border boxes of `View`s and paragraphs that take presses or
+//! context-menu presses, have a hover overlay or declare a cursor, clipped to the
+//! window's content mask and to every clipping ancestor; later-painted regions are on
+//! top. Nodes without such interest add no region and so never occlude one, for hover
+//! as for press. The topmost modal
 //! always adds an occluding border-box region, even without pointer interest. Sticky
 //! headers likewise occlude their occupied rectangle before descendant regions.
 //!
@@ -12,6 +13,13 @@
 //! the press to marked regions under the pointer, topmost first, and the first that
 //! accepts wins. A paragraph accepts only when press-down and release resolve to the
 //! same target.
+//!
+//! A context-menu press marks nothing: it resolves to the topmost region under the
+//! pointer whose node the live tree says declares `context_menu`, walking down through
+//! regions whose node does not and stopping at an occluder, and within a paragraph to
+//! the innermost interested span. Regions carry no context-menu flag: the live check
+//! is needed anyway because regions are a frame old, and the per-region flag cost
+//! every frame that records many regions.
 //!
 //! Hover resolves to the topmost region under the pointer, pressable or not, and within
 //! a paragraph to the innermost span under the pointer that has a hover overlay or a
@@ -353,6 +361,36 @@ impl HitIndex {
             }
         }
         target
+    }
+
+    /// Context-menu press at `position`: the innermost node under it that `live` says
+    /// declares `context_menu` now. Walks regions topmost first through ones whose
+    /// node `live` rejects and stops at the first occluder, as `under` does; in a
+    /// paragraph the innermost interested span under the pointer comes before the
+    /// paragraph itself. Marks nothing, so no release completes a press from it.
+    pub(super) fn context_target(
+        &mut self,
+        position: Point<Pixels>,
+        live: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
+        // A plain loop, as `press` and `hover_target` walk `under`: an iterator adaptor
+        // here instantiated `Vec<RegionIndex>`'s `IntoIter` fold anew, which changed how
+        // the per-frame hover path compiled and cost about 2% of every focus frame.
+        for index in self.under(position) {
+            let region = self.region(index);
+            let target = match &region.kind {
+                RegionKind::View => Some(region.node).filter(|node| live(*node)),
+                RegionKind::Paragraph { leaf, text } => text
+                    .context_targets(*leaf, position)
+                    .into_iter()
+                    .flatten()
+                    .find(|node| live(*node)),
+            };
+            if target.is_some() {
+                return target;
+            }
+        }
+        None
     }
 
     /// The innermost node hover resolves to at `position`: the topmost region, or the

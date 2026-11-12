@@ -88,12 +88,46 @@ pub(super) struct Targets {
     press: Spans,
     /// Innermost span with a hover overlay or cursor per range.
     hover: Spans,
+    /// `None` unless the paragraph or one of its spans declares `context_menu`. Boxed
+    /// so every paragraph's `Rc<Targets>` grows by one pointer, not by a span list
+    /// and an id: inline, they made it 176 bytes and paragraph-heavy frames slower.
+    context_menu: Option<Box<ContextMenuTargets>>,
+}
+
+/// Context-menu interest of a paragraph that has some.
+#[derive(Debug, PartialEq)]
+struct ContextMenuTargets {
+    /// The paragraph itself when it declares `context_menu`.
+    own: Option<NodeId>,
+    /// Innermost span declaring `context_menu` per range.
+    spans: Spans,
+}
+
+impl ContextMenuTargets {
+    /// `None` when neither the paragraph nor any span declares `context_menu`, so
+    /// `Targets::context_menu` is `Some` exactly when there is interest.
+    fn of(own: Option<NodeId>, spans: Spans) -> Option<Box<Self>> {
+        (own.is_some() || !spans.nodes.is_empty()).then(|| Box::new(Self { own, spans }))
+    }
 }
 
 impl Targets {
-    fn pressable(&self) -> bool {
-        self.own.is_some() || !self.press.nodes.is_empty()
+    fn interest(&self) -> Interest {
+        let press = self.own.is_some() || !self.press.nodes.is_empty();
+        Interest {
+            press,
+            any: press || self.context_menu.is_some() || !self.hover.nodes.is_empty(),
+        }
     }
+}
+
+/// What `Targets` can resolve, cached beside them: paint asks every paragraph each
+/// frame, and reading these flags touches no `Targets` cache line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Interest {
+    press: bool,
+    /// Press, context-menu or span hover.
+    any: bool,
 }
 
 /// Geometry of painted lines, enough to map a pointer position to a press target as
@@ -114,6 +148,23 @@ impl TextHit {
         self.index(bounds, position)
             .and_then(|index| self.targets.press.at(index))
             .or(self.targets.own)
+    }
+
+    /// Context-menu candidates under `position`, innermost first: the innermost
+    /// interested span there, then the paragraph if it is interested itself.
+    pub(super) fn context_targets(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) -> [Option<NodeId>; 2] {
+        let Some(context_menu) = &self.targets.context_menu else {
+            return [None, None];
+        };
+        let span = self
+            .index(bounds, position)
+            .and_then(|index| context_menu.spans.at(index))
+            .filter(|span| Some(*span) != context_menu.own);
+        [span, context_menu.own]
     }
 
     /// The innermost span with a hover overlay or cursor under `position`, if any.
@@ -218,6 +269,8 @@ pub(super) struct ParagraphState {
     /// Span colours times nested span opacity; ancestor opacity is applied when painting.
     runs: Vec<TextRun>,
     targets: Rc<Targets>,
+    /// Always `targets.interest()`.
+    interest: Interest,
     metrics: Metrics,
     align: TextAlign,
     /// Max-content shaping, also reused for every width it fits in.
@@ -275,7 +328,9 @@ impl ParagraphState {
                     ranges: Vec::new(),
                     nodes: Vec::new(),
                 },
+                context_menu: None,
             }),
+            interest: Interest::default(),
             metrics: Metrics::of(&tansy_core::Style::default()),
             align: TextAlign::Left,
             unwrapped: None,
@@ -312,6 +367,13 @@ impl ParagraphState {
                 ranges: built.hover_ranges,
                 nodes: built.hover_targets,
             },
+            context_menu: ContextMenuTargets::of(
+                props.context_menu.then_some(node.id()),
+                Spans {
+                    ranges: built.context_menu_ranges,
+                    nodes: built.context_menu_targets,
+                },
+            ),
         };
         let shaping_changed = built.content != self.content.as_ref()
             || metrics != self.metrics
@@ -343,20 +405,22 @@ impl ParagraphState {
         self.metrics = metrics;
         self.align = align;
         if *self.targets != targets {
+            self.interest = targets.interest();
             self.targets = Rc::new(targets);
         }
+        debug_assert_eq!(self.interest, self.targets.interest());
         result
     }
 
     /// Whether pointer presses can resolve to this paragraph or one of its spans.
     pub(super) fn pressable(&self) -> bool {
-        self.targets.pressable()
+        self.interest.press
     }
 
-    /// Whether pointer presses or hover can resolve to one of its spans, or presses to
-    /// the paragraph itself.
+    /// Whether pointer presses or hover can resolve to one of its spans, or presses or
+    /// context-menu presses to the paragraph itself.
     pub(super) fn interactive(&self) -> bool {
-        self.targets.pressable() || !self.targets.hover.nodes.is_empty()
+        self.interest.any
     }
 
     /// Hit geometry of the lines this paragraph paints at `wrap_width` (its leaf's
@@ -556,5 +620,15 @@ impl ParagraphState {
             colours_current: true,
             hit: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    /// Every paragraph allocates one `Targets`; context-menu interest adds only a
+    /// pointer to it.
+    #[test]
+    fn targets_stay_120_bytes() {
+        assert_eq!(size_of::<super::Targets>(), 120);
     }
 }

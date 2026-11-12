@@ -1823,3 +1823,45 @@ and subsequent movement, growing prefixes and repeated-character cycling, typed
 punctuation/non-ASCII input with unchanged JS key-down/up names, and closed-modal
 anchors on mount and close/reopen transitions. Existing MENU-S4b control-key tests
 remain unchanged.
+
+## Context-menu input (MENU-S6)
+
+The mouse-down listener in `retained/element.rs` routes a secondary press-down, or a
+primary press-down with Control, to `Renderer::context_press` (`retained/context_menu.rs`)
+after the MENU-S3 popover consumption and before composition, focus, caret, slider and
+pressed-state handling. That keeps the macOS convention: Control-click never presses.
+Target resolution is `HitIndex::context_target`, which walks `under()` topmost
+first, so it inherits occluder truncation. Regions carry no context-menu flag: it
+asks the renderer whether each candidate's node is live and declares `context_menu`
+now, which it must ask anyway because regions are a frame old, and passes the rest.
+Paragraph regions offer the innermost interested span under the pointer (ranges
+built by `paragraph::styled` exactly like press ranges), then the paragraph. Nothing
+is marked, so the release completes no press.
+
+`Interest::context_menu` makes `Interest::any` true, so a context-menu-only View gets
+a region and occludes hover and the cursor below it, as press interest does.
+`Region` (56 bytes), `Context`, `Visit` and `NodeState` (28, 40 and 200) are
+unchanged, and `HitIndex::push` still takes only the press flag.
+
+Quiet-frame cost (MENU-S6R). Three S6 changes cost frames that show no context menu;
+the last two were each measured by an A/B that toggled only that change:
+
+- A paragraph's context-menu ranges and own id sat inline in `text::Targets`, which
+  every paragraph allocates once, growing it from 112 to 176 bytes. Paragraph-heavy
+  frames were 8 to 15% slower in some processes and not in others. The ranges now sit
+  behind `Option<Box<..>>`, `None` unless the paragraph or a span declares
+  `context_menu`, so `Targets` is 120 bytes (`targets_stay_120_bytes`).
+  `ParagraphState` caches `press` and `any` beside the `Rc` (in existing padding, still
+  192 bytes), so paint reads no `Targets` field.
+- The per-region `context_menu` flag cost one store for every region of every frame,
+  about 1.5% of a 20k-sibling focus frame. It was redundant with the live check.
+- `context_target` walked `under()` through an iterator adaptor. That instantiated a
+  new `Vec<RegionIndex>` `IntoIter` fold and changed how the per-frame hover path
+  compiled, about 2% of the same frame. It is now a plain loop like `press`.
+
+AccessKit `ShowContextMenu` is advertised and listened for only where `context_menu`
+is set. The request runs the shared `actionable` revalidation and posts at the
+bottom-left corner of the node's box from the latest painted frame. A culled or
+never-painted node has no box, so the request is a no-op. The macOS adapter does not
+route this action (Menu design §1), so on macOS it is reachable only through
+AccessKit directly.

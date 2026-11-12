@@ -90,6 +90,8 @@ pub(crate) enum AccessibilityAction {
     Decrement,
     /// Move a slider to this value, clamped and snapped by core.
     SetValue(f64),
+    /// Ask for a context menu at the node, as a secondary press does.
+    ShowContextMenu,
 }
 
 impl AccessibilityAction {
@@ -105,6 +107,7 @@ impl AccessibilityAction {
             (Action::Increment, _) => Self::Increment,
             (Action::Decrement, _) => Self::Decrement,
             (Action::SetValue, Some(&ActionData::NumericValue(value))) => Self::SetValue(value),
+            (Action::ShowContextMenu, _) => Self::ShowContextMenu,
             _ => return None,
         })
     }
@@ -120,11 +123,14 @@ pub(crate) struct Actions {
     scroll_into_view: bool,
     /// Increment, Decrement and `SetValue`, on a slider that is not disabled.
     adjust: bool,
+    /// `ShowContextMenu`, where the node declares `context_menu`.
+    context_menu: bool,
 }
 
 impl Actions {
     /// Click where the node is pressable or a `TextInput` (`input`), Focus where it
-    /// can hold focus, `ScrollIntoView` where some ancestor scrolls (a list included).
+    /// can hold focus, `ScrollIntoView` where some ancestor scrolls (a list included),
+    /// `ShowContextMenu` where it declares `context_menu`.
     pub(super) fn of(
         input: bool,
         properties: Option<&Props>,
@@ -136,6 +142,7 @@ impl Actions {
             focus: focusable,
             scroll_into_view: scrolled,
             adjust: false,
+            context_menu: properties.is_some_and(|props| props.context_menu),
         }
     }
 
@@ -173,6 +180,7 @@ impl Actions {
             (self.adjust, Action::Increment),
             (self.adjust, Action::Decrement),
             (self.adjust, Action::SetValue),
+            (self.context_menu, Action::ShowContextMenu),
             (true, Action::Blur),
         ]
         .into_iter()
@@ -229,7 +237,9 @@ impl Renderer {
     /// list cannot lay out (beyond the content cap or in an empty viewport). Click
     /// additionally needs `press` or a `TextInput` and no Slider; Focus needs a
     /// focusable node; Increment, Decrement and `SetValue` need a Slider, which core
-    /// refuses to change while disabled, and post only `value_change`. Blur only
+    /// refuses to change while disabled, and post only `value_change`.
+    /// `ShowContextMenu` needs `context_menu` and a box painted in the latest frame,
+    /// and posts only `context_menu` at that box's bottom-left corner. Blur only
     /// clears: it acts when `target` is the focus target or the surface root (the host
     /// node's request), whatever the target's state.
     pub(crate) fn accessibility_action(
@@ -283,6 +293,9 @@ impl Renderer {
             }
             AccessibilityAction::SetValue(value) => {
                 self.accessibility_adjust(tree, target, Adjustment::To(value))
+            }
+            AccessibilityAction::ShowContextMenu => {
+                self.actionable(tree, target) && self.context_menu_at_box(tree, target)
             }
         }
     }
@@ -488,6 +501,30 @@ mod tests {
                 Action::Click,
                 Action::Focus
             ]
+        );
+    }
+
+    #[test]
+    fn show_context_menu_is_advertised_and_listened_only_with_interest() {
+        for context_menu in [false, true] {
+            let props = Props {
+                context_menu,
+                ..Props::default()
+            };
+            let actions = Actions::of(false, Some(&props), false, false);
+            let mut node = Node::new(accesskit::Role::GenericContainer);
+            actions.advertise(&mut node);
+            assert_eq!(node.supports_action(Action::ShowContextMenu), context_menu);
+            assert_eq!(
+                actions
+                    .listened()
+                    .any(|action| action == Action::ShowContextMenu),
+                context_menu
+            );
+        }
+        assert_eq!(
+            AccessibilityAction::request(Action::ShowContextMenu, None),
+            Some(AccessibilityAction::ShowContextMenu)
         );
     }
 
