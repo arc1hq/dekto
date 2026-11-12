@@ -70,24 +70,47 @@ pub(super) struct OrderedChild {
 
 /// The pointer input a node takes a hit region for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// Independent interests a node may combine freely; they are not states of one machine.
+// Independent input interests; context-menu declarations share hover-only interest.
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Interest {
-    /// Native press events are delivered to it.
-    pub(super) press: bool,
-    /// It has a hover overlay or a cursor, so hover must resolve to it.
-    pub(super) hover: bool,
-    /// It is a Slider: it draws its track, fill and thumb, and a press on it drags its
-    /// value, so it takes a region even when it declares nothing else.
-    pub(super) slider: bool,
-    /// It declares `context_menu`, so a secondary press can resolve to it.
-    pub(super) context_menu: bool,
+    press: bool,
+    hover: bool,
+    slider: bool,
+    tooltip: bool,
 }
 
 impl Interest {
-    /// Whether it needs a hit region at all.
+    pub(super) fn new(props: &tansy_core::Props, slider: bool) -> Self {
+        Self {
+            press: props.press,
+            hover: props.focusable || props.context_menu || crate::overlay::hover_relevant(props),
+            slider,
+            tooltip: props
+                .accessibility
+                .as_ref()
+                .is_some_and(|declaration| declaration.tooltip.is_some()),
+        }
+    }
+
+    pub(super) fn press(self) -> bool {
+        self.press
+    }
+
+    pub(super) fn hover(self) -> bool {
+        self.hover
+    }
+
+    pub(super) fn slider(self) -> bool {
+        self.slider
+    }
+
+    pub(super) fn tooltip(self) -> bool {
+        self.tooltip
+    }
+
+    /// Tooltip and context-menu interest take hover without taking presses.
     pub(super) fn any(self) -> bool {
-        self.press || self.hover || self.slider || self.context_menu
+        self.press || self.hover || self.slider || self.tooltip
     }
 }
 
@@ -160,12 +183,7 @@ impl NodeState {
             growth: 1.0,
             child_growth: 1.0,
             decoration: Decoration::NONE,
-            interest: Interest {
-                press: false,
-                hover: false,
-                slider: false,
-                context_menu: false,
-            },
+            interest: Interest::default(),
             hidden: false,
             clips: false,
             scroll: None,

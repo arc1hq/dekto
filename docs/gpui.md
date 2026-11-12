@@ -1873,20 +1873,20 @@ A popover layer publishes implicit `Menu` for `navigation: "menu"` and `Dialog` 
 stays modal-only: a menu is not a dialog, and a `"tab"` popover does not make the
 window modal. A declared role wins and the declared label is the name, as on every node.
 
-**Bounds.** `Snapshot::queue_layer` (`retained/a11y/popovers.rs`) queues a root popover
-at the origin `Renderer::popover_placement` (`retained/popover.rs`) gives it: the same
-anchor rect, `popover::placed` call and whole-device-pixel translation that
-`paint::place_popover` uses. Like SEC-12's pinned header, the translation is applied
-once to the layer's walk input and nowhere else. Every descendant places itself
-relative to its parent, so all of them move by the same translation, just as paint's
-pinned enter moves them. Tests compare the published box with the painted box for the
-layer and one item after a flip at the bottom edge and after a snap at the right edge.
-`popover_placement` copies paint's twelve lines of anchor resolution instead of being
-called by paint, because this stage may not edit `paint.rs`. If either copy changes,
-those tests fail.
+**Bounds.** One pure helper, `popover::placement` (`retained/popover.rs`), computes where
+a popover layer goes: the anchor's latest painted box (or its point), `popover::placed`,
+then the translation rounded to whole device pixels. `paint::place_popover` calls it with
+the frame's content mask, and `Snapshot::queue_layer` (`retained/a11y/popovers.rs`)
+calls it through `Renderer::popover_placement` with the surface bounds. Neither has its
+own copy of the arithmetic, so the two cannot drift (MENU-S7b). Like SEC-12's pinned
+header, the translation is applied once to the layer's walk input and nowhere else.
+Every descendant places itself relative to its parent, so all of them move by the same
+translation, just as paint's pinned enter moves them. Tests compare the published box
+with the painted box for the layer and one item after a flip at the bottom edge and
+after a snap at the right edge.
 
-**Not drawn, not published.** `popover_placement` returns `None` exactly where paint
-draws nothing: an invalid or hidden popover, or a node anchor that has never painted.
+**Not drawn, not published.** `placement` returns `None` exactly where paint draws
+nothing (`popover::drawn` decides validity and visibility for both): an invalid or hidden popover, or a node anchor that has never painted.
 Such a popover publishes no node and no subtree. An invalid popover is not the topmost
 blocking layer, so the page publishes as usual. A valid popover whose anchor never
 painted is still topmost, and paint and hit testing still block the window, so the page
@@ -1906,13 +1906,21 @@ modal. So the cache keeps one `PlacedPopover` (ID, parent origin, placed box) fo
 popover the last build visited. A quiet frame recomputes each one in O(1) and rebuilds
 only when one differs. With no popovers this costs nothing.
 
-**Known lag.** The snapshot is built in prepaint, before the frame's paint, so it places
-against the anchor's box from the previous paint. Paint places against the box it has
-just drawn. In a frame that moves the anchor (a commit that moves it, or the last frame
-of a scroll), the published box is one frame behind. The next frame corrects it through
-the check above, but nothing requests that frame. Closing the gap needs paint to record
-the placed box and request a frame when it differs from what the snapshot used. That
-change touches `paint.rs` and is outside this stage.
+**Paint catches up the published box (MENU-S7b).** The snapshot is built in prepaint,
+before the frame's paint, so it places against the anchor's box from the previous paint.
+Paint places against the box it has just drawn. In a frame that moves the anchor (a
+commit that moves it, or the last frame of a scroll or slide), the snapshot published
+that frame is one frame behind. Each build pass, whether it rebuilt or reused the cache,
+leaves a `Validated` marker (its viewport and scale). The paint that follows takes the
+marker and re-places each recorded popover against the boxes it has just drawn
+(`Renderer::a11y_popover_moved`). If any differs, it marks the cache dirty and requests
+one animation frame. That frame's build records exactly this paint's boxes, so it
+publishes the painted box. The frame after it asks again only if its own paint moved a
+popover again, which is a real placement change. A quiet frame finds every record
+current and asks for nothing. A paint with no build pass since the last paint (assistive
+technology off, or the window never asked for a snapshot) has no marker, so stale
+records never request frames. The check costs one `Option::take` per paint, plus O(1)
+per popover the last build placed.
 
 **Items.** `menuitem`, `menuitemcheckbox` and `menuitemradio` publish their roles with
 `state.checked` as `Toggled` and `state.disabled` as `disabled`, through the ordinary
@@ -1979,3 +1987,31 @@ or its default dispatch. Up/Down and ordinary Enter/Space activation keep their
 existing opening behavior; open-menu type-ahead remains native. Closed matching
 receives the protocol's `key` string, so it cannot use GPUI's separate `key_char`
 that native open-menu matching uses for keyboard-layout-specific typed text.
+
+## Native tooltip ownership and timing (TIP-T2)
+
+`Interest::tooltip` records hover-only regions, including on plain Views, Images,
+Text and TextInput; it never adds press interest. Inline spans remain excluded.
+Tooltip changes leave the accessibility-only fast path and refresh this interest.
+Ownership is the nearest tooltip-bearing rendered ancestor of the hover target,
+resolved when that target changes or a declaration in the current chain changes.
+
+A surface retains tooltip state behind `Option<Box<Tooltip>>`. A real pointer move
+starts a 500 ms wait. Shown tooltips switch owners immediately and leaving a shown
+owner preserves warmth for strictly less than 500 ms. Rehover can hide but cannot
+start a wait or show. The existing same-position move filter applies unchanged.
+The frozen show point is retained for TIP-T3; this stage paints no tooltip box.
+
+One separate surface task uses `BackgroundExecutor::now` and `timer`, alongside
+the existing modal exit task. Replacing or clearing its deadline drops the old task.
+Keeping the tasks separate avoids coupling tooltip input dismissal to layer exit
+lifetimes. Presses of any button, wheel, key-down, deactivation and window exit
+clear warmth and cancel the wait. A press suppresses that owner until ownership
+changes. Held buttons and inactive windows prevent showing. Losing an owner on a
+commit or rehover hides cold; changing its text preserves its shown point.
+No tooltip transition posts an event or enters JS. Headless `advance_clock(ms)`
+and `tooltip()` expose deterministic timing and the shown owner/text for tests.
+
+The interest record keeps four booleans: context-menu declarations share the
+hover-only flag (their old dedicated flag was used only by `any()`), leaving the
+fourth flag for tooltip ownership. Press interest remains independent.

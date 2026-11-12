@@ -74,9 +74,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
     let tansy_core::NodeChange {
         id: _,
         accessibility,
-        // Tooltips have no native display yet, so a tooltip change is still
-        // accessibility-only here.
-        tooltip: _,
+        tooltip,
         created,
         style,
         layout_style,
@@ -103,7 +101,8 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
     accessibility
         && input_reply.is_none()
         && slider_reply.is_none()
-        && !(created
+        && !(tooltip
+            || created
             || style
             || layout_style
             || hover_style
@@ -348,6 +347,8 @@ pub(crate) struct Renderer {
     /// User scroll positions survive eviction of layout and shaped text.
     dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
     interaction: Interaction,
+    tooltip: Option<Box<interaction::Tooltip>>,
+    tooltip_clock: Option<gpui::BackgroundExecutor>,
     counters: Counters,
     focus: focus::Focus,
     /// The input a primary press placed the caret in, while that press is held.
@@ -407,6 +408,8 @@ impl Renderer {
             list_restores: HashMap::new(),
             dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
+            tooltip: None,
+            tooltip_clock: None,
             counters: Counters::default(),
             focus: focus::Focus::default(),
             input_drag: None,
@@ -667,6 +670,7 @@ impl Renderer {
                 || overlays
                 || change.focusable
                 || change.press
+                || change.tooltip
                 || change.hidden
                 || change.layer
                 || change.scroll
@@ -893,12 +897,10 @@ impl Renderer {
         if state.scroll.is_some() {
             self.scrollers.insert(slot);
         }
-        state.interest = nodes::Interest {
-            press: props.press,
-            hover: props.focusable || overlay::hover_relevant(props),
-            slider: matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
-            context_menu: props.context_menu,
-        };
+        state.interest = nodes::Interest::new(
+            props,
+            matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
+        );
         let hidden = props.hidden || layer_closed(props);
         let hidden_changed = state.hidden != hidden;
         state.hidden = hidden;

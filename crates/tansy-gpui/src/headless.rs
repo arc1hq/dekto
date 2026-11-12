@@ -171,6 +171,25 @@ pub struct Headless {
 }
 
 impl Headless {
+    /// Advances the executor's fake clock and settles its tasks and drawn frames.
+    pub fn advance_clock(&mut self, milliseconds: u64) {
+        self.context
+            .background_executor
+            .advance_clock(Duration::from_millis(milliseconds));
+        self.context.run_until_parked();
+    }
+
+    /// Returns the shown native tooltip owner and retained text, without posting events.
+    pub fn tooltip(&mut self) -> Option<(NodeId, String)> {
+        self.context.update(|_, cx| {
+            let surface = self.view.read(cx);
+            let (owner, _) = surface.renderer.shown_tooltip()?;
+            let node = surface.tree.get(owner)?;
+            let declaration = crate::retained::props(node)?.accessibility.as_ref()?;
+            Some((owner, declaration.tooltip.as_ref()?.as_str().to_owned()))
+        })
+    }
+
     /// Registers a root and creates a deterministic GPUI test window.
     ///
     /// # Errors

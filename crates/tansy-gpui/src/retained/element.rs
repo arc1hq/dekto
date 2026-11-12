@@ -127,6 +127,7 @@ impl Element for SurfaceElement {
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);
+            surface.arm_tooltip_timer(cx);
             // Modal show is produced by the first recorded frame. Deliver after the
             // frame and entity lease end, like range requests and apply-time events.
             let events = surface.renderer.focus_events();
@@ -174,6 +175,11 @@ impl Element for SurfaceElement {
                 let _ = surface.update(cx, |surface, cx| {
                     // Wheel input never reaches JS; a moved offset only needs a repaint,
                     // whose frame also re-resolves hover under the pointer.
+                    let hidden = surface.renderer.hide_tooltip(false);
+                    surface.arm_tooltip_timer(cx);
+                    if hidden {
+                        cx.notify();
+                    }
                     if surface.renderer.scroll(event.position, delta) {
                         cx.notify();
                     }
@@ -188,7 +194,8 @@ impl Element for SurfaceElement {
                 }
                 let delivery = surface.update(cx, |surface, cx| {
                     let Surface { tree, renderer, .. } = surface;
-                    let mut repaint = renderer.pointer_moved(tree, event.position);
+                    let hidden = renderer.tooltip_button_held(event.pressed_button.is_some());
+                    let mut repaint = renderer.pointer_moved(tree, event.position) || hidden;
                     if event.pressed_button == Some(MouseButton::Left) {
                         if renderer.drag_input(tree, event.position, window.text_system()) {
                             repaint = true;
@@ -197,6 +204,7 @@ impl Element for SurfaceElement {
                         // A moved thumb needs a frame and no layout.
                         repaint |= renderer.drag_slider(tree, event.position);
                     }
+                    surface.arm_tooltip_timer(cx);
                     if repaint {
                         cx.notify();
                     }
@@ -220,6 +228,7 @@ impl Element for SurfaceElement {
                     if renderer.pointer_left(tree) {
                         cx.notify();
                     }
+                    surface.arm_tooltip_timer(cx);
                 });
             }
         });
@@ -228,6 +237,9 @@ impl Element for SurfaceElement {
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble {
                     let delivery = surface.update(cx, |surface, cx| {
+                        surface.renderer.tooltip_press();
+                        surface.arm_tooltip_timer(cx);
+                        cx.notify();
                         if matches!(event.button, MouseButton::Left | MouseButton::Right) {
                             surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
                         }

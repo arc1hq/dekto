@@ -37,6 +37,10 @@ pub(crate) struct Surface {
     pub(crate) session: crate::input_method::Session,
     history_input: Option<NodeId>,
     modal_timer: Option<gpui::Task<()>>,
+    tooltip_timer: Option<gpui::Task<()>>,
+    tooltip_timer_deadline: Option<std::time::Instant>,
+    #[cfg(test)]
+    pub(crate) tooltip_timer_starts: usize,
     #[cfg(test)]
     pub(crate) modal_timer_starts: usize,
     modal_timer_deadline: Option<std::time::Instant>,
@@ -52,7 +56,8 @@ impl Surface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let renderer = Renderer::new(&tree, root);
+        let mut renderer = Renderer::new(&tree, root);
+        renderer.tooltip_clock(cx.background_executor().clone());
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let activation_subscription =
@@ -61,6 +66,10 @@ impl Surface {
                     && let Some(motion) = &surface.motion
                 {
                     motion.refresh(cx);
+                }
+                if !window.is_window_active() {
+                    surface.renderer.hide_tooltip(false);
+                    surface.arm_tooltip_timer(cx);
                 }
                 surface
                     .renderer
@@ -89,6 +98,10 @@ impl Surface {
             session: crate::input_method::Session::new(crate::input_method::platform()),
             history_input: None,
             modal_timer: None,
+            tooltip_timer: None,
+            tooltip_timer_deadline: None,
+            #[cfg(test)]
+            tooltip_timer_starts: 0,
             #[cfg(test)]
             modal_timer_starts: 0,
             modal_timer_deadline: None,
@@ -315,6 +328,7 @@ impl Surface {
                     self.renderer.prepare_modal_commit(cx);
                     self.renderer.apply(&self.tree, &changes);
                     self.arm_modal_timer(cx);
+                    self.arm_tooltip_timer(cx);
                     self.image_events(events, cx);
                     for job in jobs {
                         self.start_image(job, cx);
@@ -373,6 +387,34 @@ impl Surface {
                     surface.arm_modal_timer(cx);
                     let events = surface.renderer.focus_events();
                     surface.image_events(events, cx);
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// Owns at most one tooltip wake; dropping a replaced task cancels its timer.
+    pub(crate) fn arm_tooltip_timer(&mut self, cx: &mut Context<Self>) {
+        let deadline = self.renderer.tooltip_deadline();
+        if deadline == self.tooltip_timer_deadline {
+            return;
+        }
+        self.tooltip_timer = None;
+        self.tooltip_timer_deadline = deadline;
+        if let Some(deadline) = deadline {
+            #[cfg(test)]
+            {
+                self.tooltip_timer_starts += 1;
+            }
+            let timer = cx
+                .background_executor()
+                .timer(deadline.saturating_duration_since(cx.background_executor().now()));
+            self.tooltip_timer = Some(cx.spawn(async move |surface, cx| {
+                timer.await;
+                let _ = surface.update(cx, |surface, cx| {
+                    surface.tooltip_timer = None;
+                    surface.tooltip_timer_deadline = None;
+                    surface.renderer.tooltip_due(cx.background_executor().now());
                     cx.notify();
                 });
             }));
@@ -988,6 +1030,11 @@ fn dispatch_key(
     cx: &mut App,
 ) {
     let delivery = surface.update(cx, |surface, cx| {
+        if down {
+            surface.renderer.hide_tooltip(false);
+            surface.arm_tooltip_timer(cx);
+            cx.notify();
+        }
         // The input focused when the key went down owns its editing meaning, even
         // when the key (Tab) moves focus away.
         let input = down

@@ -362,7 +362,9 @@ impl Renderer {
                 && state.width.to_bits()
                     != super::popover::anchor_width(state.declaration, &self.nodes).to_bits()
         });
-        if retry_width {
+        // Always taken, so a stale validation never outlives the paint it was for.
+        let published_behind = self.a11y_popover_moved();
+        if retry_width || published_behind {
             window.request_animation_frame();
         }
     }
@@ -758,8 +760,6 @@ fn queue_layers(
     children
 }
 
-// Wire coordinates are finite and bounded to 2^24 points.
-#[allow(clippy::cast_possible_truncation)]
 #[cold]
 fn place_popover(
     traversal: &mut Traversal<'_>,
@@ -770,7 +770,7 @@ fn place_popover(
     let popover = traversal.popovers.get(&state.id).unwrap_or_else(|| {
         unreachable!("popover visits are queued from the immutable popover map")
     });
-    if !popover.valid || state.hidden {
+    if !super::popover::drawn(popover, state) {
         return None;
     }
     let blocks = traversal.topmost_blocking == Some(state.id);
@@ -778,33 +778,19 @@ fn place_popover(
         // Even an anchor that has never painted must block the whole window.
         traversal.hits.dismiss_popover(state.id);
     }
-    let anchor = match popover.declaration.anchor {
-        tansy_core::PopoverAnchor::Node(id) => {
-            traversal
-                .nodes
-                .slot(id)
-                .and_then(|slot| traversal.nodes.get(slot).painted)?
-                .bounds
-        }
-        tansy_core::PopoverAnchor::Point([x, y]) => Bounds {
-            origin: gpui::point(px(x.get() as f32), px(y.get() as f32)),
-            size: gpui::size(px(0.0), px(0.0)),
-        },
-    };
-    let placement = traversal.layout.placed(state.layout, false);
-    let (_, natural) = context.parent.place(placement, traversal.scale);
-    let placed = super::popover::placed(
-        popover.declaration,
-        anchor,
-        natural.size,
+    // The accessibility snapshot publishes this same placement; one helper keeps the
+    // two boxes from drifting apart.
+    let placed = super::popover::placement(
+        popover,
+        traversal.nodes,
+        traversal.layout,
+        slot,
+        context.parent,
         traversal.hits.viewport(),
-    );
-    context.parent = Origin {
-        x: context.parent.x
-            + (f32::from(placed.origin.x - natural.origin.x) * traversal.scale).round(),
-        y: context.parent.y
-            + (f32::from(placed.origin.y - natural.origin.y) * traversal.scale).round(),
-    };
+        traversal.scale,
+    )?;
+    context.parent = placed.origin;
+    let placement = placed.layout;
     if blocks {
         let snapped = layout::snapped(
             context.parent.x + placement.x,
@@ -889,7 +875,7 @@ fn record_node(
                     bounds,
                     clip,
                     RegionKind::View,
-                    state.interest.press,
+                    state.interest.press(),
                 );
             }
             if state.clips {
@@ -969,7 +955,7 @@ fn record_native_leaf(
     if matches!(traversal.nodes.get(visited.slot).content, Content::Image(_)) {
         record_image(traversal, scratch, visited);
     }
-    if traversal.nodes.get(visited.slot).interest.slider {
+    if traversal.nodes.get(visited.slot).interest.slider() {
         record_slider(traversal, scratch, visited);
     }
     if looping {
@@ -1039,7 +1025,7 @@ fn record_paragraph(
 ) {
     let scale = traversal.scale;
     let state = traversal.nodes.get_mut(visited.slot);
-    let (id, hoverable) = (state.id, state.interest.hover);
+    let (id, hoverable) = (state.id, state.interest.hover() || state.interest.tooltip());
     let Content::Paragraph(paragraph) = &mut state.content else {
         unreachable!("only paragraphs are recorded as text");
     };
@@ -1108,7 +1094,7 @@ fn record_input(
             visited.bounds,
             outer.unwrap_or(viewport),
             RegionKind::View,
-            state.interest.press,
+            state.interest.press(),
         );
     }
     let border = traversal.layout.border(state.layout);

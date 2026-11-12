@@ -50,6 +50,9 @@ pub(super) struct Cache {
     contents: Cell<ContentNames>,
     /// The popover layers the cached snapshot placed, rechecked on every quiet frame.
     popovers: Vec<popovers::PlacedPopover>,
+    /// Set by each build pass and taken by the paint that follows it, which checks
+    /// `popovers` against the boxes it has just drawn.
+    validated: Option<popovers::Validated>,
 }
 
 /// Content-only summaries (`lists::Scope::Content`) for one tree revision: a heading's
@@ -177,6 +180,10 @@ impl SharedSnapshot {
             };
             FrameSnapshot::Cached(snapshot)
         };
+        renderer.a11y_cache.validated = Some(popovers::Validated {
+            viewport: bounds,
+            scale,
+        });
         let mut shared = self.0.borrow_mut();
         shared.snapshot = Some(snapshot);
         // A frame whose host never emits must not register the previous frame's nodes.

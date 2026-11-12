@@ -35,6 +35,37 @@ impl PlacedPopover {
     }
 }
 
+/// The surface a build pass checked its popover records in, which the paint after
+/// it checks them in again.
+#[derive(Clone, Copy)]
+pub(super) struct Validated {
+    pub(super) viewport: Bounds<Pixels>,
+    pub(super) scale: f32,
+}
+
+impl Renderer {
+    /// Whether this frame's paint moved a popover the snapshot built in this frame's
+    /// prepaint placed, so the published box is behind the drawn one. Prepaint places
+    /// against the anchor's previous paint; when this paint moved the anchor, the next
+    /// build must run against it. Marks the cache dirty and returns `true` so paint
+    /// requests that frame. Bounded: that build records exactly this paint's boxes, so
+    /// the frame after it asks again only if its own paint moved a popover again. A
+    /// frame with no build pass since the last paint (assistive technology off) asks
+    /// nothing, whatever the records say.
+    pub(in crate::retained) fn a11y_popover_moved(&mut self) -> bool {
+        let Some(validated) = self.a11y_cache.validated.take() else {
+            return false;
+        };
+        let moved = !self
+            .a11y_cache
+            .popovers
+            .iter()
+            .all(|popover| popover.current(self, validated.viewport, validated.scale));
+        self.a11y_dirty |= moved;
+        moved
+    }
+}
+
 impl Snapshot {
     /// Queues root layer `slot` with `work` as its context. A popover layer is queued
     /// at the origin paint translates it to, so its box and every descendant's are the
@@ -66,5 +97,18 @@ impl Snapshot {
                 ..work
             }));
         }
+    }
+}
+
+#[cfg(test)]
+impl Renderer {
+    /// The box, in logical points, that the latest build published for popover layer
+    /// `id`: the record the build placed the layer's walk at.
+    pub(crate) fn a11y_published_popover(&self, id: NodeId) -> Option<Bounds<Pixels>> {
+        self.a11y_cache
+            .popovers
+            .iter()
+            .find(|popover| popover.id == id)
+            .and_then(|popover| popover.placed)
     }
 }

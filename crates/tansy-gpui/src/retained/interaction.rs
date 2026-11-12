@@ -112,6 +112,8 @@ pub(super) struct Interaction {
     /// path to the root: the next resolution rebuilds it in full.
     stale: bool,
     cursor: Option<Cursor>,
+    tooltip_owner: Option<NodeId>,
+    button_held: bool,
 }
 
 impl Interaction {
@@ -160,20 +162,25 @@ impl Renderer {
         self.interaction.pointer = Some(position);
         let target = self.hits.hover_target(position);
         let focus_changed = self.menu_pointer_focus(tree, position, target);
-        self.hover(tree, target).repaint || focus_changed
+        let hover = self.hover(tree, target).repaint;
+        let tooltip_changed = self.move_tooltip(position);
+        hover || focus_changed || tooltip_changed
     }
 
     /// The pointer left the window: nothing is hovered. Returns whether a frame must be
     /// drawn.
     pub(crate) fn pointer_left(&mut self, tree: &Tree) -> bool {
+        let shown = self.shown_tooltip().is_some();
+        self.hide_tooltip(false);
         self.interaction.pointer = None;
-        self.hover(tree, None).repaint
+        self.hover(tree, None).repaint || shown
     }
 
     /// Primary-button press-down at `position` in window coordinates: marks the press
     /// regions under it and presses the node a release there would deliver to. Returns
     /// whether a frame must be drawn.
     pub(crate) fn press(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
+        self.tooltip_press();
         self.focus.last_input = super::focus::LastInput::Pointer;
         self.interaction.pointer = Some(position);
         let hit = self.hits.hover_target(position);
@@ -196,6 +203,7 @@ impl Renderer {
         position: Point<Pixels>,
         primary: bool,
     ) -> Release {
+        self.interaction.button_held = false;
         self.interaction.pointer = Some(position);
         let target = self.hits.release(position, primary);
         let mut pending = Pending::default();
@@ -230,7 +238,11 @@ impl Renderer {
             .interaction
             .pointer
             .and_then(|pointer| self.hits.hover_target_scan(pointer));
+        let old_owner = self.interaction.tooltip_owner;
         let effect = self.hover(tree, target);
+        if old_owner != self.interaction.tooltip_owner {
+            self.hide_tooltip(self.interaction.button_held);
+        }
         if effect.relayout {
             self.measurement_retry = Some(self.measurement_frame);
         }
@@ -246,6 +258,7 @@ impl Renderer {
             return Effect::default();
         }
         self.interaction.target = id;
+        self.resolve_tooltip_owner(tree);
         let mut left = Vec::new();
         let mut entered = Vec::new();
         if std::mem::take(&mut self.interaction.stale) {
@@ -462,6 +475,25 @@ impl Renderer {
     /// O(depth) while a press is held or when a chain is affected.
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
         self.commit_slider_drag(tree);
+        let tooltip_changed = changes
+            .live
+            .iter()
+            .any(|change| change.tooltip && self.interaction.hovered.contains(change.id));
+        if tooltip_changed {
+            let old_owner = self.interaction.tooltip_owner;
+            self.resolve_tooltip_owner(tree);
+            if old_owner != self.interaction.tooltip_owner {
+                self.hide_tooltip(false);
+            }
+        }
+        if self
+            .interaction
+            .tooltip_owner
+            .is_some_and(|owner| !self.shown(tree, owner))
+        {
+            self.interaction.tooltip_owner = None;
+            self.hide_tooltip(false);
+        }
         if self.interaction.hovered.is_empty() && self.interaction.pressed.is_empty() {
             return;
         }
@@ -527,5 +559,159 @@ impl Renderer {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn pressed(&self) -> Vec<NodeId> {
         self.interaction.pressed.ids().collect()
+    }
+}
+
+/// Surface-only tooltip state. No allocation or timer exists before the first owner.
+pub(super) struct Tooltip {
+    owner: Option<NodeId>,
+    phase: Option<TooltipPhase>,
+    warm_until: Option<std::time::Instant>,
+    pressed_owner: Option<NodeId>,
+}
+
+enum TooltipPhase {
+    Pending(std::time::Instant),
+    Shown { point: Point<Pixels> },
+}
+
+const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl Renderer {
+    pub(crate) fn tooltip_clock(&mut self, executor: gpui::BackgroundExecutor) {
+        self.tooltip_clock = Some(executor);
+    }
+
+    fn resolve_tooltip_owner(&mut self, tree: &Tree) {
+        self.interaction.tooltip_owner = self.interaction.target.and_then(|target| {
+            std::iter::successors(tree.get(target), |node| node.parent())
+                .find(|node| {
+                    self.nodes
+                        .slot(node.id())
+                        .is_some_and(|slot| self.nodes.get(slot).interest.tooltip())
+                })
+                .map(NodeRef::id)
+        });
+    }
+
+    /// Cold dismissal never starts a new wait. A press additionally requires leaving
+    /// the current owner before another real move may show its tooltip.
+    pub(crate) fn hide_tooltip(&mut self, press: bool) -> bool {
+        let shown = self.shown_tooltip().is_some();
+        if !press
+            && self
+                .tooltip
+                .as_ref()
+                .is_some_and(|tooltip| tooltip.pressed_owner.is_none())
+        {
+            self.tooltip = None;
+            return shown;
+        }
+        if let Some(tooltip) = &mut self.tooltip {
+            tooltip.phase = None;
+            tooltip.warm_until = None;
+            if press {
+                tooltip.pressed_owner = self.interaction.tooltip_owner;
+            }
+        } else if press && self.interaction.tooltip_owner.is_some() {
+            self.tooltip = Some(Box::new(Tooltip {
+                owner: self.interaction.tooltip_owner,
+                phase: None,
+                warm_until: None,
+                pressed_owner: self.interaction.tooltip_owner,
+            }));
+        }
+        shown
+    }
+
+    pub(crate) fn tooltip_press(&mut self) -> bool {
+        self.interaction.button_held = true;
+        self.hide_tooltip(true)
+    }
+
+    pub(crate) fn tooltip_button_held(&mut self, held: bool) -> bool {
+        self.interaction.button_held = held;
+        held && self.hide_tooltip(true)
+    }
+
+    fn move_tooltip(&mut self, point: Point<Pixels>) -> bool {
+        let owner = self.interaction.tooltip_owner;
+        if owner.is_none() && self.tooltip.is_none() {
+            return false;
+        }
+        let Some(clock) = &self.tooltip_clock else {
+            return false;
+        };
+        let now = clock.now();
+        let tooltip = self.tooltip.get_or_insert_with(|| {
+            Box::new(Tooltip {
+                owner: None,
+                phase: None,
+                warm_until: None,
+                pressed_owner: None,
+            })
+        });
+        let changed = tooltip.owner != owner;
+        if changed {
+            if matches!(tooltip.phase, Some(TooltipPhase::Shown { .. })) {
+                tooltip.warm_until = Some(now + TOOLTIP_DELAY);
+            }
+            tooltip.phase = None;
+            tooltip.owner = owner;
+            tooltip.pressed_owner = None;
+        }
+        if self.interaction.button_held {
+            tooltip.phase = None;
+            tooltip.warm_until = None;
+            tooltip.pressed_owner = owner;
+            return changed;
+        }
+        if self.focus.inactive || tooltip.pressed_owner.is_some() {
+            return changed;
+        }
+        if owner.is_some() && tooltip.phase.is_none() {
+            tooltip.phase = Some(if tooltip.warm_until.is_some_and(|until| now < until) {
+                TooltipPhase::Shown { point }
+            } else {
+                TooltipPhase::Pending(now + TOOLTIP_DELAY)
+            });
+            return true;
+        }
+        if owner.is_none() && tooltip.warm_until.is_none_or(|until| now >= until) {
+            self.tooltip = None;
+        }
+        changed
+    }
+
+    pub(crate) fn tooltip_deadline(&self) -> Option<std::time::Instant> {
+        self.tooltip
+            .as_ref()
+            .and_then(|tooltip| match tooltip.phase {
+                Some(TooltipPhase::Pending(due)) => Some(due),
+                _ => None,
+            })
+    }
+
+    pub(crate) fn tooltip_due(&mut self, now: std::time::Instant) {
+        if let Some(tooltip) = &mut self.tooltip
+            && let Some(TooltipPhase::Pending(due)) = tooltip.phase
+            && now >= due
+            && tooltip.owner == self.interaction.tooltip_owner
+            && !self.interaction.button_held
+            && !self.focus.inactive
+            && let Some(point) = self.interaction.pointer
+        {
+            tooltip.phase = Some(TooltipPhase::Shown { point });
+        }
+    }
+
+    /// The shown owner and frozen pointer point, for the subsequent native paint stage.
+    pub(crate) fn shown_tooltip(&self) -> Option<(NodeId, Point<Pixels>)> {
+        let tooltip = self.tooltip.as_ref()?;
+        if let Some(TooltipPhase::Shown { point }) = tooltip.phase {
+            tooltip.owner.map(|owner| (owner, point))
+        } else {
+            None
+        }
     }
 }

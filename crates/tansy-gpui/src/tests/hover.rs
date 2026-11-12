@@ -999,3 +999,421 @@ fn the_cursor_is_the_innermost_declared_along_the_hover_chain() -> TestResult {
     assert_eq!(cursor(cx, &entity), Cursor::Default);
     Ok(())
 }
+
+mod tooltip {
+    use super::*;
+    use std::time::Duration;
+    use tansy_core::{Accessibility, AccessibilityText};
+
+    fn declaration(text: &str) -> Result<Accessibility, tansy_core::ValueError> {
+        Ok(Accessibility {
+            tooltip: AccessibilityText::new(text.to_owned())?,
+            ..Accessibility::default()
+        })
+    }
+
+    fn props(text: &str) -> Result<Props, tansy_core::ValueError> {
+        Ok(Props {
+            style: sized(100.0, 40.0).into(),
+            accessibility: Some(Box::new(declaration(text)?)),
+            ..Props::default()
+        })
+    }
+
+    fn advance(cx: &mut VisualTestContext, milliseconds: u64) {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(milliseconds));
+        while cx.background_executor.tick() {}
+        cx.run_until_parked();
+    }
+
+    fn shown(cx: &mut VisualTestContext, view: &View) -> Option<NodeId> {
+        cx.update(|_, cx| {
+            view.read(cx)
+                .renderer
+                .shown_tooltip()
+                .map(|(owner, _)| owner)
+        })
+    }
+
+    fn move_at(cx: &mut VisualTestContext, y: f32) {
+        move_to(cx, point(px(10.0), px(y)));
+    }
+
+    #[test]
+    fn delay_cancel_warm_switch_and_grace_are_native_and_event_free() -> TestResult {
+        let (mut cx, view, events) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![
+                fixtures::view(CARD, props("first")?),
+                fixtures::view(FIRST, props("second")?),
+                append(0, CARD),
+                append(0, FIRST),
+            ],
+        )?;
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 499);
+        assert_eq!(shown(&mut cx, &view), None);
+        advance(&mut cx, 1);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        move_at(&mut cx, 50.0);
+        assert_eq!(shown(&mut cx, &view), Some(id(FIRST)));
+        move_at(&mut cx, 100.0);
+        advance(&mut cx, 499);
+        move_at(&mut cx, 10.0);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        move_at(&mut cx, 100.0);
+        advance(&mut cx, 500);
+        move_at(&mut cx, 50.0);
+        assert_eq!(shown(&mut cx, &view), None);
+        advance(&mut cx, 100);
+        move_at(&mut cx, 100.0);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), None);
+        assert!(events.borrow().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn press_suppresses_same_owner_and_replayed_moves_do_not_restart_wait() -> TestResult {
+        let (mut cx, view, events) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![fixtures::view(CARD, props("first")?), append(0, CARD)],
+        )?;
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 500);
+        down(&mut cx, point(px(10.0), px(10.0)));
+        up(&mut cx, point(px(10.0), px(10.0)));
+        move_at(&mut cx, 11.0);
+        advance(&mut cx, 600);
+        assert_eq!(shown(&mut cx, &view), None);
+        move_at(&mut cx, 100.0);
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 250);
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 250);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        assert!(events.borrow().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn innermost_owner_text_update_reset_hidden_destroy_and_rehover() -> TestResult {
+        let (mut cx, view, events) = window();
+        let mut parent = props("parent")?;
+        parent.style = sized(100.0, 100.0).into();
+        commit(
+            &mut cx,
+            &view,
+            vec![
+                fixtures::view(CARD, parent),
+                fixtures::view(FIRST, props("child")?),
+                append(CARD, FIRST),
+                append(0, CARD),
+            ],
+        )?;
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(FIRST)));
+        commit(
+            &mut cx,
+            &view,
+            patch(
+                FIRST,
+                PropsPatch {
+                    accessibility: Some(Box::new(Patch::Set(declaration("changed")?))),
+                    ..PropsPatch::default()
+                },
+            ),
+        )?;
+        assert_eq!(shown(&mut cx, &view), Some(id(FIRST)));
+        commit(
+            &mut cx,
+            &view,
+            patch(
+                FIRST,
+                PropsPatch {
+                    accessibility: Some(Box::new(Patch::Reset)),
+                    ..PropsPatch::default()
+                },
+            ),
+        )?;
+        advance(&mut cx, 600);
+        assert_eq!(shown(&mut cx, &view), None);
+        move_at(&mut cx, 11.0);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        commit(
+            &mut cx,
+            &view,
+            patch(
+                CARD,
+                PropsPatch {
+                    hidden: Patch::Set(true),
+                    ..PropsPatch::default()
+                },
+            ),
+        )?;
+        assert_eq!(shown(&mut cx, &view), None);
+        commit(
+            &mut cx,
+            &view,
+            patch(
+                CARD,
+                PropsPatch {
+                    hidden: Patch::Set(false),
+                    ..PropsPatch::default()
+                },
+            ),
+        )?;
+        advance(&mut cx, 600);
+        assert_eq!(shown(&mut cx, &view), None);
+        move_at(&mut cx, 12.0);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        commit(
+            &mut cx,
+            &view,
+            vec![
+                Op::Remove {
+                    parent: id(0),
+                    child: id(CARD),
+                },
+                Op::Destroy { id: id(CARD) },
+            ],
+        )?;
+        assert_eq!(shown(&mut cx, &view), None);
+        assert!(events.borrow().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn thousand_owner_oscillations_keep_one_pending_deadline_and_no_events() -> TestResult {
+        let (mut cx, view, events) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![
+                fixtures::view(CARD, props("first")?),
+                fixtures::view(FIRST, props("second")?),
+                append(0, CARD),
+                append(0, FIRST),
+            ],
+        )?;
+        for step in 0..1000 {
+            advance(&mut cx, 1);
+            move_at(&mut cx, if step % 2 == 0 { 10.0 } else { 50.0 });
+            assert!(cx.update(|_, cx| view.read(cx).renderer.tooltip_deadline().is_some()));
+        }
+        assert_eq!(cx.update(|_, cx| view.read(cx).tooltip_timer_starts), 1000);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(FIRST)));
+        assert!(cx.update(|_, cx| view.read(cx).renderer.tooltip_deadline().is_none()));
+        assert!(events.borrow().is_empty());
+        Ok(())
+    }
+    #[test]
+    fn key_wheel_exit_and_deactivation_clear_warmth() -> TestResult {
+        for action in ["key", "wheel", "exit", "deactivate"] {
+            let (mut cx, view, _) = window();
+            cx.update(|window, _| window.activate_window());
+            commit(
+                &mut cx,
+                &view,
+                vec![fixtures::view(CARD, props("first")?), append(0, CARD)],
+            )?;
+            move_at(&mut cx, 10.0);
+            advance(&mut cx, 500);
+            assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+            match action {
+                "key" => cx.simulate_event(gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        key: "a".into(),
+                        ..Default::default()
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                "wheel" => cx.simulate_event(ScrollEvent {
+                    position: point(px(10.0), px(10.0)),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-1.0))),
+                    ..Default::default()
+                }),
+                "exit" => leave(&mut cx),
+                "deactivate" => cx.deactivate_window(),
+                _ => unreachable!("fixed actions"),
+            }
+            assert_eq!(shown(&mut cx, &view), None, "{action}");
+            advance(&mut cx, 600);
+            assert_eq!(shown(&mut cx, &view), None, "{action}");
+            move_at(&mut cx, 11.0);
+            advance(&mut cx, 499);
+            assert_eq!(shown(&mut cx, &view), None, "{action}");
+            advance(&mut cx, 1);
+            assert_eq!(
+                shown(&mut cx, &view),
+                if action == "deactivate" {
+                    None
+                } else {
+                    Some(id(CARD))
+                },
+                "{action}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn newly_opened_modal_hides_and_blocks_underlying_owner() -> TestResult {
+        let (mut cx, view, _) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![fixtures::view(CARD, props("first")?), append(0, CARD)],
+        )?;
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        commit(
+            &mut cx,
+            &view,
+            vec![
+                fixtures::view(
+                    FIRST,
+                    Props {
+                        layer: Some(Box::new(tansy_core::Layer::Modal(tansy_core::ModalLayer {
+                            open: true,
+                            animation: tansy_core::LayerAnimation::None,
+                        }))),
+                        ..Props::default()
+                    },
+                ),
+                append(0, FIRST),
+            ],
+        )?;
+        assert_eq!(shown(&mut cx, &view), None);
+        move_at(&mut cx, 11.0);
+        advance(&mut cx, 600);
+        assert_eq!(shown(&mut cx, &view), None);
+        Ok(())
+    }
+    #[test]
+    fn tooltip_only_overlay_takes_hover_but_press_passes_to_lower_sibling() -> TestResult {
+        let (mut cx, entity, events) = window();
+        let mut overlay = props("overlay")?;
+        overlay.style = Style {
+            margin: Some(margin_top(-40.0)),
+            ..sized(100.0, 40.0)
+        }
+        .into();
+        commit(
+            &mut cx,
+            &entity,
+            vec![
+                fixtures::view(CARD, pressable(sized(100.0, 40.0))),
+                fixtures::view(FIRST, overlay),
+                append(0, CARD),
+                append(0, FIRST),
+            ],
+        )?;
+        move_at(&mut cx, 10.0);
+        assert_eq!(hovered(&mut cx, &entity), vec![id(0), id(FIRST)]);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &entity), Some(id(FIRST)));
+        down(&mut cx, point(px(10.0), px(10.0)));
+        up(&mut cx, point(px(10.0), px(10.0)));
+        assert_eq!(*events.borrow(), vec![id(CARD)]);
+        Ok(())
+    }
+
+    #[test]
+    fn open_topmost_popover_blocks_owner_below_it() -> TestResult {
+        use tansy_core::{
+            Layer, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
+            PopoverNavigation, PopoverSide,
+        };
+        let (mut cx, entity, _) = window();
+        commit(
+            &mut cx,
+            &entity,
+            vec![
+                fixtures::view(CARD, props("under menu")?),
+                append(0, CARD),
+                fixtures::view(
+                    FIRST,
+                    Props {
+                        style: sized(100.0, 40.0).into(),
+                        layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                            anchor: PopoverAnchor::Point([
+                                Finite::new(200.0)?,
+                                Finite::new(200.0)?,
+                            ]),
+                            side: PopoverSide::Bottom,
+                            align: PopoverAlign::Start,
+                            offset: NonNegative::ZERO,
+                            match_width: false,
+                            navigation: PopoverNavigation::Tab,
+                            initial_focus: PopoverInitialFocus::First,
+                        }))),
+                        ..Props::default()
+                    },
+                ),
+                append(0, FIRST),
+            ],
+        )?;
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 600);
+        assert_eq!(shown(&mut cx, &entity), None);
+        Ok(())
+    }
+    #[test]
+    fn headless_clock_and_shown_text_use_production_timer() -> TestResult {
+        let mut native = crate::headless::Headless::new()?;
+        native.handle().submit(batch(vec![
+            fixtures::view(CARD, props("native text")?),
+            append(0, CARD),
+        ]))?;
+        native.apply_next()?;
+        native.move_pointer((10.0, 10.0));
+        native.advance_clock(499);
+        assert_eq!(native.tooltip(), None);
+        native.advance_clock(1);
+        assert_eq!(native.tooltip(), Some((id(CARD), "native text".to_owned())));
+        Ok(())
+    }
+    #[test]
+    fn text_only_interest_and_held_button_never_show_until_released_and_moved() -> TestResult {
+        let (mut cx, entity, _) = window();
+        commit(
+            &mut cx,
+            &entity,
+            vec![
+                fixtures::text(CARD, props("text tooltip")?),
+                raw(FIRST, "text"),
+                append(CARD, FIRST),
+                append(0, CARD),
+            ],
+        )?;
+        cx.simulate_mouse_move(
+            point(px(10.0), px(10.0)),
+            Some(MouseButton::Right),
+            Modifiers::default(),
+        );
+        advance(&mut cx, 600);
+        assert_eq!(shown(&mut cx, &entity), None);
+        cx.simulate_mouse_up(
+            point(px(10.0), px(10.0)),
+            MouseButton::Right,
+            Modifiers::default(),
+        );
+        move_at(&mut cx, 100.0);
+        move_at(&mut cx, 10.0);
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &entity), Some(id(CARD)));
+        Ok(())
+    }
+}

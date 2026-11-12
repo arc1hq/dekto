@@ -584,3 +584,150 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
     );
     Ok(())
 }
+
+/// The frames the renderer has asked for since the last call, drained.
+fn requested(cx: &mut gpui::VisualTestContext) -> usize {
+    cx.update(gpui::Window::simulate_next_frame)
+}
+
+/// One frame drawn with no change to the tree, the layout or the clock.
+fn quiet(cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, _| window.refresh());
+}
+
+fn published_box(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    node: u64,
+) -> Option<Bounds<gpui::Pixels>> {
+    cx.update(|_, cx| entity.read(cx).renderer.a11y_published_popover(id(node)))
+}
+
+/// Applies `ops` and runs what the next frame's prepaint runs before its paint, with
+/// assistive technology on: layout, then the snapshot build. The build places the
+/// popover against the anchor's box from the previous paint. Returns the build count.
+fn commit_through_prepaint(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    ops: Vec<Op>,
+) -> Result<u64, Box<dyn Error>> {
+    let viewport = viewport(cx);
+    cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        entity.update(cx, |surface, cx| {
+            surface.apply(batch(ops), cx)?;
+            let Surface { tree, renderer, .. } = surface;
+            renderer.layout(tree, viewport, window);
+            let before = renderer.counters().a11y_builds;
+            SharedSnapshot::default().build(tree, renderer, viewport, scale);
+            Ok(renderer.counters().a11y_builds - before)
+        })
+    })
+}
+
+fn move_trigger(margin: [f64; 4]) -> Result<Op, Box<dyn Error>> {
+    Ok(Op::Patch {
+        id: id(TRIGGER),
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(control(margin)?.style),
+            ..tansy_core::PropsPatch::default()
+        },
+    })
+}
+
+#[test]
+fn a_commit_that_moves_the_anchor_publishes_the_painted_box_after_one_requested_frame() -> TestResult
+{
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, menu_ops()?)?;
+    requested(cx);
+    assert_eq!(cache_frame(cx, &entity), 1);
+    assert_eq!(cache_frame(cx, &entity), 1, "the first quiet frame caches");
+    quiet(cx);
+    assert_eq!(requested(cx), 0, "a quiet frame requests nothing");
+    assert_eq!(
+        published_box(cx, &entity, MENU),
+        painted(cx, &entity, id(MENU))
+    );
+    assert_eq!(
+        commit_through_prepaint(cx, &entity, vec![move_trigger([50.0, 0.0, 0.0, 60.0])?])?,
+        1,
+        "the commit rebuilds in prepaint"
+    );
+    // The update's end draws the frame: its paint moves the anchor, then the menu.
+    let drawn = painted(cx, &entity, id(MENU)).ok_or("menu")?;
+    let behind = published_box(cx, &entity, MENU).ok_or("published menu")?;
+    assert_ne!(
+        drawn, behind,
+        "the build placed against the anchor's old box"
+    );
+    assert_eq!(
+        requested(cx),
+        1,
+        "paint asks for the frame that publishes it"
+    );
+    assert_eq!(cache_frame(cx, &entity), 1, "the requested frame rebuilds");
+    quiet(cx);
+    assert_eq!(published_box(cx, &entity, MENU), Some(drawn));
+    let (_, _, scale) = window(cx);
+    assert_eq!(
+        published(&consumer(cx, &entity), MENU)
+            .ok_or("menu")?
+            .data()
+            .bounds(),
+        Some(painted_rect(cx, &entity, MENU, scale)?)
+    );
+    assert_eq!(requested(cx), 0, "converged: no second extra frame");
+    assert_eq!(cache_frame(cx, &entity), 1, "the first quiet frame caches");
+    assert_eq!(cache_frame(cx, &entity), 0);
+    quiet(cx);
+    assert_eq!(requested(cx), 0, "a quiet frame after it requests nothing");
+    // With no build pass since the last paint, nothing was published, so a move
+    // asks for nothing even though the records are stale.
+    commit(cx, &entity, vec![move_trigger([90.0, 0.0, 0.0, 10.0])?])?;
+    assert_ne!(
+        published_box(cx, &entity, MENU),
+        painted(cx, &entity, id(MENU))
+    );
+    assert_eq!(requested(cx), 0, "no build, no extra frame");
+    Ok(())
+}
+
+#[test]
+fn a_menu_on_a_sliding_dialog_publishes_the_settled_box_after_the_slide() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = vec![
+        view(DIALOG, modal(LayerAnimation::Slide)),
+        append(0, DIALOG),
+        view(TRIGGER, control([0.0; 4])?),
+        append(DIALOG, TRIGGER),
+    ];
+    ops.extend(menu_ops()?.into_iter().skip(2));
+    commit(cx, &entity, ops)?;
+    advance(cx, 100);
+    requested(cx);
+    // One frame as production draws it with assistive technology on: the build in
+    // prepaint, then paint. The clock jumps past the slide's end, so this paint puts
+    // the anchor at rest while the build placed the menu against its previous box.
+    cache_frame(cx, &entity);
+    cx.background_executor
+        .advance_clock(Duration::from_millis(1_000));
+    quiet(cx);
+    let settled = painted(cx, &entity, id(MENU)).ok_or("menu")?;
+    assert_ne!(published_box(cx, &entity, MENU), Some(settled));
+    // The slide's own trailing frame would also deliver this; the commit test above
+    // is the case where only the renderer's accessibility request does.
+    assert!(requested(cx) >= 1, "the settling paint asks for a frame");
+    assert_eq!(cache_frame(cx, &entity), 1);
+    quiet(cx);
+    assert_eq!(painted(cx, &entity, id(MENU)), Some(settled), "at rest");
+    assert_eq!(published_box(cx, &entity, MENU), Some(settled));
+    assert_eq!(
+        requested(cx),
+        0,
+        "converged: nothing moves and nothing asks"
+    );
+    Ok(())
+}
