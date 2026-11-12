@@ -775,6 +775,31 @@ platform text input sees them. A handled key stops propagation, as on a single l
 
 Tests: crates/tansy-gpui/src/tests/multiline_keys.rs.
 
+**Release hand bench (MTI-9a, base 2d59625).** `render_timing --multiline-only` uses
+the native typing field: 10,000 one-row paragraphs, a controlled 40-row viewport, the
+caret about 5,000 rows down. Each sample is one key-down or drag step through
+`Window::dispatch_event` to the production handler, plus its one drawn frame. There
+are 250 samples per metric and the warm-up is excluded. The figures are the median of
+3 run medians / median of 3 run p95s, in ms; `command` is the dispatch alone.
+
+| Path                                |         Total |     `command` |         Frame |
+| ----------------------------------- | ------------: | ------------: | ------------: |
+| Up/Down, caret rows unpainted       | 0.792 / 0.872 | 0.736 / 0.815 | 0.055 / 0.067 |
+| Page Down                           | 0.842 / 0.929 | 0.784 / 0.868 | 0.055 / 0.084 |
+| Cmd+Backspace mid-row               | 1.698 / 1.805 | 1.620 / 1.715 | 0.077 / 0.116 |
+| Drag step to a row out of view      | 0.799 / 0.876 | 0.738 / 0.812 | 0.060 / 0.098 |
+| Native typing (same run, for scale) | 0.105 / 0.115 | 0.029 / 0.038 | 0.075 / 0.081 |
+
+None meets the 0.3 ms native typing target. `/usr/bin/sample` puts the excess in the
+`change_text` snapshot that a controlled or `change_text` input posts on every
+selection change (`snapshot`, crates/tansy-gpui/src/retained/input.rs:1303). It
+copies the whole text and makes four scans up to the caret: two `utf8_to_utf16`
+calls, then two UTF-16 boundary checks in `TextChange::new`. That costs about
+0.7 ms at byte 300,000. The same Page Down near the text start measured 0.144 ms.
+Cmd+Backspace adds core's ranged-replace costs: `utf16_range_to_utf8`, a prefix
+scan, and `History::record` → `Affixes::between`, a whole-text affix scan. The
+native typing metric times `Tree::edit_input` directly and posts no snapshot.
+
 ## Ordered pin-upgrade checklist
 
 1. Record the old revision and current test baseline. Update both workspace pins and

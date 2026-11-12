@@ -10,9 +10,15 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
   type ViewStyle,
 } from "tansy";
+
+/** Line height, padding and border of every multiline field. */
+const FIELD_LINE = 18;
+const FIELD_PADDING = 6;
+const FIELD_BORDER = 1;
 
 // Every section is a numbered, titled card with its own accent colour, so the same
 // section can be found and compared on screen between two renderers.
@@ -87,6 +93,24 @@ const styles = StyleSheet.create({
     backgroundColor: "#f8f9fa",
   },
   hoverRowHover: { backgroundColor: "#ffe066" },
+  field: {
+    fontSize: 13,
+    lineHeight: FIELD_LINE,
+    padding: FIELD_PADDING,
+    borderWidth: FIELD_BORDER,
+    borderColor: "#c9c2b2",
+    borderRadius: 6,
+    backgroundColor: "#fffdf8",
+  },
+  fieldFocus: { borderColor: "#5c940d" },
+  messages: { gap: 4, alignItems: "flex-end" },
+  message: {
+    maxWidth: "85%",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: "#ebfbee",
+  },
 });
 
 const accents = {
@@ -103,6 +127,7 @@ const accents = {
   hover: "#1098ad",
   focus: "#a34b20",
   controls: "#2563eb",
+  multiline: "#5c940d",
 } as const;
 
 function Card(props: {
@@ -916,6 +941,90 @@ function ActivitySection(): ReactNode {
   );
 }
 
+const notesSeed = [
+  "Notes wrap at the field's width and keep their line breaks. Up and Down move by the rows you see and remember the column across a short line; Option+Up and Option+Down jump between paragraphs.",
+  "The field starts three lines tall, grows with its text up to eight lines and then scrolls inside. Page Up and Page Down move the caret by a screenful less one row.",
+  "Cmd+Backspace deletes back to the start of the visual row. Enter adds a line here; Cmd+Enter would submit.",
+].join("\n");
+
+/** Lines the notes field keeps when its text is shorter. */
+const NOTES_MIN_LINES = 3;
+
+/** Messages the composer list keeps; older ones are counted, not shown. */
+const SHOWN_MESSAGES = 4;
+
+function MultilineSection(): ReactNode {
+  const [notes, setNotes] = useState(notesSeed);
+  const [messages, setMessages] = useState<readonly string[]>([]);
+  const [draft, setDraft] = useState("");
+  const send = () => {
+    const message = draft.trim();
+    if (message === "") return;
+    setMessages((previous) => [...previous, message]);
+    setDraft("");
+  };
+  const paragraphs = notes === "" ? 0 : notes.split("\n").length;
+  const hidden = Math.max(0, messages.length - SHOWN_MESSAGES);
+  return (
+    <Card number={16} title="Multiline text" accent={accents.multiline}>
+      <Text style={styles.caption}>
+        Notes: Enter adds a line. Grows from 3 to 8 lines, then scrolls.
+      </Text>
+      <TextInput
+        multiline
+        maxNumberOfLines={8}
+        defaultValue={notesSeed}
+        onChangeText={setNotes}
+        accessibilityLabel="Notes"
+        style={[
+          styles.field,
+          // Only the maximum is a line count; the floor is a border-box height.
+          {
+            minHeight:
+              NOTES_MIN_LINES * FIELD_LINE + 2 * (FIELD_PADDING + FIELD_BORDER),
+          },
+        ]}
+        focusStyle={styles.fieldFocus}
+      />
+      <Text style={styles.caption}>
+        {`${paragraphs} paragraphs · ${notes.length} characters`}
+      </Text>
+      <Text style={styles.caption}>
+        Chat: Enter sends, Shift+Enter adds a line, at most 4 lines.
+      </Text>
+      <View style={styles.messages}>
+        {hidden > 0 && (
+          <Text style={styles.caption}>{`${hidden} earlier messages`}</Text>
+        )}
+        {messages.length === 0 && (
+          <Text style={styles.caption}>No messages yet.</Text>
+        )}
+        {messages.slice(-SHOWN_MESSAGES).map((message, index) => (
+          <View
+            // biome-ignore lint/suspicious/noArrayIndexKey: the list only appends, so a position names one message.
+            key={hidden + index}
+            style={styles.message}
+          >
+            <Text style={styles.listText}>{message}</Text>
+          </View>
+        ))}
+      </View>
+      <TextInput
+        multiline
+        maxNumberOfLines={4}
+        submitBehavior="submit"
+        value={draft}
+        onChangeText={setDraft}
+        onSubmit={send}
+        placeholder="Write a message"
+        accessibilityLabel="Message"
+        style={styles.field}
+        focusStyle={styles.fieldFocus}
+      />
+    </Card>
+  );
+}
+
 const nativeRows = Array.from({ length: 5000 }, (_, index) => index);
 
 function NativeListSection(): ReactNode {
@@ -965,6 +1074,7 @@ function Gallery(): ReactNode {
           <BoxSection />
           <SizingSection />
           <HoverSection />
+          <MultilineSection />
         </View>
         <View style={styles.column}>
           <PaintSection />

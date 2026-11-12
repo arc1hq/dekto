@@ -507,6 +507,52 @@ impl Headless {
         self.context.update(|_, _| {});
     }
 
+    /// Dispatches one key-down through GPUI's input dispatch, as `key` does, and draws
+    /// the frame it causes before returning. Returns the dispatch alone: GPUI's key
+    /// routing plus the production key handler (caret planning, the core command and
+    /// its snapshot), without the frame. For benchmarks; behaviour tests use `key`.
+    pub fn timed_key_down(&mut self, name: &str, modifiers: tansy_core::Modifiers) -> Duration {
+        self.timed_dispatch(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                key: name.to_owned(),
+                modifiers: gpui::Modifiers {
+                    control: modifiers.control,
+                    alt: modifiers.alt,
+                    shift: modifiers.shift,
+                    platform: modifiers.platform,
+                    function: modifiers.function,
+                },
+                ..Default::default()
+            },
+            is_held: false,
+            prefer_character_input: false,
+        })
+    }
+
+    /// Moves the pointer to window point `(x, y)` with the primary button held (one
+    /// drag step) through GPUI's input dispatch, and draws the frame it causes before
+    /// returning. Returns the dispatch alone, without the frame. For benchmarks.
+    pub fn timed_drag(&mut self, (x, y): (f32, f32)) -> Duration {
+        self.timed_dispatch(gpui::MouseMoveEvent {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+            pressed_button: Some(gpui::MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        })
+    }
+
+    /// The platform input callback's own call, `Window::dispatch_event`, timed inside
+    /// one update; GPUI's test harness draws the dirty window when that update returns.
+    fn timed_dispatch(&mut self, event: impl gpui::InputEvent) -> Duration {
+        let input = event.to_platform_input();
+        let dispatch = self.context.update(|window, cx| {
+            let start = Instant::now();
+            window.dispatch_event(input, cx);
+            start.elapsed()
+        });
+        self.context.run_until_parked();
+        dispatch
+    }
+
     /// Moves the pointer to window point `(x, y)` with no button held, through GPUI's
     /// input dispatch. A move that changes what is drawn draws exactly one frame.
     pub fn move_pointer(&mut self, (x, y): (f32, f32)) {
