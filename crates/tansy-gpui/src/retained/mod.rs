@@ -440,6 +440,7 @@ impl Renderer {
             let Some(props) = props(child) else {
                 unreachable!("core root children are styled elements");
             };
+            // MENU-S2 implements popover rendering; only modals enter this path.
             let Some(tansy_core::Layer::Modal(modal)) = props.layer.as_deref() else {
                 continue;
             };

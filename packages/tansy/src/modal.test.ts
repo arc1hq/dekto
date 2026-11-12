@@ -9,6 +9,7 @@ import { createEmitter } from "./op-emitter.js";
 import {
   type Batch,
   type Event,
+  type Layer,
   type Op,
   PROTOCOL_VERSION,
   type Props,
@@ -29,6 +30,7 @@ globalThis.api = {
     root.render(h(View, null, h(Text, null, 'page'), h(Activity, {mode: options.activity ?? 'visible'}, modals.map(modal))));
   },
   bare(element) { root.render(element) },
+  wireLayer(layer) { root.render(h("Layer", {layer})) },
   layerIn(type) { root.render(h(type, null, h('Layer', {layer: {modal: {}}}))) },
   viewLayer(layer) { root.render(h('View', layer ? {layer: {modal: {}}} : null)) },
   unmount() { root.unmount() },
@@ -69,6 +71,7 @@ interface Spec {
   onDismiss?: () => void;
 }
 interface Api {
+  wireLayer(layer: Layer): void;
   page(modals: Spec[], options?: { activity?: "visible" | "hidden" }): void;
   layerIn(type: string): void;
   viewLayer(layer: boolean): void;
@@ -147,6 +150,10 @@ function realm(code = script) {
     },
     layerIn(type: string) {
       api.layerIn(type);
+      drain();
+    },
+    wireLayer(layer: Layer) {
+      api.wireLayer(layer);
       drain();
     },
     viewLayer(layer: boolean) {
@@ -594,4 +601,40 @@ scenario("modal-stacked", (runtime) => {
   runtime.post(top.id, "dismiss");
   runtime.page([]);
   expect(runtime.batches).toHaveLength(5);
+});
+
+test("popover host updates compare all fields and anchor values", () => {
+  const base: Layer = { popover: { anchor: { node: 42 } } };
+  const declarations: Layer[] = [
+    { popover: { anchor: { node: 43 } } },
+    { popover: { anchor: { point: [1, 2] } } },
+    { popover: { anchor: { node: 42 }, side: "top" } },
+    { popover: { anchor: { node: 42 }, align: "end" } },
+    { popover: { anchor: { node: 42 }, offset: 4 } },
+    { popover: { anchor: { node: 42 }, match_width: true } },
+    { popover: { anchor: { node: 42 }, navigation: "menu" } },
+    { modal: {} },
+  ];
+  const point: Layer = { popover: { anchor: { point: [1, 2] } } };
+  const cases: { previous: Layer; next: Layer }[] = [
+    ...declarations.map((next) => ({ previous: base, next })),
+    { previous: point, next: { popover: { anchor: { point: [1, 3] } } } },
+    { previous: point, next: { popover: { anchor: { point: [2, 2] } } } },
+    { previous: point, next: base },
+  ];
+  for (const { previous, next } of cases) {
+    const runtime = realm();
+    runtime.wireLayer(previous);
+    runtime.wireLayer(JSON.parse(JSON.stringify(previous)));
+    expect(runtime.batches).toHaveLength(1);
+    runtime.wireLayer(next);
+    expect(runtime.batches).toHaveLength(2);
+    expect(runtime.batches.at(-1)?.ops).toContainEqual(
+      expect.objectContaining({
+        op: "patch",
+        props: expect.objectContaining({ layer: { set: next } }),
+      }),
+    );
+    expect(runtime.errors).toEqual([]);
+  }
 });

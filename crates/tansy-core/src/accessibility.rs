@@ -41,6 +41,10 @@ pub enum AccessibilityRole {
     Menu,
     /// One menu entry.
     MenuItem,
+    /// A menu entry that toggles; see `AccessibilityState::checked` (v24).
+    MenuItemCheckBox,
+    /// One choice of a group of menu entries; see `AccessibilityState::checked` (v24).
+    MenuItemRadio,
     /// Container of tool controls.
     Toolbar,
     /// Important, time-sensitive message.

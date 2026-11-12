@@ -611,6 +611,8 @@ fn is_control(node: NodeRef<'_>) -> bool {
                     | Role::RadioButton
                     | Role::Tab
                     | Role::MenuItem
+                    | Role::MenuItemCheckBox
+                    | Role::MenuItemRadio
                     | Role::TextInput
             )
         }),
@@ -765,6 +767,14 @@ mod tests {
                 role(Some(AccessibilityRole::MenuItem), false, false),
                 "menu",
             ),
+            (
+                role(Some(AccessibilityRole::MenuItemCheckBox), false, false),
+                "wrap",
+            ),
+            (
+                role(Some(AccessibilityRole::MenuItemRadio), false, false),
+                "small",
+            ),
             // Content: a declared role that is not a control wins over press and
             // focus, and `none` publishes nothing of its own, so its text is content.
             (role(Some(AccessibilityRole::None), true, true), "Plain"),
@@ -792,7 +802,7 @@ mod tests {
         assert_eq!(summary(&tree, root, Scope::Content), "Plain Caption Tools");
         assert_eq!(
             summary(&tree, root, Scope::Subtree),
-            "pressed focused checked menu Plain Caption Tools"
+            "pressed focused checked menu wrap small Plain Caption Tools"
         );
     }
 

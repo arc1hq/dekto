@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 23 as const;
+export const PROTOCOL_VERSION = 24 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -44,6 +44,8 @@ export type AccessibilityRole =
   | "list"
   | "menu"
   | "menuitem"
+  | "menuitemcheckbox"
+  | "menuitemradio"
   | "toolbar"
   | "alert"
   | "textbox"
@@ -98,8 +100,19 @@ export type LayerAnimation = "none" | "fade" | "slide";
  * View-only overlay declaration: exactly one variant key. A layer View must be a
  * direct child of a root. `animation` defaults to "none", `open` to true.
  */
-export interface Layer {
-  modal: { animation?: LayerAnimation; open?: boolean };
+export type Layer =
+  | { modal: { animation?: LayerAnimation; open?: boolean } }
+  | { popover: PopoverLayer };
+/** Range-checked identity or two finite bounded window coordinates. */
+export type PopoverAnchor = { node: NodeId } | { point: [number, number] };
+/** Native popover declaration; absence selects each documented default. */
+export interface PopoverLayer {
+  anchor: PopoverAnchor;
+  side?: "top" | "bottom" | "left" | "right";
+  align?: "start" | "center" | "end";
+  offset?: number;
+  match_width?: boolean;
+  navigation?: "menu" | "tab";
 }
 export type Length =
   | "auto"
@@ -160,6 +173,8 @@ export interface Props {
   focus_style?: Style;
   pressed_style?: Style;
   press?: boolean;
+  /** View and Text only: native posts `context_menu` events to this node. */
+  context_menu?: boolean;
   focusable?: boolean;
   hidden?: boolean;
   scroll?: Scroll;
@@ -170,6 +185,8 @@ export interface Props {
 }
 /** Text props: the View shape without the View-only `scroll`, `list` and `layer`. */
 export type TextNodeProps = Omit<Props, "scroll" | "list" | "layer">;
+/** Common props of the leaf kinds: Text props without the View-and-Text `context_menu`. */
+export type LeafNodeProps = Omit<TextNodeProps, "context_menu">;
 /** Presence selects creation-fixed multiline mode; omitted bounds default to 1/unbounded. */
 export interface Multiline {
   enter?: "newline" | "submit";
@@ -180,7 +197,7 @@ export interface Multiline {
  * Input leaf declaration. `value` on create makes the input controlled with
  * that initial text; later values travel only as `set_input_state` ops.
  */
-export interface TextInputNodeProps extends TextNodeProps {
+export interface TextInputNodeProps extends LeafNodeProps {
   default_value?: string;
   placeholder?: string;
   editable?: boolean;
@@ -221,6 +238,8 @@ export interface PropsPatch {
   focus_style?: Patch<Style>;
   pressed_style?: Patch<Style>;
   press?: Patch<boolean>;
+  /** Anything but "keep" on a target other than View or Text is an apply `kind` error. */
+  context_menu?: Patch<boolean>;
   focusable?: Patch<boolean>;
   hidden?: Patch<boolean>;
   /** Anything but "keep" on a Text target is an apply `kind` error. */
@@ -239,7 +258,7 @@ export interface ImageRequest {
   request: number;
   value: ImageSource;
 }
-export interface ImageNodeProps extends TextNodeProps {
+export interface ImageNodeProps extends LeafNodeProps {
   source: ImageRequest;
   resize_mode?: ResizeMode;
   load_start?: boolean;
@@ -266,11 +285,11 @@ export const MAX_IMAGE_DATA_BYTES =
 export const MAX_BATCH_IMAGE_BYTES = 32 * 1024 * 1024;
 export const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
 /** Native leaf; absent animating means true. Color defaults natively to gray. */
-export interface ActivityIndicatorNodeProps extends TextNodeProps {
+export interface ActivityIndicatorNodeProps extends LeafNodeProps {
   animating?: boolean;
 }
 /** Native slider; `value` fixes controlled mode, and focusable defaults true. */
-export interface SliderNodeProps extends TextNodeProps {
+export interface SliderNodeProps extends LeafNodeProps {
   value?: number;
   default_value?: number;
   min?: number;
@@ -467,10 +486,16 @@ export type Event =
             | "slide_end";
         }
       | { kind: "value_change"; value: number; revision: number; sync: boolean }
+      | ({ kind: "context_menu" } & ContextMenuEvent)
       | ({ kind: "key_down" } & KeyEvent)
       | ({ kind: "key_up" } & KeyUpEvent)
       | ({ kind: "change_text" } & ChangeTextEvent)
     ));
+/** Window logical point of a context-menu request; finite, magnitude at most 2^24. */
+export interface ContextMenuEvent {
+  x: number;
+  y: number;
+}
 export type Reason =
   | { code: "version"; actual: number; expected: number }
   | {

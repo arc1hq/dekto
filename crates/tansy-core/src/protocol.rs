@@ -58,6 +58,8 @@ impl Scroll {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+// Press, context-menu, focus and visibility flags are independent wire fields.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Props {
     /// Declarative style overrides; the default shares one immutable allocation.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -86,6 +88,13 @@ pub struct Props {
     /// Whether native press events should be delivered.
     #[cfg_attr(feature = "serde", serde(default))]
     pub press: bool,
+    /// Whether native `context_menu` events should be delivered. Valid on View and Text
+    /// (inline spans included) only; omitted from serialized output when false.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub context_menu: bool,
     /// Whether this node participates in native focus navigation.
     #[cfg_attr(feature = "serde", serde(default))]
     pub focusable: bool,
@@ -205,6 +214,9 @@ pub struct PropsPatch {
     pub pressed_style: Patch<Overlay>,
     /// Keep, reset or replace press interest.
     pub press: Patch<bool>,
+    /// Keep, reset or replace context-menu interest. Anything but `Keep` on a target
+    /// other than View or Text is rejected by `Tree::apply` with a `kind` error.
+    pub context_menu: Patch<bool>,
     /// Keep, reset or replace focus eligibility.
     pub focusable: Patch<bool>,
     /// Hide this node and its subtree from layout, paint and input.
@@ -537,6 +549,8 @@ mod text_props {
 
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
+    // Press, context-menu, focus and visibility flags are independent wire fields.
+    #[allow(clippy::struct_excessive_bools)]
     struct TextProps {
         #[serde(default)]
         style: crate::StyleStorage,
@@ -549,6 +563,8 @@ mod text_props {
         #[serde(default)]
         press: bool,
         #[serde(default)]
+        context_menu: bool,
+        #[serde(default)]
         focusable: bool,
         #[serde(default)]
         hidden: bool,
@@ -557,6 +573,8 @@ mod text_props {
     }
 
     #[derive(serde::Serialize)]
+    // Press, context-menu, focus and visibility flags are independent wire fields.
+    #[allow(clippy::struct_excessive_bools)]
     struct TextPropsRef<'a> {
         style: &'a crate::Style,
         #[serde(skip_serializing_if = "empty")]
@@ -566,6 +584,8 @@ mod text_props {
         #[serde(skip_serializing_if = "empty")]
         pressed_style: &'a Overlay,
         press: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        context_menu: bool,
         focusable: bool,
         hidden: bool,
         #[serde(skip_serializing_if = "undeclared")]
@@ -600,6 +620,7 @@ mod text_props {
                 focus_style: &props.focus_style,
                 pressed_style: &props.pressed_style,
                 press: props.press,
+                context_menu: props.context_menu,
                 focusable: props.focusable,
                 hidden: props.hidden,
                 accessibility: &props.accessibility,
@@ -617,6 +638,7 @@ mod text_props {
             focus_style,
             pressed_style,
             press,
+            context_menu,
             focusable,
             hidden,
             accessibility,
@@ -627,6 +649,7 @@ mod text_props {
             focus_style,
             pressed_style,
             press,
+            context_menu,
             focusable,
             hidden,
             scroll: Scroll::None,
@@ -760,7 +783,24 @@ pub enum EventKind {
     Show,
     /// A closing modal layer finished disappearing; ordered and payload-free.
     Dismiss,
+    /// A context menu was requested on an interested View or Text at a window point.
+    ContextMenu(WindowPoint),
 }
+
+/// A point in window logical coordinates. Each coordinate is finite with magnitude at
+/// most 2^24, so the wire carries neither NaN, the infinities nor unbounded values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct WindowPoint {
+    /// Horizontal coordinate from the window's left edge.
+    pub x: crate::Finite,
+    /// Vertical coordinate from the window's top edge.
+    pub y: crate::Finite,
+}
+
+// `Finite` excludes NaN, so equality on both coordinates is reflexive.
+impl Eq for WindowPoint {}
 
 impl EventKind {
     /// Authoritative priority mapping shared by constructors and wire encoding.
@@ -780,6 +820,7 @@ impl EventKind {
             | Self::RequestClose
             | Self::Show
             | Self::Dismiss
+            | Self::ContextMenu(_)
             | Self::Press
             | Self::Focus
             | Self::Blur
@@ -805,6 +846,7 @@ impl EventKind {
             | Self::RequestClose
             | Self::Show
             | Self::Dismiss
+            | Self::ContextMenu(_)
             | Self::Press
             | Self::Focus
             | Self::Blur
@@ -832,6 +874,7 @@ impl EventKind {
             | Self::RequestClose
             | Self::Show
             | Self::Dismiss
+            | Self::ContextMenu(_)
             | Self::Press
             | Self::Focus
             | Self::Blur
@@ -1245,6 +1288,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             RequestClose {},
             Show {},
             Dismiss {},
+            ContextMenu(WindowPoint),
             Press {},
             Focus {},
             Blur {},
@@ -1279,6 +1323,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::RequestClose {} => Self::RequestClose,
             Input::Show {} => Self::Show,
             Input::Dismiss {} => Self::Dismiss,
+            Input::ContextMenu(point) => Self::ContextMenu(point),
             Input::Press {} => Self::Press,
             Input::Focus {} => Self::Focus,
             Input::Blur {} => Self::Blur,
@@ -1329,14 +1374,98 @@ impl Default for ModalLayer {
     }
 }
 
+/// Bounded node identity or window-space point; decoding never resolves a node.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum PopoverAnchor {
+    /// A node identity, which may be dangling when applied.
+    Node(NodeId),
+    /// Exactly two finite signed coordinates, each of magnitude at most 2^24.
+    Point([crate::Finite; 2]),
+}
+
+/// Validated placement and keyboard declarations for an anchored layer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct PopoverLayer {
+    /// Required anchor; node validity is a renderer concern.
+    pub anchor: PopoverAnchor,
+    /// Preferred side, default bottom.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub side: PopoverSide,
+    /// Cross-axis alignment, default start.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub align: PopoverAlign,
+    /// Nonnegative gap in points, at most 2^24.
+    #[cfg_attr(feature = "serde", serde(default = "popover_offset"))]
+    pub offset: crate::NonNegative,
+    /// Match the anchor width on top/bottom placements, default false.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub match_width: bool,
+    /// Native navigation policy, default tab.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub navigation: PopoverNavigation,
+}
+
+#[cfg(feature = "serde")]
+fn popover_offset() -> crate::NonNegative {
+    crate::NonNegative::ZERO
+}
+
+/// Preferred side of an anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum PopoverSide {
+    /// Above the anchor.
+    Top,
+    /// Below the anchor.
+    #[default]
+    Bottom,
+    /// Left of the anchor.
+    Left,
+    /// Right of the anchor.
+    Right,
+}
+
+/// Cross-axis alignment against the anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum PopoverAlign {
+    /// Align leading cross-axis edges.
+    #[default]
+    Start,
+    /// Center along the cross axis.
+    Center,
+    /// Align trailing cross-axis edges.
+    End,
+}
+
+/// Native keyboard navigation policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum PopoverNavigation {
+    /// Native roving menu navigation.
+    Menu,
+    /// Native Tab-based focus navigation.
+    #[default]
+    Tab,
+}
+
 /// View-only overlay declaration. On the wire it is an object with exactly one key
-/// naming the variant; `modal` is the only variant in protocol v20.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// naming the variant; modal and popover shapes remain independent.
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LayerWire", into = "LayerWire"))]
 pub enum Layer {
     /// Modal dialog layer.
     Modal(ModalLayer),
+    /// Content-sized anchored overlay; anchor existence is resolved by native rendering.
+    Popover(PopoverLayer),
 }
 
 // Externally tagged, so null, an empty object, an unknown key and two keys all fail.
@@ -1347,6 +1476,7 @@ pub enum Layer {
 #[serde(rename_all = "snake_case")]
 enum LayerWire {
     Modal(MapOnly<ModalLayerWire>),
+    Popover(MapOnly<PopoverLayer>),
 }
 
 #[cfg(feature = "serde")]
@@ -1368,6 +1498,7 @@ const fn modal_open() -> bool {
 impl From<LayerWire> for Layer {
     fn from(wire: LayerWire) -> Self {
         match wire {
+            LayerWire::Popover(MapOnly(popover)) => Self::Popover(popover),
             LayerWire::Modal(MapOnly(modal)) => Self::Modal(ModalLayer {
                 animation: modal.animation,
                 open: modal.open,
@@ -1380,6 +1511,7 @@ impl From<LayerWire> for Layer {
 impl From<Layer> for LayerWire {
     fn from(layer: Layer) -> Self {
         match layer {
+            Layer::Popover(popover) => Self::Popover(MapOnly(popover)),
             Layer::Modal(modal) => Self::Modal(MapOnly(ModalLayerWire {
                 animation: modal.animation,
                 open: modal.open,
@@ -1624,6 +1756,8 @@ mod props_patch {
         #[serde(default)]
         press: Patch<bool>,
         #[serde(default)]
+        context_menu: Patch<bool>,
+        #[serde(default)]
         focusable: Patch<bool>,
         #[serde(default)]
         hidden: Patch<bool>,
@@ -1697,6 +1831,7 @@ mod props_patch {
                 focus_style: wire.focus_style,
                 pressed_style: wire.pressed_style,
                 press: wire.press,
+                context_menu: wire.context_menu,
                 focusable: wire.focusable,
                 hidden: wire.hidden,
                 scroll: wire.scroll,
@@ -1767,6 +1902,7 @@ mod props_patch {
                 focus_style: patch.focus_style,
                 pressed_style: patch.pressed_style,
                 press: patch.press,
+                context_menu: patch.context_menu,
                 focusable: patch.focusable,
                 hidden: patch.hidden,
                 scroll: patch.scroll,

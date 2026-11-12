@@ -678,3 +678,177 @@ test("layer events are payload-free and discrete", () => {
     ).toBe(false);
   }
 });
+
+test("popover fields round trip without inserting absent defaults", () => {
+  for (const side of ["top", "bottom", "left", "right"]) {
+    for (const align of ["start", "center", "end"]) {
+      for (const navigation of ["menu", "tab"]) {
+        const value = {
+          popover: {
+            anchor: { point: [-1.5, 2.25] },
+            side,
+            align,
+            offset: 3.5,
+            match_width: true,
+            navigation,
+          },
+        };
+        expect(layer.parse(value)).toStrictEqual(value);
+      }
+    }
+  }
+  const defaults = { popover: { anchor: { node: 0 } } };
+  expect(layer.parse(defaults)).toStrictEqual(defaults);
+});
+
+test("popover rejects undefined and nonfinite values in every numeric position", () => {
+  for (const value of [
+    undefined,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ]) {
+    for (const popover of [
+      { anchor: { point: [value, 0] } },
+      { anchor: { point: [0, value] } },
+      { anchor: { node: value } },
+      { anchor: { node: 0 }, offset: value },
+    ])
+      expect(layer.safeParse({ popover }).success).toBe(false);
+  }
+  for (const field of [
+    "anchor",
+    "side",
+    "align",
+    "offset",
+    "match_width",
+    "navigation",
+  ]) {
+    expect(
+      layer.safeParse({ popover: { anchor: { node: 0 }, [field]: undefined } })
+        .success,
+    ).toBe(false);
+  }
+});
+
+describe("context menus", () => {
+  const MAX = 2 ** 24;
+  const create = (kind: unknown) =>
+    isBatch({
+      version: PROTOCOL_VERSION,
+      ops: [{ op: "create", id: 65536, kind }],
+    });
+  const patched = (value: unknown) =>
+    isBatch({
+      version: PROTOCOL_VERSION,
+      ops: [{ op: "patch", id: 65536, props: { context_menu: value } }],
+    });
+
+  test("the prop decodes on View and Text only", () => {
+    for (const shape of ["view", "text"]) {
+      for (const value of [true, false])
+        expect(create({ [shape]: { context_menu: value } })).toBe(true);
+      for (const value of [undefined, null, 1, "true", {}, []])
+        expect(create({ [shape]: { context_menu: value } })).toBe(false);
+    }
+    const source = { request: 1, value: { bundle: "a.png" } };
+    for (const kind of [
+      { text_input: { context_menu: false } },
+      { image: { source, context_menu: true } },
+      { activity_indicator: { context_menu: true } },
+      { slider: { context_menu: true } },
+    ])
+      expect(create(kind)).toBe(false);
+  });
+
+  test("patches keep, reset or set a boolean", () => {
+    for (const value of ["keep", "reset", { set: true }, { set: false }])
+      expect(patched(value)).toBe(true);
+    for (const value of [
+      undefined,
+      null,
+      true,
+      "Keep",
+      "set",
+      {},
+      { set: null },
+      { set: 1 },
+      { set: true, extra: 1 },
+    ])
+      expect(patched(value)).toBe(false);
+    expect(propsPatch.parse({ context_menu: { set: true } })).toStrictEqual({
+      context_menu: { set: true },
+    });
+  });
+
+  const event = (fields: Record<string, unknown>) =>
+    eventSchema.safeParse({
+      node: 65536,
+      kind: "context_menu",
+      priority: "discrete",
+      ...fields,
+    }).success;
+
+  test("the event carries bounded finite coordinates", () => {
+    for (const [x, y] of [
+      [120.5, 44],
+      [-MAX, MAX],
+      [0, -0],
+    ])
+      expect(event({ x, y })).toBe(true);
+    const value = {
+      node: 65536,
+      kind: "context_menu",
+      x: 1.5,
+      y: 2,
+      priority: "discrete",
+    };
+    expect(eventSchema.parse(value)).toStrictEqual(value);
+    for (const bad of [
+      undefined,
+      null,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      MAX + 1,
+      -(MAX + 1),
+      "1",
+      true,
+      [1],
+    ]) {
+      expect(event({ x: bad, y: 1 })).toBe(false);
+      expect(event({ x: 1, y: bad })).toBe(false);
+    }
+  });
+
+  test("the event rejects missing, extra and contradictory fields", () => {
+    expect(event({ y: 1 })).toBe(false);
+    expect(event({ x: 1 })).toBe(false);
+    expect(event({})).toBe(false);
+    expect(event({ x: 1, y: 1, z: 0 })).toBe(false);
+    expect(event({ x: 1, y: 1, button: "secondary" })).toBe(false);
+    for (const priority of ["default", "continuous", null, undefined])
+      expect(event({ x: 1, y: 1, priority })).toBe(false);
+    for (const kind of ["contextMenu", "context-menu", "contextmenu"])
+      expect(event({ x: 1, y: 1, kind })).toBe(false);
+  });
+
+  test("menu item roles join the closed catalogue", () => {
+    for (const role of ["menuitemcheckbox", "menuitemradio"]) {
+      expect(accessibilityRole.safeParse(role).success).toBe(true);
+      expect(
+        create({
+          view: { accessibility: { role, state: { checked: "mixed" } } },
+        }),
+      ).toBe(true);
+    }
+    for (const role of [
+      "menuItemCheckbox",
+      "MenuItemRadio",
+      "menuitem_radio",
+      "menuitem-checkbox",
+      "menuitemcheck",
+    ])
+      expect(accessibilityRole.safeParse(role).success).toBe(false);
+  });
+});

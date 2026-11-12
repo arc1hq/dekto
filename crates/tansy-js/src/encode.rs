@@ -1,5 +1,5 @@
 use rquickjs::{Array, Ctx, IntoJs, Object, Value};
-use tansy_core::{ApplyError, Event, EventKind, Priority, Reason, Resource, Startup};
+use tansy_core::{ApplyError, Event, EventKind, Priority, Reason, Resource, Startup, WindowPoint};
 
 pub(crate) enum Fatal {
     Apply(ApplyError),
@@ -69,6 +69,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             EventKind::RequestClose => "request_close",
             EventKind::Show => "show",
             EventKind::Dismiss => "dismiss",
+            EventKind::ContextMenu(point) => window_point(&object, *point, "context_menu")?,
             EventKind::Press => "press",
             EventKind::Focus => "focus",
             EventKind::Blur => "blur",
@@ -118,6 +119,17 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
         },
     )?;
     Ok(object.into_value())
+}
+
+/// Sets a point's `x` and `y` on `object` and returns the event's `kind` name.
+fn window_point(
+    object: &Object<'_>,
+    point: WindowPoint,
+    kind: &'static str,
+) -> rquickjs::Result<&'static str> {
+    object.set("x", point.x.get())?;
+    object.set("y", point.y.get())?;
+    Ok(kind)
 }
 
 fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>> {

@@ -117,8 +117,10 @@ impl Mirror {
                 if change.pressed_style {
                     old.pressed_style.clone_from(&new.pressed_style);
                 }
+                // One flag reports press and context-menu interest.
                 if change.press {
                     old.press = new.press;
+                    old.context_menu = new.context_menu;
                 }
                 if change.hidden {
                     old.hidden = new.hidden;

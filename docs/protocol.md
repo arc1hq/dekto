@@ -1,4 +1,4 @@
-# Tansy protocol version 23
+# Tansy protocol version 24
 
 ## Ownership and transport
 
@@ -17,7 +17,7 @@
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
 - Reject null everywhere; optional fields may be absent, never null.
-- Exact objects have only the fields shown below; tuples have exactly four entries.
+- Exact objects have only the fields shown below; tuples have exactly the declared number of entries.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
 - Enforce resource budgets before allocating: check `ops` length, key counts and string lengths against their caps before building vectors or copying strings.
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":22,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":22}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":24,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":24}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -80,7 +80,8 @@ may parent it.
 - `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
 - A View with a scroll axis is a scroll container: it clips like `overflow: "hidden"` and lays out as a CSS scroll container, Taffy `Overflow::Scroll` on each scroll axis (with no scrollbar gutter) and `Overflow::Hidden` on the other. As in CSS, its automatic minimum size is zero and its children are still flex items of its padding box: a child with nonzero `shrink` shrinks along the main axis to fit. JS `ScrollView` therefore wraps its children in a content View with `shrink: 0`, as React Native does, and lays it along the scroll axis (column for vertical, row for horizontal).
 - The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. This version has no `onScroll` event and no `scrollTo`; both are later stages.
-- No handler IDs or functions cross the wire; press is native event interest.
+- `context_menu` (v24) is a boolean, default false, on View and Text only, inline spans included. It is retained and patchable like `press`: `"keep"`, `"reset"` (false) or `{"set":BOOL}`. TextInput, Image, ActivityIndicator and Slider props have no such field, so naming it in their create props fails decode. A patch naming it (anything but `"keep"`) on one of those kinds, on Raw or on a root is an apply `{"code":"kind","id":ID}` error, and a Rust-built leaf with `context_menu: true` fails create the same way. Serde output omits it when false. A real change sets `NodeChange::press`, the press-interest flag, because both decide hit regions and inline-span targets; there is no separate flag. It declares interest in the `context_menu` event (see Events). A span takes part as it does for `press`: the target is the innermost interested span of a paragraph, else the paragraph or View. Native posting is a later stage; v24 defines only the wire.
+- No handler IDs or functions cross the wire; press and context-menu are native event interest.
 
 ### Accessibility (v12)
 
@@ -103,8 +104,11 @@ may parent it.
   `true`, `false` or `"mixed"`.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
   `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
-  `toolbar`, `alert`, `textbox`, `dialog`, `alertdialog` (the last two from v20).
-  Unknown values (including other casings) fail decode.
+  `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`, `dialog`,
+  `alertdialog` (`dialog` and `alertdialog` from v20, the two menu-item roles from v24).
+  Unknown values (including other casings) fail decode. `menuitemcheckbox` and
+  `menuitemradio` publish AccessKit `MenuItemCheckBox` and `MenuItemRadio`; their checked
+  value is `state.checked`, published like a checkbox's.
   `none` is not the same as absent: it makes a node that would get an implicit role
   transparent. `textbox` names an editable text field; a TextInput publishes that
   role natively without declaring it.
@@ -149,7 +153,8 @@ may parent it.
   subtree text (as list rows are). Neither AccessKit nor macOS names a heading from
   its contents, so a `header` without a label is named natively by the same bounded
   summary restricted to content: nested controls (a TextInput or Slider, a declared
-  `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `menuitem` or `textbox`,
+  `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `menuitem`,
+  `menuitemcheckbox`, `menuitemradio` or `textbox`,
   or, without a declared role, a `press` or `focusable` node) are skipped with their
   subtrees, as they publish their own names. It is derived at most once per accepted
   batch, the same for a pinned SectionList header and a row without layout; an
@@ -642,8 +647,7 @@ show as placeholders while JS is busy.
 window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 `{"set":LAYER}`, like `list`, and stored out of line.
 
-- The outer object has exactly one key naming the variant. `modal` is the only
-  variant in v20; later variants add keys without reshaping.
+- The outer object has exactly one key naming the variant. `modal` and `popover` (v24) are the supported variants; later variants add keys without reshaping.
 - `modal` is an exact object. `animation` is `"none"`, `"fade"` or `"slide"`, default
   `"none"`. `open` is a boolean, default `true`; `false` means the modal is closing or
   closed.
@@ -663,7 +667,7 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 - A real retained change, including one of `open` or `animation` alone, sets
   `NodeChange::layer`. Setting an equal value or resetting an absent layer does not.
 - The events `request_close`, `show` and `dismiss` (see Events) belong to layers.
-- Native layout: a layer fills the window, as an absolutely positioned box with zero
+- Native modal layout: a modal layer fills the window, as an absolutely positioned box with zero
   insets against the root. Its own size, min/max sizes, margin and flex-item fields
   are stored without effect; padding, direction, alignment, gap and decorations apply.
 - Paint order: a root's ordinary children paint in child order, then its layers in
@@ -703,6 +707,35 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   removes the layer immediately; scope changes invalidate the accessibility cache.
   AccessKit focus remains the Tansy focus target (the macOS adapter caveat in
   `docs/gpui.md` §13 still applies).
+
+### Popover wire declaration (v24)
+
+```json
+"layer": {"popover": {"anchor": {"node": 65540}, "side": "bottom", "align": "start", "offset": 4, "match_width": false, "navigation": "tab"}}
+```
+
+`popover` is an exact object. `anchor` is required: an exact one-key object,
+either `{"node":ID}` or `{"point":[x,y]}`. Node IDs decode by range only; apply
+accepts dangling IDs, including self references. Native anchor resolution is a
+later stage. Points have exactly two finite signed numbers, each of magnitude at
+most 2^24, in window logical points.
+
+Optional fields (absence selects the default):
+
+- `side`: `top`, `bottom` (default), `left`, `right`.
+- `align`: `start` (default), `center`, `end`, on the side's cross axis.
+- `offset`: finite nonnegative points, at most 2^24, default 0.
+- `match_width`: boolean, default false; intended to match anchor width for top/bottom only.
+- `navigation`: `menu` or `tab` (default).
+
+Null anywhere, missing anchor, empty/multiple/unknown anchor keys, malformed point
+tuples, nonfinite or out-of-range coordinates/offset, negative offset, unknown enum
+strings, non-boolean match_width, and unknown keys all fail decode. The existing
+View-only, direct-root-child rules and atomic rollback apply to popovers too.
+An equal declaration leaves `NodeChange::layer` clear; any real change sets it.
+No new op, error code or Startup shape is introduced. Popovers have no animation;
+`show` and `dismiss` remain modal-only. Placement and native popover behaviour ship
+in later stages; the modal behaviour above describes modals only.
 
 ## Focus and keyboard
 
@@ -778,7 +811,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":22,"ops":[]}`. Both fields are required.
+A Batch is `{"version":24,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -801,7 +834,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 22,
+  "version": 24,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1255,6 +1288,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | Close ask   | `{"node":65536,"kind":"request_close","priority":"discrete"}`                                                                                                                   |
 | Show        | `{"node":65536,"kind":"show","priority":"discrete"}`                                                                                                                            |
 | Dismiss     | `{"node":65536,"kind":"dismiss","priority":"discrete"}`                                                                                                                         |
+| Menu ask    | `{"node":65536,"kind":"context_menu","x":120.5,"y":44,"priority":"discrete"}`                                                                                                   |
 | Focus       | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
@@ -1264,7 +1298,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
 - Encoding derives priority; decoding rejects a contradictory priority.
-- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit, change_text, slider and layer events use discrete only.
+- Priority classes are discrete, continuous and default; current press, focus, blur, key, submit, change_text, slider, layer and context_menu events use discrete only.
 - Future event variants own their payload data; press has no payload field.
 - `change_text` is a full snapshot of a native editable field after a text, selection or composition change, or a reply to `set_input_state`. All five payload fields are required:
   - `text`: the complete field text, at most `MAX_TEXT_BYTES` (1,048,576) UTF-8 bytes, with no unpaired surrogate.
@@ -1293,6 +1327,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | value_change                                 | latest (`value`) | discrete   |
 | slide_start, slide_end                       | ordered          | discrete   |
 | request_close, show, dismiss                 | ordered          | discrete   |
+| context_menu                                 | ordered          | discrete   |
 | image_load_start, image_load, image_error    | latest (`image`) | default    |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
@@ -1315,6 +1350,8 @@ Ordered events are bounded by the runtime's queue capacity (1,024 by default); a
 Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
 
 `request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` follows the Escape rule under Layers.
+
+`context_menu` (v24) is an ordered, discrete event whose node is a View or Text (inline spans included) with `context_menu: true`. Its payload is exactly `x` and `y`, the request point in window logical points: finite numbers of magnitude at most 2^24 (16,777,216), integral or fractional. Decoders in both languages reject a missing, `null`, non-numeric, non-finite or out-of-range coordinate, any extra field (including a `point` array in place of `x` and `y`) and a contradictory or missing priority. Native posts it on secondary-button press-down, on Control + primary press-down and for the AccessKit ShowContextMenu action, without moving focus or delivering a press; that input path is a later stage, so v24 natives never post it.
 
 ## Atomicity and limits
 
@@ -1351,7 +1388,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":23}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":24}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1463,3 +1500,12 @@ shared core storage, submitted-entry accounting and strict entry validation.
 It defines `list_metadata {id}` and the retained metadata budget for
 final-count and retained-tree validation. Renderer and public component support
 follow separately; no new op or event is introduced.
+
+Version 24 adds the View-only `popover` layer variant with bounded node/point anchors,
+side, alignment, offset, match-width and navigation declarations. It uses the existing
+layer placement rules and change flag; native rendering follows separately. It also adds
+the retained, patchable View-and-Text `context_menu` interest prop (a real change sets
+`NodeChange::press`; `kind` on every other kind), the ordered discrete `context_menu`
+event with a bounded `x`/`y` window point, and the `menuitemcheckbox` and
+`menuitemradio` roles, whose checked value is `state.checked`. There is no new op or
+error code; native context-menu input follows separately.

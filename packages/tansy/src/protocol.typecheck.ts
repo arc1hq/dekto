@@ -566,6 +566,23 @@ export type LayerTypeChecks = [
     [Exact<z.infer<typeof Schema.layer>>] extends [Wire.Layer] ? true : false
   >,
   Assert<{ modal: Record<never, never> } extends Wire.Layer ? true : false>,
+  Assert<
+    { popover: { anchor: { node: number } } } extends Wire.Layer ? true : false
+  >,
+  Reject<{ popover: Record<never, never> } extends Wire.Layer ? true : false>,
+  Reject<{ popover: { anchor: null } } extends Wire.Layer ? true : false>,
+  Reject<
+    { popover: { anchor: { node: number }; side: "up" } } extends Wire.Layer
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      popover: { anchor: { node: number }; offset: undefined };
+    } extends Wire.Layer
+      ? true
+      : false
+  >,
   Reject<Record<never, never> extends Wire.Layer ? true : false>,
   Reject<{ modal: null } extends Wire.Layer ? true : false>,
   Reject<{ modal: { animation: "spin" } } extends Wire.Layer ? true : false>,
@@ -574,6 +591,59 @@ export type LayerTypeChecks = [
   Reject<{ layer: null } extends Wire.Props ? true : false>,
   Reject<{ layer: Wire.Layer } extends TextNodeProps ? true : false>,
   Reject<{ layer: Wire.Layer } extends Wire.TextInputNodeProps ? true : false>,
+];
+
+/** Context-menu interest is View and Text only; its event carries a numeric point. */
+export type ContextMenuTypeChecks = [
+  Assert<{ context_menu: true } extends Wire.Props ? true : false>,
+  Assert<{ context_menu: false } extends TextNodeProps ? true : false>,
+  Assert<{ context_menu: { set: true } } extends PropsPatch ? true : false>,
+  Reject<{ context_menu: undefined } extends Wire.Props ? true : false>,
+  Reject<{ context_menu: "yes" } extends TextNodeProps ? true : false>,
+  Reject<{ context_menu: { set: 1 } } extends PropsPatch ? true : false>,
+  Reject<{ context_menu: true } extends Wire.TextInputNodeProps ? true : false>,
+  Reject<{ context_menu: true } extends Wire.ImageNodeProps ? true : false>,
+  Reject<
+    { context_menu: true } extends Wire.ActivityIndicatorNodeProps
+      ? true
+      : false
+  >,
+  Reject<{ context_menu: true } extends Wire.SliderNodeProps ? true : false>,
+  Assert<
+    {
+      node: number;
+      kind: "context_menu";
+      priority: "discrete";
+      x: number;
+      y: number;
+    } extends Wire.Event
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      node: number;
+      kind: "context_menu";
+      priority: "discrete";
+      x: number;
+    } extends Wire.Event
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      node: number;
+      kind: "context_menu";
+      priority: "default";
+      x: number;
+      y: number;
+    } extends Wire.Event
+      ? true
+      : false
+  >,
+  Assert<"menuitemcheckbox" extends Wire.AccessibilityRole ? true : false>,
+  Assert<"menuitemradio" extends Wire.AccessibilityRole ? true : false>,
+  Reject<"menuItemRadio" extends Wire.AccessibilityRole ? true : false>,
 ];
 
 /** Multiline defaults and optional bounds agree with the schema. */

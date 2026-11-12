@@ -210,6 +210,7 @@ pub(super) fn labels(events: &[Event]) -> Vec<String> {
             EventKind::RequestClose => "request_close".into(),
             EventKind::Show => "show".into(),
             EventKind::Dismiss => "dismiss".into(),
+            EventKind::ContextMenu(_) => "context_menu".into(),
             EventKind::Press => "press".into(),
             EventKind::Focus => format!("focus:{}", event.node.get()),
             EventKind::Blur => format!("blur:{}", event.node.get()),

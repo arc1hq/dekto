@@ -1141,7 +1141,7 @@ fn layer_decode_errors_name_their_path() -> TestResult {
         ),
         (
             "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{popover:{}}}}}]}",
-            "ops[0].kind.view.layer.popover: unknown field",
+            "ops[0].kind.view.layer.popover.anchor: expected object",
         ),
         (
             "{version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{modal:{animation:'spin'}}}}}]}",
@@ -1386,4 +1386,273 @@ fn metadata_live_rejects_hostile_entries_and_nonfinite_values() -> TestResult {
         );
     }
     Ok(())
+}
+
+#[test]
+fn popover_live_rejects_nonfinite_and_undefined_fields() -> TestResult {
+    for value in ["NaN", "Infinity", "-Infinity", "undefined"] {
+        for declaration in [
+            format!("{{anchor:{{point:[{value},0]}}}}"),
+            format!("{{anchor:{{point:[0,{value}]}}}}"),
+            format!("{{anchor:{{node:{value}}}}}"),
+            format!("{{anchor:{{node:0}},offset:{value}}}"),
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{layer:{{popover:{declaration}}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
+            ))?;
+            assert!(
+                outputs
+                    .iter()
+                    .all(|output| !matches!(output, Output::Batch(_))),
+                "{declaration}"
+            );
+            assert!(
+                outputs
+                    .iter()
+                    .any(|output| matches!(output, Output::Console { text, .. } if text == "true")),
+                "{outputs:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Runs one commit of `ops` (a JS expression) and returns the console line its decode
+/// error logs, if any, beside every output.
+fn commit_error(ops: &str) -> Result<Vec<Output>, Box<dyn std::error::Error>> {
+    evaluate(&format!(
+        "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:{ops}}})}}catch(e){{console.log(e.message)}}"
+    ))
+}
+
+fn logged(outputs: &[Output], message: &str) -> bool {
+    outputs
+        .iter()
+        .any(|output| matches!(output, Output::Console { text, .. } if text == message))
+        && outputs
+            .iter()
+            .all(|output| !matches!(output, Output::Batch(_)))
+}
+
+#[test]
+fn popover_enum_errors_name_their_field() -> TestResult {
+    for (field, value, reason) in [
+        ("side", "1", "expected string"),
+        ("side", "null", "expected string"),
+        ("side", "'x'.repeat(33)", "string bytes budget exceeded"),
+        ("side", "'Top'", "unknown variant"),
+        ("align", "true", "expected string"),
+        ("align", "'x'.repeat(33)", "string bytes budget exceeded"),
+        ("navigation", "{}", "expected string"),
+        (
+            "navigation",
+            "'x'.repeat(33)",
+            "string bytes budget exceeded",
+        ),
+    ] {
+        for (ops, path) in [
+            (
+                format!(
+                    "[{{op:'create',id:65536,kind:{{view:{{layer:{{popover:{{anchor:{{node:0}},{field}:{value}}}}}}}}}}}]"
+                ),
+                format!("ops[0].kind.view.layer.popover.{field}: {reason}"),
+            ),
+            (
+                format!(
+                    "[{{op:'patch',id:65536,props:{{layer:{{set:{{popover:{{anchor:{{point:[0,0]}},{field}:{value}}}}}}}}}}}]"
+                ),
+                format!("ops[0].props.layer.set.popover.{field}: {reason}"),
+            ),
+        ] {
+            let outputs = commit_error(&ops)?;
+            assert!(logged(&outputs, &path), "{ops}: {outputs:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn context_menu_prop_decodes_live_on_view_text_and_spans_like_serde() -> TestResult {
+    let wire = serde_json::json!({
+        "version": tansy_core::PROTOCOL_VERSION,
+        "ops": [
+            {"op": "create", "id": 65536, "kind": {"view": {"context_menu": true}}},
+            {"op": "create", "id": 65537, "kind": {"text": {"context_menu": true, "press": true}}},
+            {"op": "create", "id": 65538, "kind": {"text": {"context_menu": false}}},
+            {"op": "append", "parent": 65537, "child": 65538},
+            {"op": "patch", "id": 65536, "props": {"context_menu": {"set": false}}},
+            {"op": "patch", "id": 65537, "props": {"context_menu": "reset"}},
+            {"op": "patch", "id": 65538, "props": {"context_menu": "keep"}},
+            // `context_menu` is the 35th patch key, past the 32-bit boundary beside
+            // `thumb_color` (32nd) and `layer` (33rd).
+            {"op": "patch", "id": 65536, "props": {
+                "thumb_color": {"set": [1, 2, 3, 4]},
+                "layer": "reset",
+                "context_menu": {"set": true}
+            }}
+        ]
+    });
+    let outputs = evaluate(&format!(
+        "__tansy.acknowledge({{version:__tansy.startup.version}});__tansy.commit({wire})"
+    ))?;
+    let expected: Batch = serde_json::from_value(wire)?;
+    let interest = |op: Option<&Op>| match op {
+        Some(Op::Create {
+            kind: Kind::View(props) | Kind::Text(props),
+            ..
+        }) => Some(Patch::Set(props.context_menu)),
+        Some(Op::Patch { props, .. }) => Some(props.context_menu.clone()),
+        _ => None,
+    };
+    assert_eq!(interest(expected.ops.first()), Some(Patch::Set(true)));
+    assert_eq!(interest(expected.ops.get(4)), Some(Patch::Set(false)));
+    assert_eq!(interest(expected.ops.get(5)), Some(Patch::Reset));
+    assert_eq!(interest(expected.ops.get(6)), Some(Patch::Keep));
+    assert_eq!(interest(expected.ops.get(7)), Some(Patch::Set(true)));
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(actual) if *actual == expected)),
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn context_menu_prop_live_errors_name_their_path() -> TestResult {
+    for (ops, message) in [
+        (
+            "[{op:'create',id:65536,kind:{text_input:{context_menu:false}}}]",
+            "ops[0].kind.text_input.context_menu: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{image:{source:{request:1,value:{bundle:'a.png'}},context_menu:true}}}]",
+            "ops[0].kind.image.context_menu: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{activity_indicator:{context_menu:true}}}]",
+            "ops[0].kind.activity_indicator.context_menu: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{slider:{context_menu:true}}}]",
+            "ops[0].kind.slider.context_menu: unknown field",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{view:{context_menu:null}}}]",
+            "ops[0].kind.view.context_menu: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{view:{context_menu:undefined}}}]",
+            "ops[0].kind.view.context_menu: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text:{context_menu:NaN}}}]",
+            "ops[0].kind.text.context_menu: expected boolean",
+        ),
+        (
+            "[{op:'create',id:65536,kind:{text:{context_menu:'true'}}}]",
+            "ops[0].kind.text.context_menu: expected boolean",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{context_menu:true}}]",
+            "ops[0].props.context_menu: expected object",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{context_menu:{set:1}}}]",
+            "ops[0].props.context_menu.set: expected boolean",
+        ),
+        (
+            "[{op:'patch',id:65536,props:{context_menu:'Keep'}}]",
+            "ops[0].props.context_menu: unknown variant",
+        ),
+    ] {
+        let outputs = commit_error(ops)?;
+        assert!(logged(&outputs, message), "{ops}: {outputs:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn menu_item_roles_decode_live_and_miscasings_fail() -> TestResult {
+    for (role, expected) in [
+        (
+            "menuitemcheckbox",
+            tansy_core::AccessibilityRole::MenuItemCheckBox,
+        ),
+        (
+            "menuitemradio",
+            tansy_core::AccessibilityRole::MenuItemRadio,
+        ),
+    ] {
+        let outputs = commit_error(&format!(
+            "[{{op:'create',id:65536,kind:{{view:{{accessibility:{{role:'{role}',state:{{checked:'mixed'}}}}}}}}}}]"
+        ))?;
+        assert!(
+            outputs.iter().any(|output| matches!(
+                output,
+                Output::Batch(Batch { ops, .. }) if matches!(
+                    ops.first(),
+                    Some(Op::Create { kind: Kind::View(props), .. })
+                        if props.accessibility.as_ref().is_some_and(|declared| {
+                            declared.role == Some(expected)
+                                && declared.state.checked == Some(tansy_core::Checked::Mixed)
+                        })
+                )
+            )),
+            "{role}: {outputs:?}"
+        );
+    }
+    for role in ["menuItemCheckbox", "MENUITEMRADIO", "menuitem_radio"] {
+        let outputs = commit_error(&format!(
+            "[{{op:'create',id:65536,kind:{{view:{{accessibility:{{role:'{role}'}}}}}}}}]"
+        ))?;
+        assert!(
+            logged(
+                &outputs,
+                "ops[0].kind.view.accessibility.role: unknown variant"
+            ),
+            "{role}: {outputs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn context_menu_events_encode_their_point() -> TestResult {
+    let runtime = rquickjs::Runtime::new()?;
+    let context = rquickjs::Context::full(&runtime)?;
+    let bound = tansy_core::MAX_MAGNITUDE;
+    context.with(|ctx| -> TestResult {
+        // JSON.stringify prints integral numbers without a fraction, so the expected
+        // integral coordinates are written as integers.
+        for (x, y, expected_x, expected_y) in [
+            (120.5, 44.0, serde_json::json!(120.5), serde_json::json!(44)),
+            (
+                -bound,
+                bound,
+                serde_json::json!(-16_777_216),
+                serde_json::json!(16_777_216),
+            ),
+            (-0.25, 0.0, serde_json::json!(-0.25), serde_json::json!(0)),
+        ] {
+            let event = tansy_core::Event {
+                node: NodeId::new(65536)?,
+                kind: tansy_core::EventKind::ContextMenu(tansy_core::WindowPoint {
+                    x: tansy_core::Finite::new(x)?,
+                    y: tansy_core::Finite::new(y)?,
+                }),
+            };
+            ctx.globals()
+                .set("encoded", crate::encode::event(&ctx, &event)?)?;
+            let json: String = ctx.eval("JSON.stringify(encoded)")?;
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json)?,
+                serde_json::json!({
+                    "node": 65536, "kind": "context_menu",
+                    "x": expected_x, "y": expected_y, "priority": "discrete"
+                })
+            );
+        }
+        Ok(())
+    })
 }

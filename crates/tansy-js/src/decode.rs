@@ -4,9 +4,10 @@ use tansy_core::{
     Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
     Justify, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
-    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, Position, Props,
-    PropsPatch, Scroll, SignedLength, Style, TextAlign, TextInputPatch, TextSelection,
-    TransitionDuration, TransitionEasing, ValueError, editing::Utf16Offset,
+    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, PopoverAlign,
+    PopoverAnchor, PopoverLayer, PopoverNavigation, PopoverSide, Position, Props, PropsPatch,
+    Scroll, SignedLength, Style, TextAlign, TextInputPatch, TextSelection, TransitionDuration,
+    TransitionEasing, ValueError, editing::Utf16Offset,
 };
 
 /// One presence bit per key of a scan list, in list order. The props patch list has
@@ -216,8 +217,16 @@ pub(crate) struct Keys {
     pressed_style: Persistent<Atom<'static>>,
     hidden: Persistent<Atom<'static>>,
     press: Persistent<Atom<'static>>,
+    context_menu: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
     layer: Persistent<Atom<'static>>,
+    popover: Persistent<Atom<'static>>,
+    point: Persistent<Atom<'static>>,
+    side: Persistent<Atom<'static>>,
+    offset: Persistent<Atom<'static>>,
+    match_width: Persistent<Atom<'static>>,
+    navigation: Persistent<Atom<'static>>,
+    node: Persistent<Atom<'static>>,
     modal: Persistent<Atom<'static>>,
     animation: Persistent<Atom<'static>>,
     open: Persistent<Atom<'static>>,
@@ -360,8 +369,16 @@ impl Keys {
             pressed_style: key("pressed_style")?,
             hidden: key("hidden")?,
             press: key("press")?,
+            context_menu: key("context_menu")?,
             list: key("list")?,
             layer: key("layer")?,
+            popover: key("popover")?,
+            point: key("point")?,
+            side: key("side")?,
+            offset: key("offset")?,
+            match_width: key("match_width")?,
+            navigation: key("navigation")?,
+            node: key("node")?,
             modal: key("modal")?,
             animation: key("animation")?,
             open: key("open")?,
@@ -924,6 +941,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.list,
             &self.keys.accessibility,
             &self.keys.layer,
+            &self.keys.context_menu,
         ];
         let text_keys = [
             &self.keys.style,
@@ -934,14 +952,24 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.focus_style,
             &self.keys.focusable,
             &self.keys.accessibility,
+            &self.keys.context_menu,
         ];
-        let (allowed, accessibility): (&[&Persistent<Atom<'static>>], u32) = match scrollable {
-            Scrollable::Yes => (&view_keys, 9),
-            Scrollable::No => (&text_keys, 7),
-        };
+        // Presence bits of `accessibility` and `context_menu` in each shape's list.
+        let (allowed, accessibility, context_menu): (&[&Persistent<Atom<'static>>], u32, u32) =
+            match scrollable {
+                Scrollable::Yes => (&view_keys, 9, 11),
+                Scrollable::No => (&text_keys, 7, 8),
+            };
         let (object, present) = self.scan(value, allowed)?;
         let mut props = self.common_props(&object, present, scrollable, false)?;
         props.accessibility = self.declaration(&object, present, accessibility)?;
+        if present & (1 << context_menu) != 0 {
+            props.context_menu = boolean(
+                self.get(&object, &self.keys.context_menu)
+                    .field("context_menu")?,
+            )
+            .field("context_menu")?;
+        }
         if matches!(scrollable, Scrollable::Yes) && present & (1 << 10) != 0 {
             props.layer = Some(Box::new(
                 self.layer(self.get(&object, &self.keys.layer).field("layer")?)
@@ -1453,15 +1481,94 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .map_err(|error| fail(Reason::Multiline(error)))
     }
 
-    /// An exact one-key layer variant; `modal` is the only one.
+    /// Exact variant shapes keep live and serde decoding in agreement.
     fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.modal])?;
-        if present != 1 {
-            return Err(fail(Reason::VariantCount));
+        let (object, present) = self.scan(value, &[&self.keys.modal, &self.keys.popover])?;
+        match present {
+            1 => self
+                .modal_layer(self.get(&object, &self.keys.modal)?)
+                .map(Layer::Modal)
+                .field("modal"),
+            2 => self
+                .popover_layer(self.get(&object, &self.keys.popover)?)
+                .map(Layer::Popover)
+                .field("popover"),
+            _ => Err(fail(Reason::VariantCount)),
         }
-        self.modal_layer(self.get(&object, &self.keys.modal)?)
-            .map(Layer::Modal)
-            .field("modal")
+    }
+
+    fn popover_anchor(&self, value: Value<'_>) -> Result<PopoverAnchor, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.node, &self.keys.point])?;
+        match present {
+            1 => id(self.get(&object, &self.keys.node)?)
+                .map(PopoverAnchor::Node)
+                .field("node"),
+            2 => {
+                let (point, length) = self
+                    .array(self.get(&object, &self.keys.point)?, 2)
+                    .field("point")?;
+                if length != 2 {
+                    return Err(fail(Reason::TupleLength(length)));
+                }
+                Ok(PopoverAnchor::Point([
+                    finite(point.get(0_u32).map_err(engine)?)
+                        .index(0)
+                        .field("point")?,
+                    finite(point.get(1_u32).map_err(engine)?)
+                        .index(1)
+                        .field("point")?,
+                ]))
+            }
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    fn popover_layer(&self, value: Value<'_>) -> Result<PopoverLayer, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.anchor,
+                &self.keys.side,
+                &self.keys.align,
+                &self.keys.offset,
+                &self.keys.match_width,
+                &self.keys.navigation,
+            ],
+        )?;
+        let anchor = self
+            .popover_anchor(self.get(&object, &self.keys.anchor).field("anchor")?)
+            .field("anchor")?;
+        let mut result = PopoverLayer {
+            anchor,
+            side: PopoverSide::default(),
+            align: PopoverAlign::default(),
+            offset: NonNegative::ZERO,
+            match_width: false,
+            navigation: PopoverNavigation::default(),
+        };
+        if present & (1 << 1) != 0 {
+            result.side =
+                popover_side(self.get(&object, &self.keys.side).field("side")?).field("side")?;
+        }
+        if present & (1 << 2) != 0 {
+            result.align = popover_align(self.get(&object, &self.keys.align).field("align")?)
+                .field("align")?;
+        }
+        if present & (1 << 3) != 0 {
+            result.offset = nonnegative(self.get(&object, &self.keys.offset)?).field("offset")?;
+        }
+        if present & (1 << 4) != 0 {
+            result.match_width =
+                boolean(self.get(&object, &self.keys.match_width)?).field("match_width")?;
+        }
+        if present & (1 << 5) != 0 {
+            result.navigation = popover_navigation(
+                self.get(&object, &self.keys.navigation)
+                    .field("navigation")?,
+            )
+            .field("navigation")?;
+        }
+        Ok(result)
     }
 
     fn modal_layer(&self, value: Value<'_>) -> Result<ModalLayer, DecodeError> {
@@ -1652,6 +1759,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.thumb_color,
                 &self.keys.layer,
                 &self.keys.multiline,
+                &self.keys.context_menu,
             ],
         )
     }
@@ -1662,7 +1770,26 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         self.slider_patch(&object, present, &mut result)?;
         result.image = self.image_patch(&object, present)?;
         result.layer = self.layer_patch(&object, present)?;
+        result.context_menu = self.context_menu_patch(&object, present)?;
         Ok(result)
+    }
+
+    /// Bit 34 is `context_menu` in the scan list of `props_patch`, past the 32-bit
+    /// boundary like `layer`.
+    fn context_menu_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Patch<bool>, DecodeError> {
+        if present & (1 << 34) == 0 {
+            return Ok(Patch::Keep);
+        }
+        self.patch(
+            self.get(object, &self.keys.context_menu)
+                .field("context_menu")?,
+            |_, value| boolean(value),
+        )
+        .field("context_menu")
     }
 
     /// Bit 32 is `layer` in the scan list of `props_patch`. Explicit "keep" means no
@@ -2472,6 +2599,33 @@ fn layer_animation(value: Value<'_>) -> Result<LayerAnimation, DecodeError> {
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
+fn popover_side(value: Value<'_>) -> Result<PopoverSide, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "top" => Ok(PopoverSide::Top),
+        "bottom" => Ok(PopoverSide::Bottom),
+        "left" => Ok(PopoverSide::Left),
+        "right" => Ok(PopoverSide::Right),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn popover_align(value: Value<'_>) -> Result<PopoverAlign, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "start" => Ok(PopoverAlign::Start),
+        "center" => Ok(PopoverAlign::Center),
+        "end" => Ok(PopoverAlign::End),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn popover_navigation(value: Value<'_>) -> Result<PopoverNavigation, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "menu" => Ok(PopoverNavigation::Menu),
+        "tab" => Ok(PopoverNavigation::Tab),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
 fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
     match text(value, 32)?.as_str() {
         "none" => Ok(AccessibilityRole::None),
@@ -2489,6 +2643,8 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "list" => Ok(AccessibilityRole::List),
         "menu" => Ok(AccessibilityRole::Menu),
         "menuitem" => Ok(AccessibilityRole::MenuItem),
+        "menuitemcheckbox" => Ok(AccessibilityRole::MenuItemCheckBox),
+        "menuitemradio" => Ok(AccessibilityRole::MenuItemRadio),
         "toolbar" => Ok(AccessibilityRole::Toolbar),
         "alert" => Ok(AccessibilityRole::Alert),
         "textbox" => Ok(AccessibilityRole::TextBox),

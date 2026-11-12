@@ -109,6 +109,8 @@ fn every_declared_role_publishes_its_catalogue_role() {
         (Declared::List, Some(Role::List)),
         (Declared::Menu, Some(Role::Menu)),
         (Declared::MenuItem, Some(Role::MenuItem)),
+        (Declared::MenuItemCheckBox, Some(Role::MenuItemCheckBox)),
+        (Declared::MenuItemRadio, Some(Role::MenuItemRadio)),
         (Declared::Toolbar, Some(Role::Toolbar)),
         (Declared::Alert, Some(Role::Alert)),
         (Declared::TextBox, Some(Role::TextInput)),
@@ -248,6 +250,57 @@ fn accessibility_hidden_subtrees_and_their_focused_nodes_are_not_published() {
         }
         assert_eq!(children(&consumer, 1), [65_543]);
         assert_eq!(focus(&consumer), Some(1));
+    }
+}
+
+#[test]
+fn menu_item_roles_publish_checked_state_as_toggled() {
+    let item = |role, checked| Accessibility {
+        state: AccessibilityState {
+            checked,
+            ..AccessibilityState::default()
+        },
+        ..declared(Some(role), Some("Item"))
+    };
+    let cases = [
+        (
+            AccessibilityRole::MenuItemCheckBox,
+            Role::MenuItemCheckBox,
+            Some(Checked::True),
+        ),
+        (
+            AccessibilityRole::MenuItemCheckBox,
+            Role::MenuItemCheckBox,
+            Some(Checked::Mixed),
+        ),
+        (
+            AccessibilityRole::MenuItemRadio,
+            Role::MenuItemRadio,
+            Some(Checked::False),
+        ),
+        (AccessibilityRole::MenuItemRadio, Role::MenuItemRadio, None),
+    ];
+    let mut ops = Vec::new();
+    for (offset, (role, _, checked)) in (0..).zip(cases) {
+        // Pressable, so an ignored role would publish a Button.
+        let mut props = with(item(role, checked));
+        props.press = true;
+        ops.extend(create(65_536 + offset, view(props), 0));
+    }
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    for (offset, (_, expected, checked)) in (0..).zip(cases) {
+        let published = node(&consumer, 65_536 + offset);
+        assert_eq!(published.role(), expected);
+        assert_eq!(published.label().as_deref(), Some("Item"));
+        assert_eq!(
+            published.toggled(),
+            checked.map(|checked| match checked {
+                Checked::False => Toggled::False,
+                Checked::True => Toggled::True,
+                Checked::Mixed => Toggled::Mixed,
+            })
+        );
     }
 }
 

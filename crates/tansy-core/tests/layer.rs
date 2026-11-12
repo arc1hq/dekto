@@ -404,3 +404,122 @@ fn the_change_flag_is_set_only_on_a_real_change() {
     .unwrap();
     assert!(report.live.iter().all(|change| !change.layer));
 }
+
+#[test]
+fn popover_defaults_round_trip_and_each_field_marks_only_real_changes() {
+    let declaration = json!({"popover": {"anchor": {"node": 9_007_199_254_740_991_u64}}});
+    let defaults = json!({"popover": {
+        "anchor": {"node": 9_007_199_254_740_991_u64},
+        "side": "bottom",
+        "align": "start",
+        "offset": 0.0,
+        "match_width": false,
+        "navigation": "tab"
+    }});
+    let layer: Layer = serde_json::from_value(declaration.clone()).unwrap();
+    assert_eq!(serde_json::to_value(layer).unwrap(), defaults);
+    let mut tree = Tree::new();
+    tree.add_root(id(0)).unwrap();
+    apply(
+        &mut tree,
+        json!([
+            {"op": "create", "id": 65536, "kind": {"view": {"layer": declaration}}},
+            {"op": "append", "parent": 0, "child": 65536}
+        ]),
+    )
+    .unwrap();
+    let mut previous = defaults;
+    for (field, value) in [
+        ("anchor", json!({"point": [-1.5, 2.25]})),
+        ("side", json!("right")),
+        ("align", json!("end")),
+        ("offset", json!(2.5)),
+        ("match_width", json!(true)),
+        ("navigation", json!("menu")),
+    ] {
+        let mut next = previous.clone();
+        next["popover"][field] = value;
+        for (value, changed) in [(&previous, false), (&next, true), (&next, false)] {
+            let changes = apply(
+                &mut tree,
+                json!([{"op": "patch", "id": 65536, "props": {"layer": {"set": value}}}]),
+            )
+            .unwrap();
+            assert_eq!(
+                changes.live.iter().any(|change| change.layer),
+                changed,
+                "{value}"
+            );
+            let stored = layer_of(&tree, 65536).unwrap();
+            assert_eq!(serde_json::to_value(stored).unwrap(), *value);
+        }
+        previous = next;
+    }
+}
+
+#[test]
+fn popover_placement_errors_roll_back_attach_and_patch_batches() {
+    let mut tree = Tree::new();
+    tree.add_root(id(0)).unwrap();
+    let declaration = json!({"popover": {"anchor": {"node": 65538}}});
+    apply(
+        &mut tree,
+        json!([
+            {"op": "create", "id": 65536, "kind": {"view": {}}},
+            {"op": "create", "id": 65537, "kind": {"view": {}}},
+            {"op": "append", "parent": 65536, "child": 65537},
+            {"op": "create", "id": 65538, "kind": {"view": {"layer": declaration}}}
+        ]),
+    )
+    .unwrap();
+    for failing in [
+        json!({"op": "patch", "id": 65537, "props": {"layer": {"set": declaration}}}),
+        json!({"op": "append", "parent": 65536, "child": 65538}),
+        json!({"op": "insert", "parent": 65536, "child": 65538, "before": 65537}),
+    ] {
+        let child = failing
+            .get("child")
+            .or_else(|| failing.get("id"))
+            .unwrap()
+            .as_u64()
+            .unwrap();
+        rejects(
+            &mut tree,
+            json!([
+                {"op": "patch", "id": 65536, "props": {"hidden": {"set": true}}}, failing
+            ]),
+            1,
+            Reason::ChildKind {
+                parent: id(65536),
+                child: id(child),
+            },
+        );
+    }
+    assert!(
+        serde_json::from_value::<Kind>(
+            json!({"text": {"layer": {"popover": {"anchor": {"node": 0}}}}})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn popover_numeric_construction_rejects_nonfinite_values() {
+    for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(tansy_core::Finite::new(number).is_err());
+        assert!(tansy_core::NonNegative::new(number).is_err());
+    }
+}
+
+#[test]
+fn popover_keeps_inline_storage_sizes_unchanged() {
+    assert_eq!(size_of::<Props>(), 64);
+    assert_eq!(size_of::<PropsPatch>(), 120);
+    assert_eq!(size_of::<Op>(), 128);
+    println!(
+        "Props={} PropsPatch={} Op={}",
+        size_of::<Props>(),
+        size_of::<PropsPatch>(),
+        size_of::<Op>()
+    );
+}

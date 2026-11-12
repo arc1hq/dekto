@@ -481,6 +481,7 @@ fn kinds(events: &[Event]) -> Vec<&'static str> {
             EventKind::RequestClose => "request_close",
             EventKind::Show => "show",
             EventKind::Dismiss => "dismiss",
+            EventKind::ContextMenu(_) => "context_menu",
             EventKind::Press => "press",
             EventKind::Focus => "focus",
             EventKind::Blur => "blur",

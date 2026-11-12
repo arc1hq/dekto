@@ -430,7 +430,8 @@ pub struct NodeChange {
     pub focus_style: bool,
     /// The pressed overlay changed.
     pub pressed_style: bool,
-    /// Native press interest changed.
+    /// Native press or context-menu interest changed; both decide hit regions and
+    /// inline-span targets.
     pub press: bool,
     /// Whether focus eligibility changed.
     pub focusable: bool,
@@ -1548,12 +1549,12 @@ impl Tree {
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
             NodeKind::Element(Kind::View(current)) => current,
-            NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_view_only(&props) => {
+            NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_leaf_only(&props) => {
                 &mut indicator.props
             }
-            NodeKind::Element(Kind::Slider(slider)) if keeps_view_only(&props) => &mut slider.props,
-            NodeKind::Element(Kind::Image(image)) if keeps_view_only(&props) => &mut image.props,
-            NodeKind::Element(Kind::TextInput(input)) if keeps_view_only(&props) => {
+            NodeKind::Element(Kind::Slider(slider)) if keeps_leaf_only(&props) => &mut slider.props,
+            NodeKind::Element(Kind::Image(image)) if keeps_leaf_only(&props) => &mut image.props,
+            NodeKind::Element(Kind::TextInput(input)) if keeps_leaf_only(&props) => {
                 &mut input.props
             }
             NodeKind::Element(Kind::Text(current)) if keeps_view_only(&props) => current,
@@ -1575,6 +1576,7 @@ impl Tree {
         patch(&mut current.focus_style, props.focus_style);
         patch(&mut current.pressed_style, props.pressed_style);
         patch(&mut current.press, props.press);
+        patch(&mut current.context_menu, props.context_menu);
         patch(&mut current.focusable, props.focusable);
         patch(&mut current.hidden, props.hidden);
         patch(&mut current.scroll, props.scroll);
@@ -2495,7 +2497,9 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.hover_style = props.hover_style != current.hover_style;
     change.focus_style = props.focus_style != current.focus_style;
     change.pressed_style = props.pressed_style != current.pressed_style;
-    change.press = props.press != current.press;
+    // Context-menu interest shares the press flag: the renderer refreshes the same hit
+    // regions and span targets for either.
+    change.press = props.press != current.press || props.context_menu != current.context_menu;
     change.focusable = props.focusable != current.focusable;
     change.hidden = props.hidden != current.hidden;
     change.scroll = props.scroll != current.scroll;
@@ -2670,6 +2674,11 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     {
         return Err(Reason::Kind { id });
     }
+    if !matches!(kind, Kind::View(_) | Kind::Text(_))
+        && kind_props(kind).is_some_and(|props| props.context_menu)
+    {
+        return Err(Reason::Kind { id });
+    }
     if let Kind::ActivityIndicator(indicator) = kind
         && (indicator.props.scroll != Scroll::None || indicator.props.list.is_some())
     {
@@ -2712,6 +2721,13 @@ fn keeps_view_only(props: &crate::PropsPatch) -> bool {
             .layer
             .as_deref()
             .is_none_or(|update| *update == Patch::Keep)
+}
+
+/// Whether a patch leaves every View-only prop and the View-and-Text `context_menu`
+/// unchanged, as a patch must on a leaf kind (`TextInput`, `Image`,
+/// `ActivityIndicator`, `Slider`).
+fn keeps_leaf_only(props: &crate::PropsPatch) -> bool {
+    keeps_view_only(props) && props.context_menu == Patch::Keep
 }
 
 /// Whether a node is a layer View, which only a root may parent.

@@ -196,6 +196,11 @@ scalar!(
     }
 );
 
+impl NonNegative {
+    /// Zero is a valid nonnegative measurement.
+    pub const ZERO: Self = Self(0.0);
+}
+
 scalar!(
     Opacity,
     "Finite ancestor-multiplied alpha in the inclusive range 0..=1.",

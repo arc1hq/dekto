@@ -5,6 +5,7 @@ import {
 import type { Host } from "./host.js";
 import {
   type Kind,
+  type Layer,
   type Multiline,
   type Op,
   PROTOCOL_VERSION,
@@ -527,9 +528,7 @@ export function createEmitter(
       throw new TypeError(
         `${instance.type} cannot carry layer; render a Modal instead`,
       );
-    const layerChanged =
-      props.layer?.modal.animation !== instance.props.layer?.modal.animation ||
-      props.layer?.modal.open !== instance.props.layer?.modal.open;
+    const layerChanged = !equalLayer(props.layer, instance.props.layer);
     const baseChanged = instance.props.style !== props.style;
     const style = baseChanged
       ? normalizeStyle(props.style, instance.type)
@@ -807,4 +806,36 @@ function sameRowMetadata(
       entry.sticky === previous.sticky
     );
   });
+}
+
+/** Compare wire declarations without making object identity a native mutation. */
+function equalLayer(
+  left: Layer | undefined,
+  right: Layer | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  if ("modal" in left)
+    return (
+      "modal" in right &&
+      left.modal.animation === right.modal.animation &&
+      left.modal.open === right.modal.open
+    );
+  if (!("popover" in right)) return false;
+  const previous = left.popover;
+  const next = right.popover;
+  const anchorEqual =
+    "node" in previous.anchor
+      ? "node" in next.anchor && previous.anchor.node === next.anchor.node
+      : "point" in next.anchor &&
+        previous.anchor.point[0] === next.anchor.point[0] &&
+        previous.anchor.point[1] === next.anchor.point[1];
+  return (
+    anchorEqual &&
+    previous.side === next.side &&
+    previous.align === next.align &&
+    previous.offset === next.offset &&
+    previous.match_width === next.match_width &&
+    previous.navigation === next.navigation
+  );
 }

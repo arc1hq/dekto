@@ -117,12 +117,31 @@ export const list = z.union([
 export const cursor = z.enum(["default", "pointer", "text"]);
 export const layerAnimation = z.enum(["none", "fade", "slide"]);
 /** Exactly one variant key; null, `{}`, unknown and extra keys all fail. */
-export const layer = z.strictObject({
-  modal: z
-    .strictObject({ animation: layerAnimation, open: z.boolean() })
-    .partial()
-    .refine((value) => Object.values(value).every((v) => v !== undefined)),
-});
+export const layer = z.union([
+  z.strictObject({
+    modal: z
+      .strictObject({ animation: layerAnimation, open: z.boolean() })
+      .partial()
+      .refine((value) => Object.values(value).every((v) => v !== undefined)),
+  }),
+  z.strictObject({
+    popover: z
+      .strictObject({
+        anchor: z.union([
+          z.strictObject({ node: id }),
+          z.strictObject({ point: z.tuple([finite, finite]) }),
+        ]),
+        side: z.enum(["top", "bottom", "left", "right"]).optional(),
+        align: z.enum(["start", "center", "end"]).optional(),
+        offset: nonnegative.optional(),
+        match_width: z.boolean().optional(),
+        navigation: z.enum(["menu", "tab"]).optional(),
+      })
+      .refine((value) =>
+        Object.values(value).every((entry) => entry !== undefined),
+      ),
+  }),
+]);
 export const accessibilityRole = z.enum([
   "none",
   "button",
@@ -139,6 +158,8 @@ export const accessibilityRole = z.enum([
   "list",
   "menu",
   "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
   "toolbar",
   "alert",
   "textbox",
@@ -231,6 +252,7 @@ export const props = z
     focus_style: styleSchema,
     pressed_style: styleSchema,
     press: z.boolean(),
+    context_menu: z.boolean(),
     focusable: z.boolean(),
     hidden: z.boolean(),
     scroll,
@@ -240,8 +262,11 @@ export const props = z
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
-/** Text has no `scroll` key, so a Text that names one fails to decode. */
-export const textProps = z
+/**
+ * Common props of the leaf kinds (TextInput, Image, ActivityIndicator, Slider): Text
+ * props without `context_menu`, so a leaf that names it fails to decode.
+ */
+const leafProps = z
   .strictObject({
     style: styleSchema,
     hover_style: styleSchema,
@@ -253,6 +278,10 @@ export const textProps = z
     accessibility,
   })
   .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
+/** Text has no `scroll` key, so a Text that names one fails to decode. */
+export const textProps = leafProps
+  .safeExtend({ context_menu: z.boolean().optional() })
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 const patch = <T extends z.ZodType>(value: T) =>
   z.union([
@@ -272,7 +301,7 @@ export const multiline = z
       (value.max_lines === undefined ||
         (value.min_lines ?? 1) <= value.max_lines),
   );
-export const textInputProps = textProps
+export const textInputProps = leafProps
   .safeExtend({
     default_value: z
       .string()
@@ -316,7 +345,7 @@ export const imageSource = z.union([
 ]);
 export const imageRequest = z.strictObject({ request: id, value: imageSource });
 export const resizeMode = z.enum(["contain", "cover", "stretch", "center"]);
-export const imageProps = textProps
+export const imageProps = leafProps
   .safeExtend({
     source: imageRequest,
     resize_mode: resizeMode.optional(),
@@ -327,7 +356,7 @@ export const imageProps = textProps
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
-export const activityIndicatorProps = textProps
+export const activityIndicatorProps = leafProps
   .safeExtend({ animating: z.boolean().optional() })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -337,7 +366,7 @@ export const sliderNumber = z
   .number()
   .min(-MAX_SLIDER_NUMBER)
   .max(MAX_SLIDER_NUMBER);
-export const sliderProps = textProps
+export const sliderProps = leafProps
   .safeExtend({
     default_value: sliderNumber.optional(),
     value: sliderNumber.optional(),
@@ -391,6 +420,7 @@ export const propsPatch = z
     focus_style: patch(styleSchema),
     pressed_style: patch(styleSchema),
     press: patch(z.boolean()),
+    context_menu: patch(z.boolean()),
     focusable: patch(z.boolean()),
     hidden: patch(z.boolean()),
     scroll: patch(scroll),
@@ -589,6 +619,12 @@ export const eventSchema = z.union([
     value: sliderNumber,
     revision: id,
     sync: z.boolean(),
+  }),
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("context_menu"),
+    x: finite,
+    y: finite,
   }),
   z.strictObject({ ...imageBase, kind: z.literal("image_load_start") }),
   z.strictObject({

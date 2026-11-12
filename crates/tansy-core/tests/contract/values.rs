@@ -464,6 +464,7 @@ fn delivery_and_priority_tables_cover_every_kind() {
         | EventKind::RequestClose
         | EventKind::Show
         | EventKind::Dismiss
+        | EventKind::ContextMenu(_)
         | EventKind::Press
         | EventKind::Focus
         | EventKind::Blur => (Delivery::Ordered, 0),
@@ -478,6 +479,10 @@ fn delivery_and_priority_tables_cover_every_kind() {
         EventKind::RequestClose,
         EventKind::Show,
         EventKind::Dismiss,
+        EventKind::ContextMenu(tansy_core::WindowPoint {
+            x: Finite::new(-0.5).unwrap(),
+            y: Finite::new(tansy_core::MAX_MAGNITUDE).unwrap(),
+        }),
         EventKind::Press,
         EventKind::Focus,
         EventKind::Blur,
