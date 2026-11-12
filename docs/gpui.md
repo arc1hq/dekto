@@ -644,6 +644,18 @@ crates/tansy-gpui/src/tests/list.rs:6149), and the runner's end-to-end windowed 
 (crates/tansy-runner/src/tests/windowed.rs:591). Upstream ask: a documented
 end-of-frame hook that runs outside entity leases.
 
+Windowed reservoir trimming (SEC-5b) ignores a mounted one-row run only when
+it is the current focus row or the governing sticky marker at the visible start.
+`Windowed::request` queries the existing `RowIndex`'s `StickyIndex::active` in
+O(log H), including nonsticky boundaries and regardless of drawable state. A pin
+outside the trim interval therefore does not cause requests during covered travel.
+A stale focus/header pin, any other singleton, or a larger run still triggers
+trimming normally. Coverage/layout gaps, requested range and focus calculation,
+viewport-travel hysteresis and identical-request suppression are unchanged. Native
+regressions in `src/tests/windowed_hostile.rs` simulate reservoir answers with the
+SEC-11 predecessor pin and compare requests across a 5,000-row section against a
+list without metadata, plus distant focus, stale header and unrelated singleton cases.
+
 ### 15. Multiline TextInput scrolling keeps its own offset, not a `ScrollHandle`
 
 GPUI's `ScrollHandle` is state of one `div` (crates/gpui/src/elements/div.rs:4343). The

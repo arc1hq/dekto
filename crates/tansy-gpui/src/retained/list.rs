@@ -244,9 +244,10 @@ impl Windowed {
         &mut self,
         geometry: ListGeometry,
         offset: f64,
-        focus: Option<LogicalRow>,
+        current_focus: Option<LogicalRow>,
         declaration: &tansy_core::ListRowsState,
         destination: Option<LogicalRow>,
+        sticky: Option<&super::list_sticky::StickyIndex>,
     ) -> Option<tansy_core::ListRange> {
         let viewport = f64::from(geometry.viewport);
         let ahead = (3.0 * viewport).max(geometry.overscan + viewport);
@@ -258,6 +259,7 @@ impl Windowed {
         };
         let target = self.point_range(geometry, offset - before, offset + viewport + after);
         let visible = self.point_range(geometry, offset, offset + viewport);
+        let governing = sticky.and_then(|index| index.active(LogicalRow(visible.start)));
         let mut start = visible.start;
         let mut end = visible.end.min(start + tansy_core::MAX_REQUEST_ROWS);
         let remaining = tansy_core::MAX_REQUEST_ROWS - (end - start);
@@ -271,10 +273,9 @@ impl Windowed {
                 .saturating_sub(tansy_core::MAX_REQUEST_ROWS - (end - start))
                 .max(target.start);
         }
-        let requested = include_destination(start..end, destination, visible.start);
-        let start = requested.start;
-        let end = requested.end;
-        let focus = focus
+        let std::ops::Range { start, end } =
+            include_destination(start..end, destination, visible.start);
+        let focus = current_focus
             .map(|row| row.0)
             .filter(|&row| row < start || row >= end);
         let range = core_invariant(tansy_core::ListRange::new(
@@ -322,7 +323,7 @@ impl Windowed {
             || declaration
                 .mounted()
                 .iter()
-                .any(|run| run.start < trim.start || run.start + run.count > trim.end)
+                .any(|run| run_needs_trim(*run, &trim, current_focus, governing))
             || focus.is_some_and(|row| !self.binding.is_mounted(LogicalRow(row)));
         if !need {
             return None;
@@ -353,6 +354,19 @@ impl Windowed {
         });
         Some(range)
     }
+}
+
+fn run_needs_trim(
+    run: tansy_core::ListRun,
+    trim: &std::ops::Range<u32>,
+    focus: Option<LogicalRow>,
+    governing: Option<LogicalRow>,
+) -> bool {
+    // Deliberate singleton pins do not enlarge the reservoir. A stale pin must
+    // still trigger trimming when its ownership changes.
+    let pinned = run.count == 1
+        && (Some(LogicalRow(run.start)) == focus || Some(LogicalRow(run.start)) == governing);
+    !pinned && (run.start < trim.start || run.start + run.count > trim.end)
 }
 
 /// Preserve the mounted focus as an independent pin by putting the placeholder in
@@ -608,7 +622,14 @@ impl Renderer {
                 .traversal
                 .filter(|traversal| traversal.list == id)
                 .map(|traversal| traversal.index);
-            if let Some(range) = state.request(geometry, offset, focus, declaration, destination) {
+            let sticky = self
+                .list_indices
+                .get(&id)
+                .and_then(|index| index.sticky.as_ref())
+                .map(|state| &state.index);
+            if let Some(range) =
+                state.request(geometry, offset, focus, declaration, destination, sticky)
+            {
                 events.push(tansy_core::Event {
                     node: id,
                     kind: tansy_core::EventKind::ListRange(range),
