@@ -682,3 +682,613 @@ fn sticky_state_keeps_paint_traversal_records_compact() {
     assert_eq!(size_of::<super::Context>(), 28);
     assert_eq!(size_of::<super::Visit>(), 40);
 }
+
+// Measured (estimated-extent) lists take the same overlay path (SEC-7M). Geometry, in
+// logical points along the main axis: header 0 spans 0..30, rows 1-4 are 20 each, header
+// 5 spans 110..140 and later rows are 20 each, so every expectation is a whole point.
+const ESTIMATE: f64 = 20.0;
+const MEASURED_COUNT: u32 = 200;
+const MEASURED_MOUNTED: u32 = 20;
+const PIN_COLOR: u32 = 0x00ff_0000;
+const SUCCESSOR_COLOR: u32 = 0x00ff_00ff;
+const ROW_COLOR: u32 = 0x0000_ff00;
+const LIST_COLOR: u32 = 0x0000_00ff;
+const LATE_HEADER: u64 = 300_000;
+const NESTED: u64 = 400_000;
+
+fn color(rgb: u32) -> Color {
+    let [_, red, green, blue] = rgb.to_be_bytes();
+    Color::from([red, green, blue, 255])
+}
+
+/// One measured list declaration.
+#[derive(Clone, Copy)]
+struct Measured {
+    axis: ListAxis,
+    windowed: bool,
+    /// Row 0 is mounted; otherwise a windowed list starts its runs at row 1.
+    header: bool,
+    /// Header 0 declares a press handler (the occlusion must not depend on it).
+    handlers: bool,
+    /// Headers 0 and 5 are declared with this sticky flag; `None` declares no metadata.
+    sticky: Option<bool>,
+}
+
+impl Measured {
+    const fn new(horizontal: bool, windowed: bool) -> Self {
+        Self {
+            axis: if horizontal {
+                ListAxis::Horizontal
+            } else {
+                ListAxis::Vertical
+            },
+            windowed,
+            header: true,
+            handlers: true,
+            sticky: Some(true),
+        }
+    }
+
+    fn horizontal(self) -> bool {
+        self.axis == ListAxis::Horizontal
+    }
+
+    fn config(self) -> Result<ListConfig, Box<dyn Error>> {
+        Ok(ListConfig {
+            axis: self.axis,
+            extent: ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(ESTIMATE)?),
+            overscan: Some(Overscan::new(0.0)?),
+            windowed: self.windowed,
+            row_metadata: match self.sticky {
+                Some(sticky) => ListMetadata::new(&[
+                    ListRowMetadata::new(0, ListRowKind::Header, sticky)?,
+                    ListRowMetadata::new(5, ListRowKind::Header, sticky)?,
+                ])?,
+                None => ListMetadata::default(),
+            },
+        })
+    }
+
+    /// Main-axis style for a row of `extent` points; the cross axis stretches.
+    fn extent(self, extent: f64) -> Style {
+        let length = Some(points(extent));
+        Style {
+            width: if self.horizontal() { length } else { None },
+            height: if self.horizontal() { None } else { length },
+            ..Style::default()
+        }
+    }
+
+    fn row(self, row: u32) -> Op {
+        self.row_as(FIRST + u64::from(row), row)
+    }
+
+    /// Row `row`'s declaration under node `node`, for late mounts that need a fresh ID.
+    fn row_as(self, node: u64, row: u32) -> Op {
+        let (extent, rgb) = match row {
+            0 => (30.0, PIN_COLOR),
+            5 => (30.0, SUCCESSOR_COLOR),
+            _ => (20.0, ROW_COLOR),
+        };
+        view(
+            node,
+            Props {
+                press: row != 0 || self.handlers,
+                style: Style {
+                    background: Some(color(rgb)),
+                    ..self.extent(extent)
+                }
+                .into(),
+                ..Props::default()
+            },
+        )
+    }
+
+    const fn first_mounted(self) -> u32 {
+        if self.header { 0 } else { 1 }
+    }
+
+    fn runs(self) -> Box<[ListRun]> {
+        Box::new([ListRun {
+            start: self.first_mounted(),
+            count: MEASURED_MOUNTED - self.first_mounted(),
+        }])
+    }
+
+    fn ops(self) -> Result<Vec<Op>, Box<dyn Error>> {
+        let mut ops = vec![
+            view(
+                LIST,
+                Props {
+                    list: Some(Box::new(self.config()?)),
+                    style: Style {
+                        width: Some(points(100.0)),
+                        height: Some(points(60.0)),
+                        background: Some(color(LIST_COLOR)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, LIST),
+        ];
+        for row in self.first_mounted()..MEASURED_MOUNTED {
+            ops.extend([self.row(row), append(LIST, FIRST + u64::from(row))]);
+        }
+        if self.windowed {
+            ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+                id(LIST),
+                1,
+                MEASURED_COUNT,
+                self.runs(),
+                Box::new([tansy_core::ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: MEASURED_COUNT,
+                }]),
+            )?)));
+        }
+        Ok(ops)
+    }
+
+    /// A window point `main` points along the list axis, 10 points across it.
+    fn at(self, main: f32) -> gpui::Point<gpui::Pixels> {
+        if self.horizontal() {
+            point(px(main), px(10.0))
+        } else {
+            point(px(10.0), px(main))
+        }
+    }
+
+    fn main(self, bounds: Bounds<gpui::Pixels>) -> gpui::Pixels {
+        if self.horizontal() {
+            bounds.left()
+        } else {
+            bounds.top()
+        }
+    }
+
+    fn main_size<T: Clone + std::fmt::Debug + Default + PartialEq>(self, bounds: &Bounds<T>) -> T {
+        if self.horizontal() {
+            bounds.size.width.clone()
+        } else {
+            bounds.size.height.clone()
+        }
+    }
+
+    fn wheel(self, cx: &mut gpui::VisualTestContext, distance: f32) {
+        // Main 20 is inside the pin, and inside row 2 once the list is scrolled by 40.
+        cx.simulate_event(gpui::ScrollEvent {
+            position: self.at(20.0),
+            delta: gpui::ScrollDelta::Pixels(if self.horizontal() {
+                point(px(-distance), px(0.0))
+            } else {
+                point(px(0.0), px(-distance))
+            }),
+            ..Default::default()
+        });
+    }
+}
+
+/// Draws frames until no measurement continuation is pending; bounded so a
+/// regression that never converges fails instead of hanging.
+fn settle(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> TestResult {
+    for _ in 0..8 {
+        if !cx.update(|_, cx| entity.read(cx).renderer.measurement_pending) {
+            return Ok(());
+        }
+        cx.update(|window, _| window.refresh());
+    }
+    Err("measurement did not converge".into())
+}
+
+/// The visible (content-mask clipped) rectangle of every quad painted in `color`.
+fn quads(cx: &mut gpui::VisualTestContext, color: u32) -> Vec<Bounds<gpui::ScaledPixels>> {
+    cx.update(|window, _| window.painted_quads())
+        .iter()
+        .filter(|quad| quad.background == gpui::Hsla::from(gpui::rgb(color)).into())
+        .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds))
+        .collect()
+}
+
+/// Mounts `declaration` at `scale`, settles measurement, then runs `test`.
+fn with_measured(
+    declaration: Measured,
+    scale: f32,
+    events: &Rc<RefCell<Vec<Event>>>,
+    test: impl FnOnce(&mut gpui::VisualTestContext, &gpui::Entity<Surface>) -> TestResult,
+) -> TestResult {
+    let sink = Rc::clone(events);
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| {
+        surface(
+            Rc::new(move |event| sink.borrow_mut().push(event)),
+            window,
+            cx,
+        )
+    });
+    cx.update(|window, _| window.set_scale_factor(scale));
+    commit(cx, &entity, declaration.ops()?)?;
+    settle(cx, &entity)?;
+    test(cx, &entity)
+}
+
+fn axes_and_modes() -> impl Iterator<Item = Measured> {
+    [false, true].into_iter().flat_map(|horizontal| {
+        [false, true]
+            .into_iter()
+            .map(move |windowed| Measured::new(horizontal, windowed))
+    })
+}
+
+/// The list's occupied rectangle at the leading edge, `main` points deep.
+fn leading(declaration: Measured, main: f32, scale: f32) -> Bounds<gpui::ScaledPixels> {
+    let size = if declaration.horizontal() {
+        gpui::size(px(main), px(60.0))
+    } else {
+        gpui::size(px(100.0), px(main))
+    };
+    Bounds::new(point(px(0.0), px(0.0)), size).scale(scale)
+}
+
+fn press_target(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    at: gpui::Point<gpui::Pixels>,
+) -> Option<NodeId> {
+    cx.update(|_, cx| entity.update(cx, |surface, _| surface.renderer.hits.press(at)))
+}
+
+#[test]
+fn measured_pin_paints_once_at_origin_and_is_pushed_both_axes_and_modes() -> TestResult {
+    for declaration in axes_and_modes() {
+        for scale in [1.0, 2.0] {
+            let events = Rc::new(RefCell::new(Vec::new()));
+            with_measured(declaration, scale, &events, |cx, entity| {
+                let header = px(30.0).scale(scale);
+                assert_eq!(quads(cx, PIN_COLOR).len(), 1, "natural header paints once");
+                // The natural header is still partly visible (-10..20); only the pin paints.
+                declaration.wheel(cx, 10.0);
+                let pin = painted(cx, entity, id(FIRST)).ok_or("pin missing")?;
+                assert_eq!(declaration.main(pin), px(0.0));
+                assert_eq!(declaration.main_size(&pin), px(30.0));
+                assert_eq!(
+                    quads(cx, PIN_COLOR)
+                        .iter()
+                        .map(|quad| declaration.main_size(quad))
+                        .collect::<Vec<_>>(),
+                    vec![header],
+                    "natural row visible beneath the pin still paints once"
+                );
+                declaration.wheel(cx, 30.0);
+                let pin = painted(cx, entity, id(FIRST)).ok_or("pin missing at 40")?;
+                assert_eq!(declaration.main(pin), px(0.0));
+                assert_eq!(quads(cx, PIN_COLOR).len(), 1);
+                // Header 5 starts at 110; at offset 90 it sits at 20 and pushes the pin to -10.
+                declaration.wheel(cx, 50.0);
+                let pushed = painted(cx, entity, id(FIRST)).ok_or("pushed pin missing")?;
+                assert_eq!(declaration.main(pushed), px(-10.0));
+                assert_eq!(quads(cx, PIN_COLOR).len(), 1);
+                let successor = painted(cx, entity, id(FIRST + 5)).ok_or("successor missing")?;
+                assert_eq!(declaration.main(successor), px(20.0));
+                declaration.wheel(cx, 30.0);
+                let next = painted(cx, entity, id(FIRST + 5)).ok_or("next pin missing")?;
+                assert_eq!(declaration.main(next), px(0.0));
+                assert_eq!(quads(cx, SUCCESSOR_COLOR).len(), 1);
+                assert!(
+                    quads(cx, PIN_COLOR).is_empty(),
+                    "previous header left the view"
+                );
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_unready_pin_is_inert_placeholder_of_estimated_or_remembered_extent() -> TestResult {
+    for horizontal in [false, true] {
+        for remembered in [false, true] {
+            for scale in [1.0, 2.0] {
+                let declaration = Measured {
+                    header: remembered,
+                    ..Measured::new(horizontal, true)
+                };
+                let events = Rc::new(RefCell::new(Vec::new()));
+                with_measured(declaration, scale, &events, |cx, entity| {
+                    if remembered {
+                        // Header 0 was measured at 30; the reservoir now drops it.
+                        commit(
+                            cx,
+                            entity,
+                            vec![
+                                Op::Remove {
+                                    parent: id(LIST),
+                                    child: id(FIRST),
+                                },
+                                Op::Destroy { id: id(FIRST) },
+                                Op::ListRows(Box::new(ListRowsRequest::new(
+                                    id(LIST),
+                                    1,
+                                    MEASURED_COUNT,
+                                    Measured {
+                                        header: false,
+                                        ..declaration
+                                    }
+                                    .runs(),
+                                    Box::new([]),
+                                )?)),
+                            ],
+                        )?;
+                        settle(cx, entity)?;
+                    }
+                    declaration.wheel(cx, 40.0);
+                    assert!(painted(cx, entity, id(FIRST)).is_none());
+                    let occupied = if remembered { 30.0 } else { 20.0 };
+                    let blue = quads(cx, LIST_COLOR);
+                    assert_eq!(blue.len(), 2, "list background and occupied placeholder");
+                    assert!(
+                        blue.contains(&leading(declaration, occupied, scale)),
+                        "placeholder fills the occupied extent: {blue:?}"
+                    );
+                    for main in [1.0, 10.0, occupied - 1.0] {
+                        assert_eq!(press_target(cx, entity, declaration.at(main)), None);
+                    }
+                    assert!(
+                        press_target(cx, entity, declaration.at(occupied + 1.0)).is_some(),
+                        "rows below the placeholder still take hits"
+                    );
+                    Ok(())
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_pin_paints_corrected_extent_in_the_commit_frame() -> TestResult {
+    for declaration in axes_and_modes() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        with_measured(declaration, 1.0, &events, |cx, entity| {
+            declaration.wheel(cx, 40.0);
+            commit(
+                cx,
+                entity,
+                vec![Op::Patch {
+                    id: id(FIRST),
+                    props: tansy_core::PropsPatch {
+                        style: tansy_core::Patch::Set(
+                            Style {
+                                background: Some(color(PIN_COLOR)),
+                                ..declaration.extent(45.0)
+                            }
+                            .into(),
+                        ),
+                        ..tansy_core::PropsPatch::default()
+                    },
+                }],
+            )?;
+            let pin = painted(cx, entity, id(FIRST)).ok_or("pin missing")?;
+            assert_eq!(declaration.main(pin), px(0.0));
+            assert_eq!(declaration.main_size(&pin), px(45.0));
+            assert_eq!(
+                quads(cx, PIN_COLOR),
+                vec![leading(declaration, 45.0, 1.0)],
+                "corrected extent paints in the commit's frame"
+            );
+            Ok(())
+        })?;
+    }
+    for horizontal in [false, true] {
+        let declaration = Measured {
+            header: false,
+            ..Measured::new(horizontal, true)
+        };
+        let events = Rc::new(RefCell::new(Vec::new()));
+        with_measured(declaration, 1.0, &events, |cx, entity| {
+            declaration.wheel(cx, 40.0);
+            assert!(quads(cx, LIST_COLOR).contains(&leading(declaration, 20.0, 1.0)));
+            commit(
+                cx,
+                entity,
+                vec![
+                    declaration.row_as(LATE_HEADER, 0),
+                    Op::Insert {
+                        parent: id(LIST),
+                        child: id(LATE_HEADER),
+                        before: id(FIRST + 1),
+                    },
+                    Op::ListRows(Box::new(ListRowsRequest::new(
+                        id(LIST),
+                        1,
+                        MEASURED_COUNT,
+                        Measured {
+                            header: true,
+                            ..declaration
+                        }
+                        .runs(),
+                        Box::new([]),
+                    )?)),
+                ],
+            )?;
+            // First measurement happens in the commit's frame: the 20-point estimate is
+            // replaced before paint, and the placeholder is gone.
+            for frame in ["commit frame", "settled"] {
+                let pin = painted(cx, entity, id(LATE_HEADER)).ok_or("measured pin missing")?;
+                assert_eq!(declaration.main(pin), px(0.0), "{frame}");
+                assert_eq!(declaration.main_size(&pin), px(30.0), "{frame}");
+                assert_eq!(
+                    quads(cx, PIN_COLOR),
+                    vec![leading(declaration, 30.0, 1.0)],
+                    "{frame}"
+                );
+                assert_eq!(
+                    quads(cx, LIST_COLOR).len(),
+                    1,
+                    "{frame}: placeholder replaced"
+                );
+                settle(cx, entity)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// A scrollable fixed list filling row `parent`, with more content than it shows.
+fn nested_scroller(declaration: Measured, parent: u64) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = vec![
+        view(
+            NESTED,
+            Props {
+                list: Some(Box::new(ListConfig {
+                    axis: declaration.axis,
+                    extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
+                    overscan: Some(Overscan::new(0.0)?),
+                    windowed: false,
+                    row_metadata: ListMetadata::default(),
+                })),
+                style: Style {
+                    width: Some(points(if declaration.horizontal() {
+                        20.0
+                    } else {
+                        100.0
+                    })),
+                    height: Some(points(if declaration.horizontal() { 60.0 } else { 20.0 })),
+                    ..Style::default()
+                }
+                .into(),
+                ..Props::default()
+            },
+        ),
+        append(parent, NESTED),
+    ];
+    for row in 1..=10 {
+        ops.extend([
+            view(NESTED + row, Props::default()),
+            append(NESTED, NESTED + row),
+        ]);
+    }
+    Ok(ops)
+}
+
+#[test]
+fn measured_pin_occludes_rows_wheel_scrolls_and_press_does_not_complete_beneath() -> TestResult {
+    for base in axes_and_modes() {
+        for handlers in [false, true] {
+            let declaration = Measured { handlers, ..base };
+            let events = Rc::new(RefCell::new(Vec::new()));
+            with_measured(declaration, 1.0, &events, |cx, entity| {
+                // Row 2 holds its own scroller; wheel over the pin must still reach the list.
+                commit(cx, entity, nested_scroller(declaration, FIRST + 2)?)?;
+                settle(cx, entity)?;
+                let presses = |events: &Rc<RefCell<Vec<Event>>>| -> Vec<NodeId> {
+                    events
+                        .borrow()
+                        .iter()
+                        .filter(|event| event.kind == EventKind::Press)
+                        .map(|event| event.node)
+                        .collect()
+                };
+                declaration.wheel(cx, 40.0);
+                // Row 2 lies naturally beneath the pin at 10..30.
+                let at = declaration.at(10.0);
+                cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+                cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+                assert_eq!(
+                    presses(&events),
+                    if handlers {
+                        vec![id(FIRST)]
+                    } else {
+                        Vec::new()
+                    }
+                );
+                declaration.wheel(cx, 10.0);
+                let row = painted(cx, entity, id(FIRST + 3)).ok_or("row 3 missing")?;
+                assert_eq!(
+                    declaration.main(row),
+                    px(20.0),
+                    "wheel over the pin scrolls"
+                );
+                events.borrow_mut().clear();
+                // Row 4 spans 40..60, then scrolls to 20..40, partly under the 0..30 pin.
+                cx.simulate_mouse_down(
+                    declaration.at(45.0),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                declaration.wheel(cx, 20.0);
+                let row = painted(cx, entity, id(FIRST + 4)).ok_or("row 4 missing")?;
+                assert_eq!(declaration.main(row), px(20.0));
+                cx.simulate_mouse_up(
+                    declaration.at(25.0),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                assert_eq!(presses(&events), Vec::new(), "release under the pin");
+                cx.simulate_mouse_down(
+                    declaration.at(35.0),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_up(
+                    declaration.at(35.0),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                assert_eq!(
+                    presses(&events),
+                    vec![id(FIRST + 4)],
+                    "uncovered row presses"
+                );
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_list_without_metadata_paints_identically() -> TestResult {
+    for base in axes_and_modes() {
+        let declaration = Measured {
+            sticky: None,
+            ..base
+        };
+        let events = Rc::new(RefCell::new(Vec::new()));
+        with_measured(declaration, 2.0, &events, |cx, entity| {
+            declaration.wheel(cx, 40.0);
+            let scene = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, _| format!("{:?}", window.painted_quads()))
+            };
+            let before = scene(cx);
+            let target = press_target(cx, entity, declaration.at(10.0));
+            assert!(target.is_some());
+            commit(
+                cx,
+                entity,
+                vec![Op::Patch {
+                    id: id(LIST),
+                    props: tansy_core::PropsPatch {
+                        list: Some(Box::new(tansy_core::Patch::Set(
+                            Measured {
+                                sticky: Some(false),
+                                ..declaration
+                            }
+                            .config()?,
+                        ))),
+                        ..tansy_core::PropsPatch::default()
+                    },
+                }],
+            )?;
+            settle(cx, entity)?;
+            assert_eq!(before, scene(cx));
+            assert_eq!(target, press_target(cx, entity, declaration.at(10.0)));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}

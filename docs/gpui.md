@@ -1214,9 +1214,13 @@ occupancy for ordinary-row reveals; gap-aware Tab order remains its responsibili
 S12 must publish one header identity with these transformed bounds and clipping;
 this stage creates no accessibility node or duplicate identity and does not change
 the separate accessibility geometry traversal. Measured lists (SEC-6) publish the
-same placement and take the same overlay path; their paint and hit tests are a
-follow-up (SEC-7M). Do not ship the sticky public API until focus/reveal and
-accessibility integration are complete.
+same placement and take the same overlay path, with no measured-specific paint or
+hit code (SEC-7M). Their tests cover mounted and windowed lists on both axes: one
+paint at the pinned origin while the natural row is visible, push-up by a measured
+successor, inert placeholders sized by the estimate or remembered extent, a corrected
+extent painted in the commit's frame, header hits, wheel and press identity, and an
+unchanged scene without sticky metadata. Do not ship the sticky public API until
+focus/reveal and accessibility integration are complete.
 
 Sticky paint keeps the ordinary traversal context unchanged: a dedicated pinned
 visit interprets its parent origin as absolute for that header alone, and neither
