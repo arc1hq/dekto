@@ -4561,6 +4561,8 @@ fn report_placement_benchmarks() -> Result<()> {
         report_menu_keys(true, false)
     } else if std::env::args().any(|argument| argument == "--menu-typeahead-text-only") {
         report_menu_keys(true, true)
+    } else if std::env::args().any(|argument| argument == "--menu-open-only") {
+        report_menu_open()
     } else {
         report_position()
     }
@@ -4719,6 +4721,167 @@ fn report_menu_keys(type_ahead: bool, text_children: bool) -> Result<()> {
     Ok(())
 }
 
+/// A hidden 1,000-item menu-navigation popover over a `ScrollView`, last item checked.
+fn menu_open_ops(
+    root: tansy_core::NodeId,
+    initial_focus: tansy_core::PopoverInitialFocus,
+    items: usize,
+) -> Result<Vec<tansy_core::Op>> {
+    use tansy_core::{
+        Accessibility, AccessibilityRole, AccessibilityState, Checked, Finite, Kind, Layer, Length,
+        NonNegative, Op, PopoverAlign, PopoverAnchor, PopoverLayer, PopoverNavigation, PopoverSide,
+        Props, Scroll, Style,
+    };
+    let sized = |height| -> Result<Style> {
+        Ok(Style {
+            width: Some(Length::Points(NonNegative::new(150.0)?)),
+            height: Some(Length::Points(NonNegative::new(height)?)),
+            shrink: Some(NonNegative::ZERO),
+            ..Style::default()
+        })
+    };
+    let menu = shapes::node(1_000_000)?;
+    let viewport = shapes::node(1_000_001)?;
+    let mut ops = vec![
+        Op::Create {
+            id: menu,
+            kind: Kind::View(Props {
+                focusable: true,
+                hidden: true,
+                style: sized(200.0)?.into(),
+                layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                    anchor: PopoverAnchor::Point([Finite::new(20.0)?; 2]),
+                    side: PopoverSide::Bottom,
+                    align: PopoverAlign::Start,
+                    offset: NonNegative::ZERO,
+                    match_width: false,
+                    navigation: PopoverNavigation::Menu,
+                    initial_focus,
+                }))),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: root,
+            child: menu,
+        },
+        Op::Create {
+            id: viewport,
+            kind: Kind::View(Props {
+                scroll: Scroll::Vertical,
+                style: sized(200.0)?.into(),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: menu,
+            child: viewport,
+        },
+    ];
+    for index in 0..items {
+        let item = shapes::node(1_000_002 + index)?;
+        let declared = Accessibility {
+            role: Some(AccessibilityRole::MenuItemRadio),
+            state: AccessibilityState {
+                checked: Some(if index + 1 == items {
+                    Checked::True
+                } else {
+                    Checked::False
+                }),
+                ..AccessibilityState::default()
+            },
+            ..Accessibility::default()
+        };
+        ops.extend([
+            Op::Create {
+                id: item,
+                kind: Kind::View(Props {
+                    focusable: true,
+                    press: true,
+                    accessibility: Some(Box::new(declared)),
+                    style: sized(20.0)?.into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: viewport,
+                child: item,
+            },
+        ]);
+    }
+    Ok(ops)
+}
+
+/// Keyboard opens of a 1,000-item menu in a `ScrollView` whose last item is checked.
+/// `open` times the commit that unhides the menu, which runs the initial-focus step,
+/// and the one frame Headless draws for it, which reveals the target. The `first` rows
+/// open the same menu with the default initial focus, so the difference between the
+/// two `open` rows bounds the cost of the checked scan.
+fn report_menu_open() -> Result<()> {
+    use tansy_core::{
+        Batch, Modifiers, Op, PROTOCOL_VERSION, Patch, PopoverInitialFocus, PropsPatch,
+    };
+    const ITEMS: usize = 1000;
+    let hide = |node, hidden| Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![Op::Patch {
+            id: node,
+            props: PropsPatch {
+                hidden: Patch::Set(hidden),
+                ..PropsPatch::default()
+            },
+        }],
+    };
+    let menu = shapes::node(1_000_000)?;
+    let first_item = shapes::node(1_000_002)?.get();
+    println!("menu_open,items,initial_focus,metric,median_ms,p95_ms,samples");
+    for (initial_focus, name) in [
+        (PopoverInitialFocus::Checked, "checked_last"),
+        (PopoverInitialFocus::First, "first"),
+    ] {
+        let mut native = Headless::new()?;
+        let ops = menu_open_ops(native.root(), initial_focus, ITEMS)?;
+        native.handle().submit(Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        })?;
+        native.apply_next()?;
+        // Any key-down records keyboard modality; nothing presses the pointer later.
+        native.key("shift", Modifiers::default(), true, false);
+        native.key("shift", Modifiers::default(), false, false);
+        let mut samples = Vec::new();
+        let mut focused = None;
+        for index in 0..220 {
+            native.handle().submit(hide(menu, false))?;
+            let start = Instant::now();
+            native.apply_next()?;
+            let opened = start.elapsed();
+            if index == 0 {
+                focused = native.take_events().iter().find_map(|event| {
+                    (event.kind == tansy_core::EventKind::Focus)
+                        .then(|| event.node.get() - first_item)
+                });
+            }
+            native.take_events();
+            native.handle().submit(hide(menu, true))?;
+            native.apply_next()?;
+            native.take_events();
+            if index >= 20 {
+                samples.push(opened);
+            }
+        }
+        let (median, p95) = quantiles(&mut samples)?;
+        println!(
+            "menu_open,{ITEMS},{name},open,{median:.6},{p95:.6},{}",
+            samples.len()
+        );
+        // The open's focus target, as an item index, so a run shows which rule applied.
+        let focused = focused.ok_or("the open focused nothing")?;
+        println!("menu_open,{ITEMS},{name},focused_item,{focused},{focused},1");
+    }
+    Ok(())
+}
+
 fn placement_benchmark_requested() -> bool {
     std::env::args().any(|argument| {
         matches!(
@@ -4728,6 +4891,7 @@ fn placement_benchmark_requested() -> bool {
                 | "--menu-keys-only"
                 | "--menu-typeahead-only"
                 | "--menu-typeahead-text-only"
+                | "--menu-open-only"
         )
     })
 }

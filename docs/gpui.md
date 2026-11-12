@@ -1634,3 +1634,28 @@ Text child containing raw text, as emitted by Menu.Item. Both discard 200 warm-u
 and report median/p95 for 1,000 samples, excluding the subsequent layout/paint
 frame. MENU-S5R compares both shapes against the MENU-S5 delivery, so both sides
 perform type-ahead search.
+
+## Menu initial focus on the checked item (PICK-P3b)
+
+`initial_focus: "checked"` runs inside MENU-S4's initial-focus step in
+`settle_modal_focus` (`retained/focus.rs`), which runs when a `"menu"` popover becomes
+the topmost blocking layer and no restored return target is eligible. `checked_item`
+walks the layer's descendants in pre-order with the same `next` link walk the arrow keys
+use, so hidden and closed-layer subtrees are skipped, and returns the first node that
+`can_focus` and declares `accessibility.state.checked == true` (any role; `mixed` does
+not count; the layer itself is not an item). The walk stops at the first match and
+allocates nothing. When it finds an item, that item takes focus for both modalities;
+`last_input` still decides focus-visible (visible after a keyboard open, not after a
+pointer open) and the step sets `focus.reveal` as before, so the next layout scrolls the
+item into view in every scroll ancestor. When it finds none, or the field is `"first"`,
+the MENU-S4 rules apply unchanged. `"tab"` popovers never reach this branch. Nothing
+waits on JS: the focus, ring and reveal are native, and the queued focus event is only
+a notification.
+
+A checked item inside a virtualised List row that JS has not mounted is not found,
+because the walk visits mounted nodes only; the menu then opens by the `"first"` rules.
+
+`render_timing --menu-open-only` opens a 1,000-item menu in a ScrollView by keyboard,
+with the last item checked, by unhiding the layer; each sample is the commit plus the
+one frame Headless draws for it. A same-run row opens the same menu with `"first"`, and
+a `focused_item` row records which item each open focused.

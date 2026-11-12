@@ -234,11 +234,13 @@ impl Renderer {
             && let Some(menu) = self.menu_scope()
         {
             let keyboard = self.focus.last_input == LastInput::Keyboard;
-            let target = if keyboard {
-                self.menu_destination(tree, menu, "home")
-            } else {
-                Some(menu).filter(|id| self.eligible(tree, *id))
-            };
+            let target = self.checked_item(tree, menu).or_else(|| {
+                if keyboard {
+                    self.menu_destination(tree, menu, "home")
+                } else {
+                    Some(menu).filter(|id| self.eligible(tree, *id))
+                }
+            });
             self.change_focus(tree, target, keyboard);
             self.focus.reveal = target;
             return;
@@ -362,6 +364,30 @@ impl Renderer {
                 return true;
             }
         }
+    }
+
+    /// The item an `initial_focus: "checked"` menu opens on: the first descendant of
+    /// the layer, in pre-order, that can take focus and declares `checked: true`.
+    /// `menu` is the topmost blocking layer, so it is shown and `next` skipping
+    /// hidden subtrees makes every visited node shown. The walk stops at the first
+    /// match and allocates nothing. The layer itself is not an item, as for arrows.
+    fn checked_item(&self, tree: &Tree, menu: NodeId) -> Option<NodeId> {
+        let root = super::live(tree, menu);
+        let Some(state) = self.popovers.get(&menu) else {
+            unreachable!("`menu_scope` names a registered popover");
+        };
+        if state.declaration.initial_focus != tansy_core::PopoverInitialFocus::Checked {
+            return None;
+        }
+        let mut cursor = next(root, root);
+        while cursor.id() != menu {
+            if can_focus(cursor) && declares_checked(cursor) {
+                debug_assert!(self.eligible(tree, cursor.id()));
+                return Some(cursor.id());
+            }
+            cursor = next(cursor, root);
+        }
+        None
     }
 
     /// Real pointer motion shares the menu's single focus highlight with keys.
@@ -866,6 +892,13 @@ pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
             .is_some_and(|props| props.focusable && !props.hidden && !super::layer_closed(props))
 }
 
+/// Whether `node`'s declared accessibility state is `checked: true`; `mixed` is not.
+fn declares_checked(node: NodeRef<'_>) -> bool {
+    props(node)
+        .and_then(|props| props.accessibility.as_deref())
+        .is_some_and(|declared| declared.state.checked == Some(tansy_core::Checked::True))
+}
+
 /// Includes the ancestor itself, so reverse traversal stops before focusing the list.
 pub(super) fn descendant_of(mut node: NodeRef<'_>, ancestor: NodeId) -> bool {
     loop {
@@ -878,3 +911,7 @@ pub(super) fn descendant_of(mut node: NodeRef<'_>, ancestor: NodeId) -> bool {
         node = parent;
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/menu_checked.rs"]
+mod menu_checked_tests;

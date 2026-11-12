@@ -768,7 +768,11 @@ Optional fields (absence selects the default):
   declared `state.checked` is `true`, after a keyboard or a pointer open, and falls back
   to the `first` rules when there is none; `first` keeps the menu's own open rules.
   With `navigation: "tab"` it decodes and is stored without effect, so the decoder has
-  no cross-field rule. Native behaviour follows in a later stage.
+  no cross-field rule. Native applies it when the menu becomes the topmost blocking
+  layer: the first such node in pre-order inside the layer (hidden and unfocusable
+  items are skipped; `mixed` is not `true`) takes focus, with focus-visible after a
+  keyboard open and without it after a pointer open, and is revealed in its scroll
+  ancestors as Tab reveals; Up/Down then move from it.
 
 Null anywhere, missing anchor, empty/multiple/unknown anchor keys, malformed point
 tuples, nonfinite or out-of-range coordinates/offset, negative offset, unknown enum
@@ -1645,11 +1649,12 @@ most 4096 UTF-8 bytes, empty equals absence, charged to both text budgets like l
 and hints, patched with the whole declaration, and reported by the new
 `NodeChange::tooltip` flag, set with `accessibility` only when the retained tooltip text
 changes. JS adds the `tooltip` prop to every component that takes accessibility props.
-Native tooltip display and its accessibility mapping follow separately. For the
+Natives publish tooltips to accessibility (TIP-T4); native tooltip display follows
+separately. For the
 Picker, v25 also adds the `combobox` role; the optional `value` object
 `{"text": STRING}` in the `accessibility` declaration, whose text has the label rules
 (4096-byte cap checked before copying, empty equals absence, both text budgets, restored
 on rollback) and whose changes set `NodeChange::accessibility` only; and the popover's
 closed `initial_focus` enum, `first` (default) or `checked`. There is no new op, event,
-error code, change flag, Props or PropsPatch field. Native publishing of the role and
-value and the `checked` initial focus follow separately.
+error code, change flag, Props or PropsPatch field. Natives publish the role and value
+(PICK-P3a) and apply the `checked` initial focus (PICK-P3b).
