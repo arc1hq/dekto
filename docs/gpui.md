@@ -1588,3 +1588,49 @@ No GPUI focus API or JS round trip is used for item navigation. Hot paint record
 sizes remain unchanged. `render_timing --menu-keys-only` measures production native
 Up/Down dispatch with 1,000 items inside a ScrollView, excluding the resulting
 reveal/layout/paint frame; it discards 200 warm-up keys and keeps 1,000 samples.
+
+## Menu type-ahead (MENU-S5)
+
+The native key path searches only the topmost `navigation: "menu"` popover,
+before activation. Printable single-character names (including Unicode), plus
+GPUI's named `space`, append to that popover's lowercase prefix. Control, Alt,
+platform and function modifiers bypass type-ahead; Shift and repeats participate.
+Space activates when the prefix is empty or expired (a gap greater than one
+second); at exactly one second it still extends the prefix. Key-down/up events retain their
+normal routing, and a consumed Space starts no pressed state or release press.
+
+Each popover retains its prefix and previous type-ahead timestamp across commits;
+removing it drops both. The renderer captures `BackgroundExecutor` during commit
+and reads `now()` on each type-ahead key. A gap strictly greater than one second
+restarts the prefix. There is no task or timer, and tests advance the fake executor
+clock directly. Navigation, focus-visible and scroll reveal need no JS response.
+
+A forward tree-link scan begins after the focused item, wraps once, skips hidden
+subtrees and unfocusable items, and keeps focus when there is no match. Names reuse
+the list-row policy: declared accessibility label first, otherwise the existing
+512-node/4096-byte subtree summary. Comparisons stream Unicode lowercase scalars
+without allocating a folded name. Subtree prefix matching shares the summary
+writer, stops at the first mismatch or completed prefix, and reuses traversal
+storage across candidates rather than allocating a summary String per candidate.
+The prefix is capped at three times the name
+byte budget (the maximum Unicode lowercase expansion); overflow cannot match and
+stays unmatched until expiry. Subtree summary stack expansion respects the existing
+node budget rather than enqueuing every sibling. No per-key collection scales with
+the number of menu items.
+
+The tree-link scan is linear in the menu subtree's nodes. Ordinary sibling items
+have disjoint summary subtrees. Nested focusable items can overlap: with N menu
+nodes and F candidates, summaries visit at most 512F nodes and emit at most
+4096F name bytes before lowercase expansion. Each visited node can enqueue up to
+512 children, so a conservative work bound is O(N + 512²F + 4096F), still linear
+under the fixed summary caps, rather than an unbounded quadratic walk of nested
+subtrees. Pending summary storage is bounded by 512² entries and reused for the
+whole key scan.
+
+`render_timing --menu-typeahead-only` dispatches a nonmatching printable key over
+1,000 labelled items in a ScrollView, forcing one complete native scan per key.
+`--menu-typeahead-text-only` uses 1,000 unlabelled focusable Views, each with one
+Text child containing raw text, as emitted by Menu.Item. Both discard 200 warm-ups
+and report median/p95 for 1,000 samples, excluding the subsequent layout/paint
+frame. MENU-S5R compares both shapes against the MENU-S5 delivery, so both sides
+perform type-ahead search.

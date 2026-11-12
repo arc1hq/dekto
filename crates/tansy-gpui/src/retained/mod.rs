@@ -532,6 +532,7 @@ impl Renderer {
 
     /// Captures the executor clock and motion preference before applying layer changes.
     pub(crate) fn prepare_modal_commit(&mut self, cx: &gpui::App) {
+        self.focus.executor = Some(cx.background_executor().clone());
         self.animation.prepare_modal_commit(cx);
     }
 

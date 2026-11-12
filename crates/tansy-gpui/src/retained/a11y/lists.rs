@@ -534,8 +534,66 @@ pub(super) enum Scope {
 /// `MAX_SUMMARY_NODES` nodes are visited and the result is cut at a character
 /// boundary to `MAX_ACCESSIBILITY_TEXT_BYTES`.
 pub(super) fn summary(tree: &Tree, root: NodeRef<'_>, scope: Scope) -> String {
-    let mut text = Summary::default();
-    let mut pending = vec![(root, false)];
+    let mut result = String::new();
+    let mut text = Summary::new(|piece: &str| {
+        result.push_str(piece);
+        true
+    });
+    walk_summary(tree, root, scope, &mut text, &mut Vec::new());
+    result
+}
+
+/// Reuses traversal storage across candidates and stops as soon as a prefix is decided.
+pub(in crate::retained) struct PrefixSearch<'tree> {
+    pending: Vec<(NodeRef<'tree>, bool)>,
+}
+
+impl<'tree> PrefixSearch<'tree> {
+    /// Starts a scan with storage that grows only to the bounded traversal demand.
+    pub(in crate::retained) fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+        }
+    }
+
+    /// Matches the lowercase prefix against exactly the bounded subtree summary.
+    pub(in crate::retained) fn matches(
+        &mut self,
+        tree: &'tree Tree,
+        root: NodeRef<'tree>,
+        prefix: &str,
+    ) -> bool {
+        if prefix.is_empty() {
+            return true;
+        }
+        let mut remaining = prefix.chars().peekable();
+        let mut matched = true;
+        let mut text = Summary::new(|piece: &str| {
+            for character in piece.chars().flat_map(char::to_lowercase) {
+                if remaining.next() != Some(character) {
+                    matched = false;
+                    return false;
+                }
+                if remaining.peek().is_none() {
+                    return false;
+                }
+            }
+            true
+        });
+        walk_summary(tree, root, Scope::Subtree, &mut text, &mut self.pending);
+        matched && remaining.next().is_none()
+    }
+}
+
+fn walk_summary<'tree>(
+    tree: &'tree Tree,
+    root: NodeRef<'tree>,
+    scope: Scope,
+    text: &mut Summary<impl FnMut(&str) -> bool>,
+    pending: &mut Vec<(NodeRef<'tree>, bool)>,
+) {
+    pending.clear();
+    pending.push((root, false));
     let mut visits = 0;
     while let Some((node, inline)) = pending.pop() {
         visits += 1;
@@ -581,13 +639,18 @@ pub(super) fn summary(tree: &Tree, root: NodeRef<'_>, scope: Scope) -> String {
         if paragraph && !inline {
             text.separate();
         }
+        // Nodes beyond the visit budget cannot contribute; retain only the earliest
+        // children rather than allocating a stack proportional to sibling count.
+        let start = pending.len();
         pending.extend(
             node.children()
-                .rev()
+                .take(MAX_SUMMARY_NODES - visits)
                 .map(|child| (child, inline || paragraph)),
         );
+        // `start` was the length before extending, so it remains a valid boundary.
+        #[allow(clippy::indexing_slicing)]
+        pending[start..].reverse();
     }
-    text.text
 }
 
 /// Whether `node` is a control that publishes as its own element: a field or slider,
@@ -627,22 +690,33 @@ fn is_control(node: NodeRef<'_>) -> bool {
 }
 
 /// A summary under construction, never longer than `MAX_ACCESSIBILITY_TEXT_BYTES`.
-#[derive(Default)]
-struct Summary {
-    text: String,
+struct Summary<Emit> {
+    emit: Emit,
+    bytes: usize,
+    stopped: bool,
     /// A separator is owed before the next non-empty piece.
     separate: bool,
     /// A piece did not fit, so nothing after it may be added.
     cut: bool,
 }
 
-impl Summary {
+impl<Emit: FnMut(&str) -> bool> Summary<Emit> {
+    fn new(emit: Emit) -> Self {
+        Self {
+            emit,
+            bytes: 0,
+            stopped: false,
+            separate: false,
+            cut: false,
+        }
+    }
+
     fn full(&self) -> bool {
-        self.cut || self.text.len() >= MAX_ACCESSIBILITY_TEXT_BYTES
+        self.stopped || self.cut || self.bytes >= MAX_ACCESSIBILITY_TEXT_BYTES
     }
 
     fn separate(&mut self) {
-        self.separate = !self.text.is_empty();
+        self.separate = self.bytes != 0;
     }
 
     fn block(&mut self, piece: &str) {
@@ -659,7 +733,7 @@ impl Summary {
         }
         let separator = std::mem::take(&mut self.separate);
         let room = MAX_ACCESSIBILITY_TEXT_BYTES
-            .saturating_sub(self.text.len())
+            .saturating_sub(self.bytes)
             .saturating_sub(usize::from(separator));
         let end = piece.floor_char_boundary(room.min(piece.len()));
         self.cut = end < piece.len();
@@ -667,13 +741,18 @@ impl Summary {
             return;
         }
         if separator {
-            self.text.push(' ');
+            self.stopped = !(self.emit)(" ");
+            self.bytes += 1;
+            if self.stopped {
+                return;
+            }
         }
-        self.text.push_str(
+        self.stopped = !(self.emit)(
             piece
                 .get(..end)
                 .unwrap_or_else(|| unreachable!("a char boundary")),
         );
+        self.bytes += end;
     }
 }
 
@@ -695,12 +774,37 @@ mod tests {
     }
 
     fn summarized(tree: &Tree) -> String {
-        summary(
-            tree,
-            tree.get(id(65_536))
-                .unwrap_or_else(|| unreachable!("test row")),
-            Scope::Subtree,
-        )
+        let root = tree
+            .get(id(65_536))
+            .unwrap_or_else(|| unreachable!("test row"));
+        let result = summary(tree, root, Scope::Subtree);
+        let folded = result
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect::<String>();
+        let mut search = PrefixSearch::new();
+        for boundary in folded
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([folded.len()])
+        {
+            let prefix = folded
+                .get(..boundary)
+                .unwrap_or_else(|| unreachable!("char boundary"));
+            assert!(search.matches(tree, root, prefix), "prefix {prefix:?}");
+            assert!(!search.matches(tree, root, &format!("{prefix}\0")));
+        }
+        result
+    }
+
+    #[test]
+    fn summary_prefixes_cross_lowercase_expansions_and_paragraph_separators() {
+        let mut ops = create(65_536, Kind::View(Props::default()), 0);
+        ops.extend(create(65_537, Kind::Text(Props::default()), 65_536));
+        ops.extend(create(65_538, Kind::Raw("İSTANBUL".into()), 65_537));
+        ops.extend(create(65_539, Kind::Text(Props::default()), 65_536));
+        ops.extend(create(65_540, Kind::Raw("Über".into()), 65_539));
+        assert_eq!(summarized(&tree(ops)), "İSTANBUL Über");
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub(super) enum LastInput {
 #[derive(Default)]
 pub(super) struct Focus {
     pub(super) last_input: LastInput,
+    pub(super) executor: Option<gpui::BackgroundExecutor>,
     pub(super) target: Option<NodeId>,
     pub(super) visible: bool,
     pub(super) inactive: bool,
@@ -295,6 +296,70 @@ impl Renderer {
             }
             if cursor.id() == start {
                 return None;
+            }
+        }
+    }
+
+    /// Consumes printable menu keys before Space can start activation.
+    fn menu_type_ahead(&mut self, tree: &Tree, name: &str, modifiers: Modifiers) -> bool {
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return false;
+        }
+        let Some(menu) = self.menu_scope() else {
+            return false;
+        };
+        let mut characters = name.chars();
+        let character = if name == "space" {
+            ' '
+        } else if let Some(character) = characters
+            .next()
+            .filter(|character| !character.is_control())
+        {
+            if characters.next().is_some() {
+                return false;
+            }
+            character
+        } else {
+            return false;
+        };
+        let Some(executor) = &self.focus.executor else {
+            return false;
+        };
+        let now = executor.now();
+        let Some(state) = self.popovers.get_mut(&menu) else {
+            return false;
+        };
+        state.type_ahead.expire(now);
+        if character == ' ' && state.type_ahead.prefix.is_empty() {
+            return false;
+        }
+        state.type_ahead.append(character, now);
+        let prefix = &state.type_ahead.prefix;
+        if state.type_ahead.overflow {
+            return true;
+        }
+        let root = super::live(tree, menu);
+        let start = self
+            .focus
+            .target
+            .and_then(|id| tree.get(id))
+            .filter(|node| descendant_of(*node, menu))
+            .unwrap_or(root);
+        let mut cursor = start;
+        let mut search = super::a11y::PrefixSearch::new();
+        loop {
+            cursor = next(cursor, root);
+            if cursor.id() != menu
+                && can_focus(cursor)
+                && super::a11y::navigation_name_matches(tree, cursor, prefix, &mut search)
+            {
+                let destination = Some(cursor.id());
+                self.change_focus(tree, destination, true);
+                self.focus.reveal = destination;
+                return true;
+            }
+            if cursor.id() == start.id() {
+                return true;
             }
         }
     }
@@ -674,7 +739,9 @@ impl Renderer {
                     kind: EventKind::RequestClose,
                 });
             }
-            // MENU-S5: printable-key type-ahead belongs before activation.
+            if self.menu_type_ahead(tree, name, modifiers) {
+                return;
+            }
             if let Some(menu) = self.menu_scope()
                 && matches!(name, "up" | "down" | "home" | "end")
             {

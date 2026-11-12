@@ -885,7 +885,13 @@ Native focus and keyboard behavior follows these rules.
   and Up last. Home/End select first/last. Repeats move too. These keys make focus
   visible and reveal the target through scroll ancestors. Tab/Shift+Tab and
   Left/Right do no menu traversal, while key events still reach the focused node.
-  Enter/Space retain activation below. Real pointer movement inside the placed box
+  Printable key-downs without Control/Alt/platform/function append to a per-popover
+  type-ahead buffer; more than 1 s since its previous key on the executor clock
+  restarts it (no timer). Search starts after focus and wraps, choosing the first
+  focusable item whose declared label, else bounded subtree text (512 nodes,
+  4096 bytes), has the case-insensitive prefix; no match preserves focus. Space
+  extends a non-empty, unexpired buffer, otherwise activates as below; Enter retains
+  activation below. Real pointer movement inside the placed box
   focuses the innermost focusable hit ancestor with focus-visible, or the focusable
   layer over padding/separators. Leaving preserves focus. Layout re-hover does not
   move focus. One item boundary crossing emits at most one blur/focus pair. Closing

@@ -3135,3 +3135,25 @@ pub mod measurement {
         }
     }
 }
+
+/// Reusable bounded summary traversal storage for one menu scan.
+pub(super) use lists::PrefixSearch;
+
+/// Menu search uses the same declared name or bounded subtree text as list rows.
+pub(super) fn navigation_name_matches<'tree>(
+    tree: &'tree Tree,
+    node: tansy_core::NodeRef<'tree>,
+    prefix: &str,
+    search: &mut PrefixSearch<'tree>,
+) -> bool {
+    if let Some(label) = props(node)
+        .and_then(|props| props.accessibility.as_deref())
+        .and_then(|declaration| declaration.label.as_ref())
+    {
+        let mut folded = label.as_str().chars().flat_map(char::to_lowercase);
+        return prefix
+            .chars()
+            .all(|character| folded.next() == Some(character));
+    }
+    search.matches(tree, node, prefix)
+}

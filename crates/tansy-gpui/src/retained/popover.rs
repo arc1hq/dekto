@@ -9,12 +9,14 @@ pub(super) struct State {
     pub(super) valid: bool,
     pub(super) width: f32,
     pub(super) window: Size<f32>,
+    pub(super) type_ahead: TypeAhead,
 }
 
 impl State {
     /// Preserves layout inputs while refreshing the committed declaration and validity.
     pub(super) fn new(declaration: PopoverLayer, valid: bool, previous: Option<&Self>) -> Self {
         Self {
+            type_ahead: previous.map_or_else(TypeAhead::default, |state| state.type_ahead.clone()),
             declaration,
             valid,
             width: previous.map_or(0.0, |state| state.width),
@@ -202,4 +204,37 @@ thread_local! {
     pub(super) static VALIDATION_STEPS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
+}
+
+/// Bounded lowercase prefix; overflow cannot match any bounded accessible name.
+#[derive(Clone, Default)]
+pub(super) struct TypeAhead {
+    pub(super) prefix: String,
+    pub(super) overflow: bool,
+    previous: Option<std::time::Instant>,
+}
+
+impl TypeAhead {
+    /// Clears stale input before deciding whether Space extends or activates.
+    pub(super) fn expire(&mut self, now: std::time::Instant) {
+        if self.previous.is_some_and(|previous| {
+            now.duration_since(previous) > std::time::Duration::from_secs(1)
+        }) {
+            self.prefix.clear();
+            self.overflow = false;
+        }
+    }
+
+    pub(super) fn append(&mut self, character: char, now: std::time::Instant) {
+        self.expire(now);
+        self.previous = Some(now);
+        for lower in character.to_lowercase() {
+            // A Unicode lowercase mapping has at most three scalars per input scalar.
+            if self.prefix.len() + lower.len_utf8() > 3 * tansy_core::MAX_ACCESSIBILITY_TEXT_BYTES {
+                self.overflow = true;
+            } else if !self.overflow {
+                self.prefix.push(lower);
+            }
+        }
+    }
 }

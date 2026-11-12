@@ -4556,18 +4556,22 @@ fn report_placement_benchmarks() -> Result<()> {
     if std::env::args().any(|argument| argument == "--popover-only") {
         report_popovers()
     } else if std::env::args().any(|argument| argument == "--menu-keys-only") {
-        report_menu_keys()
+        report_menu_keys(false, false)
+    } else if std::env::args().any(|argument| argument == "--menu-typeahead-only") {
+        report_menu_keys(true, false)
+    } else if std::env::args().any(|argument| argument == "--menu-typeahead-text-only") {
+        report_menu_keys(true, true)
     } else {
         report_position()
     }
 }
 
 /// Isolates native dispatch from the reveal/layout/paint frame it requests.
-fn report_menu_keys() -> Result<()> {
+fn menu_key_window(text_children: bool) -> Result<Headless> {
     use tansy_core::{
-        Batch, Finite, Kind, Layer, Length, Modifiers, NonNegative, Op, PROTOCOL_VERSION,
-        PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation,
-        PopoverSide, Props, Scroll, Style,
+        Batch, Finite, Kind, Layer, Length, NonNegative, Op, PROTOCOL_VERSION, PopoverAlign,
+        PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props,
+        Scroll, Style,
     };
     let mut native = Headless::new()?;
     let menu = shapes::node(1_000_000)?;
@@ -4616,13 +4620,20 @@ fn report_menu_keys() -> Result<()> {
         },
     ];
     for index in 0..1000 {
-        let item = shapes::node(1_000_002 + index)?;
+        let item = shapes::node(1_000_002 + index * 3)?;
+        let label = tansy_core::AccessibilityText::new(format!("Item {index}"))?;
         ops.extend([
             Op::Create {
                 id: item,
                 kind: Kind::View(Props {
                     focusable: true,
                     press: true,
+                    accessibility: (!text_children).then(|| {
+                        Box::new(tansy_core::Accessibility {
+                            label: label.clone(),
+                            ..tansy_core::Accessibility::default()
+                        })
+                    }),
                     style: sized(20.0)?.into(),
                     ..Props::default()
                 }),
@@ -4632,25 +4643,77 @@ fn report_menu_keys() -> Result<()> {
                 child: item,
             },
         ]);
+        if text_children {
+            append_menu_text(&mut ops, item, index)?;
+        }
     }
     native.handle().submit(Batch {
         version: PROTOCOL_VERSION,
         ops,
     })?;
     native.apply_next()?;
+    Ok(native)
+}
+
+/// Mirrors Menu.Item's Text child without a declared accessibility label.
+fn append_menu_text(
+    ops: &mut Vec<tansy_core::Op>,
+    item: tansy_core::NodeId,
+    index: usize,
+) -> Result<()> {
+    use tansy_core::{Kind, Op, Props};
+    let text = shapes::node(1_000_003 + index * 3)?;
+    let raw = shapes::node(1_000_004 + index * 3)?;
+    ops.extend([
+        Op::Create {
+            id: text,
+            kind: Kind::Text(Props::default()),
+        },
+        Op::Append {
+            parent: item,
+            child: text,
+        },
+        Op::Create {
+            id: raw,
+            kind: Kind::Raw(format!("Item {index}")),
+        },
+        Op::Append {
+            parent: text,
+            child: raw,
+        },
+    ]);
+    Ok(())
+}
+
+/// Measures one production key dispatch, excluding the subsequent reveal frame.
+fn report_menu_keys(type_ahead: bool, text_children: bool) -> Result<()> {
+    let mut native = menu_key_window(text_children)?;
     let mut samples = Vec::new();
     for index in 0..1200 {
-        let name = if index % 200 < 100 { "down" } else { "up" };
-        let elapsed = native.timed_key_down(name, Modifiers::default());
+        let name = if type_ahead {
+            "z"
+        } else if index % 200 < 100 {
+            "down"
+        } else {
+            "up"
+        };
+        let elapsed = native.timed_key_down(name, tansy_core::Modifiers::default());
         native.take_events();
         if index >= 200 {
             samples.push(elapsed);
         }
     }
     let (median, p95) = quantiles(&mut samples)?;
-    println!("menu_keys,items,metric,median_ms,p95_ms,samples");
+    let shape = if text_children {
+        "menu_typeahead_text"
+    } else if type_ahead {
+        "menu_typeahead"
+    } else {
+        "menu_keys"
+    };
+    println!("shape,items,metric,median_ms,p95_ms,samples");
     println!(
-        "menu_keys,1000,native_dispatch,{median:.6},{p95:.6},{}",
+        "{shape},1000,native_dispatch,{median:.6},{p95:.6},{}",
         samples.len()
     );
     Ok(())
@@ -4660,7 +4723,11 @@ fn placement_benchmark_requested() -> bool {
     std::env::args().any(|argument| {
         matches!(
             argument.as_str(),
-            "--position-only" | "--popover-only" | "--menu-keys-only"
+            "--position-only"
+                | "--popover-only"
+                | "--menu-keys-only"
+                | "--menu-typeahead-only"
+                | "--menu-typeahead-text-only"
         )
     })
 }
