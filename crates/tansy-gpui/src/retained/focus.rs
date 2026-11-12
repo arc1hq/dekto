@@ -5,6 +5,14 @@ use crate::overlay::State;
 use std::collections::HashMap;
 use tansy_core::{Event, EventKind, Key, Modifiers, NodeId, NodeRef, Tree};
 
+/// Controls retain editing/value keys when embedded in menus.
+fn is_editing_control(node: NodeRef<'_>) -> bool {
+    matches!(
+        node.kind(),
+        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_) | tansy_core::Kind::Slider(_))
+    )
+}
+
 /// One Tab waiting for JS to mount a logical row; never a queue of keystrokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingTraversal {
@@ -98,10 +106,7 @@ pub(super) struct Focus {
 /// neither a `TextInput`, where both keys enter text (Enter submits, Space types a
 /// space), nor a Slider, which only adjusts its value from the keyboard.
 fn activates(node: NodeRef<'_>) -> bool {
-    !matches!(
-        node.kind(),
-        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_) | tansy_core::Kind::Slider(_))
-    ) && props(node).is_some_and(|props| props.press)
+    !is_editing_control(node) && props(node).is_some_and(|props| props.press)
 }
 
 impl Focus {
@@ -304,7 +309,16 @@ impl Renderer {
 
     /// Consumes printable menu keys before Space can start activation.
     fn menu_type_ahead(&mut self, tree: &Tree, name: &str, modifiers: Modifiers) -> bool {
-        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        if self
+            .focus
+            .target
+            .and_then(|id| tree.get(id))
+            .is_some_and(is_editing_control)
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+        {
             return false;
         }
         let Some(menu) = self.menu_scope() else {
@@ -720,7 +734,7 @@ impl Renderer {
         moved_lists
     }
 
-    /// Processes a native keystroke without consulting JS.
+    /// Processes a native keystroke; returns whether menu handling consumed it.
     pub(crate) fn key(
         &mut self,
         tree: &Tree,
@@ -728,7 +742,7 @@ impl Renderer {
         modifiers: Modifiers,
         down: bool,
         repeat: bool,
-    ) {
+    ) -> bool {
         let key = Key::new(name.to_owned()).ok();
         if down {
             self.focus.last_input = LastInput::Keyboard;
@@ -766,14 +780,19 @@ impl Renderer {
                 });
             }
             if self.menu_type_ahead(tree, name, modifiers) {
-                return;
+                return true;
             }
             if let Some(menu) = self.menu_scope()
-                && matches!(name, "up" | "down" | "home" | "end")
+                && (matches!(name, "up" | "down")
+                    || (matches!(name, "home" | "end")
+                        && !target
+                            .and_then(|id| tree.get(id))
+                            .is_some_and(is_editing_control)))
             {
                 let destination = self.menu_destination(tree, menu, name);
                 self.change_focus(tree, destination, true);
                 self.focus.reveal = destination;
+                return true;
             } else if name == "tab" {
                 if self.menu_scope().is_none() {
                     self.tab(tree, modifiers.shift);
@@ -814,6 +833,7 @@ impl Renderer {
                 self.keyboard_pressed(tree);
             }
         }
+        false
     }
 
     fn keyboard_pressed(&mut self, tree: &Tree) {

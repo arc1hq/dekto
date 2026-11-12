@@ -1218,3 +1218,117 @@ fn multiline_ime_immediate_native_composition_matches_next_paint() -> Result<(),
     );
     Ok(())
 }
+
+/// Moves the existing fixture under a popover without replacing its edit state.
+fn wrap_in_popover(field: &mut Field, navigation: tansy_core::PopoverNavigation) -> TestResult {
+    use tansy_core::{
+        Finite, Layer, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverSide,
+    };
+    const MENU: u64 = 65_538;
+    commit(
+        &mut field.cx,
+        &field.entity,
+        vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(INPUT),
+            },
+            Op::Remove {
+                parent: id(0),
+                child: id(OTHER),
+            },
+            view(
+                MENU,
+                Props {
+                    layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                        anchor: PopoverAnchor::Point([Finite::new(0.0)?; 2]),
+                        side: PopoverSide::Bottom,
+                        align: PopoverAlign::Start,
+                        offset: NonNegative::ZERO,
+                        match_width: false,
+                        navigation,
+                        initial_focus: PopoverInitialFocus::First,
+                    }))),
+                    style: sized(220.0, 100.0).into(),
+                    ..Props::default()
+                },
+            ),
+            Op::Patch {
+                id: id(OTHER),
+                props: PropsPatch {
+                    accessibility: Some(Box::new(Patch::Set(tansy_core::Accessibility {
+                        label: tansy_core::AccessibilityText::new("abc".into())?,
+                        ..tansy_core::Accessibility::default()
+                    }))),
+                    ..PropsPatch::default()
+                },
+            },
+            append(MENU, INPUT),
+            append(MENU, OTHER),
+            append(0, MENU),
+        ],
+    )?;
+    field.redraw();
+    field.take_events();
+    assert_eq!(field.focused(), Some(id(INPUT)));
+    Ok(())
+}
+
+#[test]
+fn menu_input_keeps_typing_space_and_editing_keys_but_down_only_navigates() -> TestResult {
+    let mut app = TestAppContext::single();
+    let multiline = tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 1, None)?;
+    let mut field = field(&mut app, "", |props| {
+        props.multiline = Some(multiline);
+    })?;
+    wrap_in_popover(&mut field, tansy_core::PopoverNavigation::Menu)?;
+    field.type_text("abc");
+    field.keys("space");
+    assert_eq!(field.text(), "abc ");
+    assert_eq!(field.focused(), Some(id(INPUT)));
+    field.keys("home");
+    assert_eq!(field.state().1, (0, 0));
+    assert_eq!(field.focused(), Some(id(INPUT)));
+    field.keys("end");
+    assert_eq!(field.state().1, (4, 4));
+    assert_eq!(field.focused(), Some(id(INPUT)));
+    field.keys("left backspace");
+    assert_eq!(field.text(), "ab ");
+    assert_eq!(field.state().1, (2, 2));
+    let before = field.state();
+    field.take_events();
+    field.keys("down");
+    assert_eq!(field.state(), before);
+    assert_eq!(field.focused(), None);
+    assert!(
+        field
+            .take_events()
+            .iter()
+            .any(|event| event.node == id(OTHER) && matches!(event.kind, EventKind::Focus))
+    );
+    field.keys("up");
+    assert_eq!(field.focused(), Some(id(INPUT)));
+    field.keys("up");
+    assert_eq!(field.focused(), None);
+    assert_eq!(field.state(), before);
+    Ok(())
+}
+
+#[test]
+fn input_keys_outside_menu_keep_existing_defaults() -> TestResult {
+    for popover in [false, true] {
+        let mut app = TestAppContext::single();
+        let mut field = field(&mut app, "", |_| {})?;
+        if popover {
+            wrap_in_popover(&mut field, tansy_core::PopoverNavigation::Tab)?;
+        }
+        field.type_text("abc");
+        field.keys("space home right delete end backspace");
+        assert_eq!(field.text(), "ac");
+        assert_eq!(field.state().1, (2, 2));
+        assert_eq!(field.focused(), Some(id(INPUT)));
+        field.keys("tab");
+        assert_eq!(field.focused(), None);
+    }
+    Ok(())
+}

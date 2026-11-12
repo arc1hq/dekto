@@ -1135,3 +1135,98 @@ fn deactivation_hides_the_ring_and_activation_restores_it() -> TestResult {
     assert!(window.posted().is_empty(), "no events for activation");
     Ok(())
 }
+
+#[test]
+fn menu_slider_keeps_value_keys_and_navigation_never_adjusts_destination() -> TestResult {
+    use tansy_core::{
+        Finite, Layer, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
+        PopoverNavigation, PopoverSide,
+    };
+    for navigation in [PopoverNavigation::Menu, PopoverNavigation::Tab] {
+        let mut app = TestAppContext::single();
+        let mut window = Window::new(&mut app, vec![])?;
+        // Establish keyboard modality before opening the menu.
+        window.key("enter");
+        let mut other = declaration(sized(200.0, 30.0), 50.0);
+        other.props.accessibility = Some(Box::new(tansy_core::Accessibility {
+            label: tansy_core::AccessibilityText::new("alpha".into())?,
+            ..tansy_core::Accessibility::default()
+        }));
+        window.commit(vec![
+            Op::Create {
+                id: id(SLIDER),
+                kind: Kind::Slider(Box::new(declaration(sized(200.0, 30.0), 50.0))),
+            },
+            Op::Create {
+                id: id(OTHER),
+                kind: Kind::Slider(Box::new(other)),
+            },
+            view(
+                PARENT,
+                Props {
+                    style: sized(220.0, 100.0).into(),
+                    layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                        anchor: PopoverAnchor::Point([Finite::new(0.0)?; 2]),
+                        side: PopoverSide::Bottom,
+                        align: PopoverAlign::Start,
+                        offset: NonNegative::ZERO,
+                        match_width: false,
+                        navigation,
+                        initial_focus: PopoverInitialFocus::First,
+                    }))),
+                    ..Props::default()
+                },
+            ),
+            append(PARENT, SLIDER),
+            append(PARENT, OTHER),
+            append(0, PARENT),
+        ])?;
+        window.posted();
+        window.key("a");
+        assert!(
+            !window
+                .posted()
+                .iter()
+                .any(|label| label.starts_with("focus:"))
+        );
+        for (key, expected) in [
+            ("right", 60.0),
+            ("left", 50.0),
+            ("home", 0.0),
+            ("end", 100.0),
+            ("pagedown", 90.0),
+            ("pageup", 100.0),
+        ] {
+            window.key(key);
+            assert_eq!(window.value(SLIDER), Some(expected), "{key}");
+            assert_eq!(window.value(OTHER), Some(50.0));
+            assert!(
+                !window
+                    .posted()
+                    .iter()
+                    .any(|label| label.starts_with("focus:") || label.starts_with("blur:")),
+                "{key}"
+            );
+        }
+        window.key("down");
+        if navigation == PopoverNavigation::Menu {
+            assert_eq!(window.value(SLIDER), Some(100.0));
+            assert_eq!(window.value(OTHER), Some(50.0));
+            assert!(window.posted().contains(&format!("focus:{OTHER}")));
+            window.key("up");
+            assert_eq!(window.value(SLIDER), Some(100.0));
+            assert_eq!(window.value(OTHER), Some(50.0));
+            assert!(window.posted().contains(&format!("focus:{SLIDER}")));
+        } else {
+            assert_eq!(window.value(SLIDER), Some(90.0));
+            assert_eq!(window.value(OTHER), Some(50.0));
+            assert!(
+                !window
+                    .posted()
+                    .iter()
+                    .any(|label| label.starts_with("focus:"))
+            );
+        }
+    }
+    Ok(())
+}

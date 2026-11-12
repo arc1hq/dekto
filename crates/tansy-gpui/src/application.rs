@@ -1001,16 +1001,18 @@ fn dispatch_key(
             platform: modifiers.platform,
             function: modifiers.function,
         };
-        surface
-            .renderer
-            .key(&surface.tree, &keystroke.key, modifiers, down, repeat);
+        let menu_consumed =
+            surface
+                .renderer
+                .key(&surface.tree, &keystroke.key, modifiers, down, repeat);
         // After the key's own events, so JS sees `key_down` before the value it caused.
-        if down {
+        if down && !menu_consumed {
             surface
                 .renderer
                 .slider_key(&mut surface.tree, &keystroke.key, modifiers);
         }
-        let consumed = input.is_some_and(|id| surface.input_key(id, keystroke, window, cx));
+        let consumed =
+            menu_consumed || input.is_some_and(|id| surface.input_key(id, keystroke, window, cx));
         surface.settle_composition(cx);
         cx.notify();
         (

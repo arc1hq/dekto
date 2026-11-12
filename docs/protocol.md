@@ -889,6 +889,12 @@ Native focus and keyboard behavior follows these rules.
   and Up last. Home/End select first/last. Repeats move too. These keys make focus
   visible and reveal the target through scroll ancestors. Tab/Shift+Tab and
   Left/Right do no menu traversal, while key events still reach the focused node.
+  A focused TextInput keeps printable keys, Space and all editing keys, including
+  Left/Right and Home/End; a focused Slider keeps Left/Right, Home/End and
+  PageUp/PageDown. Neither control participates in type-ahead. Up/Down navigate
+  the menu only, without editing the input or adjusting either the old or new
+  focused slider. A menu-consumed key runs no control default. Tab popovers and
+  windows without popovers retain their ordinary control key behavior.
   Printable key-downs without Control/Alt/platform/function append to a per-popover
   type-ahead buffer; more than 1 s since its previous key on the executor clock
   restarts it (no timer). Search starts after focus and wraps, choosing the first

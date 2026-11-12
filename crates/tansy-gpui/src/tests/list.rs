@@ -4828,13 +4828,15 @@ fn navigate(
                             .renderer
                             .scroll(point(px(50.0), px(50.0)), point(px(0.0), px(800.0)))
                     ),
-                    Navigation::Tab => surface.renderer.key(
-                        &surface.tree,
-                        "tab",
-                        tansy_core::Modifiers::default(),
-                        true,
-                        false,
-                    ),
+                    Navigation::Tab => {
+                        surface.renderer.key(
+                            &surface.tree,
+                            "tab",
+                            tansy_core::Modifiers::default(),
+                            true,
+                            false,
+                        );
+                    }
                     Navigation::ScrollIntoView => assert!(surface.renderer.accessibility_action(
                         &mut surface.tree,
                         id(FIRST + 10),

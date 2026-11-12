@@ -1680,3 +1680,15 @@ sample checks that exactly one frame drew and the menu has placed bounds. It dro
 Unlike `--menu-open-only`, it measures creates rather than unhiding retained nodes.
 Headless text metrics exclude real font shaping and GPU presentation. The existing
 popover, key, type-ahead and checked-open benchmark rows are unchanged.
+
+## Controls retain their keys inside menus (MENU-S4b)
+
+`Renderer::key` reports consumption by menu navigation or type-ahead. The
+production dispatcher then skips slider and input defaults and stops propagation,
+so Up/Down cannot edit the old input or adjust the newly focused slider. Key
+events keep their existing targets and ordering. TextInput and Slider focus bypasses
+menu type-ahead and Home/End navigation: inputs retain their editing commands,
+Space and printable text, and sliders retain Left/Right, Home/End and page keys.
+Other menu items, tab popovers and windows without popovers keep their existing
+behavior. Production GPUI dispatch tests cover control keys, focus movement and
+unchanged text/caret/value on menu navigation; no wire or JS change is involved.
