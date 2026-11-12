@@ -75,6 +75,12 @@ Success resolves `{ kind: "button", index }` (zero-based) or
 `{ kind: "dismissed", reason: "window_closed" | "native_cancelled" }`.
 Failures reject an Error with stable `code: "invalid_button" | "submission"`.
 Native indices outside the request's button count become `invalid_button`.
+The result fields and the Error's `message` and `code` are defined as own enumerable data
+properties, so inherited setters on `Object.prototype` or `Error.prototype` cannot
+intercept, swallow or replace them. One `[[Set]]` remains: rquickjs 0.14 assigns `message`
+while creating the Error, so an inherited `message` setter still runs once. `message` is
+redefined afterwards, and if that setter throws, the Promise rejects with the thrown
+value instead of staying pending.
 The runner presents each accepted request as a native window-modal sheet through
 GPUI's `Window::prompt`; commits and alerts share one ordered command queue, so an
 alert never overtakes an earlier commit (`docs/gpui.md`, AL-2). The public facade is

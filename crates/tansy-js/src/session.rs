@@ -299,36 +299,92 @@ impl Session {
     ) -> rquickjs::Result<()> {
         // Release callback references before resolving, allowing the next alert in a reaction.
         let resolvers = self.alert_resolvers.consume();
-        match result {
-            Ok(result) => {
-                let value = super::Object::new(ctx.clone())?;
-                match result {
-                    tansy_core::AlertResult::Button { index } => {
-                        value.set("kind", "button")?;
-                        value.set("index", index)?;
-                    }
-                    tansy_core::AlertResult::Dismissed { reason } => {
-                        value.set("kind", "dismissed")?;
-                        value.set(
-                            "reason",
-                            match reason {
-                                tansy_core::AlertDismissReason::WindowClosed => "window_closed",
-                                tansy_core::AlertDismissReason::NativeCancelled => {
-                                    "native_cancelled"
-                                }
-                            },
-                        )?;
-                    }
+        let (fulfils, built) = match result {
+            Ok(result) => (true, alert_result(ctx, result)),
+            Err(error) => (false, alert_error(ctx, error)),
+        };
+        let (settle, value) = match built {
+            Ok(value) if fulfils => (resolvers.resolve, value),
+            Ok(value) => (resolvers.reject, value),
+            // The resolvers are already consumed, so returning this error would leave the
+            // Promise pending forever. A catchable throw from script (an inherited `message`
+            // setter on `Error.prototype`) rejects with the thrown value instead; only
+            // termination and memory exhaustion keep unwinding.
+            Err(rquickjs::Error::Exception) => {
+                let pending = ctx.catch();
+                if pending.is_uncatchable_error()
+                    || (out_of_memory(ctx, &pending) && self.exhaust())
+                {
+                    return Err(ctx.throw(pending));
                 }
-                resolvers.resolve.restore(ctx)?.call((value,))
+                (resolvers.reject, pending)
             }
-            Err(error) => {
-                let exception = Exception::from_message(ctx.clone(), &error.to_string())?;
-                exception.as_object().set("code", error.code())?;
-                resolvers.reject.restore(ctx)?.call((exception,))
-            }
+            Err(error) => return Err(error),
+        };
+        settle.restore(ctx)?.call((value,))
+    }
+}
+
+/// Defines `key` as an own enumerable, writable and configurable data property, the shape an
+/// object literal gives. Define semantics never consult the prototype chain, so an inherited
+/// setter or proxy cannot run, throw, swallow the value or replace it.
+fn define_own<'js, V: rquickjs::IntoJs<'js>>(
+    object: &super::Object<'js>,
+    key: &str,
+    value: V,
+) -> rquickjs::Result<()> {
+    object.prop(
+        key,
+        rquickjs::object::Property::from(value)
+            .writable()
+            .enumerable()
+            .configurable(),
+    )
+}
+
+/// Builds the documented success value, `{kind:"button",index}` or
+/// `{kind:"dismissed",reason}`, from own data properties only.
+fn alert_result<'js>(
+    ctx: &Ctx<'js>,
+    result: tansy_core::AlertResult,
+) -> rquickjs::Result<Value<'js>> {
+    let value = super::Object::new(ctx.clone())?;
+    match result {
+        tansy_core::AlertResult::Button { index } => {
+            define_own(&value, "kind", "button")?;
+            define_own(&value, "index", index)?;
+        }
+        tansy_core::AlertResult::Dismissed { reason } => {
+            define_own(&value, "kind", "dismissed")?;
+            define_own(
+                &value,
+                "reason",
+                match reason {
+                    tansy_core::AlertDismissReason::WindowClosed => "window_closed",
+                    tansy_core::AlertDismissReason::NativeCancelled => "native_cancelled",
+                },
+            )?;
         }
     }
+    Ok(value.into_value())
+}
+
+/// Builds the documented rejection, an `Error` whose `message` and stable `code` are own data
+/// properties.
+///
+/// rquickjs 0.14 offers no plain `Error` constructor without the `[[Set]]` of `message` inside
+/// `Exception::from_message`, so an inherited `message` accessor still runs once. Redefining
+/// `message` afterwards keeps a swallowing setter from changing the result; a throwing one is
+/// handled by the caller, which rejects with the thrown value.
+fn alert_error<'js>(
+    ctx: &Ctx<'js>,
+    error: tansy_core::AlertServiceError,
+) -> rquickjs::Result<Value<'js>> {
+    let message = error.to_string();
+    let exception = Exception::from_message(ctx.clone(), &message)?;
+    define_own(exception.as_object(), "message", message)?;
+    define_own(exception.as_object(), "code", error.code())?;
+    Ok(exception.into_value())
 }
 
 #[cfg(test)]

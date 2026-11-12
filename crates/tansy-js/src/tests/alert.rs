@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 use tansy_core::{AlertDismissReason, AlertResult, AlertServiceError, NodeId};
 
 fn alert_options(source: &str) -> Result<Options, tansy_core::ValueError> {
@@ -579,5 +580,211 @@ fn public_facade_completes_through_real_quickjs_and_discrete_react_commit() -> T
         "only initial render and callback state update commit"
     );
     assert!(serde_json::to_string(batches.last().ok_or("missing update")?)?.contains("after"));
+    Ok(())
+}
+
+/// Inherited setters `body` on `target.prototype` for each key, installed after admission.
+struct Pollution<'a> {
+    target: &'a str,
+    keys: &'a [&'a str],
+    body: &'a str,
+}
+
+impl Pollution<'_> {
+    fn install(&self) -> Result<String, std::fmt::Error> {
+        let mut script = String::new();
+        for key in self.keys {
+            write!(
+                script,
+                "Object.defineProperty({}.prototype,{key:?},{{set(value){{{}}},configurable:true}});",
+                self.target, self.body
+            )?;
+        }
+        Ok(script)
+    }
+
+    fn remove(&self) -> Result<String, std::fmt::Error> {
+        let mut script = String::new();
+        for key in self.keys {
+            write!(script, "delete {}.prototype[{key:?}];", self.target)?;
+        }
+        Ok(script)
+    }
+}
+
+const THROWS: &str = r#"throw new Error("poisoned completion");"#;
+
+/// Bounds only a broken harness: an unsettled Promise leaves the pollution installed, which
+/// also breaks the probe Event's own encoding, so nothing more would ever arrive.
+const HARNESS_BOUND: Duration = Duration::from_secs(10);
+
+/// Installs `pollution` after admission, completes the alert with `result`, then delivers an
+/// ordinary Event whose listener logs whether the Promise settled. The Event is queued behind
+/// the completion, so its log proves the completion task and its microtasks already ran.
+/// Each reaction removes the pollution first, because event encoding still uses `[[Set]]`.
+fn polluted_completion(
+    pollution: &Pollution<'_>,
+    result: Result<AlertResult, AlertServiceError>,
+) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let install = pollution.install()?;
+    let remove = pollution.remove()?;
+    let source = format!(
+        r#"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      let settled = false;
+      __tansy.listen({{event(){{console.log("settled",settled);}},fatal(){{}}}});
+      __tansy.alert({REQUEST}).then(
+        result => {{
+          {remove}
+          settled = true;
+          console.log("resolved",Object.keys(result).join(),result.kind,result.index ?? result.reason);
+        }},
+        error => {{
+          {remove}
+          settled = true;
+          console.log("rejected",error instanceof Error,Object.hasOwn(error,"code"),error.code,
+            Object.hasOwn(error,"message"),error.message);
+        }}
+      );
+      {install}
+    "#
+    );
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(alert_options(&source)?, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let mut outputs = Vec::new();
+    let mut request = None;
+    loop {
+        let output = receiver.recv_timeout(HARNESS_BOUND)?;
+        let ready = matches!(output, Output::Ready);
+        if let Output::AlertRequest(admitted) = &output {
+            request = Some(admitted.id);
+        }
+        outputs.push(output);
+        if ready {
+            break;
+        }
+    }
+    handle.alert_result(request.ok_or("missing alert request")?, result)?;
+    handle.event(press()?)?;
+    loop {
+        let output = receiver
+            .recv_timeout(HARNESS_BOUND)
+            .map_err(|error| format!("{error}; outputs so far: {outputs:?}"))?;
+        let observed =
+            matches!(&output, Output::Console { text, .. } if text.starts_with("settled "));
+        let stopped = matches!(output, Output::Stopped(_));
+        outputs.push(output);
+        if observed || stopped {
+            break;
+        }
+    }
+    handle.shutdown();
+    handle.join()?;
+    outputs.extend(receiver.try_iter());
+    Ok(outputs)
+}
+
+fn assert_clean_settlement(outputs: &[Output], expected: &str) {
+    let logs = console_text(outputs);
+    assert_eq!(logs, [expected, "settled true"], "{outputs:?}");
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Exception { .. })),
+        "{outputs:?}"
+    );
+}
+
+#[test]
+fn button_completion_survives_throwing_inherited_setters() -> TestResult {
+    let pollution = Pollution {
+        target: "Object",
+        keys: &["kind", "index"],
+        body: THROWS,
+    };
+    let outputs = polluted_completion(&pollution, Ok(AlertResult::Button { index: 0 }))?;
+    assert_clean_settlement(&outputs, "resolved kind,index button 0");
+    Ok(())
+}
+
+#[test]
+fn dismissed_completion_survives_throwing_inherited_setters() -> TestResult {
+    let pollution = Pollution {
+        target: "Object",
+        keys: &["kind", "reason"],
+        body: THROWS,
+    };
+    let outputs = polluted_completion(
+        &pollution,
+        Ok(AlertResult::Dismissed {
+            reason: AlertDismissReason::NativeCancelled,
+        }),
+    )?;
+    assert_clean_settlement(&outputs, "resolved kind,reason dismissed native_cancelled");
+    Ok(())
+}
+
+#[test]
+fn completion_has_own_index_despite_swallowing_inherited_setter() -> TestResult {
+    let pollution = Pollution {
+        target: "Object",
+        keys: &["index"],
+        body: "",
+    };
+    let outputs = polluted_completion(&pollution, Ok(AlertResult::Button { index: 0 }))?;
+    assert_clean_settlement(&outputs, "resolved kind,index button 0");
+    Ok(())
+}
+
+#[test]
+fn failure_completion_survives_throwing_inherited_code_setter() -> TestResult {
+    let expected = format!(
+        "rejected true true submission true {}",
+        AlertServiceError::Submission
+    );
+    for target in ["Object", "Error"] {
+        let pollution = Pollution {
+            target,
+            keys: &["code"],
+            body: THROWS,
+        };
+        let outputs = polluted_completion(&pollution, Err(AlertServiceError::Submission))?;
+        assert_clean_settlement(&outputs, &expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn failure_completion_keeps_own_message_and_code_despite_swallowing_setters() -> TestResult {
+    let pollution = Pollution {
+        target: "Error",
+        keys: &["code", "message"],
+        body: "",
+    };
+    let outputs = polluted_completion(&pollution, Err(AlertServiceError::Submission))?;
+    let expected = format!(
+        "rejected true true submission true {}",
+        AlertServiceError::Submission
+    );
+    assert_clean_settlement(&outputs, &expected);
+    Ok(())
+}
+
+#[test]
+fn failure_completion_rejects_with_value_thrown_by_inherited_message_setter() -> TestResult {
+    // rquickjs 0.14 assigns `message` with `[[Set]]` while creating the Error, so this setter
+    // still runs; the Promise must reject with what it threw instead of staying pending.
+    let pollution = Pollution {
+        target: "Error",
+        keys: &["message"],
+        body: THROWS,
+    };
+    let outputs = polluted_completion(&pollution, Err(AlertServiceError::Submission))?;
+    assert_clean_settlement(
+        &outputs,
+        "rejected true false undefined true poisoned completion",
+    );
     Ok(())
 }
