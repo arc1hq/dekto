@@ -17,17 +17,18 @@ pub(super) struct ByteOffset(pub usize);
 
 /// A UTF-16 offset in the whole input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "UTF-16 geometry belongs to MTI-7")
+)]
 pub(super) struct Utf16Offset(pub usize);
 
 /// A zero-based visual row in the whole input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
 pub(super) struct RowIndex(pub usize);
 
 /// Chooses which side of a soft boundary owns the caret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
 pub(super) enum Affinity {
     Upstream,
     Downstream,
@@ -42,7 +43,6 @@ pub(super) struct Row {
 
 /// Invalid input leaves the index unchanged.
 #[derive(Debug, Error, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
 pub(super) enum LineError {
     #[error("input exceeds the native text byte limit")]
     TooLong,
@@ -267,7 +267,6 @@ impl RowCache {
 
 /// Deterministic work counters; cache rematerialization counts as wrapping too.
 #[derive(Clone, Copy, Debug, Default)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
 pub(super) struct Work {
     pub chunks_built: usize,
     pub paragraphs_wrapped: usize,
@@ -278,7 +277,6 @@ pub(super) struct Work {
 /// Owns chunk text, exact cumulative totals and at most 64 chunks of row detail.
 /// Recreate on font/size/content-width changes; edits retain the current wrap policy.
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
 pub(super) struct InputLines {
     chunks: Chunks,
     cache: RowCache,
@@ -287,7 +285,6 @@ pub(super) struct InputLines {
     work: Work,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in MTI-4"))]
 impl InputLines {
     /// Builds exact totals using GPUI character widths. `content_width` includes caret space.
     pub fn new(
@@ -327,6 +324,13 @@ impl InputLines {
     }
 
     /// Returns counters and starts a fresh measurement interval.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by tests; platform geometry integration follows in MTI-7"
+        )
+    )]
     pub fn take_work(&mut self) -> Work {
         std::mem::take(&mut self.work)
     }
@@ -718,6 +722,13 @@ impl InputLines {
     }
 
     /// Converts a scalar boundary to UTF-16; never splits a surrogate pair.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by tests; platform geometry integration follows in MTI-7"
+        )
+    )]
     pub fn utf16_for_byte(&self, byte: ByteOffset) -> Result<Utf16Offset, LineError> {
         if byte.0 > self.totals.bytes {
             return Err(LineError::Offset);
@@ -733,6 +744,13 @@ impl InputLines {
     }
 
     /// Converts UTF-16 scalar boundaries to bytes, rejecting half-surrogate offsets.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by tests; platform geometry integration follows in MTI-7"
+        )
+    )]
     pub fn byte_for_utf16(&self, units: Utf16Offset) -> Result<ByteOffset, LineError> {
         if units.0 > self.totals.utf16 {
             return Err(LineError::Offset);

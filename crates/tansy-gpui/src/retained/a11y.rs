@@ -409,7 +409,6 @@ impl Snapshot {
             }
         });
         let properties = props(core);
-        let modal = properties.is_some_and(|props| props.layer.is_some());
         let declaration = properties.and_then(|props| props.accessibility.as_deref());
         // A hidden subtree, the focused node included, is skipped whole, so no
         // descendant can re-parent out of it.
@@ -422,35 +421,29 @@ impl Snapshot {
             && !rows
                 .as_ref()
                 .is_some_and(|rows| lists::publishes_focus(rows, focused_row));
-        let semantic = match declaration.and_then(|declaration| declaration.role) {
-            Some(declared) => declared_role(declared),
-            None if modal => Some(Role::Dialog),
-            None if list => Some(Role::List),
-            None if row.is_some() => Some(Role::ListItem),
-            None => implicit_role(Shape::of_node(core), properties, declaration, state.clips),
-        }
-        .map_or_else(
-            // A declared `none` drops the node's semantics but not its clip: without
-            // the boundary, scrolled-out descendants would pass common_filter. Keyed
-            // on the node's own clip, not the focus waiver, so focus never re-parents
-            // a list's rows.
-            || {
-                // Indicators are leaves, so retaining their clip cannot protect descendants.
-                (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
-                    .then(|| Node::new(Role::Group))
-            },
-            |role| {
-                let text = realized_text(tree, state);
-                let summary = text
-                    .is_none()
-                    .then(|| switch_summary(tree, core, role, declaration))
-                    .flatten();
-                let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
-                Some(describe(role, text, declaration))
-            },
-        );
+        let semantic = semantic_role(core, properties, list, row.is_some(), state.clips)
+            .map_or_else(
+                // A declared `none` drops the node's semantics but not its clip: without
+                // the boundary, scrolled-out descendants would pass common_filter. Keyed
+                // on the node's own clip, not the focus waiver, so focus never re-parents
+                // a list's rows.
+                || {
+                    // Indicators are leaves, so retaining their clip cannot protect descendants.
+                    (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
+                        .then(|| Node::new(Role::Group))
+                },
+                |role| {
+                    let text = realized_text(tree, state);
+                    let summary = text
+                        .is_none()
+                        .then(|| switch_summary(tree, core, role, declaration))
+                        .flatten();
+                    let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
+                    Some(describe(role, text, declaration))
+                },
+            );
         let parent = if let Some(mut node) = semantic {
-            if modal {
+            if properties.is_some_and(|props| props.layer.is_some()) {
                 node.set_modal();
             }
             input_placeholder(&mut node, core);
@@ -676,6 +669,36 @@ fn slider_semantics(node: &mut Node, slider: &tansy_core::SliderProps) {
     if slider.disabled {
         node.set_disabled();
     }
+}
+
+/// The role a realized node publishes, before a declared `none` drops it: a declared
+/// role wins (a declared `textbox` on a multiline input publishes as one); otherwise a
+/// modal layer is a `Dialog`, a list a `List`, a list row a `ListItem`, a multiline input
+/// its own role, and anything else takes its implicit role.
+fn semantic_role(
+    core: tansy_core::NodeRef<'_>,
+    properties: Option<&Props>,
+    list: bool,
+    row: bool,
+    clips: bool,
+) -> Option<Role> {
+    let declaration = properties.and_then(|props| props.accessibility.as_deref());
+    let modal = properties.is_some_and(|props| props.layer.is_some());
+    match declaration.and_then(|declaration| declaration.role) {
+        Some(AccessibilityRole::TextBox) if is_multiline_input(core) => {
+            Some(Role::MultilineTextInput)
+        }
+        Some(declared) => declared_role(declared),
+        None if modal => Some(Role::Dialog),
+        None if list => Some(Role::List),
+        None if row => Some(Role::ListItem),
+        None if is_multiline_input(core) => Some(Role::MultilineTextInput),
+        None => implicit_role(Shape::of_node(core), properties, declaration, clips),
+    }
+}
+
+fn is_multiline_input(node: tansy_core::NodeRef<'_>) -> bool {
+    matches!(node.kind(), tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) if input.multiline.is_some())
 }
 
 /// The published role of a declared role; `None` (the `none` role) is transparent.
@@ -967,6 +990,35 @@ mod tests {
 
     // Bounds come from the shared paint geometry like every other node (see the
     // geometry tests below); this checks only what is specific to inputs.
+    #[test]
+    fn multiline_inputs_publish_textarea_for_implicit_and_declared_textbox_roles()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for declared in [None, Some(AccessibilityRole::TextBox)] {
+            let mut props = tansy_core::TextInputProps {
+                multiline: Some(tansy_core::Multiline::new(
+                    tansy_core::InputEnter::Newline,
+                    1,
+                    None,
+                )?),
+                ..tansy_core::TextInputProps::default()
+            };
+            props.props.accessibility = Some(Box::new(Accessibility {
+                role: declared,
+                ..Accessibility::default()
+            }));
+            let tree = tree(create(65_536, Kind::TextInput(Box::new(props)), 0));
+            let renderer = Renderer::new(&tree, id(0));
+            let published = update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0));
+            let node = published
+                .nodes
+                .iter()
+                .find(|(node, _)| *node == accesskit::NodeId(65_536))
+                .ok_or("input")?;
+            assert_eq!(node.1.role(), Role::MultilineTextInput);
+        }
+        Ok(())
+    }
+
     #[test]
     fn text_input_publishes_its_live_value_not_its_placeholder() {
         let props = tansy_core::TextInputProps {

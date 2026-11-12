@@ -216,7 +216,7 @@ impl NodeState {
             Content::Paragraph(paragraph) => {
                 paragraph.measure(known, available, scale, text, counters)
             }
-            Content::Input(input) => input.measure(scale, counters),
+            Content::Input(input) => input.measure(known, available, scale, text, counters),
             Content::Root | Content::View | Content::Image(_) => {
                 unreachable!("only text owners have leaves")
             }

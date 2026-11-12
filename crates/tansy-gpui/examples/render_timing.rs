@@ -607,7 +607,74 @@ fn report_modal_input() -> Result<()> {
     Ok(())
 }
 
+/// Controlled keystrokes in a 10k-paragraph field with a fixed 40-row viewport.
+fn report_multiline_typing() -> Result<()> {
+    use tansy_core::{
+        Batch, InputEnter, Kind, Length, Multiline, NodeId, NonNegative, Op, TextInputProps,
+    };
+    let mut samples = Vec::new();
+    for _ in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let input = NodeId::new(65_536)?;
+        let mut content =
+            "abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz abcde\n".repeat(10_000);
+        let mut props = TextInputProps {
+            value: Some(content.clone()),
+            multiline: Some(Multiline::new(InputEnter::Newline, 40, Some(40))?),
+            ..TextInputProps::default()
+        };
+        props.props.style.width = Some(Length::Points(NonNegative::new(500.)?));
+        props.props.style.font_size = Some(NonNegative::new(8.)?);
+        props.props.style.line_height = Some(NonNegative::new(10.)?);
+        window.handle().submit(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops: vec![
+                Op::Create {
+                    id: input,
+                    kind: Kind::TextInput(Box::new(props)),
+                },
+                Op::Append {
+                    parent: window.root(),
+                    child: input,
+                },
+            ],
+        })?;
+        window.apply_next()?;
+        for update in 0..2 * UPDATES {
+            let revision = window
+                .inspect(|tree| {
+                    tree.edit_state(input)
+                        .map(tansy_core::editing::EditState::revision)
+                })
+                .ok_or("multiline edit state")?;
+            content.insert(1, 'x');
+            window.handle().submit(Batch {
+                version: tansy_core::PROTOCOL_VERSION,
+                ops: vec![Op::SetInputState(tansy_core::InputStateRequest::new(
+                    input,
+                    revision,
+                    Some(content.clone()),
+                    None,
+                )?)],
+            })?;
+            let elapsed = frame(&mut window)?;
+            if update >= UPDATE_WARMUP {
+                samples.push(elapsed);
+            }
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "test,10000,multiline_typing,distinct,typing_frame,{median:.3},{p95:.3},{}",
+        samples.len()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--multiline-only") {
+        return report_multiline_typing();
+    }
     if std::env::args().any(|argument| argument == "--modal-only") {
         return report_modal_input();
     }

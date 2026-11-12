@@ -343,6 +343,7 @@ pub(crate) struct Renderer {
     focus: focus::Focus,
     /// The input a primary press placed the caret in, while that press is held.
     input_drag: Option<NodeId>,
+    multiline_inputs: std::collections::HashSet<NodeId>,
     /// The slider a primary press is dragging, while that press is held.
     slider_drag: Option<slider::Drag>,
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
@@ -399,6 +400,7 @@ impl Renderer {
             counters: Counters::default(),
             focus: focus::Focus::default(),
             input_drag: None,
+            multiline_inputs: std::collections::HashSet::new(),
             slider_drag: None,
             ready_images: HashMap::new(),
             estimated_lists: HashSet::new(),
@@ -1162,6 +1164,7 @@ impl Renderer {
             }
         }
         self.convert_styles(tree, scale);
+        self.sync_multiline(tree, window);
         let root = self.nodes.get(self.root).layout;
         let Self {
             nodes,

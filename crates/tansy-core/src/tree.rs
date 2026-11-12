@@ -600,6 +600,13 @@ impl Tree {
         self.get(id)?.node.edit_state.as_deref()
     }
 
+    /// Consumes text damage in current UTF-8 coordinates since the previous take.
+    /// Returns `None` for missing nodes, non-inputs or unchanged input text.
+    pub fn take_input_damage(&mut self, id: NodeId) -> Option<std::ops::Range<usize>> {
+        let slot = *self.ids.get(&id)?;
+        self.node_mut(slot).edit_state.as_deref_mut()?.take_damage()
+    }
+
     /// Returns live numeric state for a retained slider, including detached nodes.
     #[must_use]
     pub fn slider_state(&self, id: NodeId) -> Option<&crate::SliderState> {
@@ -2875,6 +2882,36 @@ mod tests {
         let changes = tree.apply(request(0.0)?)?;
         assert!(changes.live.is_empty());
         assert!(changes.slider_events.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn input_damage_accessor_consumes_only_live_input_damage()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let mut tree = Tree::new();
+        assert_eq!(tree.take_input_damage(id), None);
+        tree.apply(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![Op::Create {
+                id,
+                kind: Kind::TextInput(Box::new(crate::TextInputProps {
+                    default_value: "abc".into(),
+                    ..crate::TextInputProps::default()
+                })),
+            }],
+        })?;
+        assert_eq!(tree.take_input_damage(id), Some(0..3));
+        assert_eq!(tree.take_input_damage(id), None);
+        tree.edit_input(
+            id,
+            crate::editing::EditCommand::Replace {
+                range: None,
+                text: "x",
+            },
+        )?;
+        assert_eq!(tree.take_input_damage(id), Some(3..4));
+        assert_eq!(tree.take_input_damage(id), None);
         Ok(())
     }
 

@@ -1,4 +1,5 @@
-//! Single-line `TextInput` drawing and geometry: one shaped line per input, painted,
+//! Retained `TextInput` drawing and geometry: single-line and multiline leaves.
+//! The single-line path keeps one shaped line per input, painted,
 //! hit-tested and measured from exactly the same placement.
 //!
 //! The live text comes from core's `EditState`, never from props. A shaping is reused
@@ -155,6 +156,7 @@ struct Coordinates {
 }
 
 pub(super) struct InputState {
+    multiline: Option<MultilineState>,
     look: Look,
     shaped: Option<Shaped>,
     generations: u64,
@@ -173,6 +175,7 @@ pub(super) struct InputState {
 impl InputState {
     pub(super) fn new() -> Self {
         Self {
+            multiline: None,
             look: Look::of(&Props::default(), Activity::IDLE, ""),
             shaped: None,
             generations: 0,
@@ -198,18 +201,51 @@ impl InputState {
         let remeasure = look.metrics != self.look.metrics;
         self.look = look;
         self.shape_dirty = true;
+        if let Some(multiline) = &mut self.multiline {
+            multiline.invalidate();
+        }
         remeasure
     }
 
     /// Invalidates shaping for a scale change, retaining the last geometry for IME queries.
     pub(super) fn forget_shapes(&mut self) {
         self.shape_dirty = true;
+        if let Some(multiline) = &mut self.multiline {
+            multiline.invalidate();
+        }
     }
 
-    /// The content height of one line in device pixels; the width is zero, so an input
-    /// is sized by its style and typing never changes layout.
-    pub(super) fn measure(&self, scale: f32, counters: &mut Counters) -> taffy::Size<f32> {
+    /// Measures zero content width and device-snapped height: one line for single-line
+    /// inputs, clamped visual rows for multiline inputs.
+    pub(super) fn measure(
+        &mut self,
+        known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
+        scale: f32,
+        text: &WindowTextSystem,
+        counters: &mut Counters,
+    ) -> taffy::Size<f32> {
         counters.measures += 1;
+        if let Some(multiline) = &mut self.multiline {
+            let width = known
+                .width
+                .or(match available.width {
+                    taffy::AvailableSpace::Definite(width) => Some(width),
+                    _ => None,
+                })
+                .map(|width| width / scale);
+            return taffy::Size {
+                width: 0.0,
+                height: {
+                    let height = multiline.height(width, &self.look, text, scale);
+                    if width.is_some() {
+                        multiline.last_width = width;
+                        multiline.measured_height = Some(height);
+                    }
+                    height
+                },
+            };
+        }
         taffy::Size {
             width: 0.0,
             height: (f32::from(self.look.metrics.snapped_line_height(scale)) * scale).ceil(),
@@ -225,6 +261,10 @@ impl InputState {
         text: &WindowTextSystem,
         counters: &mut Counters,
     ) {
+        if let Some(multiline) = &mut self.multiline {
+            multiline.record(edit, frame, &self.look, text, counters);
+            return;
+        }
         self.ensure_shaped(edit, frame.opacity, text, counters);
         let Some(shaped) = &self.shaped else {
             unreachable!("ensure_shaped stores a shaping");
@@ -519,6 +559,10 @@ impl InputState {
     /// Paints the selection behind the line, the line, then the caret, all inside the
     /// clipped content box recorded this frame.
     pub(super) fn paint(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(multiline) = &self.multiline {
+            multiline.paint(window, cx);
+            return;
+        }
         let (Some(placement), Some(shaped)) = (&self.placement, &self.shaped) else {
             unreachable!("inputs are painted only after they are recorded");
         };
@@ -665,6 +709,14 @@ impl Renderer {
         let Some(input_state) = state.input_mut() else {
             unreachable!("TextInput nodes own input state");
         };
+        if let Some(config) = input.multiline {
+            self.multiline_inputs.insert(node.id());
+            let multiline = input_state
+                .multiline
+                .get_or_insert_with(|| MultilineState::new(config));
+            multiline.config = config;
+            multiline.fixed = input.props.style.height.is_some();
+        }
         if input_state.refresh(&input.props, activity, &input.placeholder)
             && self.layout.mark_dirty(layout)
         {
@@ -1010,3 +1062,496 @@ impl KeyAction {
         Some(result)
     }
 }
+
+/// A width-specific wrap index. Two entries absorb Taffy's alternating width probes.
+struct WidthIndex {
+    width: f32,
+    lines: super::input_lines::InputLines,
+}
+
+struct InputRow {
+    range: Range<usize>,
+    origin: Point<Pixels>,
+    line: ShapedLine,
+    selection: Option<Bounds<Pixels>>,
+    underline: Option<Bounds<Pixels>>,
+}
+
+impl InputRow {
+    fn new(
+        range: Range<usize>,
+        origin: Point<Pixels>,
+        line: ShapedLine,
+        edit: &EditState,
+        frame: &Frame,
+        line_height: Pixels,
+        source: &str,
+    ) -> Self {
+        let selection = edit.selection();
+        let selected =
+            selection.anchor.0.min(selection.head.0)..selection.anchor.0.max(selection.head.0);
+        let selection = frame
+            .focused
+            .then(|| {
+                fragment(
+                    &selected,
+                    &range,
+                    &line,
+                    origin,
+                    frame.content,
+                    line_height,
+                    source,
+                )
+            })
+            .flatten();
+        let underline = edit
+            .marked_range()
+            .and_then(|mark| {
+                fragment(
+                    &(mark.start.0..mark.end.0),
+                    &range,
+                    &line,
+                    origin,
+                    frame.content,
+                    line_height,
+                    source,
+                )
+            })
+            .map(|mut bounds| {
+                bounds.size.width = bounds
+                    .size
+                    .width
+                    .min((origin.x + line.width() - bounds.origin.x).max(px(CARET_WIDTH)));
+                bounds.origin.y += line_height - px(MARK_UNDERLINE);
+                bounds.size.height = px(MARK_UNDERLINE);
+                bounds
+            });
+        Self {
+            range,
+            origin,
+            line,
+            selection,
+            underline,
+        }
+    }
+}
+
+/// Multiline measurement and visible-row shaping; platform geometry remains separate.
+struct MultilineState {
+    config: tansy_core::Multiline,
+    fixed: bool,
+    source: String,
+    paragraphs: usize,
+    revision: Option<u64>,
+    indices: Vec<WidthIndex>,
+    last_width: Option<f32>,
+    measured_height: Option<f32>,
+    rows: Vec<InputRow>,
+    frame: Option<Frame>,
+    caret: Option<Bounds<Pixels>>,
+    opacity: f32,
+    line_height: Pixels,
+    color: Hsla,
+    affinity: super::input_lines::Affinity,
+    affinity_revision: Option<u64>,
+}
+
+impl MultilineState {
+    fn new(config: tansy_core::Multiline) -> Self {
+        Self {
+            config,
+            fixed: false,
+            source: String::new(),
+            paragraphs: 1,
+            revision: None,
+            indices: Vec::new(),
+            last_width: None,
+            measured_height: None,
+            rows: Vec::new(),
+            frame: None,
+            caret: None,
+            opacity: 1.0,
+            line_height: Pixels::ZERO,
+            color: gpui::black(),
+            affinity: super::input_lines::Affinity::Downstream,
+            affinity_revision: None,
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.indices.clear();
+        self.rows.clear();
+    }
+
+    fn font(look: &Look) -> Font {
+        Font {
+            weight: look.weight,
+            ..Font::default()
+        }
+    }
+
+    /// Preserve unchanged row shapes while translating their byte coordinates.
+    fn sync(&mut self, edit: &EditState, look: &Look, text: &WindowTextSystem) {
+        if self.revision == Some(edit.revision()) {
+            return;
+        }
+        self.revision = Some(edit.revision());
+        if self.source == edit.text() {
+            return;
+        }
+        let (old, inserted) = changed_range(&self.source, edit.text());
+        let removed_lines = self
+            .source
+            .get(old.clone())
+            .unwrap_or_else(|| unreachable!("scalar diff"))
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count();
+        let inserted_lines = edit
+            .text()
+            .get(old.start..old.start + inserted)
+            .unwrap_or_else(|| unreachable!("scalar diff"))
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count();
+        self.paragraphs = self.paragraphs - removed_lines + inserted_lines;
+        let shift = |offset: usize| offset - old.end + old.start + inserted;
+        self.rows.retain_mut(|row| {
+            if row.range.end <= old.start {
+                true
+            } else if row.range.start >= old.end {
+                row.range = shift(row.range.start)..shift(row.range.end);
+                true
+            } else {
+                false
+            }
+        });
+        let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+        for index in &mut self.indices {
+            index
+                .lines
+                .edit(
+                    edit.text(),
+                    super::input_lines::ByteOffset(old.start)
+                        ..super::input_lines::ByteOffset(old.end),
+                    inserted,
+                    &mut wrapper,
+                )
+                .unwrap_or_else(|error| {
+                    unreachable!("validated core text and scalar diff: {error}")
+                });
+        }
+        self.source.clear();
+        self.source.push_str(edit.text());
+    }
+
+    fn index(&mut self, width: f32, look: &Look, text: &WindowTextSystem) -> &mut WidthIndex {
+        // Zero-width leaves still need a valid wrapping policy; their paint is clipped.
+        let width = width.max(CARET_WIDTH + 0.01);
+        let position = self
+            .indices
+            .iter()
+            .position(|index| index.width.to_bits() == width.to_bits());
+        if let Some(position) = position {
+            let index = self.indices.remove(position);
+            self.indices.push(index);
+        } else {
+            let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+            let lines = super::input_lines::InputLines::new(&self.source, px(width), &mut wrapper)
+                .unwrap_or_else(|error| {
+                    unreachable!("bounded core text and finite layout width: {error}")
+                });
+            if self.indices.len() == 2 {
+                self.indices.remove(0);
+            }
+            self.indices.push(WidthIndex { width, lines });
+        }
+        self.indices
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("index inserted above"))
+    }
+
+    fn height(
+        &mut self,
+        width: Option<f32>,
+        look: &Look,
+        text: &WindowTextSystem,
+        scale: f32,
+    ) -> f32 {
+        let rows = if let Some(width) = width {
+            self.index(width, look, text).lines.rows()
+        } else {
+            self.paragraphs
+        };
+        let rows = rows
+            .max(usize::from(self.config.min_lines()))
+            .min(self.config.max_lines().map_or(usize::MAX, usize::from));
+        let rows = u32::try_from(rows).unwrap_or(u32::MAX);
+        // The input byte limit bounds rows to 1,048,577, exactly representable in f32.
+        #[allow(clippy::cast_precision_loss)]
+        let height = rows as f32 * f32::from(look.metrics.snapped_line_height(scale)) * scale;
+        height
+    }
+
+    fn record(
+        &mut self,
+        edit: &EditState,
+        frame: &Frame,
+        look: &Look,
+        text: &WindowTextSystem,
+        counters: &mut Counters,
+    ) {
+        use super::input_lines::{ByteOffset as LineByte, RowIndex};
+        self.sync(edit, look, text);
+        if self.affinity_revision != Some(edit.revision()) {
+            self.affinity = super::input_lines::Affinity::Downstream;
+            self.affinity_revision = Some(edit.revision());
+        }
+        let width = f32::from(frame.content.size.width);
+        // Keep height comparisons at the measured width: snapped paint edges can
+        // differ fractionally and must not dirty an unchanged leaf every frame.
+        self.last_width.get_or_insert(width);
+        let line_height = look.metrics.snapped_line_height(frame.scale);
+        let visible = visible_rows(frame, line_height);
+        let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+        let affinity = self.affinity;
+        let index = self.index(width, look, text);
+        let head_row = index
+            .lines
+            .row_for_byte(LineByte(edit.selection().head.0), affinity, &mut wrapper)
+            .unwrap_or_else(|error| unreachable!("core selection is scalar-aligned: {error}"));
+        let row_count = index.lines.rows();
+        let ranges: Vec<_> = visible
+            .filter(|row| *row < row_count)
+            .map(|row| {
+                let range = index
+                    .lines
+                    .row(RowIndex(row), &mut wrapper)
+                    .unwrap_or_else(|error| unreachable!("bounded visual row: {error}"));
+                (row, range.start.0..range.end.0)
+            })
+            .collect();
+        let old_rows = std::mem::take(&mut self.rows);
+        let mut shapes: std::collections::HashMap<_, _> = old_rows
+            .into_iter()
+            .map(|row| (row.range, row.line))
+            .collect();
+        self.caret = None;
+        for (row, range) in ranges {
+            let origin = row_origin(frame, line_height, row);
+            let line = if self.opacity.to_bits() == frame.opacity.to_bits() {
+                shapes.remove(&range)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| {
+                counters.shapes += 1;
+                shape_row(&self.source, range.clone(), look, frame.opacity, text)
+            });
+            if frame.focused && row == head_row.0 {
+                let x = origin.x
+                    + line.x_for_index(edit.selection().head.0.saturating_sub(range.start));
+                self.caret = Some(Bounds {
+                    origin: gpui::point(
+                        px(layout::device(f32::from(x), frame.scale) / frame.scale),
+                        origin.y,
+                    ),
+                    size: gpui::size(px(CARET_WIDTH), line_height),
+                });
+            }
+            self.rows.push(InputRow::new(
+                range,
+                origin,
+                line,
+                edit,
+                frame,
+                line_height,
+                &self.source,
+            ));
+        }
+        self.opacity = frame.opacity;
+        self.line_height = line_height;
+        self.color = look.color;
+        self.frame = Some(Frame {
+            number: frame.number,
+            content: frame.content,
+            clip: frame.clip,
+            opacity: frame.opacity,
+            focused: frame.focused,
+            scale: frame.scale,
+        });
+    }
+
+    fn paint(&self, window: &mut Window, cx: &mut App) {
+        let Some(frame) = &self.frame else {
+            unreachable!("record before paint")
+        };
+        window.with_content_mask(Some(ContentMask { bounds: frame.clip }), |window| {
+            for row in &self.rows {
+                if let Some(bounds) = row.selection {
+                    window.paint_quad(fill(bounds, selection_color()));
+                }
+                let _ = row.line.paint(
+                    row.origin,
+                    self.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+                if let Some(bounds) = row.underline {
+                    window.paint_quad(fill(bounds, self.color.opacity(frame.opacity)));
+                }
+            }
+            if let Some(bounds) = self.caret {
+                window.paint_quad(fill(bounds, self.color.opacity(frame.opacity)));
+            }
+        });
+    }
+}
+
+fn shape_row(
+    source: &str,
+    range: Range<usize>,
+    look: &Look,
+    opacity: f32,
+    text: &WindowTextSystem,
+) -> ShapedLine {
+    let content: SharedString = source
+        .get(range)
+        .unwrap_or_else(|| unreachable!("model row is scalar-aligned"))
+        .to_owned()
+        .into();
+    let run = TextRun {
+        len: content.len(),
+        font: MultilineState::font(look),
+        color: look.color.opacity(opacity),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    text.shape_line(content, look.metrics.font_size, &[run], None)
+}
+
+fn visible_rows(frame: &Frame, height: Pixels) -> Range<usize> {
+    if height <= Pixels::ZERO {
+        return 0..0;
+    }
+    // Layout coordinates are finite and clipped to the content box before conversion.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let start = (f32::from((frame.clip.origin.y - frame.content.origin.y).max(Pixels::ZERO))
+        / f32::from(height))
+    .floor() as usize;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let end = (f32::from((frame.clip.bottom() - frame.content.origin.y).max(Pixels::ZERO))
+        / f32::from(height))
+    .ceil() as usize;
+    start..end
+}
+
+fn row_origin(frame: &Frame, height: Pixels, row: usize) -> Point<Pixels> {
+    // The model bounds row numbers by the core byte limit.
+    #[allow(clippy::cast_precision_loss)]
+    let top = frame.content.origin.y + height * row as f32;
+    let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
+    gpui::point(snap(frame.content.origin.x), snap(top))
+}
+
+fn fragment(
+    selected: &Range<usize>,
+    range: &Range<usize>,
+    line: &ShapedLine,
+    origin: Point<Pixels>,
+    content: Bounds<Pixels>,
+    height: Pixels,
+    source: &str,
+) -> Option<Bounds<Pixels>> {
+    if selected.is_empty()
+        || selected.end <= range.start
+        || selected.start > range.end
+        || (selected.start == range.end
+            && !range.is_empty()
+            && source.as_bytes().get(range.end) != Some(&b'\n'))
+    {
+        return None;
+    }
+    let left = origin.x + line.x_for_index(selected.start.saturating_sub(range.start));
+    let right = if range.is_empty() {
+        left + px(CARET_WIDTH)
+    } else if selected.end > range.end
+        || (selected.start <= range.start && selected.end >= range.end)
+    {
+        content.right()
+    } else {
+        origin.x + line.x_for_index(selected.end - range.start)
+    };
+    Some(Bounds {
+        origin: gpui::point(left, origin.y),
+        size: gpui::size((right - left).max(px(CARET_WIDTH)), height),
+    })
+}
+
+/// Derive scalar-aligned damage while layout has read-only access to the core tree.
+fn changed_range(old: &str, new: &str) -> (Range<usize>, usize) {
+    let prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let prefix = old.floor_char_boundary(prefix);
+    let suffix = old
+        .get(prefix..)
+        .unwrap_or_else(|| unreachable!("diff prefix is bounded and scalar-aligned"))
+        .bytes()
+        .rev()
+        .zip(new.get(prefix..).unwrap_or_default().bytes().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let old_end = old.ceil_char_boundary(old.len() - suffix);
+    let new_end = new.ceil_char_boundary(new.len() - suffix);
+    (prefix..old_end, new_end - prefix)
+}
+
+impl Renderer {
+    /// Refresh native edits before Taffy can reuse a multiline leaf's height cache.
+    pub(super) fn sync_multiline(&mut self, tree: &Tree, window: &Window) {
+        self.multiline_inputs
+            .retain(|id| self.nodes.slot(*id).is_some());
+        for id in &self.multiline_inputs {
+            let slot = self
+                .nodes
+                .slot(*id)
+                .unwrap_or_else(|| unreachable!("retained live input"));
+            let state = self.nodes.get_mut(slot);
+            let id = state.id;
+            let layout = state.layout;
+            let Some(input) = state.input_mut() else {
+                continue;
+            };
+            let Some(multiline) = &mut input.multiline else {
+                continue;
+            };
+            let edit = tree
+                .edit_state(id)
+                .unwrap_or_else(|| unreachable!("input has edit state"));
+            multiline.sync(edit, &input.look, window.text_system());
+            let height = multiline.height(
+                multiline.last_width,
+                &input.look,
+                window.text_system(),
+                window.scale_factor(),
+            );
+            let changed = multiline
+                .measured_height
+                .replace(height)
+                .is_some_and(|old| old.to_bits() != height.to_bits());
+            if changed && !multiline.fixed && self.layout.mark_dirty(layout) {
+                self.counters.layout_writes += 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/multiline.rs"]
+mod multiline_tests;
