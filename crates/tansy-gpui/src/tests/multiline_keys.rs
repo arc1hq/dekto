@@ -8,6 +8,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 use tansy_core::{
     Batch, InputEnter, InputStateRequest, Kind, Length, Multiline, NonNegative, Op, TextInputProps,
+    TextSelection,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

@@ -13,6 +13,8 @@ use std::ops::Range;
 mod history;
 #[cfg(test)]
 mod multiline_tests;
+#[cfg(test)]
+mod offset_tests;
 mod paragraphs;
 #[cfg(test)]
 mod word_tests;
@@ -306,36 +308,111 @@ pub fn grapheme_range(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
     ByteOffset(start)..ByteOffset(end)
 }
 
+/// Bytes per block of the block-wise UTF-16 counts below. Each byte encodes at most two
+/// UTF-16 units, so a block's count of at most 128 fits a `u8` accumulator, which lets
+/// the compiler sum a block in vector registers.
+const UTF16_BLOCK: usize = 64;
+
+/// UTF-16 units that a UTF-8 byte contributes when every scalar is counted at its lead
+/// byte: one for a lead below U+10000, two for a four-byte lead, none for a continuation.
+fn utf16_weight(byte: u8) -> u8 {
+    // Continuation bytes are `0b10xx_xxxx`; four-byte leads are `0xF0..=0xF4`.
+    u8::from(byte & 0xC0 != 0x80) + u8::from(byte >= 0xF0)
+}
+
+/// UTF-16 units of the leads in one block.
+fn block_units(block: &[u8; UTF16_BLOCK]) -> usize {
+    usize::from(
+        block
+            .iter()
+            .fold(0_u8, |sum, &byte| sum + utf16_weight(byte)),
+    )
+}
+
+/// UTF-16 units of the scalars whose lead byte lies in `bytes`, a slice of UTF-8 that
+/// may end inside a scalar (that scalar then counts in full). Linear, block-wise.
+fn utf16_units(bytes: &[u8]) -> usize {
+    let (blocks, remainder) = bytes.as_chunks::<UTF16_BLOCK>();
+    let mut units = 0;
+    for block in blocks {
+        units += block_units(block);
+    }
+    units
+        + remainder
+            .iter()
+            .map(|&byte| usize::from(utf16_weight(byte)))
+            .sum::<usize>()
+}
+
+/// Where a UTF-16 count reaches `target`: the first scalar boundary of `text` before
+/// which at least `target` units lie, else EOF, with the units before it.
+struct Utf16Position {
+    byte: usize,
+    units: usize,
+}
+
+/// Skips whole blocks while every boundary in them lies below `target`, then steps
+/// byte by byte. A block is skipped only if the units of all leads in it keep the count
+/// below `target`, so no boundary inside it can reach `target`; the stop may land inside
+/// a scalar whose units are already counted, and its continuation bytes weigh nothing.
+fn utf16_position(text: &str, target: usize) -> Utf16Position {
+    let bytes = text.as_bytes();
+    let mut byte = 0;
+    let mut units = 0;
+    for block in bytes.as_chunks::<UTF16_BLOCK>().0 {
+        let skipped = block_units(block);
+        if units + skipped >= target {
+            break;
+        }
+        units += skipped;
+        byte += UTF16_BLOCK;
+    }
+    for &next in bytes.iter().skip(byte) {
+        let boundary = next & 0xC0 != 0x80;
+        if boundary && units >= target {
+            break;
+        }
+        units += usize::from(utf16_weight(next));
+        byte += 1;
+    }
+    Utf16Position { byte, units }
+}
+
 /// Converts an arbitrary UTF-16 offset to a scalar-safe byte offset in linear time.
 /// Surrogate interiors round forward to the scalar's end; excess offsets clamp to EOF.
 #[must_use]
 pub fn utf16_to_utf8(text: &str, offset: Utf16Offset) -> ByteOffset {
-    let mut units = 0;
-    let mut bytes = 0;
-    for character in text.chars() {
-        if units >= offset.0 {
-            break;
-        }
-        units += character.len_utf16();
-        bytes += character.len_utf8();
-    }
-    ByteOffset(bytes)
+    ByteOffset(utf16_position(text, offset.0).byte)
 }
 
 /// Converts an arbitrary byte offset to UTF-16 in linear time.
 /// Scalar interiors round forward to the scalar's end; excess offsets clamp to EOF.
 #[must_use]
 pub fn utf8_to_utf16(text: &str, offset: ByteOffset) -> Utf16Offset {
-    let mut units = 0;
-    let mut bytes = 0;
-    for character in text.chars() {
-        if bytes >= offset.0 {
-            break;
-        }
-        units += character.len_utf16();
-        bytes += character.len_utf8();
+    // A scalar whose lead precedes `offset` counts in full, which rounds forward.
+    let (prefix, _) = text.as_bytes().split_at(offset.0.min(text.len()));
+    Utf16Offset(utf16_units(prefix))
+}
+
+/// Converts both endpoints of a selection-like pair with one scan up to the later one,
+/// as two [`utf8_to_utf16`] calls would. Each endpoint must be a scalar boundary.
+pub(crate) fn utf8_pair_to_utf16(
+    text: &str,
+    first: ByteOffset,
+    second: ByteOffset,
+) -> (Utf16Offset, Utf16Offset) {
+    debug_assert!(text.is_char_boundary(first.0) && text.is_char_boundary(second.0));
+    let low = first.min(second);
+    let high = first.max(second);
+    let low_units = utf8_to_utf16(text, low).0;
+    let (prefix, _) = text.as_bytes().split_at(high.0.min(text.len()));
+    let (_, between) = prefix.split_at(low.0.min(prefix.len()));
+    let high_units = low_units + utf16_units(between);
+    if first <= second {
+        (Utf16Offset(low_units), Utf16Offset(high_units))
+    } else {
+        (Utf16Offset(high_units), Utf16Offset(low_units))
     }
-    Utf16Offset(units)
 }
 
 /// Converts a UTF-16 offset that must already be a scalar boundary of `text`, without
@@ -343,16 +420,8 @@ pub fn utf8_to_utf16(text: &str, offset: ByteOffset) -> Utf16Offset {
 /// Linear in the text before the offset.
 #[must_use]
 pub fn utf16_boundary_to_utf8(text: &str, offset: Utf16Offset) -> Option<ByteOffset> {
-    let mut units = 0;
-    let mut bytes = 0;
-    for character in text.chars() {
-        if units >= offset.0 {
-            break;
-        }
-        units += character.len_utf16();
-        bytes += character.len_utf8();
-    }
-    (units == offset.0).then_some(ByteOffset(bytes))
+    let position = utf16_position(text, offset.0);
+    (position.units == offset.0).then_some(ByteOffset(position.byte))
 }
 
 /// Sorts endpoints, then converts each with [`utf16_to_utf8`], including empty ranges.
@@ -413,6 +482,62 @@ impl Affixes {
             .take_while(|(left, right)| left == right)
             .map(|(character, _)| character.len_utf8())
             .sum::<usize>();
+        Self { prefix, suffix }
+    }
+
+    /// Exactly [`Self::between`]`(before, after)`, found by widening `self`, affixes the
+    /// change is known to have left untouched (a replaced range's outside). Costs the
+    /// bytes past `self` that still match, so a typical edit never scans the whole text.
+    ///
+    /// Why it is equal: a scalar is equal in both texts exactly when its bytes are, so
+    /// the scalar prefix is the common byte prefix cut back to the start of the scalar
+    /// it ends in. The bytes just past `self.prefix` are compared from there because
+    /// everything before it already matches. The suffix of what remains after that
+    /// prefix is the texts' common suffix, capped at the shorter remainder (a scalar
+    /// boundary of both); it too is found bytewise and cut back to a scalar start.
+    // `self` lies within both texts on scalar boundaries (asserted), and every slice
+    // below stays inside the prefix or suffix bounds derived from it.
+    #[allow(clippy::indexing_slicing)]
+    fn widen(self, before: &str, after: &str) -> Self {
+        debug_assert!(self.prefix + self.suffix <= before.len().min(after.len()));
+        debug_assert_eq!(
+            before.as_bytes()[..self.prefix],
+            after.as_bytes()[..self.prefix]
+        );
+        debug_assert_eq!(
+            before.as_bytes()[before.len() - self.suffix..],
+            after.as_bytes()[after.len() - self.suffix..]
+        );
+        let (old, new) = (before.as_bytes(), after.as_bytes());
+        let mut prefix = self.prefix
+            + old[self.prefix..]
+                .iter()
+                .zip(&new[self.prefix..])
+                .take_while(|(left, right)| left == right)
+                .count();
+        while !(before.is_char_boundary(prefix) && after.is_char_boundary(prefix)) {
+            prefix -= 1;
+        }
+        let remaining = before.len().min(after.len()) - prefix;
+        if self.suffix >= remaining {
+            return Self {
+                prefix,
+                suffix: remaining,
+            };
+        }
+        let mut suffix = self.suffix
+            + old[..old.len() - self.suffix]
+                .iter()
+                .rev()
+                .zip(new[..new.len() - self.suffix].iter().rev())
+                .take(remaining - self.suffix)
+                .take_while(|(left, right)| left == right)
+                .count();
+        while !(before.is_char_boundary(before.len() - suffix)
+            && after.is_char_boundary(after.len() - suffix))
+        {
+            suffix -= 1;
+        }
         Self { prefix, suffix }
     }
 
@@ -1154,6 +1279,9 @@ impl EditState {
         self.history.record(
             &self.text,
             resulting,
+            change
+                .as_ref()
+                .map_or(Affixes::NONE, |change| change.unchanged),
             self.selection,
             selection,
             self.marked.is_some(),

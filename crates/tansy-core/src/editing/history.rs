@@ -39,11 +39,14 @@ impl Entry {
         self.removed.len() + self.inserted.len()
     }
 
+    /// The entry for `before` becoming `after`, where `known` are affixes the change is
+    /// known to have left untouched ([`Affixes::NONE`] when nothing is known).
     // Prefix/suffix are scalar boundaries computed from these exact strings.
     #[allow(clippy::indexing_slicing)]
     fn between(
         before: &str,
         after: &str,
+        known: Affixes,
         selection: Selection,
         resulting: Selection,
         origin: Origin,
@@ -81,7 +84,7 @@ impl Entry {
                 origin,
             };
         }
-        let Affixes { prefix, suffix } = Affixes::between(before, after);
+        let Affixes { prefix, suffix } = known.widen(before, after);
         Self {
             start: prefix,
             removed: before[prefix..before.len() - suffix].to_owned(),
@@ -112,11 +115,14 @@ impl History {
         self.open = false;
     }
 
+    /// Records `before` becoming `after`; `unchanged` bounds what the change left
+    /// untouched (ignored when the texts are equal).
     #[allow(clippy::too_many_arguments)] // Both ends of one validated transaction are needed.
     pub(super) fn record(
         &mut self,
         before: &str,
         after: &str,
+        unchanged: Affixes,
         selection: Selection,
         resulting: Selection,
         was_marked: bool,
@@ -144,6 +150,7 @@ impl History {
                 self.push(Entry::between(
                     &baseline.text,
                     after,
+                    Affixes::NONE,
                     baseline.selection,
                     resulting,
                     Origin::Separate,
@@ -156,7 +163,9 @@ impl History {
             } else {
                 Origin::Separate
             };
-            self.push(Entry::between(before, after, selection, resulting, origin));
+            self.push(Entry::between(
+                before, after, unchanged, selection, resulting, origin,
+            ));
         } else if selection != resulting || was_marked || origin == Origin::Separate {
             self.close();
         }

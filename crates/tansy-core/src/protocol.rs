@@ -1,4 +1,4 @@
-use crate::editing::{MAX_EDIT_REVISION, Utf16Offset};
+use crate::editing::{self, EditState, MAX_EDIT_REVISION, Utf16Offset};
 use crate::{MAX_TEXT_BYTES, NodeId, Overlay, ValueError};
 
 /// Three-way property update; absence defaults to Keep.
@@ -952,6 +952,41 @@ impl TextChange {
         })
     }
 
+    /// The snapshot of native edit state `edit`: its text, revision, selection and mark
+    /// in UTF-16 code units, equal to what [`Self::new`] returns for those values.
+    /// Infallible and unvalidated because `EditState` already upholds everything `new`
+    /// checks (text within `MAX_TEXT_BYTES`, revision within `MAX_EDIT_REVISION`,
+    /// ordered endpoints on scalar boundaries); untrusted values must use `new`. Copies
+    /// the text and scans it once up to the furthest endpoint, block-wise.
+    #[must_use]
+    pub fn from_edit_state(edit: &EditState) -> Self {
+        let text = edit.text();
+        let selection = edit.selection();
+        let (anchor, head) = editing::utf8_pair_to_utf16(text, selection.anchor, selection.head);
+        let composing = edit.marked_range().map(|range| {
+            let (start, end) = editing::utf8_pair_to_utf16(text, range.start, range.end);
+            TextRange { start, end }
+        });
+        let snapshot = Self {
+            text: text.to_owned(),
+            revision: edit.revision(),
+            selection: TextSelection { anchor, head },
+            composing,
+            sync: false,
+        };
+        debug_assert_eq!(
+            Self::new(
+                snapshot.text.clone(),
+                snapshot.revision,
+                snapshot.selection,
+                snapshot.composing
+            )
+            .as_ref(),
+            Ok(&snapshot)
+        );
+        snapshot
+    }
+
     /// Marks this snapshot as a reply to `set_input_state` (an acknowledgement or a
     /// resync) that carries no native edit JS has not already been sent. When one
     /// snapshot coalesces another of the same node, the survivor is a sync reply only
@@ -1008,14 +1043,7 @@ impl TextChange {
 /// Whether `offset` UTF-16 code units into `text` is within the text and not inside a
 /// surrogate pair. Linear in the text before the offset.
 fn is_scalar_boundary(text: &str, offset: Utf16Offset) -> bool {
-    let mut units = 0;
-    for character in text.chars() {
-        if units >= offset.0 {
-            break;
-        }
-        units += character.len_utf16();
-    }
-    units == offset.0
+    editing::utf16_boundary_to_utf8(text, offset).is_some()
 }
 
 /// Decodes `T` only from a map. Derived struct decoding also accepts a sequence, which

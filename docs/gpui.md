@@ -790,15 +790,42 @@ are 250 samples per metric and the warm-up is excluded. The figures are the medi
 | Drag step to a row out of view      | 0.799 / 0.876 | 0.738 / 0.812 | 0.060 / 0.098 |
 | Native typing (same run, for scale) | 0.105 / 0.115 | 0.029 / 0.038 | 0.075 / 0.081 |
 
-None meets the 0.3 ms native typing target. `/usr/bin/sample` puts the excess in the
-`change_text` snapshot that a controlled or `change_text` input posts on every
-selection change (`snapshot`, crates/tansy-gpui/src/retained/input.rs:1303). It
-copies the whole text and makes four scans up to the caret: two `utf8_to_utf16`
-calls, then two UTF-16 boundary checks in `TextChange::new`. That costs about
-0.7 ms at byte 300,000. The same Page Down near the text start measured 0.144 ms.
-Cmd+Backspace adds core's ranged-replace costs: `utf16_range_to_utf8`, a prefix
-scan, and `History::record` → `Affixes::between`, a whole-text affix scan. The
-native typing metric times `Tree::edit_input` directly and posts no snapshot.
+At that base none met the 0.3 ms native typing target. `/usr/bin/sample` put the
+excess in the `change_text` snapshot that a controlled or `change_text` input posts
+on every selection change. The snapshot copied the whole text and made four
+scalar-by-scalar scans up to the caret: two `utf8_to_utf16` calls, then two UTF-16
+boundary checks in `TextChange::new`. Cmd+Backspace added core's ranged-replace
+costs: `utf16_range_to_utf8`, a prefix scan, and `History::record` →
+`Affixes::between`, a whole-text affix scan.
+
+**MTI-11 (base 722794d).** Nothing JS receives changed:
+
+- The renderer builds the snapshot with `TextChange::from_edit_state`
+  (crates/tansy-core/src/protocol.rs). It converts anchor and head in one scan and
+  skips the re-validation that `EditState` already guarantees. `TextChange::new`
+  still validates every untrusted value.
+- The UTF-16 conversions in `editing` count 64-byte blocks in vector registers: a
+  lead byte weighs its scalar's UTF-16 units and a continuation byte weighs nothing.
+  They are still linear, but about 15 times faster: 12 µs instead of 190 µs for
+  300 KB of ASCII.
+- The history derives its fallback affixes by widening the replaced range's outside
+  (`Affixes::widen`). It no longer diffs the whole text scalar by scalar.
+
+Property tests prove each one equal to the code it replaced
+(crates/tansy-core/src/editing/offset_tests.rs). Same field and caret, 4 alternating
+release rounds against the base, median of run medians / of run p95s, in ms:
+
+| Path                           |    Base total |  MTI-11 total | MTI-11 `command` |
+| ------------------------------ | ------------: | ------------: | ---------------: |
+| Up/Down, caret rows unpainted  | 0.887 / 5.976 | 0.105 / 0.122 |    0.052 / 0.059 |
+| Page Down                      | 0.952 / 2.590 | 0.106 / 0.119 |    0.052 / 0.059 |
+| Cmd+Backspace mid-row          | 1.847 / 3.087 | 0.153 / 0.173 |    0.079 / 0.088 |
+| Drag step to a row out of view | 0.846 / 0.956 | 0.111 / 0.127 |    0.052 / 0.060 |
+| Native typing                  | 0.110 / 0.210 | 0.107 / 0.130 |    0.030 / 0.040 |
+
+The snapshot at byte 301,300 now costs about 20 µs, 7 µs of it the 570 KB text copy.
+The copy stays because the wire carries the whole text. Its scan grows with the
+caret's offset, to about 30 µs at the end of this text.
 
 ## Ordered pin-upgrade checklist
 

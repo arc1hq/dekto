@@ -27,7 +27,7 @@ use gpui::{
 };
 use std::ops::Range;
 use tansy_core::{
-    Event, EventKind, NodeId, Props, TextChange, TextRange, TextSelection, Tree,
+    Event, EventKind, NodeId, Props, TextChange, Tree,
     editing::{self, ByteOffset, EditCommand, EditState, Selection, Utf16Offset},
 };
 
@@ -1003,7 +1003,7 @@ impl Renderer {
         };
         self.focus.post(Event {
             node: id,
-            kind: EventKind::ChangeText(snapshot(edit).with_sync(sync)),
+            kind: EventKind::ChangeText(TextChange::from_edit_state(edit).with_sync(sync)),
         });
     }
 
@@ -1295,28 +1295,6 @@ fn select(tree: &mut Tree, id: NodeId, anchor: ByteOffset, head: ByteOffset) -> 
             false
         }
     }
-}
-
-/// The `change_text` payload for `edit`. Edit state keeps its text within
-/// `MAX_TEXT_BYTES`, its revision within `MAX_EDIT_REVISION` and every endpoint on a
-/// scalar boundary, so conversion to UTF-16 always yields a valid snapshot.
-fn snapshot(edit: &EditState) -> TextChange {
-    let text = edit.text();
-    let selection = edit.selection();
-    let utf16 = |offset: ByteOffset| editing::utf8_to_utf16(text, offset);
-    TextChange::new(
-        text.to_owned(),
-        edit.revision(),
-        TextSelection {
-            anchor: utf16(selection.anchor),
-            head: utf16(selection.head),
-        },
-        edit.marked_range().map(|range| TextRange {
-            start: utf16(range.start),
-            end: utf16(range.end),
-        }),
-    )
-    .unwrap_or_else(|error| unreachable!("edit state is always a valid snapshot: {error}"))
 }
 
 /// What a key-down does to a focused `TextInput` before any platform text input.
