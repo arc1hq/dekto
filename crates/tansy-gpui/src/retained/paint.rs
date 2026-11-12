@@ -360,6 +360,7 @@ impl Renderer {
             counters,
             focus,
             animation,
+            topmost_modal,
             ..
         } = self;
         animation.begin_recording();
@@ -378,6 +379,7 @@ impl Renderer {
         record(
             &mut Traversal {
                 nodes,
+                topmost_modal: *topmost_modal,
                 animation,
                 layout,
                 hits,
@@ -396,10 +398,26 @@ impl Renderer {
                 y: f32::from(bounds.origin.y) * scale,
             },
         );
+        self.pending_show.retain(|id| {
+            let drawn = self.nodes.slot(*id).is_some_and(|slot| {
+                self.nodes
+                    .get(slot)
+                    .painted
+                    .is_some_and(|painted| painted.frame == self.frame)
+            });
+            if drawn {
+                self.focus.post(tansy_core::Event {
+                    node: *id,
+                    kind: tansy_core::EventKind::Show,
+                });
+            }
+            !drawn
+        });
     }
 }
 
 struct Traversal<'a> {
+    topmost_modal: Option<tansy_core::NodeId>,
     animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
@@ -559,7 +577,7 @@ impl Traversal<'_> {
 }
 
 /// Pre-order walk with an explicit stack; untrusted nesting never recurses natively.
-fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
+fn begin_stack(scratch: &mut Scratch, root: Slot, origin: Origin) -> Vec<Visit> {
     let mut stack = std::mem::take(&mut scratch.stack);
     stack.clear();
     stack.push(Visit::Enter {
@@ -572,6 +590,11 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
             scroller: None,
         },
     });
+    stack
+}
+
+fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
+    let mut stack = begin_stack(scratch, root, origin);
     let scale = traversal.scale;
     let viewport = traversal.hits.viewport();
     let looping = traversal.animation.looping();
@@ -595,6 +618,13 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
                 context.opacity * decoration.opacity
             }
         };
+        if traversal.topmost_modal == Some(state.id) {
+            traversal.hits.occlude(
+                state.id,
+                bounds,
+                scratch.clips.bounds(context.clip).unwrap_or(viewport),
+            );
+        }
         record_decoration(
             scratch,
             &mut stack,

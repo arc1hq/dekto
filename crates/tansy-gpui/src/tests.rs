@@ -144,3 +144,5 @@ mod slider;
 mod windowed_hostile;
 
 mod windowed_accessibility;
+
+mod modal;

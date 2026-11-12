@@ -303,6 +303,12 @@ pub(crate) struct Renderer {
     nodes: Nodes,
     layout: LayoutTree,
     root: Slot,
+    /// Root layer count and last committed open state, independent of visibility.
+    layers: HashMap<NodeId, bool>,
+    /// Last shown open layer in root child order, refreshed only by relevant commits.
+    topmost_modal: Option<NodeId>,
+    /// Openings awaiting their first drawn frame, in commit/root order.
+    pending_show: Vec<NodeId>,
     /// Nodes whose Taffy style must be converted at the next frame, which knows the scale.
     restyle: Vec<Ticket>,
     /// Scale the stored Taffy styles were converted at; `None` before the first frame.
@@ -371,6 +377,9 @@ impl Renderer {
             nodes,
             layout,
             root: root_slot,
+            layers: HashMap::new(),
+            topmost_modal: None,
+            pending_show: Vec::new(),
             restyle: Vec::new(),
             scale: None,
             frame: 0,
@@ -407,11 +416,59 @@ impl Renderer {
             tree.get(root)
                 .is_some_and(|node| matches!(node.kind(), NodeKind::Root))
         );
+        renderer.refresh_layers(tree);
         renderer.initialize_list_indices(tree);
         let mut pending = Pending::default();
         renderer.queue_resync(root_slot, &mut pending);
         renderer.finish(tree, pending, &[]);
         renderer
+    }
+
+    /// Root-only declarations bound this scan to root children once per relevant commit.
+    fn refresh_layers(&mut self, tree: &Tree) {
+        let previous = std::mem::take(&mut self.layers);
+        self.topmost_modal = None;
+        for child in live(tree, self.nodes.get(self.root).id).children() {
+            let Some(props) = props(child) else {
+                unreachable!("core root children are styled elements");
+            };
+            let Some(tansy_core::Layer::Modal(modal)) = props.layer.as_deref() else {
+                continue;
+            };
+            self.layers.insert(child.id(), modal.open);
+            if modal.open && !props.hidden {
+                self.topmost_modal = Some(child.id());
+            }
+            if modal.open && previous.get(&child.id()) != Some(&true) {
+                self.pending_show.push(child.id());
+            }
+            if !modal.open && previous.get(&child.id()) == Some(&true) {
+                self.focus.post(tansy_core::Event {
+                    node: child.id(),
+                    kind: tansy_core::EventKind::Dismiss,
+                });
+            }
+        }
+        self.pending_show
+            .retain(|id| self.layers.get(id) == Some(&true));
+    }
+
+    fn prepare_layers(
+        &mut self,
+        tree: &Tree,
+        live_changes: &[(&tansy_core::NodeChange, NodeRef<'_>)],
+        pending: &mut Pending,
+    ) {
+        let root_id = self.nodes.get(self.root).id;
+        if live_changes.iter().any(|(change, node)| {
+            (change.id == root_id && change.children)
+                || ((change.layer || change.hidden || change.parent)
+                    && (node.parent().is_some_and(|parent| parent.id() == root_id)
+                        || self.layers.contains_key(&change.id)))
+        }) {
+            self.refresh_layers(tree);
+            self.queue_resync(self.root, pending);
+        }
     }
 
     fn retire_resources(&mut self, destroyed: &[NodeId]) {
@@ -442,6 +499,7 @@ impl Renderer {
             .iter()
             .map(|change| (change, live(tree, change.id)))
             .collect();
+        self.prepare_layers(tree, &live_changes, &mut pending);
         self.refresh_animations(&live_changes);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         self.invalidate_measurements(&live_changes);
@@ -499,6 +557,7 @@ impl Renderer {
                 || change.focusable
                 || change.press
                 || change.hidden
+                || change.layer
                 || change.scroll
                 || change.list
                 // An input's placeholder is part of its look.
@@ -509,11 +568,11 @@ impl Renderer {
                 self.refresh_props(
                     slot,
                     node,
-                    restyled || change.scroll || change.list,
+                    restyled || change.scroll || change.list || change.layer,
                     &mut pending,
                 );
             }
-            if restyled || change.parent {
+            if restyled || change.parent || change.layer {
                 self.queue_growth(slot, &mut pending);
             }
             let paragraph = matches!(self.nodes.get(slot).content, Content::Paragraph(_));
@@ -727,8 +786,9 @@ impl Renderer {
             hover: props.focusable || overlay::hover_relevant(props),
             slider: matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
         };
-        let hidden_changed = state.hidden != props.hidden;
-        state.hidden = props.hidden;
+        let hidden = props.hidden || layer_closed(props);
+        let hidden_changed = state.hidden != hidden;
+        state.hidden = hidden;
         // Core keeps `scroll` at none on Text.
         debug_assert!(
             matches!(state.content, Content::View | Content::Image(_))
@@ -950,6 +1010,19 @@ impl Renderer {
                     layout_children.push(child_state.layout);
                 }
             }
+            if parent == self.root && !self.layers.is_empty() {
+                // Cache effective paint order per commit; Taffy keeps core child order.
+                let mut layers = Vec::new();
+                visible.retain(|slot| {
+                    if self.layers.contains_key(&self.nodes.get(*slot).id) {
+                        layers.push(*slot);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                visible.extend(layers);
+            }
             let state = self.nodes.get_mut(parent);
             state.children = visible;
             let layout = state.layout;
@@ -984,6 +1057,7 @@ impl Renderer {
                     .map_or(1.0, |parent| self.nodes.get(parent).child_growth);
                 let node = live(tree, state.id);
                 let outgoing = match (&state.content, props(node)) {
+                    (Content::View, Some(props)) if props.layer.is_some() => incoming,
                     (Content::View | Content::Image(_), Some(_))
                         if !self.lists.is_empty()
                             && state.parent.is_some_and(|parent| self.is_list(parent)) =>
@@ -1202,6 +1276,9 @@ impl Renderer {
                 && let Some(margin) = self.animation.margin(id)
             {
                 layout::sampled_margin(&mut style, margin, scale);
+            }
+            if props(node).is_some_and(|props| props.layer.is_some()) {
+                layout::layer_style(&mut style);
             }
             self.counters.styled += 1;
             let node = state.layout;
@@ -1464,4 +1541,8 @@ fn scroll_axes(props: &Props) -> Scroll {
             tansy_core::ListAxis::Vertical => Scroll::Vertical,
             tansy_core::ListAxis::Horizontal => Scroll::Horizontal,
         })
+}
+
+fn layer_closed(props: &Props) -> bool {
+    matches!(props.layer.as_deref(), Some(tansy_core::Layer::Modal(modal)) if !modal.open)
 }

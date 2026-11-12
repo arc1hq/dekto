@@ -125,6 +125,17 @@ impl Element for SurfaceElement {
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);
+            // Modal show is produced by the first recorded frame. Deliver after the
+            // frame and entity lease end, like range requests and apply-time events.
+            let events = surface.renderer.focus_events();
+            if !events.is_empty() {
+                let callback = surface.event.clone();
+                cx.defer(move |_| {
+                    for event in events {
+                        callback(event);
+                    }
+                });
+            }
             (cursor, input)
         });
         window.set_cursor_style(cursor_style(cursor), hitbox);

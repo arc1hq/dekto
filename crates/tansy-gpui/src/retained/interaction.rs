@@ -501,7 +501,7 @@ impl Renderer {
         let root = self.nodes.get(self.root).id;
         let mut cursor = tree.get(id);
         while let Some(node) = cursor {
-            if props(node).is_some_and(|props| props.hidden) {
+            if props(node).is_some_and(|props| props.hidden || super::layer_closed(props)) {
                 return false;
             }
             if node.id() == root {

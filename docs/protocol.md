@@ -470,9 +470,22 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 - A real retained change, including one of `open` or `animation` alone, sets
   `NodeChange::layer`. Setting an equal value or resetting an absent layer does not.
 - The events `request_close`, `show` and `dismiss` (see Events) belong to layers.
-- In v20 the layer is wire and core only: native layout, paint order, occlusion, focus
-  scope, Escape handling, animation and event production are later stages, and the
-  renderer lays a layer View out as an ordinary View until then.
+- Native layout: a layer fills the window, as an absolutely positioned box with zero
+  insets against the root. Its own size, min/max sizes, margin and flex-item fields
+  are stored without effect; padding, direction, alignment, gap and decorations apply.
+- Paint order: a root's ordinary children paint in child order, then its layers in
+  child order, whatever their position among the root's children. Later layers are on
+  top.
+- The topmost modal is the last layer in that order that is open and not hidden. It
+  occludes the pointer: nothing painted below it receives hover, press or wheel input,
+  even where the modal has no interactive content. Content inside it behaves normally.
+  A press held when a modal opens stays held, but its release cannot complete below.
+- A hidden layer, or one whose `open` is false, paints nothing and occludes nothing.
+- Native posts `show` after the first frame that draws a newly opened layer, and
+  `dismiss` once per transition of `open` from true to false, right after that batch
+  applies. Reopening re-arms both. Mounting a layer closed posts neither.
+- Not yet native: focus scope, Escape (`request_close`), accessibility scoping and
+  animation (every `animation` value currently snaps).
 
 ## Focus and keyboard
 
@@ -1064,7 +1077,7 @@ Ordered events are bounded by the runtime's queue capacity (1,024 by default); a
 
 Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
 
-`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. v20 defines the wire only; native production is a later stage.
+`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` is not produced natively yet.
 
 ## Atomicity and limits
 

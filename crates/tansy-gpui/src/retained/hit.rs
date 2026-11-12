@@ -3,7 +3,8 @@
 //! Regions are the border boxes of `View`s and paragraphs that take presses, have a
 //! hover overlay or declare a cursor, clipped to the window's content mask and to every
 //! clipping ancestor; later-painted regions are on top. Nodes without such interest add
-//! no region and so never occlude one, for hover as for press.
+//! no region and so never occlude one, for hover as for press. The topmost modal
+//! always adds an occluding border-box region, even without pointer interest.
 //!
 //! Press semantics follow the GPUI element renderer exactly: a primary-button
 //! press-down marks every pressable region under the pointer; the release then offers
@@ -43,6 +44,7 @@ pub(super) struct Region {
     kind: RegionKind,
     /// Whether presses can resolve here; hover-only regions take none.
     press: bool,
+    occludes: bool,
 }
 
 /// Cells of this size cover the viewport; most regions touch only a few of them.
@@ -161,6 +163,7 @@ pub(super) struct HitIndex {
     /// Regions marked by a primary press-down, with the press-down position.
     pending: Vec<(NodeId, Point<Pixels>)>,
     scrollers: Vec<ScrollRegion>,
+    scroll_floor: usize,
 }
 
 impl HitIndex {
@@ -174,6 +177,7 @@ impl HitIndex {
         self.viewport = viewport;
         self.regions.clear();
         self.scrollers.clear();
+        self.scroll_floor = 0;
         self.grid = None;
     }
 
@@ -197,7 +201,18 @@ impl HitIndex {
             bounds: bounds.intersect(&clip),
             kind,
             press,
+            occludes: false,
         });
+    }
+
+    /// The topmost modal blocks pointer regions and wheel containers below it.
+    pub(super) fn occlude(&mut self, node: NodeId, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        self.push(node, bounds, clip, RegionKind::View, false);
+        let Some(region) = self.regions.last_mut() else {
+            unreachable!("push added the occluding region");
+        };
+        region.occludes = true;
+        self.scroll_floor = self.scrollers.len();
     }
 
     /// Records a painted scroll container inside `outer`.
@@ -231,7 +246,8 @@ impl HitIndex {
         let mut next = self
             .scrollers
             .iter()
-            .rposition(|region| region.bounds.contains(&position));
+            .rposition(|region| region.bounds.contains(&position))
+            .filter(|index| *index >= self.scroll_floor);
         while let Some(index) = next {
             let Some(region) = self.scrollers.get(index) else {
                 unreachable!("outer links name earlier regions of the same frame");
@@ -352,6 +368,9 @@ impl HitIndex {
             .filter(|index| self.region(*index).bounds.contains(&position))
             .collect();
         found.sort_unstable_by(|left, right| right.cmp(left));
+        if let Some(index) = found.iter().position(|index| self.region(*index).occludes) {
+            found.truncate(index + 1);
+        }
         found
     }
 

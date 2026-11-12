@@ -790,6 +790,57 @@ pub fn accessibility_shape(name: &str) -> Result<AccessibilityShape, ValueError>
     })
 }
 
+/// A controlled modal field over a fixed 10,000-row list; edits leave list layout cached.
+pub struct ModalInput {
+    /// List mounting batches followed by the modal mount.
+    pub batches: Vec<Batch>,
+    /// The controlled field targeted by per-keystroke state requests.
+    pub input: NodeId,
+}
+
+/// Builds the modal typing benchmark with a 10,000-row native list underneath.
+///
+/// # Errors
+/// Returns identity or constant measurement errors.
+pub fn modal_input(root: NodeId) -> Result<ModalInput, ValueError> {
+    let mut list = list(10_000, root, 0)?;
+    let layer = node(40_000)?;
+    let input = node(40_001)?;
+    list.batches.push(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![
+            Op::Create {
+                id: layer,
+                kind: Kind::View(Props {
+                    layer: Some(Box::new(tansy_core::Layer::Modal(
+                        tansy_core::ModalLayer::default(),
+                    ))),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: root,
+                child: layer,
+            },
+            Op::Create {
+                id: input,
+                kind: Kind::TextInput(Box::new(tansy_core::TextInputProps {
+                    value: Some(String::new()),
+                    ..tansy_core::TextInputProps::default()
+                })),
+            },
+            Op::Append {
+                parent: layer,
+                child: input,
+            },
+        ],
+    });
+    Ok(ModalInput {
+        batches: list.batches,
+        input,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{LeanRows, lean_list, uniform_extent, wrapped_list, wrapped_text};

@@ -881,10 +881,26 @@ fn new_leaf(taffy: &mut TaffyTree<Leaf>, style: taffy::Style) -> LayoutNode {
 /// Node capacity of `TaffyTree::new` in Taffy 0.15.0 (`src/tree/taffy_tree.rs:592`).
 const TAFFY_DEFAULT_CAPACITY: usize = 16;
 
+/// Ignore flex-item geometry so the root is the layer's sole containing block.
+pub(super) fn layer_style(style: &mut taffy::Style) {
+    style.position = taffy::Position::Absolute;
+    style.inset = taffy::Rect::zero();
+    style.size = taffy::Size::auto();
+    style.min_size = taffy::Size::auto();
+    style.max_size = taffy::Size::auto();
+    style.margin = taffy::Rect::zero();
+    style.flex_grow = 0.0;
+    style.flex_shrink = 0.0;
+    style.flex_basis = Dimension::auto();
+    style.align_self = None;
+}
+
 /// The window root: a column filling its definite available space, as the element
-/// renderer's `div().flex().flex_col().size_full()` did.
+/// renderer's `div().flex().flex_col().size_full()` did, and the containing block of
+/// every layer.
 fn root_style() -> taffy::Style {
     taffy::Style {
+        position: taffy::Position::Relative,
         display: Display::Flex,
         flex_direction: FlexDirection::Column,
         size: taffy::Size {

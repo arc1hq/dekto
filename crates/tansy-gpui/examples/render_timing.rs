@@ -1,6 +1,8 @@
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
 //! optionally followed by `-- --platform-text`.
+//! `-- --modal-only` measures per-keystroke controlled input apply, layout and paint
+//! over a 10,000-row list, excluding mounting and the first two warm-up edits.
 //! `-- --a11y` isolates snapshot build and modeled publication after each drawn
 //! frame, with explicit active/inactive gating. It excludes GPUI subtree insertion,
 //! repair, listener allocation, consumer diff and platform adapter work. Each shape
@@ -568,7 +570,47 @@ fn report_accessibility() -> Result<()> {
     Ok(())
 }
 
+fn report_modal_input() -> Result<()> {
+    let mut samples = Vec::new();
+    for _ in 0..WINDOWS {
+        let mut window = Headless::new()?;
+        let modal = shapes::modal_input(window.root())?;
+        for batch in modal.batches {
+            window.handle().submit(batch)?;
+            window.apply_next()?;
+        }
+        for update in 0..2 * UPDATES {
+            let revision = window
+                .inspect(|tree| {
+                    tree.edit_state(modal.input)
+                        .map(tansy_core::editing::EditState::revision)
+                })
+                .ok_or("modal input has edit state")?;
+            let text = "x".repeat(update + 1);
+            window.handle().submit(tansy_core::Batch {
+                version: tansy_core::PROTOCOL_VERSION,
+                ops: vec![tansy_core::Op::SetInputState(
+                    tansy_core::InputStateRequest::new(modal.input, revision, Some(text), None)?,
+                )],
+            })?;
+            let elapsed = frame(&mut window)?;
+            if update >= UPDATE_WARMUP {
+                samples.push(elapsed);
+            }
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "test,10000,modal_input,distinct,typing_frame,{median:.3},{p95:.3},{}",
+        samples.len()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--modal-only") {
+        return report_modal_input();
+    }
     if std::env::args().any(|argument| argument == "--a11y") {
         return report_accessibility();
     }
