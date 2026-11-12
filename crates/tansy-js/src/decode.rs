@@ -1,13 +1,13 @@
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
-    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Acknowledgement,
-    Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight, ItemExtent,
-    Justify, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
+    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, AccessibilityValue,
+    Acknowledgement, Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight,
+    ItemExtent, Justify, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
     MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
     NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, PopoverAlign,
-    PopoverAnchor, PopoverLayer, PopoverNavigation, PopoverSide, Position, Props, PropsPatch,
-    Scroll, SignedLength, Style, TextAlign, TextInputPatch, TextSelection, TransitionDuration,
-    TransitionEasing, ValueError, editing::Utf16Offset,
+    PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Position,
+    Props, PropsPatch, Scroll, SignedLength, Style, TextAlign, TextInputPatch, TextSelection,
+    TransitionDuration, TransitionEasing, ValueError, editing::Utf16Offset,
 };
 
 /// One presence bit per key of a scan list, in list order. The props patch list has
@@ -132,6 +132,7 @@ pub(crate) struct Keys {
     role: Persistent<Atom<'static>>,
     label: Persistent<Atom<'static>>,
     hint: Persistent<Atom<'static>>,
+    tooltip: Persistent<Atom<'static>>,
     state: Persistent<Atom<'static>>,
     disabled: Persistent<Atom<'static>>,
     selected: Persistent<Atom<'static>>,
@@ -226,6 +227,7 @@ pub(crate) struct Keys {
     offset: Persistent<Atom<'static>>,
     match_width: Persistent<Atom<'static>>,
     navigation: Persistent<Atom<'static>>,
+    initial_focus: Persistent<Atom<'static>>,
     node: Persistent<Atom<'static>>,
     modal: Persistent<Atom<'static>>,
     animation: Persistent<Atom<'static>>,
@@ -284,6 +286,7 @@ impl Keys {
             role: key("role")?,
             label: key("label")?,
             hint: key("hint")?,
+            tooltip: key("tooltip")?,
             state: key("state")?,
             disabled: key("disabled")?,
             selected: key("selected")?,
@@ -378,6 +381,7 @@ impl Keys {
             offset: key("offset")?,
             match_width: key("match_width")?,
             navigation: key("navigation")?,
+            initial_focus: key("initial_focus")?,
             node: key("node")?,
             modal: key("modal")?,
             animation: key("animation")?,
@@ -1008,6 +1012,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.hint,
                 &self.keys.hidden,
                 &self.keys.state,
+                &self.keys.tooltip,
+                &self.keys.value,
             ],
         )?;
         let mut result = Accessibility::default();
@@ -1034,7 +1040,32 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .accessibility_state(self.get(&object, &self.keys.state).field("state")?)
                 .field("state")?;
         }
+        if present & (1 << 5) != 0 {
+            result.tooltip = self
+                .accessibility_text(self.get(&object, &self.keys.tooltip).field("tooltip")?)
+                .field("tooltip")?;
+        }
+        if present & (1 << 6) != 0 {
+            result.value = self
+                .accessibility_value(self.get(&object, &self.keys.value).field("value")?)
+                .field("value")?;
+        }
         Ok(result)
+    }
+
+    /// The exact object `{"text": STRING}`; an absent or empty `text` equals no value.
+    fn accessibility_value(
+        &mut self,
+        value: Value<'_>,
+    ) -> Result<Option<AccessibilityValue>, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.text])?;
+        if present & (1 << 0) == 0 {
+            return Ok(None);
+        }
+        let text = self
+            .accessibility_text(self.get(&object, &self.keys.text).field("text")?)
+            .field("text")?;
+        Ok(text.map(|text| AccessibilityValue { text }))
     }
 
     fn accessibility_state(&self, value: Value<'_>) -> Result<AccessibilityState, DecodeError> {
@@ -1078,7 +1109,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 
-    /// A label or hint: the length is checked against the per-string cap and the
+    /// A label, hint, tooltip or value text: the length is checked against the per-string cap and the
     /// remaining batch text budget before the string is copied out of the engine.
     fn accessibility_text(
         &mut self,
@@ -1533,6 +1564,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.offset,
                 &self.keys.match_width,
                 &self.keys.navigation,
+                &self.keys.initial_focus,
             ],
         )?;
         let anchor = self
@@ -1545,6 +1577,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             offset: NonNegative::ZERO,
             match_width: false,
             navigation: PopoverNavigation::default(),
+            initial_focus: PopoverInitialFocus::default(),
         };
         if present & (1 << 1) != 0 {
             result.side =
@@ -1567,6 +1600,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("navigation")?,
             )
             .field("navigation")?;
+        }
+        if present & (1 << 6) != 0 {
+            result.initial_focus = popover_initial_focus(
+                self.get(&object, &self.keys.initial_focus)
+                    .field("initial_focus")?,
+            )
+            .field("initial_focus")?;
         }
         Ok(result)
     }
@@ -2626,6 +2666,14 @@ fn popover_navigation(value: Value<'_>) -> Result<PopoverNavigation, DecodeError
     }
 }
 
+fn popover_initial_focus(value: Value<'_>) -> Result<PopoverInitialFocus, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "first" => Ok(PopoverInitialFocus::First),
+        "checked" => Ok(PopoverInitialFocus::Checked),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
 fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
     match text(value, 32)?.as_str() {
         "none" => Ok(AccessibilityRole::None),
@@ -2650,6 +2698,7 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "textbox" => Ok(AccessibilityRole::TextBox),
         "dialog" => Ok(AccessibilityRole::Dialog),
         "alertdialog" => Ok(AccessibilityRole::AlertDialog),
+        "combobox" => Ok(AccessibilityRole::ComboBox),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

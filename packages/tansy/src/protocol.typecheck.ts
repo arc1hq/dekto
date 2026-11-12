@@ -80,6 +80,17 @@ export type ContractTypeChecks = [
       : false
   >,
   Reject<{ accessibility: { label: 1 } } extends Props ? true : false>,
+  Reject<{ accessibility: { tooltip: 1 } } extends Props ? true : false>,
+  Assert<
+    { accessibility: { value: { text: "M" } } } extends Props ? true : false
+  >,
+  Assert<{ accessibility: { role: "combobox" } } extends Props ? true : false>,
+  Reject<{ accessibility: { value: "M" } } extends Props ? true : false>,
+  Reject<{ accessibility: { value: null } } extends Props ? true : false>,
+  Reject<
+    { accessibility: { value: { text: 1 } } } extends Props ? true : false
+  >,
+  Reject<{ accessibility: { role: "comboBox" } } extends Props ? true : false>,
   Reject<{ accessibility: { set: null } } extends PropsPatch ? true : false>,
 ];
 
@@ -571,6 +582,20 @@ export type LayerTypeChecks = [
   >,
   Reject<{ popover: Record<never, never> } extends Wire.Layer ? true : false>,
   Reject<{ popover: { anchor: null } } extends Wire.Layer ? true : false>,
+  Assert<
+    {
+      popover: { anchor: { node: number }; initial_focus: "checked" };
+    } extends Wire.Layer
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      popover: { anchor: { node: number }; initial_focus: "selected" };
+    } extends Wire.Layer
+      ? true
+      : false
+  >,
   Reject<
     { popover: { anchor: { node: number }; side: "up" } } extends Wire.Layer
       ? true

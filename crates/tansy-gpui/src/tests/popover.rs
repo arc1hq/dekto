@@ -3,7 +3,8 @@ use crate::headless::Headless;
 use gpui::{Bounds, point, px, size};
 use tansy_core::{
     Batch, EventKind, Finite, Kind, Layer, Length, NodeId, NonNegative, Op, Patch, PopoverAlign,
-    PopoverAnchor, PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Style,
+    PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props,
+    PropsPatch, Style,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -31,6 +32,7 @@ fn declaration(anchor: PopoverAnchor) -> PopoverLayer {
         offset: NonNegative::ZERO,
         match_width: false,
         navigation: PopoverNavigation::Tab,
+        initial_focus: PopoverInitialFocus::First,
     }
 }
 fn view(value: u64, props: Props) -> Op {

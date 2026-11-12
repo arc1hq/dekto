@@ -19,6 +19,8 @@ const everyField: AccessibilityProps = {
   accessibilityLabel: "Remember me",
   "aria-label": "Remember",
   accessibilityHint: "Keeps you signed in",
+  tooltip: "Stay signed in (⌘R)",
+  accessibilityValue: { text: "On" },
   accessibilityState: {
     disabled: true,
     selected: false,
@@ -48,13 +50,38 @@ const numericLabel: PressableProps = { accessibilityLabel: 1 };
 const stringHidden: ImageProps = { source: { file: "a" }, "aria-hidden": "x" };
 // @ts-expect-error: state has no pressed field.
 const extraState: TextInputProps = { accessibilityState: { pressed: true } };
-void [unknownRole, stringChecked, numericLabel, stringHidden, extraState];
+// @ts-expect-error: tooltips are strings.
+const numericTooltip: ScrollViewProps = { tooltip: 1 };
+// @ts-expect-error: a value is an object with a text, not a bare string.
+const stringValue: ViewProps = { accessibilityValue: "Medium" };
+// @ts-expect-error: a value's text is a string.
+const numericValue: PressableProps = { accessibilityValue: { text: 2 } };
+// @ts-expect-error: combobox is the wire name; other casings are not roles.
+const camelRole: PressableProps = { accessibilityRole: "comboBox" };
+const combobox: PressableProps = {
+  accessibilityRole: "combobox",
+  accessibilityValue: { text: "Medium" },
+};
+void [
+  unknownRole,
+  stringChecked,
+  numericLabel,
+  stringHidden,
+  extraState,
+  numericTooltip,
+  stringValue,
+  numericValue,
+  camelRole,
+  combobox,
+];
 
 test("ARIA aliases take precedence and undefined does not count as set", () => {
   expect(accessibilityDeclaration(everyField)).toEqual({
     role: "checkbox",
     label: "Remember",
     hint: "Keeps you signed in",
+    tooltip: "Stay signed in (⌘R)",
+    value: { text: "On" },
     hidden: true,
     state: {
       disabled: true,
@@ -81,6 +108,8 @@ test("canonical declarations omit everything that equals absence", () => {
     accessibilityDeclaration({
       accessibilityLabel: "",
       accessibilityHint: "",
+      tooltip: "",
+      accessibilityValue: { text: "" },
       accessibilityElementsHidden: false,
       accessibilityState: { disabled: false, busy: false },
     }),
@@ -94,13 +123,46 @@ test("canonical declarations omit everything that equals absence", () => {
   expect(accessibilityDeclaration({ accessibilityRole: "none" })).toEqual({
     role: "none",
   });
+  // An empty value object or empty text alone is not a declaration.
+  expect(accessibilityDeclaration({ accessibilityValue: {} })).toBeUndefined();
+  expect(
+    accessibilityDeclaration({ accessibilityValue: { text: "" } }),
+  ).toBeUndefined();
+  // A value alone is a declaration, and a fresh object is copied, not shared.
+  const chosen = { text: "Medium" };
+  const declared = accessibilityDeclaration({ accessibilityValue: chosen });
+  expect(declared).toEqual({ value: { text: "Medium" } });
+  expect(declared?.value).not.toBe(chosen);
+  // A tooltip alone is a declaration.
+  expect(accessibilityDeclaration({ tooltip: "Bold (⌘B)" })).toEqual({
+    tooltip: "Bold (⌘B)",
+  });
 });
 
 test("every canonical declaration is a valid wire value", () => {
+  // Tooltips share the label bound, so an over-cap one is not a wire value.
+  expect(
+    accessibilitySchema.safeParse(
+      accessibilityDeclaration({ tooltip: "a".repeat(4097) }),
+    ).success,
+  ).toBe(false);
+  // Value texts share the label bound too.
+  expect(
+    accessibilitySchema.safeParse(
+      accessibilityDeclaration({
+        accessibilityValue: { text: "a".repeat(4097) },
+      }),
+    ).success,
+  ).toBe(false);
   for (const props of [
     everyField,
     { accessibilityRole: "textbox" as const },
+    {
+      accessibilityRole: "combobox" as const,
+      accessibilityValue: { text: "😀".repeat(1024) },
+    },
     { accessibilityState: { checked: true } },
+    { tooltip: "a".repeat(4096) },
   ])
     expect(
       accessibilitySchema.safeParse(accessibilityDeclaration(props)).success,
@@ -118,6 +180,11 @@ test("equality compares every field of canonical declarations", () => {
     { accessibilityRole: "radio" as const },
     { "aria-label": "Other" },
     { accessibilityHint: "Other" },
+    { tooltip: "Other" },
+    { tooltip: "" },
+    { accessibilityValue: { text: "Off" } },
+    { accessibilityValue: { text: "" } },
+    { accessibilityValue: {} },
     { "aria-hidden": false },
     { accessibilityState: {} },
     { accessibilityState: { ...everyField.accessibilityState, busy: false } },
@@ -138,4 +205,55 @@ test("equality compares every field of canonical declarations", () => {
         accessibilityDeclaration({ ...everyField, ...change }),
       ),
     ).toBe(false);
+});
+
+test("the value schema is an exact object of one bounded string", () => {
+  const parse = (value: unknown) =>
+    accessibilitySchema.safeParse({ value }).success;
+  expect(parse({ text: "Medium" })).toBe(true);
+  expect(parse({ text: "a".repeat(4096) })).toBe(true);
+  // Absent text is allowed, so later keys can stand alone.
+  expect(parse({})).toBe(true);
+  expect(parse({ text: "" })).toBe(true);
+  for (const rejected of [
+    null,
+    "Medium",
+    1,
+    true,
+    [],
+    [{ text: "Medium" }],
+    { text: null },
+    { text: 1 },
+    { text: ["Medium"] },
+    { text: { text: "Medium" } },
+    { text: "a".repeat(4097) },
+    { text: `${"😀".repeat(1024)}a` },
+    { text: "Medium", now: 1 },
+    { Text: "Medium" },
+    { text: undefined },
+  ])
+    expect(parse(rejected)).toBe(false);
+});
+
+test("equal value text compares equal across fresh objects", () => {
+  const left = accessibilityDeclaration({
+    accessibilityRole: "combobox",
+    accessibilityValue: { text: "Medium" },
+  });
+  const right = accessibilityDeclaration({
+    accessibilityRole: "combobox",
+    accessibilityValue: { text: "Medium" },
+  });
+  expect(left?.value).not.toBe(right?.value);
+  expect(accessibilityEqual(left, right)).toBe(true);
+  // An empty value equals none.
+  expect(
+    accessibilityEqual(
+      accessibilityDeclaration({ accessibilityRole: "combobox" }),
+      accessibilityDeclaration({
+        accessibilityRole: "combobox",
+        accessibilityValue: { text: "" },
+      }),
+    ),
+  ).toBe(true);
 });

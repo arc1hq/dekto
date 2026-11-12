@@ -1,4 +1,4 @@
-# Tansy protocol version 24
+# Tansy protocol version 25
 
 ## Ownership and transport
 
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":24,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":24}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":25,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":25}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -90,6 +90,8 @@ may parent it.
   "role": "button",
   "label": "Save",
   "hint": "Saves the document",
+  "tooltip": "Save (⌘S)",
+  "value": { "text": "Medium" },
   "hidden": false,
   "state": { "disabled": false, "selected": false, "checked": "mixed",
              "expanded": true, "busy": false }
@@ -105,32 +107,56 @@ may parent it.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
   `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
   `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`, `dialog`,
-  `alertdialog` (`dialog` and `alertdialog` from v20, the two menu-item roles from v24).
-  Unknown values (including other casings) fail decode. `menuitemcheckbox` and
+  `alertdialog`, `combobox` (`dialog` and `alertdialog` from v20, the two menu-item
+  roles from v24, `combobox` from v25). Unknown values (including other casings) fail
+  decode. `combobox` is a closed select control that shows its chosen item as its
+  `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field. `menuitemcheckbox` and
   `menuitemradio` publish AccessKit `MenuItemCheckBox` and `MenuItemRadio`; their checked
   value is `state.checked`, published like a checkbox's.
   `none` is not the same as absent: it makes a node that would get an implicit role
   transparent. `textbox` names an editable text field; a TextInput publishes that
   role natively without declaring it.
-- `label` and `hint` are UTF-8 strings of at most 4096 bytes each
-  (`MAX_ACCESSIBILITY_TEXT_BYTES`). Live decoding checks the length against that cap and
+- `label`, `hint`, `tooltip` and `value.text` are UTF-8 strings of at most 4096 bytes
+  each (`MAX_ACCESSIBILITY_TEXT_BYTES`). Live decoding checks the length against that cap and
   the remaining batch text budget before copying.
-- Canonical form: an empty `label` or `hint`, `hidden`, `disabled` or `busy` set to
-  false, an empty `state` and an empty object all equal absence, and `Tree::apply`
+- `tooltip` (v25) is the text native shows in a tooltip while the pointer rests on the
+  node. It has the same decode rules, canonical form, budgets and whole-object patch as
+  `label` and `hint`; a declaration with only a tooltip is not empty and is stored.
+  `hidden: true` hides the node from assistive technology only and does not affect the
+  tooltip. There is no top-level tooltip prop and no tooltip event. v25 natives retain
+  it and report its changes; native display and its accessibility mapping follow in
+  later stages.
+- `value` (v25) is the control's current value as assistive technology reads it, such
+  as a `combobox`'s chosen item. It is an exact object `{"text": STRING}`, the shape of
+  React Native's `accessibilityValue`, so numeric keys can join it later. `null`, an
+  array, a non-object, an unknown key and a non-string or over-cap `text` fail decode;
+  the live decoder checks the cap and the remaining batch text budget before copying.
+  An absent `text` is allowed, but then the object is empty: `{}` and `{"text": ""}`
+  both equal an absent `value`, and a declaration with only such a value is empty.
+  The text has the same canonical form, budgets and whole-object patch as `label`; a
+  change sets `NodeChange::accessibility` only. v25 natives retain it and report its
+  changes; publishing it follows in a later stage.
+- Canonical form: an empty `label`, `hint`, `tooltip` or `value`, `hidden`, `disabled` or
+  `busy` set to false, an empty `state` and an empty object all equal absence, and `Tree::apply`
   stores an empty declaration as none. `selected`, `checked` and `expanded` are
   tri-state: absent means not applicable, which differs from `false`. Snapshots and
   serde output omit absent fields.
 - Patch the whole object with `"keep"`, `"reset"` or `{"set":DECLARATION}`. Setting an
   empty declaration equals reset. Patching it on Raw or a root is a `kind` error, like
   any patch of those.
-- Labels and hints count toward `total_text_bytes` while retained and toward
+- Labels, hints, tooltips and value texts count toward `total_text_bytes` while retained
+  and toward
   `batch_text_bytes` for every declaration in a create or Set patch, even an unchanged
   one. Destroy releases them. A failed batch restores the old declaration and both
   budgets.
 - A real retained change sets `NodeChange::accessibility`. It invalidates neither
   layout nor paint: the GPUI renderer does no derived-state work for an
   accessibility-only change (not even the paragraph re-read other inline-span changes
-  cause); only the accessibility snapshot is rebuilt.
+  cause); only the accessibility snapshot is rebuilt. The one exception is `tooltip`:
+  a net change of the retained tooltip text also sets `NodeChange::tooltip` (always
+  together with `accessibility`), because it decides whether the node takes hover, so
+  a renderer re-derives that node's hover interest; a change of any other field leaves
+  `tooltip` clear and keeps the fast path.
 - Native semantics (AccessKit snapshot, published only while a platform adapter is
   active): a declared `role` always wins over the implicit one. `none` publishes no
   node (its semantic descendants attach to the nearest published ancestor), except
@@ -727,10 +753,16 @@ Optional fields (absence selects the default):
 - `offset`: finite nonnegative points, at most 2^24, default 0.
 - `match_width`: boolean, default false; intended to match anchor width for top/bottom only.
 - `navigation`: `menu` or `tab` (default).
+- `initial_focus` (v25): `first` (default) or `checked`. With `checked`, a
+  `navigation: "menu"` popover opens focused on its first focusable, shown node whose
+  declared `state.checked` is `true`, after a keyboard or a pointer open, and falls back
+  to the `first` rules when there is none; `first` keeps the menu's own open rules.
+  With `navigation: "tab"` it decodes and is stored without effect, so the decoder has
+  no cross-field rule. Native behaviour follows in a later stage.
 
 Null anywhere, missing anchor, empty/multiple/unknown anchor keys, malformed point
 tuples, nonfinite or out-of-range coordinates/offset, negative offset, unknown enum
-strings, non-boolean match_width, and unknown keys all fail decode. The existing
+strings (including `initial_focus`), non-boolean match_width, and unknown keys all fail decode. The existing
 View-only, direct-root-child rules and atomic rollback apply to popovers too.
 An equal declaration leaves `NodeChange::layer` clear; any real change sets it.
 No new op, error code or Startup shape is introduced. Popovers have no animation;
@@ -872,7 +904,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":24,"ops":[]}`. Both fields are required.
+A Batch is `{"version":25,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -895,7 +927,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 24,
+  "version": 25,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1425,20 +1457,20 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 - Traversal, destruction, journal rollback and dropping the arena are iterative.
 - Allocation failure from process-wide memory exhaustion is outside recoverable protocol errors.
 
-| Budget name                 | Limit                     | Includes                                                                                                                                                              |
-| --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| list_metadata_entries       | 65536                     | Entries in one sparse table                                                                                                                                           |
-| batch_list_metadata_entries | 262144                    | Submitted entries across creates and replacements                                                                                                                     |
-| total_list_metadata_entries | 262144                    | Entries retained across all live lists, including detached lists                                                                                                      |
-| depth                       | 256                       | Ancestors between a reachable node and its window root                                                                                                                |
-| nodes                       | 100000                    | Roots, attached and detached nodes                                                                                                                                    |
-| ops                         | 100000                    | All operations in one batch                                                                                                                                           |
-| text_bytes                  | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                      |
-| total_text_bytes            | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels and hints                                                                            |
-| image_bytes                 | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                      |
-| batch_image_bytes           | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                            |
-| total_image_bytes           | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                              |
-| batch_text_bytes            | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label and hint in creates/patches, once per op |
+| Budget name                 | Limit                     | Includes                                                                                                                                                                                   |
+| --------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| list_metadata_entries       | 65536                     | Entries in one sparse table                                                                                                                                                                |
+| batch_list_metadata_entries | 262144                    | Submitted entries across creates and replacements                                                                                                                                          |
+| total_list_metadata_entries | 262144                    | Entries retained across all live lists, including detached lists                                                                                                                           |
+| depth                       | 256                       | Ancestors between a reachable node and its window root                                                                                                                                     |
+| nodes                       | 100000                    | Roots, attached and detached nodes                                                                                                                                                         |
+| ops                         | 100000                    | All operations in one batch                                                                                                                                                                |
+| text_bytes                  | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                                           |
+| total_text_bytes            | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels, hints, tooltips and value texts                                                                          |
+| image_bytes                 | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                                           |
+| batch_image_bytes           | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                                                 |
+| total_image_bytes           | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                                                   |
+| batch_text_bytes            | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label, hint, tooltip and value text in creates/patches, once per op |
 
 - Image strings use dedicated budgets and do not consume text budgets. Live decoding checks source and remaining batch caps before copying a source string. Apply checks batch replacement bytes before mutation and retained bytes at each op; destroy releases source bytes. Rollback restores both accounting and source/request state. Subscription-only patches share immutable source storage so the undo journal does not duplicate large strings.
 - A root has depth 0 and its child depth 1. No reachable node may exceed depth 256; detached subtrees have no depth limit until attached under a root.
@@ -1449,7 +1481,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":24}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":25}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1570,3 +1602,17 @@ the retained, patchable View-and-Text `context_menu` interest prop (a real chang
 event with a bounded `x`/`y` window point, and the `menuitemcheckbox` and
 `menuitemradio` roles, whose checked value is `state.checked`. There is no new op or
 error code; native context-menu input follows separately.
+
+Version 25 adds the optional `tooltip` string to the `accessibility` declaration: at
+most 4096 UTF-8 bytes, empty equals absence, charged to both text budgets like labels
+and hints, patched with the whole declaration, and reported by the new
+`NodeChange::tooltip` flag, set with `accessibility` only when the retained tooltip text
+changes. JS adds the `tooltip` prop to every component that takes accessibility props.
+Native tooltip display and its accessibility mapping follow separately. For the
+Picker, v25 also adds the `combobox` role; the optional `value` object
+`{"text": STRING}` in the `accessibility` declaration, whose text has the label rules
+(4096-byte cap checked before copying, empty equals absence, both text budgets, restored
+on rollback) and whose changes set `NodeChange::accessibility` only; and the popover's
+closed `initial_focus` enum, `first` (default) or `checked`. There is no new op, event,
+error code, change flag, Props or PropsPatch field. Native publishing of the role and
+value and the `checked` initial focus follow separately.

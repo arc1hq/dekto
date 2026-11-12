@@ -4394,7 +4394,8 @@ mod sticky_focus_benchmark_tests {
 fn report_popovers() -> Result<()> {
     use tansy_core::{
         Batch, Finite, Kind, Layer, Length, NonNegative, Op, PROTOCOL_VERSION, PopoverAlign,
-        PopoverAnchor, PopoverLayer, PopoverNavigation, PopoverSide, Props, Style,
+        PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props,
+        Style,
     };
     let control = std::env::var_os("TANSY_POPOVER_CONTROL").is_some();
     let sized = |width, height| -> Result<Style> {
@@ -4411,6 +4412,7 @@ fn report_popovers() -> Result<()> {
         offset: NonNegative::ZERO,
         match_width: false,
         navigation: PopoverNavigation::Tab,
+        initial_focus: PopoverInitialFocus::First,
     };
     let batch = |ops| Batch {
         version: PROTOCOL_VERSION,

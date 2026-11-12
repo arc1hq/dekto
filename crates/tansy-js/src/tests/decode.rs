@@ -814,6 +814,274 @@ fn accessibility_text_is_bounded_before_copying_and_charged_to_the_batch() -> Te
 }
 
 #[test]
+fn tooltip_text_is_bounded_before_copying_and_charged_to_the_batch() -> TestResult {
+    // Sixteen raw strings leave three bytes of the batch text budget.
+    let raw = "Array.from({length:16},(_,index)=>({op:'text',id:index,text:'x'.repeat(index===15?1048573:1048576)}))";
+    for (tooltip, accepted) in [("'abc'", true), ("'abcd'", false)] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{tooltip:{tooltip}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
+        ))?;
+        assert_eq!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Batch(_))),
+            accepted,
+            "{tooltip}: {outputs:?}"
+        );
+        if !accepted {
+            assert!(
+                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("ops[16].props.accessibility.set.tooltip") && text.contains("batch_text_bytes"))),
+                "{tooltip}: {outputs:?}"
+            );
+        }
+    }
+    for value in [
+        "null",
+        "5",
+        "['x']",
+        "{}",
+        "'a'.repeat(4097)",
+        "'\u{1F600}'.repeat(1024)+'a'",
+    ] {
+        for kind in [
+            "view:{",
+            "text:{",
+            "text_input:{",
+            "image:{source:{request:1,value:{file:'a'}},",
+        ] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{{kind}accessibility:{{tooltip:{value}}}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
+            ))?;
+            let name = kind.split(':').next().unwrap_or_default();
+            assert!(
+                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true ops[0].kind.{name}.accessibility.tooltip")))),
+                "{kind} {value}: {outputs:?}"
+            );
+            assert!(
+                !outputs
+                    .iter()
+                    .any(|output| matches!(output, Output::Batch(_))),
+                "{kind} {value}: {outputs:?}"
+            );
+        }
+    }
+    // A tooltip alone is a declaration; an empty one equals absence.
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{accessibility:{tooltip:'Bold'}}}},{op:'create',id:65537,kind:{view:{accessibility:{tooltip:''}}}}]});",
+    )?;
+    let batches: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Batch(batch) => Some(batch),
+            _ => None,
+        })
+        .collect();
+    let [batch] = batches.as_slice() else {
+        return Err(format!("{outputs:?}").into());
+    };
+    let declarations: Vec<_> = batch
+        .ops
+        .iter()
+        .map(|op| match op {
+            Op::Create {
+                kind: Kind::View(props),
+                ..
+            } => Ok(props.accessibility.as_deref().cloned()),
+            _ => Err(format!("{op:?}")),
+        })
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        declarations,
+        [
+            Some(tansy_core::Accessibility {
+                tooltip: tansy_core::AccessibilityText::new("Bold".into())?,
+                ..tansy_core::Accessibility::default()
+            }),
+            None,
+        ]
+    );
+    Ok(())
+}
+
+/// The one batch `outputs` holds, or an error naming what it held instead.
+fn only_batch(outputs: &[Output]) -> Result<&Batch, Box<dyn std::error::Error>> {
+    let batches: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Batch(batch) => Some(batch),
+            _ => None,
+        })
+        .collect();
+    match batches.as_slice() {
+        [batch] => Ok(batch),
+        _ => Err(format!("{outputs:?}").into()),
+    }
+}
+
+/// Asserts that committing one create of `kind` (a props prefix such as `view:{`)
+/// with `props` is a `TypeError` at `path` and emits no batch.
+fn assert_create_rejected(kind: &str, props: &str, path: &str) -> TestResult {
+    let outputs = evaluate(&format!(
+        "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{{kind}{props}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
+    ))?;
+    assert!(
+        outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true {path}")))),
+        "{kind}{props}: {outputs:?}"
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_))),
+        "{kind}{props}: {outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn value_text_is_bounded_before_copying_and_charged_to_the_batch() -> TestResult {
+    // Sixteen raw strings leave three bytes of the batch text budget.
+    let raw = "Array.from({length:16},(_,index)=>({op:'text',id:index,text:'x'.repeat(index===15?1048573:1048576)}))";
+    for (value, accepted) in [("'abc'", true), ("'abcd'", false)] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{value:{{text:{value}}}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
+        ))?;
+        assert_eq!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Batch(_))),
+            accepted,
+            "{value}: {outputs:?}"
+        );
+        if !accepted {
+            assert!(
+                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("ops[16].props.accessibility.set.value.text") && text.contains("batch_text_bytes"))),
+                "{value}: {outputs:?}"
+            );
+        }
+    }
+    for kind in [
+        "view:{",
+        "text:{",
+        "text_input:{",
+        "image:{source:{request:1,value:{file:'a'}},",
+    ] {
+        let name = kind.split(':').next().unwrap_or_default();
+        let at = format!("ops[0].kind.{name}.accessibility.value");
+        for value in ["null", "'x'", "5", "true", "[]", "[{text:'x'}]"] {
+            assert_create_rejected(kind, &format!("accessibility:{{value:{value}}}"), &at)?;
+        }
+        for text in [
+            "null",
+            "5",
+            "['x']",
+            "{}",
+            "'a'.repeat(4097)",
+            "'\u{1F600}'.repeat(1024)+'a'",
+        ] {
+            assert_create_rejected(
+                kind,
+                &format!("accessibility:{{value:{{text:{text}}}}}"),
+                &format!("{at}.text"),
+            )?;
+        }
+        for extra in ["{text:'x',now:1}", "{Text:'x'}"] {
+            assert_create_rejected(kind, &format!("accessibility:{{value:{extra}}}"), &at)?;
+        }
+    }
+    // A value alone is a declaration; `{}` and an empty text equal absence.
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{accessibility:{role:'combobox',value:{text:'Medium'}}}}},{op:'create',id:65537,kind:{view:{accessibility:{value:{}}}}},{op:'create',id:65538,kind:{view:{accessibility:{value:{text:''}}}}},{op:'create',id:65539,kind:{view:{accessibility:{label:'Size',value:{text:''}}}}}]});",
+    )?;
+    let declarations: Vec<_> = only_batch(&outputs)?
+        .ops
+        .iter()
+        .map(|op| match op {
+            Op::Create {
+                kind: Kind::View(props),
+                ..
+            } => Ok(props.accessibility.as_deref().cloned()),
+            _ => Err(format!("{op:?}")),
+        })
+        .collect::<Result<_, _>>()?;
+    let text = |value: &str| tansy_core::AccessibilityText::new(value.into());
+    assert_eq!(
+        declarations,
+        [
+            Some(tansy_core::Accessibility {
+                role: Some(tansy_core::AccessibilityRole::ComboBox),
+                value: text("Medium")?.map(|text| tansy_core::AccessibilityValue { text }),
+                ..tansy_core::Accessibility::default()
+            }),
+            None,
+            None,
+            Some(tansy_core::Accessibility {
+                label: text("Size")?,
+                ..tansy_core::Accessibility::default()
+            }),
+        ]
+    );
+    for role in ["'comboBox'", "'ComboBox'", "'combo_box'"] {
+        assert_create_rejected(
+            "view:{",
+            &format!("accessibility:{{role:{role}}}"),
+            "ops[0].kind.view.accessibility.role",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn popover_initial_focus_is_a_closed_enum_that_defaults_to_first() -> TestResult {
+    let at = "ops[0].kind.view.layer.popover.initial_focus";
+    for value in [
+        "null",
+        "''",
+        "'Checked'",
+        "'selected'",
+        "0",
+        "true",
+        "['checked']",
+        "{}",
+    ] {
+        assert_create_rejected(
+            "view:{",
+            &format!("layer:{{popover:{{anchor:{{node:65536}},initial_focus:{value}}}}}"),
+            at,
+        )?;
+    }
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu'}}}}},{op:'create',id:65537,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu',initial_focus:'first'}}}}},{op:'create',id:65538,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu',initial_focus:'checked'}}}}},{op:'create',id:65539,kind:{view:{layer:{popover:{anchor:{node:65536},initial_focus:'checked'}}}}},{op:'patch',id:65536,props:{layer:{set:{popover:{anchor:{node:65536},initial_focus:'checked'}}}}}]});",
+    )?;
+    let focus: Vec<_> = only_batch(&outputs)?
+        .ops
+        .iter()
+        .map(|op| {
+            let layer = match op {
+                Op::Create {
+                    kind: Kind::View(props),
+                    ..
+                } => props.layer.as_deref(),
+                Op::Patch { props, .. } => match props.layer.as_deref() {
+                    Some(Patch::Set(layer)) => Some(layer),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match layer {
+                Some(tansy_core::Layer::Popover(popover)) => Ok(popover.initial_focus),
+                _ => Err(format!("{op:?}")),
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    let (first, checked) = (
+        tansy_core::PopoverInitialFocus::First,
+        tansy_core::PopoverInitialFocus::Checked,
+    );
+    assert_eq!(focus, [first, first, checked, checked, checked]);
+    Ok(())
+}
+
+#[test]
 fn set_input_state_live_decode_is_exact_and_names_the_path() -> TestResult {
     for (op, message) in [
         (

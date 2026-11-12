@@ -61,7 +61,34 @@ the 4096-byte label and hint bounds at exactly the limit and one byte over (ASCI
 two-, three- and four-byte characters), `kind` errors with rollback of an earlier
 accepted op, and decode errors for unknown or miscased roles, `null`, arrays, extra
 keys and wrong `checked` values. Budget accounting and rollback edges are covered by
-`crates/tansy-core/tests/accessibility.rs`.
+`crates/tansy-core/tests/accessibility.rs`. Its `{"value":"x"}` case predates v25; it
+now fails as a non-object `value` rather than as an unknown key.
+
+`tooltip.json` covers the v25 `tooltip` field of the `accessibility` declaration on View,
+Text, an inline span, TextInput and Image: a tooltip-only declaration is stored, an empty
+tooltip (alone or beside empty label and hint) equals absence, whole-object Set and reset
+add, replace and remove it, exactly 4096 bytes (ASCII and four-byte characters) is
+accepted, a `kind` error rolls back an earlier tooltip Set, and decode errors cover
+`null`, numbers, arrays, objects, booleans, 4097 bytes in one-, two- and four-byte
+characters, on create and on patch, and miscased or misspelled keys. Budgets and the
+`NodeChange::tooltip` flag are covered by `crates/tansy-core/tests/tooltip.rs`.
+
+`accessibility-value.json` covers the v25 Picker additions to the `accessibility`
+declaration on View, Text, an inline span, TextInput and Image: the `combobox` role, a
+`value` of `{"text": STRING}` alone or beside other fields, `{}` and `{"text": ""}`
+equal to absence (alone, beside empty label and tooltip, and beside a role), whole-object
+Set and reset that add, replace and remove it, exactly 4096 bytes (ASCII and four-byte
+characters), a `kind` error that rolls back an earlier value Set, and decode errors for
+a `null`, string, number, boolean or array `value`, a `null`, non-string, over-cap
+(one-, two- and four-byte) or object `text`, unknown and miscased keys, on create and on
+patch, and miscased or unknown role names. Budgets, rollback and change flags are
+covered by `crates/tansy-core/tests/accessibility_value.rs`.
+
+`popover-initial-focus.json` covers the v25 popover `initial_focus` field: `checked` on
+menu and tab navigation, explicit `first` equal to absence (serde output omits the
+default, so it never appears in a snapshot), Set changing it both ways, keep and reset,
+and decode errors for `null`, empty, miscased, unknown, numeric, boolean, array and
+object values on create and on patch, a camel-cased key and the field on a modal.
 
 `activity-indicator.json` covers v14 leaf defaults, Root/View parents, refused children and Text parents, strict props decoding, animating keep/set/reset, kind-mismatched patches and atomic rollback. It runs through core serde/application, the live JS decoder and TypeScript validation.
 

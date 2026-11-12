@@ -116,6 +116,7 @@ fn every_declared_role_publishes_its_catalogue_role() {
         (Declared::TextBox, Some(Role::TextInput)),
         (Declared::Dialog, Some(Role::Dialog)),
         (Declared::AlertDialog, Some(Role::AlertDialog)),
+        (Declared::ComboBox, Some(Role::ComboBox)),
     ];
     let mut ops = Vec::new();
     for (offset, (role, _)) in (0..).zip(table) {
@@ -716,6 +717,9 @@ mod random {
             role: roles.get(pick(0, 7)).copied().flatten(),
             label: (bits & 8 != 0).then(|| text("label")).flatten(),
             hint: (bits & 16 != 0).then(|| text("hint")).flatten(),
+            // The snapshot does not publish tooltips or values yet.
+            tooltip: None,
+            value: None,
             // Rarer than the rest so most subtrees stay published.
             hidden: bits & 0xE0 == 0xE0,
             state: AccessibilityState {

@@ -136,6 +136,7 @@ export const layer = z.union([
         offset: nonnegative.optional(),
         match_width: z.boolean().optional(),
         navigation: z.enum(["menu", "tab"]).optional(),
+        initial_focus: z.enum(["first", "checked"]).optional(),
       })
       .refine((value) =>
         Object.values(value).every((entry) => entry !== undefined),
@@ -165,6 +166,7 @@ export const accessibilityRole = z.enum([
   "textbox",
   "dialog",
   "alertdialog",
+  "combobox",
 ]);
 const accessibilityText = z
   .string()
@@ -184,11 +186,17 @@ export const accessibilityState = z
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
+export const accessibilityValue = z
+  .strictObject({ text: accessibilityText })
+  .partial()
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const accessibility = z
   .strictObject({
     role: accessibilityRole,
     label: accessibilityText,
     hint: accessibilityText,
+    tooltip: accessibilityText,
+    value: accessibilityValue,
     hidden: z.boolean(),
     state: accessibilityState,
   })

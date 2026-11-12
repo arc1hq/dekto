@@ -2,12 +2,13 @@ import type {
   Accessibility,
   AccessibilityRole,
   AccessibilityState,
+  AccessibilityValue,
 } from "./protocol.js";
 
 /**
  * React Native-shaped accessibility props shared by View, Text, Pressable, TextInput,
  * Image, ScrollView and List wrapper rows. They merge into one wire `accessibility`
- * declaration that affects neither layout nor paint.
+ * declaration that affects neither layout nor paint. `tooltip` travels in it too.
  *
  * Where an alias pair is set, the ARIA name wins: `aria-label` over
  * `accessibilityLabel`, `aria-hidden` over `accessibilityElementsHidden`. A pair member
@@ -22,6 +23,16 @@ export interface AccessibilityProps {
   "aria-label"?: string;
   /** What acting on the node does, at most 4096 UTF-8 bytes; empty means none. */
   accessibilityHint?: string;
+  /**
+   * Text native shows in a tooltip while the pointer rests on the node, at most 4096
+   * UTF-8 bytes; empty means none.
+   */
+  tooltip?: string;
+  /**
+   * The control's current value as assistive technology reads it, such as a combobox's
+   * chosen item; `text` is at most 4096 UTF-8 bytes and empty means none.
+   */
+  accessibilityValue?: AccessibilityValue;
   /** Declared widget state. Absent `selected`, `checked` and `expanded` mean "not applicable". */
   accessibilityState?: AccessibilityState;
   /** Hides this node and its subtree from assistive technology only. */
@@ -43,12 +54,24 @@ export function accessibilityDeclaration(
   const declared = props.accessibilityState;
   const role = props.accessibilityRole;
   const hint = props.accessibilityHint;
-  if (!label && !hidden && !declared && role === undefined && !hint)
+  const tooltip = props.tooltip;
+  const value = props.accessibilityValue?.text;
+  if (
+    !label &&
+    !hidden &&
+    !declared &&
+    role === undefined &&
+    !hint &&
+    !tooltip &&
+    !value
+  )
     return undefined;
   const result: Accessibility = {};
   if (role !== undefined) result.role = role;
   if (label) result.label = label;
   if (hint) result.hint = hint;
+  if (tooltip) result.tooltip = tooltip;
+  if (value) result.value = { text: value };
   if (hidden) result.hidden = true;
   if (declared) {
     const state: AccessibilityState = {};
@@ -75,6 +98,8 @@ export function accessibilityEqual(
     left.role === right.role &&
     left.label === right.label &&
     left.hint === right.hint &&
+    left.tooltip === right.tooltip &&
+    left.value?.text === right.value?.text &&
     left.hidden === right.hidden &&
     (leftState === rightState ||
       (leftState !== undefined &&

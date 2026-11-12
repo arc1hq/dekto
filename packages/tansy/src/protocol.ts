@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 24 as const;
+export const PROTOCOL_VERSION = 25 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -50,7 +50,8 @@ export type AccessibilityRole =
   | "alert"
   | "textbox"
   | "dialog"
-  | "alertdialog";
+  | "alertdialog"
+  | "combobox";
 /** Declared widget state; `false` disabled/busy equal absence. */
 export interface AccessibilityState {
   disabled?: boolean;
@@ -59,16 +60,26 @@ export interface AccessibilityState {
   expanded?: boolean;
   busy?: boolean;
 }
-/** Maximum UTF-8 bytes of an accessibility label or hint. */
+/** Maximum UTF-8 bytes of an accessibility label, hint, tooltip or value text. */
 export const MAX_ACCESSIBILITY_TEXT_BYTES = 4096;
 /**
- * Whole-object accessibility declaration. Every field is optional; an empty label or
- * hint, and an empty object, equal absence. No layout or paint effect.
+ * A control's current value as assistive technology reads it (v25), such as a
+ * combobox's chosen item. `{}` and an empty `text` equal an absent value.
+ */
+export interface AccessibilityValue {
+  text?: string;
+}
+/**
+ * Whole-object accessibility declaration. Every field is optional; an empty label,
+ * hint, tooltip or value, and an empty object, equal absence. No layout or paint
+ * effect; a tooltip (v25) only decides whether the node takes hover.
  */
 export interface Accessibility {
   role?: AccessibilityRole;
   label?: string;
   hint?: string;
+  tooltip?: string;
+  value?: AccessibilityValue;
   hidden?: boolean;
   state?: AccessibilityState;
 }
@@ -113,6 +124,8 @@ export interface PopoverLayer {
   offset?: number;
   match_width?: boolean;
   navigation?: "menu" | "tab";
+  /** Which item a menu-navigation popover focuses on open (v25); default `"first"`. */
+  initial_focus?: "first" | "checked";
 }
 export type Length =
   | "auto"

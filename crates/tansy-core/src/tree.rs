@@ -454,6 +454,10 @@ pub struct NodeChange {
     pub slider: bool,
     /// The accessibility declaration changed. It affects neither layout nor paint.
     pub accessibility: bool,
+    /// The declared tooltip text changed, net over the commit. Always reported with
+    /// `accessibility`; unlike the rest of the declaration it decides whether the node
+    /// takes hover, so it is a separate flag.
+    pub tooltip: bool,
     /// The overlay layer declaration changed, including `open` and `animation`.
     pub layer: bool,
     /// A `set_input_state` on this controlled input needs a reply snapshot. Unlike the
@@ -491,6 +495,7 @@ impl NodeChange {
             indicator: false,
             slider: false,
             accessibility: false,
+            tooltip: false,
             layer: false,
             input_reply: None,
             slider_reply: None,
@@ -2506,12 +2511,21 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.list = props.list != current.list;
     // Both sides are canonical, so an empty declaration never differs from none.
     change.accessibility = props.accessibility != current.accessibility;
+    // Implies `accessibility`: equal declarations have equal tooltips.
+    change.tooltip = change.accessibility && tooltip(props) != tooltip(current);
     change.layer = props.layer != current.layer;
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
         || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
         || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style));
+}
+
+fn tooltip(props: &Props) -> Option<&crate::AccessibilityText> {
+    props
+        .accessibility
+        .as_deref()
+        .and_then(|declaration| declaration.tooltip.as_ref())
 }
 
 fn common_props(kind: &NodeKind) -> Option<&Props> {
@@ -2753,6 +2767,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.indicator
         || change.image
         || change.accessibility
+        || change.tooltip
         || change.layer
         || change.input_reply.is_some()
         || change.slider_reply.is_some()

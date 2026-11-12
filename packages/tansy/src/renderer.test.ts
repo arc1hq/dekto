@@ -943,6 +943,144 @@ scenario("accessibility", (runtime) => {
     { op: "patch", id: 65545, props: { accessibility: "reset" } },
   ]);
 });
+// Not a golden scenario, so the reconciler fixtures stay unchanged by v25.
+test("tooltip reaches the declaration on every component and equal props send nothing", () => {
+  const runtime = realm(script);
+  const props = (tooltip: string) => ({
+    view: { tooltip: `view ${tooltip}` },
+    text: { accessibilityRole: "header", tooltip: `text ${tooltip}` },
+    span: { tooltip: `span ${tooltip}` },
+    pressable: { accessibilityLabel: "Bold", tooltip: `pressable ${tooltip}` },
+    input: { tooltip: "" },
+    image: { accessibilityHint: "Logo", tooltip: `image ${tooltip}` },
+  });
+  runtime.api.accessible(props("a"));
+  runtime.drain();
+  const created = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && !("raw" in op.kind)
+      ? [Object.values(op.kind)[0]?.accessibility]
+      : [],
+  );
+  expect(created).toEqual([
+    { tooltip: "view a" },
+    { role: "header", tooltip: "text a" },
+    { tooltip: "span a" },
+    { role: "button", label: "Bold", tooltip: "pressable a" },
+    undefined,
+    // An empty tooltip equals absence.
+    undefined,
+    { hint: "Logo", tooltip: "image a" },
+  ]);
+  // Fresh but equal props send nothing.
+  runtime.api.accessible(props("a"));
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  // A changed tooltip is one whole-declaration patch per node, in commit order;
+  // removing the only declared field resets.
+  runtime.api.accessible({
+    ...props("a"),
+    pressable: { accessibilityLabel: "Bold", tooltip: "pressable b" },
+    input: { tooltip: "Name" },
+    view: {},
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65541,
+      props: {
+        accessibility: {
+          set: { role: "button", label: "Bold", tooltip: "pressable b" },
+        },
+      },
+    },
+    {
+      op: "patch",
+      id: 65544,
+      props: { accessibility: { set: { tooltip: "Name" } } },
+    },
+    { op: "patch", id: 65536, props: { accessibility: "reset" } },
+  ]);
+  for (const batch of runtime.batches)
+    expect(batchSchema.safeParse(batch).success).toBe(true);
+  // ScrollView takes it like every other accessibility prop.
+  runtime.api.scrollAccessibility({ tooltip: "Scrolls" });
+  runtime.drain();
+  expect(
+    runtime.batches
+      .at(-1)
+      ?.ops.some(
+        (op) =>
+          op.op === "create" &&
+          "view" in op.kind &&
+          op.kind.view.accessibility?.tooltip === "Scrolls",
+      ),
+  ).toBe(true);
+});
+test("accessibilityValue reaches the declaration and equal props send nothing", () => {
+  const runtime = realm(script);
+  const props = (chosen: string) => ({
+    view: {},
+    text: {},
+    span: {},
+    pressable: {
+      accessibilityRole: "combobox",
+      accessibilityLabel: "Size",
+      accessibilityValue: { text: chosen },
+    },
+    input: { accessibilityValue: { text: "" } },
+    image: { accessibilityValue: {} },
+  });
+  runtime.api.accessible(props("Medium"));
+  runtime.drain();
+  const created = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && !("raw" in op.kind)
+      ? [Object.values(op.kind)[0]?.accessibility]
+      : [],
+  );
+  expect(created).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    { role: "combobox", label: "Size", value: { text: "Medium" } },
+    undefined,
+    // An empty text and an empty value object equal absence.
+    undefined,
+    undefined,
+  ]);
+  // Fresh but equal value objects send nothing.
+  runtime.api.accessible(props("Medium"));
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  // A changed value is one whole-declaration patch; an emptied value drops the field.
+  runtime.api.accessible(props("Large"));
+  runtime.drain();
+  runtime.api.accessible(props(""));
+  runtime.drain();
+  expect(runtime.batches.slice(1).map((batch) => batch.ops)).toEqual([
+    [
+      {
+        op: "patch",
+        id: 65541,
+        props: {
+          accessibility: {
+            set: { role: "combobox", label: "Size", value: { text: "Large" } },
+          },
+        },
+      },
+    ],
+    [
+      {
+        op: "patch",
+        id: 65541,
+        props: { accessibility: { set: { role: "combobox", label: "Size" } } },
+      },
+    ],
+  ]);
+  for (const batch of runtime.batches)
+    expect(batchSchema.safeParse(batch).success).toBe(true);
+});
 scenario("hover-press", (runtime) => {
   const style = { padding: 4, backgroundColor: "#ffffff" };
   const onPress = () => {};

@@ -1407,6 +1407,14 @@ pub struct PopoverLayer {
     /// Native navigation policy, default tab.
     #[cfg_attr(feature = "serde", serde(default))]
     pub navigation: PopoverNavigation,
+    /// Which item takes focus when the popover opens, default first (v25). Only `Menu`
+    /// navigation reads it; on `Tab` it is stored without effect. Serde output omits
+    /// the default, so pre-v25 snapshots of a popover stay unchanged.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "PopoverInitialFocus::is_first")
+    )]
+    pub initial_focus: PopoverInitialFocus,
 }
 
 #[cfg(feature = "serde")]
@@ -1454,6 +1462,29 @@ pub enum PopoverNavigation {
     /// Native Tab-based focus navigation.
     #[default]
     Tab,
+}
+
+/// Item a menu-navigation popover focuses when it opens (v25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum PopoverInitialFocus {
+    /// The menu's open rules: the first item after a keyboard open, the layer after a
+    /// pointer open.
+    #[default]
+    First,
+    /// The first focusable, shown item whose declared state is `checked: true`, after
+    /// either kind of open; the `First` rules when there is none.
+    Checked,
+}
+
+#[cfg(feature = "serde")]
+impl PopoverInitialFocus {
+    // serde passes skipped fields by reference.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_first(&self) -> bool {
+        *self == Self::First
+    }
 }
 
 /// View-only overlay declaration. On the wire it is an object with exactly one key

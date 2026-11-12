@@ -73,6 +73,9 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
     let tansy_core::NodeChange {
         id: _,
         accessibility,
+        // Tooltips have no native display yet, so a tooltip change is still
+        // accessibility-only here.
+        tooltip: _,
         created,
         style,
         layout_style,
