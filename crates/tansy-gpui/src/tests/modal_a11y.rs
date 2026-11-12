@@ -355,10 +355,7 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
             let before = surface.renderer.logical_scroll_offset(id(PAGE));
             assert!(!surface.renderer.accessibility_action(
                 &mut surface.tree,
-                ActionTarget::Placeholder {
-                    list: id(PAGE),
-                    row: 90
-                },
+                ActionTarget::placeholder(id(PAGE), 90),
                 AccessibilityAction::ScrollIntoView
             ));
             assert_eq!(surface.renderer.logical_scroll_offset(id(PAGE)), before);

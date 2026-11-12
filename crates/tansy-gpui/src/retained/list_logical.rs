@@ -115,8 +115,10 @@ pub(super) enum LogicalRowsError {
 }
 
 /// A logical row index, stable across mount and unmount; only splices renumber rows.
+/// The type is crate-visible only because accessibility action targets carry it; its
+/// index stays private to the renderer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct LogicalRow(pub(super) u32);
+pub(crate) struct LogicalRow(pub(super) u32);
 
 /// One edit of the logical order, applied to the running count. `at` is in the
 /// coordinates after every earlier splice of the same commit and must be at least

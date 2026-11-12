@@ -228,7 +228,7 @@ struct Realized {
 #[derive(Clone)]
 struct Entry {
     id: NodeId,
-    placeholder: Option<u32>,
+    placeholder: Option<super::list_logical::LogicalRow>,
     node: Node,
     actions: actions::Actions,
     parent: Option<Index>,

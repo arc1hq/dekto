@@ -340,7 +340,8 @@ GPUI exposes next-frame invalidation through `request_animation_frame`
 current view (window.rs:2922). Tansy has two call sites: measured-list continuation
 at the end of `Renderer::layout`, and native animation demand at the end of
 `Renderer::paint`. Each requests at most once per drawn frame, regardless of the
-number of rows, spinners or rehover recordings. Measured-list continuation remains
+number of rows, spinners or rehover recordings. Windowed estimated lists measure under
+the same shared budget and use the same continuation request. Measured-list continuation remains
 independent of reduce motion because it completes layout rather than decorative motion.
 
 `retained/animation.rs` stores running loops by core identity, outside NodeState.
@@ -536,6 +537,24 @@ filtered hierarchy with the host both focused and unfocused
 (crates/tansy-gpui/src/tests/accessibility.rs:1147). Then repeat the key-window probe
 on macOS: launch, set AXFocused before any activation change, and read it back.
 
+### 14. Windowed-list range requests leave the frame through `App::defer`
+
+Native `list_range` requests are computed once per drawn frame from final geometry,
+at the end of the surface element's paint, after a possible rehover layout
+(crates/tansy-gpui/src/retained/element.rs:127;
+crates/tansy-gpui/src/application.rs:476). The event callback may re-enter the
+surface, so it must not run while the surface entity is leased. Tansy hands the
+events to `cx.defer` (crates/gpui/src/app.rs:2480). GPUI draws inside an app update
+whose final `finish_update` flushes effects, and a defer effect runs its callback
+there (crates/gpui/src/app.rs:1437; crates/gpui/src/app.rs:2299), after the lease
+and the frame end and before the next platform event. Rendering diagnostics use the
+same path. If GPUI ran deferred effects inside the draw, the callback could re-enter
+the leased surface. Catch with the headless request tests, which record events
+through the production callback (crates/tansy-gpui/src/headless.rs:207;
+crates/tansy-gpui/src/tests/list.rs:6149), and the runner's end-to-end windowed tests
+(crates/tansy-runner/src/tests/windowed.rs:591). Upstream ask: a documented
+end-of-frame hook that runs outside entity leases.
+
 ## Ordered pin-upgrade checklist
 
 1. Record the old revision and current test baseline. Update both workspace pins and
@@ -563,6 +582,7 @@ on macOS: launch, set AXFocused before any activation change, and read it back.
    | src/tests/images.rs, image_loading.rs; src/retained/image.rs                           | BGRA validation, atlas admission/reuse/culling, opacity/radius/order, stale requests and latched paint failures; **no retirement assertion** |
    | src/tests/{differential,oracle,styles,bounds,paragraphs,rendering}.rs                  | Div parity, scene order, snapping, wrapping, alignment, underline probes                                                                     |
    | src/tests/{focus,hover,scroll,list,incremental,hidden,depth}.rs                        | Native interaction, one-frame notifications, culling/virtualization, invalidation and retained geometry                                      |
+   | src/tests/windowed_{measured,focus,accessibility,hostile}.rs                           | Windowed lists: remembered extents, budgets, pending Tab traversal, logical and placeholder accessibility                                    |
    | src/tests/{transport,lifecycle}.rs; tests/{memory,mount_storage}.rs                    | Foreground lease/channel teardown, quit hooks, retained caches and storage bounds                                                            |
 
    These files are the coverage entry points; the exact assertions and limits are

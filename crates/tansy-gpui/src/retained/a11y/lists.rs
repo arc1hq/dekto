@@ -14,6 +14,7 @@ use crate::retained::{
     focus::can_focus,
     layout::{Origin, Placement},
     list::{AccessibleRows, RowGeometry},
+    list_logical::LogicalRow,
     props,
 };
 use gpui::accesskit::Role;
@@ -49,7 +50,7 @@ pub(super) fn queue_rows(
             placement,
         } => Work::Placeholder(PlaceholderRow {
             list: row.id,
-            row: logical.0,
+            row: logical,
             parent,
             origin,
             placement,
@@ -113,7 +114,7 @@ pub(super) fn focused_row(rows: &[(NodeId, NodeId)], list: NodeId) -> Option<Nod
 #[derive(Clone, Copy)]
 pub(super) struct PlaceholderRow {
     list: NodeId,
-    row: u32,
+    row: LogicalRow,
     parent: Option<Index>,
     origin: Origin,
     placement: Placement,

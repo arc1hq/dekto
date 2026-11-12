@@ -380,9 +380,10 @@ flag resets the logical declaration to count 0, revision 0 and no mounted runs; 
 also resets the scroll offset and discards remembered row extents, as it does when a
 windowed list switches between fixed and estimated sizing or changes axis.
 
-`{"op":"list_rows","id":65536,"revision":1,"count":1000,"mounted":[{"start":10,"count":2}],"splices":[{"at":0,"remove":0,"insert":1000}]}`
-declares logical rows for a View with a windowed list. Its children, in core order,
-bind to the concatenated logical indices of `mounted`. Logical count allocates no
+`{"op":"list_rows","id":65536,"revision":1,"count":16777216,"mounted":[],"splices":[{"at":0,"remove":0,"insert":16777216}]}`
+declares 2^24 logical rows, none mounted, for a View with a windowed list. Its
+children, in core order, bind to the concatenated logical indices of `mounted`.
+Logical count allocates no
 per-row storage. Hidden mounted rows retain the ordinary list hiding rules; apps
 should filter data instead of hiding unmounted logical rows.
 
@@ -419,7 +420,7 @@ when final props are unchanged. A surviving windowed list marked by both `list` 
 offset before reading the final declaration.
 
 Native requests rows through the exact event
-`{"node":65536,"kind":"list_range","revision":3,"start":120,"end":372,"focus":null,"priority":"continuous"}`.
+`{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"priority":"continuous"}`.
 All fields are required; extra fields and contradictory priorities fail decode.
 Revision is a safe integer in 0..=2^53-1, `start <= end <= MAX_LIST_COUNT`
 (2^24), and `end - start <= MAX_REQUEST_ROWS` (512). `focus` is null or an
@@ -433,12 +434,110 @@ mode includes it in `ChangeSet::retired_channels`; `Handle::retire` drops its pe
 JS dispatches a request to the windowed List at continuous priority, also while the
 list or an ancestor is hidden (including a hidden React Activity), so a request posted
 just before hiding remains usable. An identical or stale request produces no batch, so
-native must not wait for a reply. Native renders a windowed list over its logical count:
-only mounted rows are laid out and drawn, each unmounted stretch shows the plain list
-background with no hit target, and estimated rows keep their measured extent after they
-unmount. After each frame native posts at most one request per list, only when its
-mounted coverage runs short and then at most once per viewport of scroll travel (or when
-the revision, focus pin, visibility or viewport changes), never from layout or paint.
+native must not wait for a reply.
+
+#### What native renders
+
+Native lays out a windowed list over its logical count, not its child count:
+content length, scroll range, anchoring (through the declared splices, by the
+Lists rules) and seeks are logical. Only mounted rows are laid out, painted and
+hit-tested, under the window and budget rules of an all-children list. Each
+unmounted stretch is a placeholder: it reserves its rows' space and shows the
+plain list background, with no hit target, hover, press completion or focus ring.
+Fixed rows take `item_extent`. An estimated row keeps its measured extent when it
+unmounts and reuses it when it mounts again, so a remount does not move content;
+never-measured rows take the estimate. Remembered extents are capped natively
+(4 MiB per list, 16 MiB per surface); the farthest from the viewport are forgotten
+first and take the estimate again.
+
+#### When native posts `list_range`
+
+Native decides from final frame geometry after each drawn frame, never from layout
+or paint, and posts at most one request per list per frame. A list hidden by
+itself or an ancestor, or with an empty viewport or zero cross size, posts
+nothing. A request is needed only when the mounted rows fail to cover the
+viewport plus 1.5 viewports ahead in the scroll direction and `overscan` behind,
+when a row of the layout window is unmounted, or when a mounted run reaches more
+than a viewport past the reservoir. The request covers the viewport first, then
+a reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)),
+or 2.25V on each side before any wheel input, at most 512 rows in all; V is the
+viewport length. When the mounted row holding focus lies outside that range, it
+is sent as `focus`.
+
+Requests are coarse. A request identical to the last one posted is never posted
+again. One with the same revision and focus pin is posted only after both the
+scroll offset and the reservoir's leading edge have moved at least one viewport
+since the last post, so a fling posts at most once per viewport of travel and a
+stalled JS thread receives only the newest. A request with a new rows revision
+or focus pin skips this travel rule. Showing the list again, a viewport change of
+more than half, a config patch and the start of a pending Tab traversal clear
+this history. JS
+answers with `list_rows` or not at all, and native never waits for a reply: a
+declined or identical request produces no batch, and native posts again when its
+need changes. A request computed before a data edit names the old revision and
+produces nothing; when native applies the edit's `list_rows`, the new revision
+lets it post again without travel.
+
+#### Tab at the mounted edge
+
+When Tab or Shift+Tab would leave the mounted rows of a windowed list while a
+logical row below the content cap follows, focus waits: it stays on the old
+target with no blur, the destination row is revealed as placeholder space, and
+the next request includes it and posts at once. Tabs while waiting are consumed,
+but their key events are still delivered. When an accepted batch mounts the
+destination row, focus moves to its first focusable node in pre-order (in both
+directions); a row with none continues the traversal from its boundary. One Tab
+therefore produces, in order: `key_down` on the old target, then `blur` and
+`focus` after the mounting batch, then `key_up` on the old target (key-up goes
+to the key-down target, as for every key). A primary pointer press, wheel input,
+any other focus change, opening a modal, hiding or destroying the list, or a
+count change that removes the destination cancels the wait; pointer motion alone
+does not, so hovering never abandons a keyboard traversal. At the last logical
+row Tab leaves the list as usual.
+
+#### Accessibility
+
+`size_of_set` is the logical visible count and `position_in_set` the logical
+visible rank plus one. The published rows follow the Accessibility list rules in
+logical rows: rows intersecting the viewport, one neighbour on each side and the
+mounted row holding focus wherever it is. A mounted row without layout is
+published as in any list, at its own extent. An unmounted published row is a
+childless, unnamed `ListItem` marked busy, at its own extent. It advertises only
+ScrollIntoView, which scrolls the list to it without moving focus; the next frame
+may post a `list_range`. Focus and Click on a placeholder do nothing.
+
+#### JS `List`
+
+`windowed` (default false) opts a `List` into this mode; changing it remounts the
+list. The list first mounts `initialNumToRender` rows from index 0 (default 10)
+and then mounts exactly what native asks for: `start..end` plus the `focus` pin,
+as at most two runs in one commit at continuous priority. It ignores a request
+whose revision is not the committed one, whose range or pin lies past the
+committed count, or that equals the committed window. A data change that inserts,
+removes or reorders rows commits new splices and a new revision, and maps the
+mounted window through them. A range answer may share a commit with other app
+updates; each commit still sends at most one batch.
+
+#### Memory
+
+The target is the live JS heap above the app's own data: at most 12 MiB for a
+windowed List, whatever its item count. The tansy-js test
+`windowed_lists_stay_within_the_live_heap_target_above_app_data` gates it with
+the production bundle at 10k and 100k items. It posts native-shaped requests for
+full 512-row windows, which the List answers: a mount, then scrolls over the first
+10k rows and, at 100k items, the first 30k. At each checkpoint a test-only hook runs a full collection once JS is quiescent and
+compares `malloc_size` with the same app holding the same items without a List.
+It measured +3.2 MiB after the mount and at most +4.2 MiB while scrolling. The
+peak heap before the cycle collector runs is higher, about +18 MiB while
+scrolling 100k items, so `Limits::memory_bytes` must leave room for it.
+
+#### Default
+
+`windowed` stays opt-in; flipping the default is a later decision. Windowed mode
+bounds JS memory and commit work by the viewport instead of the item count, but
+rows far off-screen unmount and lose local React state such as an expanded toggle
+or a half-typed reply unless the app stores it, and rows JS has not mounted yet
+show as placeholders while JS is busy.
 
 ## Layers (v20)
 
@@ -1063,7 +1162,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
 | Key up      | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
-| List range  | `{"node":65536,"kind":"list_range","revision":3,"start":120,"end":372,"focus":null,"priority":"continuous"}`                                                                    |
+| List range  | `{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"priority":"continuous"}`                                                                      |
 | Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"sync":false,"priority":"discrete"}`            |
 
 - `EventKind::priority()` is the sole native priority table; Event has no independent priority field.
@@ -1250,7 +1349,7 @@ Version 17 adds the uncontrolled `slider` kind, native numeric state, `slider_ra
 
 Version 18 adds controlled Slider declarations, conditional `set_slider_value`, `slider_mode` and `slider_revision`, journaled `NodeChange::slider_reply` Ack/Resync flags, and unconditional controlled sync replies.
 
-Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel.
+Version 19 adds opt-in windowed list config, bounded `list_rows` declarations, journaled logical rows state, `list_rows` errors and change-set declarations. It also defines continuous `list_range` events and the latest `range` channel. Native rendering over the logical count, `list_range` production and the JS `windowed` List shipped later with no wire change (see Windowed lists).
 
 Version 20 adds the retained, patchable, View-only `layer` declaration (`modal` with `animation` and `open`), the root-only attachment rule for layer Views (`child_kind` on attach and patch, `kind` on non-Views), the `NodeChange::layer` flag, the ordered discrete payload-free `request_close`, `show` and `dismiss` events, and the `dialog` and `alertdialog` roles. Native modal behaviour is a later stage.
 

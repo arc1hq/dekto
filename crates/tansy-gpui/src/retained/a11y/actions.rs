@@ -9,6 +9,7 @@
 use super::super::{
     Renderer,
     focus::can_focus,
+    list_logical::LogicalRow,
     props, role,
     slider::{Adjustment, Direction},
 };
@@ -22,7 +23,7 @@ pub(crate) enum ActionTarget {
     /// A live core node, revalidated when the request runs.
     Node(NodeId),
     /// An arithmetic row with no core node.
-    Placeholder { list: NodeId, row: u32 },
+    Placeholder { list: NodeId, row: LogicalRow },
 }
 
 impl std::hash::Hash for ActionTarget {
@@ -47,6 +48,15 @@ impl From<NodeId> for ActionTarget {
 
 #[cfg(test)]
 impl ActionTarget {
+    /// The placeholder target for logical row `row` of `list`, for tests outside the
+    /// renderer, which cannot name the logical-row index.
+    pub(crate) fn placeholder(list: NodeId, row: u32) -> Self {
+        Self::Placeholder {
+            list,
+            row: LogicalRow(row),
+        }
+    }
+
     /// Identity mapping used only by headless snapshots without GPUI's namespace.
     pub(super) fn get(self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -234,11 +244,7 @@ impl Renderer {
                     && self.in_focus_scope(tree, list)
                     && self.revealable(tree, list)
                     && !accessibility_hidden(tree, list)
-                    && self.reveal_placeholder(
-                        tree,
-                        list,
-                        super::super::list_logical::LogicalRow(row),
-                    );
+                    && self.reveal_placeholder(tree, list, row);
             }
         };
         match action {
@@ -410,7 +416,7 @@ mod tests {
             node: accesskit::NodeId(123),
             id: ActionTarget::Placeholder {
                 list: fixtures::id(65_536),
-                row: 10,
+                row: LogicalRow(10),
             },
             actions,
         };
@@ -436,7 +442,7 @@ mod tests {
         };
         let key = ActionTarget::Placeholder {
             list: fixtures::id(65_536),
-            row: 10,
+            row: LogicalRow(10),
         };
         assert_eq!(hashed(key), hashed(key));
         assert_ne!(
@@ -447,14 +453,14 @@ mod tests {
             hashed(key),
             hashed(ActionTarget::Placeholder {
                 list: fixtures::id(65_537),
-                row: 10
+                row: LogicalRow(10)
             })
         );
         assert_ne!(
             hashed(key),
             hashed(ActionTarget::Placeholder {
                 list: fixtures::id(65_536),
-                row: 11
+                row: LogicalRow(11)
             })
         );
     }
