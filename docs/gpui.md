@@ -2107,3 +2107,33 @@ right edge; an empty range yields no rectangles. It walks wrap references direct
 and makes only two full glyph-position lookups per hard line, so many wrapped rows
 cannot cause quadratic glyph scans. These helpers add no selection state, input
 routing or paint integration; later stages consume them.
+
+## Public native alerts (AL-3)
+
+`Alert.alert(title, message?, buttons?, options?)` returns void and
+`Alert.show(...)` returns a Promise of `{kind: "button", index}` or
+`{kind: "dismissed", reason: "window_closed" | "native_cancelled"}`.
+Omitted/empty buttons become one `OK` button. Supply one to three buttons, with
+nonempty `text`, optional `style: "default" | "cancel"` (at most one cancel), and
+optional `onPress`. Order is preserved: put a safe Return default first and Cancel
+last. Destructive styling and RN-only fields such as `isPreferred` and `cancelable`
+are rejected. `options.level` is `info` (default), `warning`, or `critical`;
+critical is a severity, not destructive styling.
+
+Use event handlers/effects, with an acknowledged running session and exactly one
+startup window. Invalid input and Busy throw synchronously from both APIs. No
+requests queue behind an active alert. Native close/cancellation calls only
+`options.onDismiss`; a selected Cancel button calls its own `onPress` instead.
+Callbacks stay in JS, snapshot at call time, and run with discrete React flushing.
+`show` invokes the callback before resolving; callback throws reject its Promise.
+Async native failures reject with an Error whose `code` is `submission` or
+`invalid_button`. For `alert`, `options.onError` receives async failures; absent
+that callback they are logged once. Callback failures use the caught/error policy.
+A completion callback can open the next alert.
+
+Alerts use the host service lane, emit no tree batch, and have no total ordering
+with queued node events. In particular, completion can overtake earlier text input;
+do not assume it seals the latest native text. The gallery's Alert card demonstrates
+Info, Warning with Cancel, three buttons, and last-result state. Native sheet
+presentation and macOS keyboard/focus/accessibility acceptance are separate from
+facade tests; those tests submit to a native test double.

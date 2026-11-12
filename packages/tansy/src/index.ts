@@ -1,5 +1,12 @@
 /// <reference path="./reconciler.d.ts" />
 
+export {
+  Alert,
+  type AlertButton,
+  type AlertOptions,
+  type AlertResult,
+  type AlertServiceErrorCode,
+} from "./alert.js";
 export type { AccessibilityProps } from "./accessibility.js";
 export {
   ActivityIndicator,

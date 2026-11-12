@@ -594,6 +594,26 @@ function session(host: Host) {
     };
   }
   return {
+    dispatchServiceCallback(callback: () => void): void {
+      if (stopped) throw new Error("Tansy session stopped; restart runtime");
+      let failed = false;
+      let failure: unknown;
+      dispatchAtPriority(
+        "discrete",
+        priority,
+        () => {
+          try {
+            callback();
+          } catch (error) {
+            failed = true;
+            failure = error;
+          }
+        },
+        (handler) => reconciler.flushSyncFromReconciler(handler),
+      );
+      // The Promise facade must reject callback failures; event dispatch normally logs them.
+      if (failed) throw failure;
+    },
     createRoot(rootId: number) {
       let root = roots.get(rootId);
       if (!root) {
@@ -614,4 +634,10 @@ export function render(element: ReactNode): void {
   if (rootId === undefined)
     throw new Error("Tansy startup has no native roots");
   createRoot(rootId).render(element);
+}
+
+/** Runs service callbacks with the same discrete priority and commit flush as input. */
+export function dispatchServiceCallback(callback: () => void): void {
+  current ??= session(globalThis.__tansy);
+  current.dispatchServiceCallback(callback);
 }

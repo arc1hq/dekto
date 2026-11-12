@@ -497,3 +497,87 @@ fn error_classification_keeps_the_decode_guard_until_admission_is_restored() -> 
     );
     Ok(())
 }
+
+#[test]
+fn public_facade_completes_through_real_quickjs_and_discrete_react_commit() -> TestResult {
+    let source = bundle_app(
+        br"
+      import React, {useEffect, useState} from 'react';
+      import {Alert, render, Text} from './src/index.ts';
+      let update;
+      function App() {
+        const [value,setValue] = useState('before'); update=setValue;
+        useEffect(runAlert, []);
+        return React.createElement(Text,null,value);
+      }
+      render(React.createElement(App));
+      function runAlert() {
+        for (const attempt of [
+          () => Alert.show(''),
+          () => Alert.alert('Invalid', undefined, [{text:'Delete',style:'destructive'}]),
+          () => Alert.show('Invalid', undefined, [{text:'A',style:'cancel'},{text:'B',style:'cancel'}]),
+          () => Alert.show('Invalid', undefined, [{text:'line\nfeed'}]),
+        ]) {
+          let rejected = false;
+          try { attempt(); } catch (error) { rejected = error instanceof TypeError; }
+          if (!rejected) throw new Error('facade failed synchronous native validation');
+        }
+        Alert.show('Facade', undefined, [{text:'Next', onPress() {
+          update('after');
+          Alert.alert('Next alert');
+          console.log('callback');
+        }}]).then(result => console.log('resolved',result.kind,result.index));
+        console.log('submitted');
+      }
+    ",
+    )?;
+    let (sender, receiver) = mpsc::channel();
+    let handle = spawn(alert_options(&source)?, move |output| {
+        let _ = sender.send(output);
+    })?;
+    let mut outputs = Vec::new();
+    let mut requests = 0;
+    loop {
+        let output = receiver.recv()?;
+        match &output {
+            Output::AlertRequest(request) => {
+                requests += 1;
+                if requests == 1 {
+                    assert_eq!(request.title, "Facade");
+                    handle.alert_result(request.id, Ok(AlertResult::Button { index: 0 }))?;
+                } else {
+                    assert_eq!(request.title, "Next alert");
+                    assert_eq!(request.buttons.first().ok_or("missing default")?.text, "OK");
+                }
+            }
+            Output::Console { text, .. } if text == "resolved button 0" => {
+                outputs.push(output);
+                break;
+            }
+            Output::Stopped(reason) => return Err(format!("early stop: {reason:?}").into()),
+            _ => {}
+        }
+        outputs.push(output);
+    }
+    handle.shutdown();
+    handle.join()?;
+    assert_eq!(requests, 2);
+    assert_eq!(
+        console_text(&outputs),
+        ["submitted", "callback", "resolved button 0"]
+    );
+    let batches: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Batch(batch) => Some(batch),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        batches.len(),
+        2,
+        "only initial render and callback state update commit"
+    );
+    assert!(serde_json::to_string(batches.last().ok_or("missing update")?)?.contains("after"));
+    Ok(())
+}
