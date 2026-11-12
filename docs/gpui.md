@@ -676,6 +676,58 @@ remainder-passing nested scroll API, it still could not drive this retained elem
 Recheck only GPUI's `ScrollDelta::pixel_delta` conversion
 (crates/tansy-gpui/src/retained/element.rs:172).
 
+### 16. Multiline TextInput keys and pointer use no GPUI text-editing API
+
+Pinned GPUI has no text view or line-navigation API to reuse. Its only per-row hit
+primitives are `LineLayout::x_for_index` and `closest_index_for_x`
+(crates/gpui/src/text_system/line_layout.rs:109, :79), which act on one shaped line.
+Keys reach the surface as raw `Keystroke`s in its key listener
+(crates/tansy-gpui/src/application.rs:982). Tansy maps them itself
+(`multiline_key_action`, crates/tansy-gpui/src/retained/input.rs:1422) before
+platform text input sees them. A handled key stops propagation, as on a single line.
+
+- **Rows.** Up/Down, Page Up/Down, Home/End and Cmd+Left/Right resolve against the
+  `InputLines` index at the last painted width, which is the wrap the user sees
+  (`MultilineState::caret_plan`, crates/tansy-gpui/src/retained/input.rs:1881).
+  Core damage first reaches the index, as for an IME query (§6). Core applies the
+  target as `EditCommand::MoveTo`. A row move shapes at most two rows: the head's row
+  when no goal is held, and the target row. Painted rows are reused while they show
+  the live text. Lookups are binary searches over chunks.
+- **Goal x.** It is stored with the edit revision that the vertical move produced
+  (`Goal`, crates/tansy-gpui/src/retained/input.rs:1599). Any later revision drops
+  it, whether from typing, a click, an undo or a JS acknowledgement.
+- **Affinity.** End, Cmd+Right, a vertical move or a pointer hit that lands on its
+  row's end sets Upstream for the resulting revision. At a soft wrap, the caret then
+  draws at the end of the upper row. `affinity_for(revision)` resets it on the next
+  revision.
+- **Edges.** Up from the first row goes to the text start. Down from the last row
+  goes to the text end. Cmd+Up/Down go to the text ends, and Option+Up/Down to the
+  paragraph ends (core `Home`/`End` and `ParagraphStart`/`ParagraphEnd`).
+- **Pages.** A page is the content-box height less one row, rounded down to whole
+  rows, and at least one row. Page Up/Down move the caret that many rows with the
+  goal x. They also move the offset by the same amount, clamped, so the caret keeps
+  its place in the viewport (`finish_caret_move`,
+  crates/tansy-gpui/src/retained/input.rs:1143). Past either end, the caret goes to
+  the text start or end. This is design question Q4 ("move the cursor"). Strict
+  AppKit only scrolls.
+- **Cmd+Backspace** deletes the selection, else from the head's visual row start to
+  the head as one ranged `Replace` (`line_start_deletion`,
+  crates/tansy-gpui/src/retained/input.rs:1982). At a row start it deletes one
+  grapheme backward.
+- **Enter.** In `newline` mode, Enter, Shift+Enter and Option+Enter insert LF. In
+  `submit` mode, Enter posts `submit` and inserts nothing, and Shift+Enter or
+  Option+Enter insert LF. Cmd+Enter submits in both modes. LF goes through core's
+  validated edit path, so a read-only input refuses it.
+- **Pointer.** A press or drag maps y to a row through the live offset: the row top
+  is row × line height − offset, from the content top
+  (`MultilineState::hit`, crates/tansy-gpui/src/retained/input.rs:2487). The row
+  need not be painted. A drag past the viewport's top or bottom edge therefore
+  selects into the scrolled-away rows at that distance, clamped to the first and
+  last rows. The hit shapes only that row. There is no autoscroll, because it needs
+  timed frames (§7).
+
+Tests: crates/tansy-gpui/src/tests/multiline_keys.rs.
+
 ## Ordered pin-upgrade checklist
 
 1. Record the old revision and current test baseline. Update both workspace pins and

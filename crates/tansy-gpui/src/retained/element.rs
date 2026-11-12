@@ -189,7 +189,7 @@ impl Element for SurfaceElement {
                     let Surface { tree, renderer, .. } = surface;
                     let mut repaint = renderer.pointer_moved(tree, event.position);
                     if event.pressed_button == Some(MouseButton::Left) {
-                        if renderer.drag_input(tree, event.position) {
+                        if renderer.drag_input(tree, event.position, window.text_system()) {
                             repaint = true;
                             window.invalidate_character_coordinates();
                         }
@@ -235,7 +235,12 @@ impl Element for SurfaceElement {
                         renderer.press(tree, event.position);
                         // Focus moved first, so a press focuses an input and places
                         // its caret in one gesture.
-                        if renderer.press_input(tree, event.position, event.modifiers.shift) {
+                        if renderer.press_input(
+                            tree,
+                            event.position,
+                            event.modifiers.shift,
+                            window.text_system(),
+                        ) {
                             window.invalidate_character_coordinates();
                         }
                         // After focus moved, so `slide_start` follows the focus events.

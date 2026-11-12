@@ -250,9 +250,9 @@ impl Harness {
     /// text: two native caret moves, whatever the initial caret was.
     fn focus_at_end(&mut self) {
         self.cx.simulate_keystrokes("tab");
-        self.cx.simulate_keystrokes("home");
+        self.cx.simulate_keystrokes("cmd-up");
         self.redraw();
-        self.cx.simulate_keystrokes("end");
+        self.cx.simulate_keystrokes("cmd-down");
         self.redraw();
     }
 
@@ -408,8 +408,8 @@ fn typing_in_an_auto_grown_input_reveals_the_caret_not_its_top() -> TestResult {
         Some(100.0),
         "the caret rect is revealed; the border box would align its top"
     );
-    // A caret move up to the first row reveals that row instead.
-    surface.cx.simulate_keystrokes("home");
+    // A caret move up to the first row (Cmd+Up, the text start) reveals that row.
+    surface.cx.simulate_keystrokes("cmd-up");
     surface.redraw();
     assert_eq!(surface.offset(OUTER), Some(0.0));
     Ok(())

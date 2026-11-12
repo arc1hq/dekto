@@ -48,7 +48,7 @@ mod tests;
 pub(crate) use element::SurfaceElement;
 #[cfg(test)]
 pub(crate) use input::PaintedInput;
-pub(crate) use input::{KeyAction, key_action};
+pub(crate) use input::{KeyAction, key_action, multiline_key_action};
 
 use crate::overlay::{self, Activity};
 use gpui::{Bounds, Pixels, Point, Window};

@@ -451,7 +451,21 @@ impl Surface {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(action) = crate::retained::key_action(&keystroke.key, keystroke.modifiers) else {
+        let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
+            self.tree.get(id).map(tansy_core::NodeRef::kind)
+        else {
+            unreachable!("keys route only to the live focused TextInput");
+        };
+        let multiline = input.multiline;
+        let action = match multiline {
+            Some(config) => crate::retained::multiline_key_action(
+                &keystroke.key,
+                keystroke.modifiers,
+                config.enter(),
+            ),
+            None => crate::retained::key_action(&keystroke.key, keystroke.modifiers),
+        };
+        let Some(action) = action else {
             return false;
         };
         match action {
@@ -487,6 +501,26 @@ impl Surface {
             }
             crate::retained::KeyAction::Submit => self.renderer.post_submit(&self.tree, id),
             crate::retained::KeyAction::Traverse => {}
+            crate::retained::KeyAction::Caret { motion, extend } => {
+                if let Some(plan) = self.renderer.caret_plan(&mut self.tree, id, motion, window) {
+                    let command = EditCommand::MoveTo {
+                        offset: editing::ByteOffset(plan.offset),
+                        extend,
+                    };
+                    self.input_edit_command(id, command, window, cx);
+                    if self.renderer.finish_caret_move(&self.tree, id, &plan) {
+                        window.invalidate_character_coordinates();
+                    }
+                }
+            }
+            crate::retained::KeyAction::DeleteToLineStart => {
+                if let Some(command) = self
+                    .renderer
+                    .line_start_deletion(&mut self.tree, id, window)
+                {
+                    self.input_edit_command(id, command, window, cx);
+                }
+            }
         }
         true
     }
