@@ -1,4 +1,4 @@
-# Tansy host interface version 1
+# Tansy host interface version 2
 
 This is the contract between the JS engine crate (`tansy-js`) and the JavaScript that
 runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines the data
@@ -36,6 +36,46 @@ A non-writable, non-configurable property. Its own members are non-writable.
 
 Once the session has stopped, `commit` always throws and no further events are
 delivered. `fatal` is called at most once. Recovery is a fresh runtime.
+
+### Alert service (protocol v28)
+
+`__tansy.alert(request): Promise<AlertResult>` is an immutable host member.
+TypeScript exposes the full global as `ServiceHost`; `Host` remains the renderer's
+commit/event surface so renderer-only test doubles need no service implementation.
+It requires acknowledgement, exactly one native startup root, and an explicit matching
+`root`. It throws synchronously on invalid data, Busy, stopped/reentrant admission,
+or token exhaustion. Ordinary alert decode errors restore availability and keep the
+session running; OOM and uncatchable interrupts retain the heap-exhaustion policy.
+Alert calls emit no batch and never change the tree revision.
+
+The exact request is `{ root, title, message?, buttons, level }`.
+`level` is `"info" | "warning" | "critical"`; `buttons` has 1–3 exact
+`{ text, style? }` objects, with style defaulting to `"default"` or explicitly
+`"cancel"` (at most one). Destructive styling is rejected with an explanation.
+Unknown keys, symbols, nonenumerable unknown keys, arrays as objects, and present
+undefined optional values are rejected. Title is at most 4096 UTF-8 bytes, message
+16384, each nonempty label 256; combined strings are at most 21248 bytes, bounded
+before native display-string copying. Empty message becomes absent. Title or message
+must be nonempty. Lone surrogates and NUL are rejected; labels also reject CR/LF.
+
+One slot per runtime covers submission, native presentation and completion awaiting JS.
+A native-generated monotonic `AlertRequestId` is distinct from node IDs and never
+crosses the JS API. Native replies use `Handle::alert_result(id, result)`;
+stale/duplicate tokens are refused. A dedicated reliable slot retains at most one
+reply independently of event queue capacity. Promise resolvers stay on the JS thread.
+
+Completion is a later native task, after the current turn and its microtask drain.
+Fatal/shutdown takes precedence and discards pending resolvers/results. Completion
+is checked before the next ordinary Event and can overtake queued node events:
+there is no total ordering or text-sealing guarantee between service tasks and
+node events. EventLog's ordering among node events is unchanged. The slot is
+released before resolving, so a Promise reaction can open the next alert.
+
+Success resolves `{ kind: "button", index }` (zero-based) or
+`{ kind: "dismissed", reason: "window_closed" | "native_cancelled" }`.
+Failures reject an Error with stable `code: "invalid_button" | "submission"`.
+Native indices outside the request's button count become `invalid_button`.
+Native window presentation and the public Alert facade are separate integration stages.
 
 ### Heap exhaustion
 

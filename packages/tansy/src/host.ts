@@ -6,12 +6,29 @@ import type {
   Startup,
 } from "./protocol.js";
 
+/** Exact data request for the native alert service; callbacks stay in JS. */
+export interface AlertRequest {
+  root: number;
+  title: string;
+  message?: string;
+  buttons: readonly { text: string; style?: "default" | "cancel" }[];
+  level: "info" | "warning" | "critical";
+}
+
+/** Successful service completion; cancellation is an ordinary result. */
+export type AlertResult =
+  | { kind: "button"; index: number }
+  | { kind: "dismissed"; reason: "window_closed" | "native_cancelled" };
+
+/** Stable code carried by asynchronous service Error objects. */
+export type AlertServiceErrorCode = "invalid_button" | "submission";
+
 export type Fatal =
   | { kind: "apply"; error: ApplyError }
   | { kind: "decode"; message: string }
   | { kind: "version"; expected: number; actual: number };
 
-/** Native session. A fatal failure requires a fresh runtime. */
+/** Renderer session surface. A fatal failure requires a fresh runtime. */
 export interface Host {
   readonly startup: Startup;
   acknowledge(ack: Acknowledgement): void;
@@ -28,6 +45,12 @@ export interface Host {
   }): void;
 }
 
+/** Full native host, including the imperative service lane. */
+export interface ServiceHost extends Host {
+  /** Throws synchronously on validation/admission; settles in a later native task. */
+  alert(request: AlertRequest): Promise<AlertResult>;
+}
+
 declare global {
-  var __tansy: Host;
+  var __tansy: ServiceHost;
 }

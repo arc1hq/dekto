@@ -1,0 +1,499 @@
+use super::*;
+use tansy_core::{AlertDismissReason, AlertResult, AlertServiceError, NodeId};
+
+fn alert_options(source: &str) -> Result<Options, tansy_core::ValueError> {
+    let mut options = options(source);
+    options.startup.roots = vec![NodeId::new(0)?];
+    options.limits.message_capacity = 1;
+    Ok(options)
+}
+
+const REQUEST: &str = r#"{root:0,title:"Title",buttons:[{text:"OK"}],level:"info"}"#;
+
+#[test]
+fn decoder_matrix_is_recoverable_and_never_submits_partially() -> TestResult {
+    let source = format!(
+        r#"
+        __tansy.acknowledge({{version:__tansy.startup.version}});
+        const request = () => ({REQUEST});
+        const cases = [
+          null, [], {{}},
+          {{...request(),root:65536}},
+          {{...request(),root:1}},
+          {{...request(),title:"x".repeat(4097)}},
+          {{...request(),title:"é".repeat(2049)}},
+          {{...request(),message:"x".repeat(16385)}},
+          {{...request(),title:"",message:""}},
+          {{...request(),message:undefined}},
+          {{...request(),message:"\ud800"}},
+          {{...request(),title:"a\0b"}},
+          {{...request(),buttons:[]}},
+          {{...request(),buttons:[{{text:""}}]}},
+          {{...request(),buttons:[{{text:"a\nb"}}]}},
+          {{...request(),buttons:[{{text:"a\rb"}}]}},
+          {{...request(),buttons:[{{text:"\udfff"}}]}},
+          {{...request(),buttons:[{{text:"a\0"}}]}},
+          {{...request(),buttons:[{{text:"x".repeat(257)}}]}},
+          {{...request(),buttons:[{{text:"OK",style:"destructive"}}]}},
+          {{...request(),buttons:[{{text:"A",style:"cancel"}},{{text:"B",style:"cancel"}}]}},
+          {{...request(),buttons:[{{text:"A",isPreferred:true}}]}},
+          {{...request(),level:"fatal"}},
+          Object.defineProperty(request(),"unknown",{{value:0}}),
+          {{...request(),[Symbol("unknown")]:0}},
+          {{...request(),get title(){{throw new Error("getter");}}}},
+        ];
+        for (const invalid of cases) {{
+          try {{ __tansy.alert(invalid); console.log("BAD accepted"); }}
+          catch (error) {{ console.log(error instanceof TypeError ? "invalid" : "BAD error"); }}
+        }}
+        let lengthReads=0, elementReads=0;
+        const huge = new Proxy(new Array(1000), {{
+          get(target,key) {{
+            if(key==="length") {{lengthReads++; return 1000;}}
+            elementReads++; throw new Error("must not traverse");
+          }}
+        }});
+        try {{ __tansy.alert({{...request(),buttons:huge}}); }}
+        catch (_) {{ console.log("proxy",lengthReads,elementReads); }}
+        __tansy.alert({{...request(),message:"",buttons:[{{text:"Cancel",style:"cancel"}}]}});
+        "#
+    );
+    let outputs = evaluate_options(alert_options(&source)?)?;
+    let logs = console_text(&outputs);
+    assert_eq!(
+        logs.iter().filter(|text| **text == "invalid").count(),
+        26,
+        "{logs:?}"
+    );
+    assert!(logs.contains(&"proxy 1 0"), "{logs:?}");
+    assert!(!logs.iter().any(|text| text.starts_with("BAD")), "{logs:?}");
+    let requests: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::AlertRequest(request) => Some(request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.first().ok_or("missing request")?.message, None);
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn decode_guards_reject_alert_commit_and_acknowledge_reentry() -> TestResult {
+    let source = format!(
+        r#"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      const request = () => ({REQUEST});
+      __tansy.alert({{...request(),get title(){{
+        for (const call of [
+          () => __tansy.alert(request()),
+          () => __tansy.commit({{version:__tansy.startup.version,ops:[]}}),
+          () => __tansy.acknowledge({{version:__tansy.startup.version}})
+        ]) {{
+          try {{ call(); console.log("BAD"); }} catch (_) {{console.log("guard");}}
+        }}
+        return "Title";
+      }}}});
+      try {{__tansy.alert(request());}} catch(error) {{console.log(error.message);}}
+    "#
+    );
+    let outputs = evaluate_options(alert_options(&source)?)?;
+    assert_eq!(
+        console_text(&outputs)
+            .iter()
+            .filter(|text| **text == "guard")
+            .count(),
+        3
+    );
+    assert!(
+        console_text(&outputs)
+            .iter()
+            .any(|text| text.contains("Busy"))
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn admission_requires_acknowledgement_and_sole_native_root() -> TestResult {
+    for roots in [vec![], vec![NodeId::new(0)?, NodeId::new(1)?]] {
+        let mut options = alert_options(&format!(
+            r"
+          __tansy.acknowledge({{version:__tansy.startup.version}});
+          try {{ __tansy.alert({REQUEST}); }} catch(error) {{ console.log(error.message); }}
+        "
+        ))?;
+        options.startup.roots = roots;
+        let outputs = evaluate_options(options)?;
+        assert!(
+            console_text(&outputs)
+                .iter()
+                .any(|text| text.contains("exactly one"))
+        );
+        assert!(
+            !outputs
+                .iter()
+                .any(|output| matches!(output, Output::AlertRequest(_)))
+        );
+    }
+    let outputs = evaluate_options(alert_options(&format!(
+        r"
+        try {{__tansy.alert({REQUEST});}} catch(error) {{console.log(error.message);}}
+    "
+    ))?)?;
+    assert!(
+        console_text(&outputs)
+            .iter()
+            .any(|text| text.contains("running"))
+    );
+    Ok(())
+}
+
+fn press() -> Result<Event, tansy_core::ValueError> {
+    Ok(Event {
+        node: NodeId::new(0)?,
+        kind: tansy_core::EventKind::Press,
+    })
+}
+
+/// Blocks only inside the test sink, making the completion/queue state deterministic.
+fn completion_run(
+    stop: Option<bool>,
+    result: Result<AlertResult, AlertServiceError>,
+) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let source = format!(
+        r#"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      __tansy.listen({{event(){{console.log("event");}},fatal(){{console.log("fatal");}}}});
+      const request = () => ({REQUEST});
+      __tansy.alert(request()).then(
+        result => {{
+          console.log("completed",result.kind,result.index ?? result.reason);
+          __tansy.alert(request());
+        }},
+        error => console.log("rejected",error.code)
+      );
+      try {{__tansy.alert(request());}} catch(error) {{console.log("busy",error.message.includes("Busy"));}}
+      console.log("after call");
+      queueMicrotask(() => console.log("microtask"));
+    "#
+    );
+    let (sender, receiver) = mpsc::channel();
+    let (resume, blocked) = mpsc::channel::<()>();
+    let blocked = Mutex::new(blocked);
+    let handle = spawn(alert_options(&source)?, move |output| {
+        let pause = matches!(output, Output::AlertRequest(_));
+        let _ = sender.send(output);
+        if pause {
+            let _ = blocked.lock().map(|receiver| receiver.recv());
+        }
+    })?;
+    let mut outputs = Vec::new();
+    let id = loop {
+        let output = receiver.recv()?;
+        let id = match &output {
+            Output::AlertRequest(request) => Some(request.id),
+            _ => None,
+        };
+        outputs.push(output);
+        if let Some(id) = id {
+            break id;
+        }
+    };
+    handle.event(press()?)?;
+    assert!(matches!(
+        handle.event(press()?),
+        Err(Error::QueueFull { .. })
+    ));
+    handle.alert_result(id, result)?;
+    assert!(matches!(
+        handle.alert_result(id, result),
+        Err(Error::AlertReply(_))
+    ));
+    match stop {
+        Some(true) => handle.shutdown(),
+        Some(false) => handle.apply_error(ApplyError::Batch {
+            reason: tansy_core::Reason::Revision,
+        })?,
+        None => {}
+    }
+    resume.send(())?;
+    loop {
+        let output = receiver.recv()?;
+        let finish = match &output {
+            Output::Stopped(_) => true,
+            Output::AlertRequest(next) => {
+                assert_ne!(next.id, id);
+                assert!(matches!(
+                    handle.alert_result(id, result),
+                    Err(Error::AlertReply(_))
+                ));
+                handle.alert_result(
+                    next.id,
+                    Ok(AlertResult::Dismissed {
+                        reason: AlertDismissReason::WindowClosed,
+                    }),
+                )?;
+                handle.shutdown();
+                resume.send(())?;
+                true
+            }
+            Output::Console { text, .. } if text.starts_with("rejected") => true,
+            _ => false,
+        };
+        outputs.push(output);
+        if finish {
+            break;
+        }
+    }
+    handle.shutdown();
+    handle.join()?;
+    outputs.extend(receiver.try_iter());
+    Ok(outputs)
+}
+
+#[test]
+fn completion_is_a_later_reliable_task_that_can_overtake_queued_events() -> TestResult {
+    let outputs = completion_run(None, Ok(AlertResult::Button { index: 0 }))?;
+    let logs = console_text(&outputs);
+    assert_eq!(
+        logs,
+        ["busy true", "after call", "microtask", "completed button 0"]
+    );
+    assert!(outputs.iter().position(|output| matches!(output, Output::Ready))
+        < outputs.iter().position(|output| matches!(output, Output::Console { text, .. } if text.starts_with("completed"))));
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn fatal_and_shutdown_discard_completion_before_any_resolver_runs() -> TestResult {
+    for stop in [true, false] {
+        let outputs = completion_run(Some(stop), Ok(AlertResult::Button { index: 0 }))?;
+        let logs = console_text(&outputs);
+        assert!(
+            !logs
+                .iter()
+                .any(|text| text.starts_with("completed") || *text == "event"),
+            "{logs:?}"
+        );
+        assert_eq!(logs.contains(&"fatal"), !stop);
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_native_index_rejects_with_stable_code() -> TestResult {
+    let outputs = completion_run(None, Ok(AlertResult::Button { index: 99 }))?;
+    assert!(console_text(&outputs).contains(&"rejected invalid_button"));
+    Ok(())
+}
+
+#[test]
+fn alert_getter_oom_is_fatal_instead_of_recoverable_validation() -> TestResult {
+    let outputs = evaluate_options(alert_options(&format!(
+        r"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      try {{__tansy.alert({{...{REQUEST},get title(){{throw null;}}}});}} catch (_) {{}}
+    "
+    ))?)?;
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::AlertRequest(_)))
+    );
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::OutOfMemory { .. })))
+    );
+    Ok(())
+}
+
+#[test]
+fn maximum_payload_is_owned_and_button_order_preserved() -> TestResult {
+    let outputs = evaluate_options(alert_options(
+        r#"
+        __tansy.acknowledge({version:__tansy.startup.version});
+        __tansy.alert({
+          root:0,title:"x".repeat(4096),message:"y".repeat(16384),level:"critical",
+          buttons:[
+            {text:"a".repeat(256),style:"default"},
+            {text:"b".repeat(256)},
+            {text:"c".repeat(256),style:"cancel"}
+          ]
+        });
+    "#,
+    )?)?;
+    let request = outputs
+        .iter()
+        .find_map(|output| match output {
+            Output::AlertRequest(request) => Some(request),
+            _ => None,
+        })
+        .ok_or("missing request")?;
+    assert_eq!(request.title.len(), tansy_core::MAX_ALERT_TITLE_BYTES);
+    assert_eq!(
+        request.message.as_ref().map(String::len),
+        Some(tansy_core::MAX_ALERT_MESSAGE_BYTES)
+    );
+    assert_eq!(request.level, tansy_core::AlertLevel::Critical);
+    assert_eq!(
+        request
+            .buttons
+            .iter()
+            .map(|button| button.text.len())
+            .sum::<usize>()
+            + request.title.len()
+            + request.message.as_ref().map_or(0, String::len),
+        tansy_core::MAX_ALERT_PAYLOAD_BYTES
+    );
+    assert_eq!(
+        request.buttons.get(2).ok_or("missing button")?.style,
+        tansy_core::AlertButtonStyle::Cancel
+    );
+    Ok(())
+}
+
+#[test]
+fn commit_decode_reentry_cannot_submit_an_alert() -> TestResult {
+    let source = format!(
+        r"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      __tansy.commit({{version:__tansy.startup.version,get ops(){{
+        try {{__tansy.alert({REQUEST});}} catch(error) {{console.log(error.message);}}
+        return [];
+      }}}});
+      __tansy.alert({REQUEST});
+    "
+    );
+    let outputs = evaluate_options(alert_options(&source)?)?;
+    assert!(
+        console_text(&outputs)
+            .iter()
+            .any(|text| text.contains("cannot re-enter"))
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::AlertRequest(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::Batch(_)))
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn submission_failure_rejects_with_stable_code() -> TestResult {
+    let outputs = completion_run(None, Err(AlertServiceError::Submission))?;
+    assert!(console_text(&outputs).contains(&"rejected submission"));
+    Ok(())
+}
+
+#[test]
+fn destructive_style_explains_native_limit_and_host_member_is_immutable() -> TestResult {
+    let outputs = evaluate_options(alert_options(&format!(
+        r#"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      const property = Object.getOwnPropertyDescriptor(__tansy,"alert");
+      console.log(property.writable,property.configurable);
+      try {{__tansy.alert({{...{REQUEST},buttons:[{{text:"Delete",style:"destructive"}}]}});}}
+      catch(error) {{console.log(error.message);}}
+      __tansy.alert({REQUEST});
+    "#
+    ))?)?;
+    let logs = console_text(&outputs);
+    assert!(logs.contains(&"false false"));
+    assert!(
+        logs.iter()
+            .any(|text| text.contains("destructive") && text.contains("unavailable"))
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::AlertRequest(_)))
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn both_native_dismissal_causes_resolve_as_ordinary_results() -> TestResult {
+    for (reason, expected) in [
+        (
+            AlertDismissReason::WindowClosed,
+            "completed dismissed window_closed",
+        ),
+        (
+            AlertDismissReason::NativeCancelled,
+            "completed dismissed native_cancelled",
+        ),
+    ] {
+        let outputs = completion_run(None, Ok(AlertResult::Dismissed { reason }))?;
+        assert!(console_text(&outputs).contains(&expected));
+        assert!(
+            !outputs
+                .iter()
+                .any(|output| matches!(output, Output::Exception { .. }))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn error_classification_keeps_the_decode_guard_until_admission_is_restored() -> TestResult {
+    let outputs = evaluate_options(alert_options(&format!(
+        r#"
+      __tansy.acknowledge({{version:__tansy.startup.version}});
+      const request=()=>({REQUEST});
+      const error=new Error();
+      Object.defineProperty(error,"message",{{get(){{
+        try {{__tansy.alert(request());console.log("BAD");}}
+        catch(error) {{console.log("classification guard",error.message.includes("cannot re-enter"));}}
+        return "ordinary getter error";
+      }}}});
+      try {{__tansy.alert({{...request(),get title(){{throw error;}}}});}}
+      catch(error) {{console.log(error instanceof TypeError);}}
+      __tansy.alert(request());
+    "#
+    ))?)?;
+    assert_eq!(
+        console_text(&outputs),
+        ["classification guard true", "true"]
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| matches!(output, Output::AlertRequest(_)))
+            .count(),
+        1
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_)))
+    );
+    Ok(())
+}

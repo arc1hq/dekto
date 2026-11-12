@@ -37,6 +37,13 @@ pub(super) fn install(
                 caught_state.exhaust();
             }
         })?;
+        let alert = alert_function(
+            &ctx,
+            state.clone(),
+            sink.clone(),
+            Rc::downgrade(keys),
+            options.startup.roots.clone(),
+        )?;
         let output = console_output(&ctx, sink.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
@@ -84,6 +91,7 @@ pub(super) fn install(
         session.set("acknowledge", acknowledge)?;
         session.set("commit", commit)?;
         session.set("caught", caught)?;
+        session.set("alert", alert)?;
         let control: Object = bootstrap.call((startup, session, output, now, microtask, timers))?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
@@ -208,4 +216,17 @@ fn console_output<'js>(
             Ok::<(), rquickjs::Error>(())
         },
     )
+}
+
+fn alert_function<'js>(
+    ctx: &Ctx<'js>,
+    state: Rc<Session>,
+    sink: Rc<dyn Fn(Output)>,
+    keys: std::rc::Weak<decode::Keys>,
+    roots: Vec<tansy_core::NodeId>,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| {
+        let keys = keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
+        state.alert(&ctx, value, &roots, sink.as_ref(), &keys)
+    })
 }

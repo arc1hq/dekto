@@ -24,25 +24,97 @@ pub(super) struct FatalSlot {
 const WAKE_CAPACITY: usize = 4;
 
 /// One mutex protects both admission and the empty-to-idle transition.
-pub(super) struct Inbox(Mutex<crate::log::EventLog>);
+pub(super) struct Inbox {
+    log: Mutex<crate::log::EventLog>,
+    pub(super) alerts: Arc<AlertSlot>,
+}
+
+struct PendingAlert {
+    id: tansy_core::AlertRequestId,
+    buttons: usize,
+    result: Option<Result<tansy_core::AlertResult, tansy_core::AlertServiceError>>,
+}
+
+#[derive(Default)]
+pub(super) struct AlertSlot(Mutex<Option<PendingAlert>>);
+
+impl AlertSlot {
+    pub(super) fn reserve(
+        &self,
+        id: tansy_core::AlertRequestId,
+        buttons: usize,
+    ) -> Result<(), Error> {
+        let mut slot = self.0.lock().map_err(|_| Error::Thread)?;
+        debug_assert!(slot.is_none(), "JS admission owns the single reservation");
+        *slot = Some(PendingAlert {
+            id,
+            buttons,
+            result: None,
+        });
+        Ok(())
+    }
+
+    fn complete(
+        &self,
+        id: tansy_core::AlertRequestId,
+        mut result: Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+    ) -> Result<(), Error> {
+        let mut slot = self.0.lock().map_err(|_| Error::Thread)?;
+        let pending = slot
+            .as_mut()
+            .filter(|pending| pending.id == id && pending.result.is_none())
+            .ok_or(tansy_core::AlertReplyError)?;
+        if let Ok(tansy_core::AlertResult::Button { index }) = result
+            && index >= pending.buttons
+        {
+            result = Err(tansy_core::AlertServiceError::InvalidButton);
+        }
+        pending.result = Some(result);
+        Ok(())
+    }
+
+    pub(super) fn take(
+        &self,
+    ) -> Result<Option<Result<tansy_core::AlertResult, tansy_core::AlertServiceError>>, Error> {
+        let mut slot = self.0.lock().map_err(|_| Error::Thread)?;
+        let result = match slot.as_mut() {
+            Some(pending) => pending.result.take(),
+            None => None,
+        };
+        if result.is_some() {
+            *slot = None;
+        }
+        Ok(result)
+    }
+
+    pub(super) fn clear(&self) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = None;
+        }
+    }
+}
 
 impl Inbox {
     pub(super) fn new(capacity: usize) -> Self {
-        Self(Mutex::new(crate::log::EventLog::new(capacity)))
+        Self {
+            log: Mutex::new(crate::log::EventLog::new(capacity)),
+            alerts: Arc::default(),
+        }
     }
 
     #[cfg(test)]
     pub(super) fn with_budgets(capacity: usize, budgets: crate::log::Budgets) -> Self {
-        Self(Mutex::new(crate::log::EventLog::with_budgets(
-            capacity, budgets,
-        )))
+        Self {
+            log: Mutex::new(crate::log::EventLog::with_budgets(capacity, budgets)),
+            alerts: Arc::default(),
+        }
     }
 
     /// Admits an event of either class. Ordered and latest posts wake an idle JS thread
     /// the same way.
     pub(super) fn post(&self, event: Event, sender: &SyncSender<Message>) -> Result<(), Error> {
         let (wake, displaced) = {
-            let mut log = self.0.lock().map_err(|_| Error::Thread)?;
+            let mut log = self.log.lock().map_err(|_| Error::Thread)?;
             let posted = log.post(event);
             // Tail caps sit above every bound the tree enforces, so reaching one means a
             // producer posted for nodes it never retired.
@@ -67,17 +139,17 @@ impl Inbox {
 
     /// Removes every held value of the nodes' latest channels. Never wakes JS.
     pub(super) fn retire(&self, nodes: &[tansy_core::NodeId]) -> Result<(), Error> {
-        let retired = self.0.lock().map_err(|_| Error::Thread)?.retire(nodes);
+        let retired = self.log.lock().map_err(|_| Error::Thread)?.retire(nodes);
         drop(retired);
         Ok(())
     }
 
     pub(super) fn pop(&self) -> Result<Option<Event>, Error> {
-        Ok(self.0.lock().map_err(|_| Error::Thread)?.pop())
+        Ok(self.log.lock().map_err(|_| Error::Thread)?.pop())
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
-        Ok(self.0.lock().map_err(|_| Error::Thread)?.park())
+        Ok(self.log.lock().map_err(|_| Error::Thread)?.park())
     }
 }
 
@@ -109,6 +181,23 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// Stores the current alert completion independently of event capacity and wakes JS.
+    /// Duplicate/stale tokens are refused; invalid button indices become service errors.
+    ///
+    /// # Errors
+    /// Returns Stopped after shutdown/fatal, `AlertReply` for stale/duplicate tokens,
+    /// or Thread on an unexpected poisoned transport mutex.
+    pub fn alert_result(
+        &self,
+        id: tansy_core::AlertRequestId,
+        result: Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+    ) -> Result<(), Error> {
+        self.running()?;
+        self.shared.inbox.alerts.complete(id, result)?;
+        let _ = self.shared.sender.try_send(Message::Wake);
+        Ok(())
+    }
+
     /// Queues a native event without waiting for JS execution, by its kind's delivery
     /// class. An ordered event joins the FIFO. A latest event replaces its (node,
     /// channel) key's pending value in place unless an ordered event was posted after
@@ -469,7 +558,7 @@ mod tests {
     fn poisoned_log_returns_typed_errors() -> Result<(), Box<dyn std::error::Error>> {
         let inbox = Inbox::new(1);
         let poisoned = std::panic::catch_unwind(|| -> Result<(), Error> {
-            let _guard = inbox.0.lock().map_err(|_| Error::Thread)?;
+            let _guard = inbox.log.lock().map_err(|_| Error::Thread)?;
             // Deliberately unwind while locked to test the poison error path.
             #[allow(clippy::panic)]
             {
@@ -485,6 +574,51 @@ mod tests {
         assert!(matches!(
             inbox.post(text(1, 1)?, &sender),
             Err(Error::Thread)
+        ));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use super::*;
+    use tansy_core::{AlertDismissReason, AlertRequestId, AlertResult};
+
+    #[test]
+    fn reliable_slot_retains_only_one_reply_and_validates_tokens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let slot = AlertSlot::default();
+        let first = AlertRequestId::FIRST;
+        let next = first.next().ok_or("identity exhausted")?;
+        let result = Ok(AlertResult::Dismissed {
+            reason: AlertDismissReason::NativeCancelled,
+        });
+        assert!(matches!(
+            slot.complete(first, result),
+            Err(Error::AlertReply(_))
+        ));
+        slot.reserve(first, 1)?;
+        assert!(slot.take()?.is_none());
+        assert!(matches!(
+            slot.complete(next, result),
+            Err(Error::AlertReply(_))
+        ));
+        slot.complete(first, result)?;
+        assert!(matches!(
+            slot.complete(first, result),
+            Err(Error::AlertReply(_))
+        ));
+        assert_eq!(slot.take()?, Some(result));
+        assert!(slot.take()?.is_none());
+        assert!(matches!(
+            slot.complete(first, result),
+            Err(Error::AlertReply(_))
+        ));
+        slot.reserve(next, 1)?;
+        slot.clear();
+        assert!(matches!(
+            slot.complete(next, result),
+            Err(Error::AlertReply(_))
         ));
         Ok(())
     }

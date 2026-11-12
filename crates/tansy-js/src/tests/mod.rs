@@ -189,3 +189,5 @@ mod tasks;
 mod unsafe_scope;
 mod watchdog;
 mod windowed_heap;
+
+mod alert;

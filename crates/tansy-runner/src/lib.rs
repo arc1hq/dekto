@@ -416,7 +416,7 @@ fn output_received(
                 timings.mark("bundle evaluated");
             }
         }
-        Output::Acknowledged(_) | Output::Stopped(_) => {}
+        Output::Acknowledged(_) | Output::Stopped(_) | Output::AlertRequest(_) => {}
     }
 }
 

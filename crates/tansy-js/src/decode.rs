@@ -47,6 +47,8 @@ impl std::fmt::Display for Budget {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Reason {
+    #[error(transparent)]
+    Alert(#[from] tansy_core::AlertValidationError),
     #[error("expected {0}")]
     Type(&'static str),
     #[error(transparent)]
@@ -130,6 +132,12 @@ fn engine(error: rquickjs::Error) -> DecodeError {
 }
 
 pub(crate) struct Keys {
+    array_is_array: Persistent<rquickjs::Function<'static>>,
+    root: Persistent<Atom<'static>>,
+    title: Persistent<Atom<'static>>,
+    message: Persistent<Atom<'static>>,
+    buttons: Persistent<Atom<'static>>,
+    level: Persistent<Atom<'static>>,
     accessibility: Persistent<Atom<'static>>,
     role: Persistent<Atom<'static>>,
     label: Persistent<Atom<'static>>,
@@ -286,6 +294,15 @@ impl Keys {
     pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
         let key = |name: &str| persistent_key(ctx, name);
         Ok(Self {
+            array_is_array: Persistent::save(
+                ctx,
+                ctx.eval::<rquickjs::Function, _>("Array.isArray")?,
+            ),
+            root: key("root")?,
+            title: key("title")?,
+            message: key("message")?,
+            buttons: key("buttons")?,
+            level: key("level")?,
             accessibility: key("accessibility")?,
             role: key("role")?,
             label: key("label")?,
@@ -2850,4 +2867,224 @@ fn slider_step(value: Value<'_>) -> Result<f64, DecodeError> {
 
 fn list_integer(value: Value<'_>) -> Result<u32, DecodeError> {
     u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+}
+
+// Retain engine strings during preflight: every length is bounded before any
+// display payload is copied into Rust-owned strings.
+fn alert_string<'js>(
+    value: Value<'js>,
+    limit: usize,
+    total: &mut usize,
+) -> Result<rquickjs::String<'js>, DecodeError> {
+    let string = value
+        .into_string()
+        .ok_or_else(|| fail(Reason::Type("string")))?;
+    let length = string.clone().to_cstring().map_err(engine)?.len();
+    if length > limit || length > tansy_core::MAX_ALERT_PAYLOAD_BYTES - *total {
+        return Err(fail(Reason::Budget(Budget::StringBytes)));
+    }
+    *total += length;
+    Ok(string)
+}
+
+fn alert_copy(string: &rquickjs::String<'_>, label: bool) -> Result<String, DecodeError> {
+    // Checked UTF-8 conversion rejects QuickJS's encoded lone surrogates.
+    let text = string.to_string().map_err(engine)?;
+    if text.contains('\0') {
+        return Err(fail(Reason::Alert(tansy_core::AlertValidationError::Nul)));
+    }
+    if label && (text.is_empty() || text.contains(['\r', '\n'])) {
+        return Err(fail(Reason::Alert(tansy_core::AlertValidationError::Label)));
+    }
+    Ok(text)
+}
+
+struct AlertButtonInput<'js> {
+    text: rquickjs::String<'js>,
+    style: tansy_core::AlertButtonStyle,
+}
+
+/// Decodes only bounded owned data; never emits a request or mutates the tree.
+pub(crate) fn alert(
+    value: Value<'_>,
+    keys: &Keys,
+    request_id: tansy_core::AlertRequestId,
+) -> Result<tansy_core::AlertRequest, DecodeError> {
+    let decoder = Decoder::<true> {
+        keys,
+        text_left: 0,
+        image_left: 0,
+        metadata_left: std::cell::Cell::new(0),
+    };
+    let (object, present) = decoder.alert_object(
+        value,
+        &[
+            &keys.root,
+            &keys.title,
+            &keys.buttons,
+            &keys.level,
+            &keys.message,
+        ],
+    )?;
+    if present & 15 != 15 {
+        return Err(fail(Reason::MissingField));
+    }
+    let root = id(decoder.get(&object, &keys.root)?).field("root")?;
+    let level = match text(decoder.get(&object, &keys.level)?, 32)?.as_str() {
+        "info" => tansy_core::AlertLevel::Info,
+        "warning" => tansy_core::AlertLevel::Warning,
+        "critical" => tansy_core::AlertLevel::Critical,
+        _ => return Err(fail(Reason::UnknownVariant)).field("level"),
+    };
+    let mut total = 0;
+    let title = alert_string(
+        decoder.get(&object, &keys.title)?,
+        tansy_core::MAX_ALERT_TITLE_BYTES,
+        &mut total,
+    )
+    .field("title")?;
+    let message = if present & 16 != 0 {
+        Some(
+            alert_string(
+                decoder.get(&object, &keys.message)?,
+                tansy_core::MAX_ALERT_MESSAGE_BYTES,
+                &mut total,
+            )
+            .field("message")?,
+        )
+    } else {
+        None
+    };
+    let inputs = decoder
+        .alert_buttons(decoder.get(&object, &keys.buttons)?, &mut total)
+        .field("buttons")?;
+    // All input reads and aggregate bounds precede native display-string copying.
+    let title = alert_copy(&title, false).field("title")?;
+    let message = message
+        .as_ref()
+        .map(|message| alert_copy(message, false))
+        .transpose()
+        .field("message")?
+        .filter(|message| !message.is_empty());
+    if title.is_empty() && message.is_none() {
+        return Err(fail(Reason::Alert(
+            tansy_core::AlertValidationError::EmptyContent,
+        )));
+    }
+    let buttons = inputs
+        .iter()
+        .map(|input| {
+            Ok(tansy_core::AlertButton {
+                text: alert_copy(&input.text, true)?,
+                style: input.style,
+            })
+        })
+        .collect::<Result<_, DecodeError>>()?;
+    Ok(tansy_core::AlertRequest {
+        id: request_id,
+        root,
+        title,
+        message,
+        buttons,
+        level,
+    })
+}
+
+impl Decoder<'_> {
+    fn alert_buttons<'js>(
+        &self,
+        buttons_value: Value<'js>,
+        total: &mut usize,
+    ) -> Result<Vec<AlertButtonInput<'js>>, DecodeError> {
+        let keys = self.keys;
+
+        let is_array: bool = keys
+            .array_is_array
+            .clone()
+            .restore(buttons_value.ctx())
+            .map_err(engine)?
+            .call((buttons_value.clone(),))
+            .map_err(engine)?;
+        if !is_array {
+            return Err(fail(Reason::Type("array"))).field("buttons");
+        }
+        let buttons = buttons_value
+            .into_object()
+            .ok_or_else(|| fail(Reason::Type("array")))?;
+        let length = usize::try_from(integer(self.get(&buttons, &keys.length)?)?)
+            .map_err(|_| fail(Reason::Integer))?;
+        if length == 0 || length > tansy_core::MAX_ALERT_BUTTONS {
+            return Err(fail(Reason::Alert(
+                tansy_core::AlertValidationError::ButtonCount,
+            )));
+        }
+        let mut inputs = Vec::with_capacity(length);
+        let mut cancel = false;
+        for index in 0..length {
+            let index_u32 = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
+            let (button, fields) = self
+                .alert_object(
+                    buttons.get(index_u32).map_err(engine)?,
+                    &[&keys.text, &keys.style],
+                )
+                .index(index)
+                .field("buttons")?;
+            if fields & 1 == 0 {
+                return Err(fail(Reason::MissingField));
+            }
+            let style = if fields & 2 == 0 {
+                tansy_core::AlertButtonStyle::Default
+            } else {
+                match text(self.get(&button, &keys.style)?, 32)?.as_str() {
+                    "default" => tansy_core::AlertButtonStyle::Default,
+                    "cancel" if !cancel => {
+                        cancel = true;
+                        tansy_core::AlertButtonStyle::Cancel
+                    }
+                    "cancel" => {
+                        return Err(fail(Reason::Alert(
+                            tansy_core::AlertValidationError::CancelCount,
+                        )));
+                    }
+                    "destructive" => {
+                        return Err(fail(Reason::Alert(
+                            tansy_core::AlertValidationError::Destructive,
+                        )));
+                    }
+                    _ => return Err(fail(Reason::UnknownVariant)),
+                }
+            };
+            inputs.push(AlertButtonInput {
+                text: alert_string(
+                    self.get(&button, &keys.text)?,
+                    tansy_core::MAX_ALERT_LABEL_BYTES,
+                    total,
+                )
+                .index(index)
+                .field("buttons")?,
+                style,
+            });
+        }
+
+        Ok(inputs)
+    }
+
+    fn alert_object<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
+        let is_array: bool = self
+            .keys
+            .array_is_array
+            .clone()
+            .restore(value.ctx())
+            .map_err(engine)?
+            .call((value.clone(),))
+            .map_err(engine)?;
+        if is_array {
+            return Err(fail(Reason::Type("object")));
+        }
+        self.scan(value, allowed)
+    }
 }

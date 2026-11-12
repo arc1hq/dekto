@@ -124,6 +124,7 @@ fn measurements() -> Result<()> {
         );
     }
     event_and_timers()?;
+    alert_decode()?;
     Ok(())
 }
 
@@ -198,4 +199,28 @@ fn main() -> Result<()> {
         });
     }
     measurements()
+}
+
+fn alert_decode() -> Result<()> {
+    let runtime = Runtime::new()?;
+    let context = Context::full(&runtime)?;
+    context.with(|ctx| -> Result<()> {
+        let keys = decode::Keys::new(&ctx)?;
+        let value: Value =
+            ctx.eval("({root:0,title:'Title',buttons:[{text:'OK'}],level:'info'})")?;
+        let mut samples = Vec::new();
+        for _ in 0..31 {
+            let start = Instant::now();
+            for _ in 0..1000 {
+                std::hint::black_box(decode::alert(
+                    value.clone(),
+                    &keys,
+                    tansy_core::AlertRequestId::FIRST,
+                )?);
+            }
+            samples.push(start.elapsed().as_secs_f64() / 1000.0);
+        }
+        println!("alert_decode_seconds={:.9} samples=31", median(samples));
+        Ok(())
+    })
 }

@@ -14,6 +14,14 @@ pub(super) enum RunError {
     Transport(#[from] super::Error),
 }
 
+struct AlertGuard<'session>(&'session Session);
+
+impl Drop for AlertGuard<'_> {
+    fn drop(&mut self) {
+        self.0.clear_alert();
+    }
+}
+
 pub(super) fn run(
     options: Options,
     receiver: &Receiver<Message>,
@@ -37,7 +45,9 @@ pub(super) fn run(
         options.limits.memory_bytes,
         shutdown.clone(),
         reserve.clone(),
+        inbox.alerts.clone(),
     ));
+    let _alert_guard = AlertGuard(&state);
     let scheduler = Rc::new(RefCell::new(Scheduler::default()));
     let keys = context.with(|ctx| decode::Keys::new(&ctx).map(Rc::new))?;
     let entries = Entries {
@@ -83,6 +93,11 @@ pub(super) fn run(
                 }
             }
             if !state.stopped()
+                && let Some(result) = inbox.alerts.take()?
+            {
+                worked = true;
+                entries.turn(|ctx| state.complete_alert(ctx, result));
+            } else if !state.stopped()
                 && let Some(event) = inbox.pop()?
             {
                 worked = true;

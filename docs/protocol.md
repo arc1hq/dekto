@@ -1,4 +1,4 @@
-# Tansy protocol version 27
+# Tansy protocol version 28
 
 ## Ownership and transport
 
@@ -29,11 +29,12 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":27,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":27}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":28,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":28}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
+- Protocol v28 also requires host interface 2 (`__tansy.alert`); there is no separate host negotiation or fallback.
 - Additional windows may register more roots. Window closing is outside this stage.
 
 ## Identities and content
@@ -993,7 +994,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":27,"ops":[]}`. Both fields are required.
+A Batch is `{"version":28,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1719,3 +1720,21 @@ with `kind` validation on other targets and the existing `NodeChange::press` fla
 for real changes. Nested spans store it without effect. This stage stores the
 flag only; native selection behavior follows separately. No new op, event,
 error code, budget or change-set flag is introduced.
+
+Version 28 adds the imperative Alert host service (host interface 2), independent of
+Batch/Op/Event and tree revision. The exact request is
+`{root:ID,title:STRING,message?:STRING,buttons:[{text:STRING,style?:"default"|"cancel"}],level:"info"|"warning"|"critical"}`.
+It requires the sole native startup root and 1–3 buttons (at most one cancel);
+destructive is rejected. Title/message/label limits are 4096/16384/256 UTF-8 bytes,
+and the combined payload is bounded at 21248 bytes before display-string copying.
+Empty message is absent; title or message must be nonempty. NUL/lone surrogates and
+CR/LF in labels are rejected. Exact-object/key policy follows batches.
+
+Native-owned monotonic AlertRequestId tokens have their own identity space. One
+outstanding operation includes completion waiting for JS; Busy throws synchronously.
+Owned AlertResult is button(index) or dismissed(window_closed/native_cancelled);
+AlertServiceError is invalid_button/submission, represented by a rejected JS Error's
+stable code. Alert replies occupy a dedicated reliable slot outside EventLog.
+Fatal/shutdown wins; completion runs as a later JS task before the next node Event
+and can overtake queued input, without changing ordering within EventLog.
+See `docs/host.md` for admission, lifecycle and Promise scheduling.

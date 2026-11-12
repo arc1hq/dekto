@@ -145,6 +145,8 @@ pub enum Output {
     Acknowledged(Acknowledgement),
     /// Complete decoded commit; no partial batch is emitted.
     Batch(Batch),
+    /// Owned service request; emits no commit or tree mutation.
+    AlertRequest(tansy_core::AlertRequest),
     /// Console text, with its original method.
     Console {
         /// Original console method.
@@ -189,6 +191,9 @@ pub enum Error {
     /// Runtime no longer receives messages.
     #[error("runtime is stopped")]
     Stopped,
+    /// A stale or duplicate service completion.
+    #[error(transparent)]
+    AlertReply(#[from] tansy_core::AlertReplyError),
     /// Unexpected Rust thread failure.
     #[error("JS thread failed")]
     Thread,
