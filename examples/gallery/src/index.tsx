@@ -1025,15 +1025,20 @@ function MultilineSection(): ReactNode {
   );
 }
 
-const nativeRows = Array.from({ length: 5000 }, (_, index) => index);
+const nativeRows = Array.from({ length: 100_000 }, (_, index) => index);
 
 function NativeListSection(): ReactNode {
   const [lastPressed, setLastPressed] = useState("none");
   return (
-    <Card number={13} title="List: 5,000 rows" accent={accents.focus}>
+    <Card
+      number={13}
+      title="List: 100,000 rows (windowed)"
+      accent={accents.focus}
+    >
       <Text style={styles.caption}>{`Last pressed row: ${lastPressed}`}</Text>
       <List
         data={nativeRows}
+        windowed
         itemExtent={48}
         keyExtractor={(item) => String(item)}
         style={{ height: 240 }}

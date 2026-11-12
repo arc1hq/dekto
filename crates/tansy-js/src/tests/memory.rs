@@ -765,30 +765,52 @@ fn starved_runs_shorter_than_the_limit_are_never_stopped() -> TestResult {
 }
 
 #[test]
-#[ignore = "large dev gallery needs optimized QuickJS: run with --release --ignored"]
+#[ignore = "debug QuickJS exceeds the engine stack: cargo test --release -p tansy-js gallery_ -- --ignored"]
 fn development_gallery_handles_repeated_presses() -> TestResult {
+    gallery_presses("gallery.development.js", Limits::development(), None)
+}
+
+#[test]
+#[ignore = "debug QuickJS exceeds the engine stack: cargo test --release -p tansy-js gallery_ -- --ignored"]
+fn production_gallery_retained_heap_stays_below_32_mib() -> TestResult {
+    // GAL-W measured 24,940,208 allocator bytes after one press; 32 MiB allows
+    // 8,614,224 bytes (34.5%) of headroom while rejecting the eager 77 MB mount.
+    gallery_presses("gallery.js", Limits::default(), Some(32 * 1024 * 1024))
+}
+
+fn gallery_next_batch(receiver: &Receiver<Output>) -> Result<Batch, Box<dyn StdError>> {
+    loop {
+        match receiver.recv_timeout(DEADLINE)? {
+            Output::Batch(batch) => return Ok(batch),
+            Output::Acknowledged(_) | Output::Ready => {}
+            other => return Err(format!("gallery failed: {other:?}").into()),
+        }
+    }
+}
+
+fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> TestResult {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/gallery/dist/gallery.development.js");
+        .join("../../examples/gallery/dist")
+        .join(bundle);
     let source = std::fs::read_to_string(path)?;
     let mut config = options(&source);
-    config.limits = Limits::development();
+    config.limits = limits;
     config.startup.roots = vec![NodeId::new(0)?];
     let (sender, receiver) = mpsc::channel();
     let handle = spawn(config, move |output| {
         let _ = sender.send(output);
     })?;
     let result = (|| -> TestResult {
-        let next_batch = || -> Result<Batch, Box<dyn StdError>> {
-            loop {
-                match receiver.recv_timeout(DEADLINE)? {
-                    Output::Batch(batch) => return Ok(batch),
-                    Output::Acknowledged(_) | Output::Ready => {}
-                    other => return Err(format!("gallery failed: {other:?}").into()),
-                }
+        let first = gallery_next_batch(&receiver)?;
+        let check_heap = || -> TestResult {
+            let usage = handle.collected_heap()?.recv_timeout(DEADLINE)?;
+            eprintln!("{bundle} retained allocator bytes: {}", usage.malloc_size);
+            if let Some(bound) = heap_bound {
+                assert!(usize::try_from(usage.malloc_size)? < bound, "{usage:?}");
             }
+            Ok(())
         };
-        let first = next_batch()?;
-        assert!(first.ops.len() > 80_000, "gallery mount was incomplete");
+        check_heap()?;
         let button = first
             .ops
             .iter()
@@ -806,12 +828,12 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
                 node: button,
                 kind: EventKind::Press,
             })?;
-            let batch = next_batch()?;
+            let batch = gallery_next_batch(&receiver)?;
             assert!(!batch.ops.is_empty());
         }
-        let usage = handle.collected_heap()?.recv_timeout(DEADLINE)?;
-        eprintln!("development gallery after 20 presses: {usage:?}");
-        Ok(())
+        check_heap()?;
+        check_gallery_window(&handle, &receiver, &first)?;
+        check_heap()
     })();
     handle.shutdown();
     handle.join()?;
@@ -823,6 +845,66 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
             [Output::Stopped(StopReason::Shutdown)]
         ),
         "{remaining:?}"
+    );
+    Ok(())
+}
+
+/// Exercises the showcase's logical tail, which is absent from the initial reservoir.
+fn check_gallery_window(handle: &Handle, receiver: &Receiver<Output>, first: &Batch) -> TestResult {
+    let rows = first
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::ListRows(rows) if rows.count() == 100_000 => Some(rows),
+            _ => None,
+        })
+        .ok_or("missing 100,000-row windowed gallery list")?;
+    assert_eq!(
+        rows.mounted(),
+        &[tansy_core::ListRun {
+            start: 0,
+            count: 10
+        }]
+    );
+    handle.event(Event {
+        node: rows.id(),
+        kind: EventKind::ListRange(tansy_core::ListRange::new(
+            rows.revision(),
+            99_990,
+            100_000,
+            None,
+        )?),
+    })?;
+    let batch = gallery_next_batch(receiver)?;
+    assert!(batch.ops.iter().any(|op| matches!(op,
+        Op::ListRows(rows) if rows.count() == 100_000
+            && rows.mounted() == [tansy_core::ListRun { start: 99_990, count: 10 }]
+    )));
+    let button = batch
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::Create {
+                id,
+                kind: Kind::View(props),
+            } if props.press => {
+                assert!(!props.hover_style.is_empty());
+                assert!(!props.focus_style.is_empty());
+                Some(*id)
+            }
+            _ => None,
+        })
+        .ok_or("missing requested gallery row press target")?;
+    handle.event(Event {
+        node: button,
+        kind: EventKind::Press,
+    })?;
+    let pressed = gallery_next_batch(receiver)?;
+    assert!(
+        pressed.ops.iter().any(|op| matches!(op,
+            Op::Text { text, .. } if text == "Last pressed row: 99991"
+        )),
+        "{pressed:?}"
     );
     Ok(())
 }

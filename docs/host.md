@@ -138,15 +138,20 @@ This flag does not change the bundle: build with development React separately, f
 example `pnpm build` then
 `cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.development.js --development`.
 
-The gallery's 5,000 eagerly mounted List rows retain about **123 MB at mount and
-125 MB after a press** in development, versus **77 MB** in production (engine allocator
-bytes after full GC, decimal MB). React development adds fiber debug fields, frozen
-objects with separate shapes, and owner-stack Errors. That leaves too little space
-under 128 MiB for transient work: the default budget fails while allocating a shape,
-and 160, 192 and 256 MiB complete the mount/press probe. The development budget of
-256 MiB provides roughly another retained heap's worth of transient headroom without
-changing production limits or disabling React diagnostics. This is a finite budget,
-not a guarantee that every development app fits; exhaustion remains fatal in both modes.
+The gallery's 100,000-row windowed List mounts ten rows initially. The gallery
+retains about **42.92 MB at mount and 44.32 MB after a press** in development,
+versus **24.20 MB and 24.94 MB** in production (engine allocator bytes after full
+GC, decimal MB). Its first commit emits **22,257 ops**. Before windowing, the
+5,000 eagerly mounted rows cost **123.49 MB / 124.90 MB** in development and
+**76.35 MB / 77.09 MB** in production, with **82,136 ops** at mount.
+
+React development adds fiber debug fields, frozen objects with separate shapes,
+and owner-stack Errors. The windowed gallery now completes the mount/press probe
+under the default **128 MiB** budget; it no longer needs 256 MiB for that workload.
+The explicit development budget remains **256 MiB** to provide transient headroom
+for larger development apps without changing production limits or disabling React
+diagnostics. This is a finite budget, not a guarantee that every development app
+fits; exhaustion remains fatal in both modes.
 
 ## Environment
 
