@@ -1026,7 +1026,54 @@ This stage deliberately publishes state only. Paint, hit testing, focus/reveal a
 accessibility still use existing natural row geometry. The off-window header is not
 yet drawn at its translated origin, and an unmounted pin draws no new placeholder
 quad. S7 must consume this placement once, share its transform/clip with input, and
-avoid ordinary-row duplication. Measured lists retain metadata indices but publish no
-sticky placement yet: S6 must integrate candidate priority, measurement readiness,
-extent corrections and remembered extents under the same budgets. No per-frame JS,
-wire change, GPUI API addition or per-node field is introduced.
+avoid ordinary-row duplication. Measured lists use the same placement contract as
+specified below. No per-frame JS, wire change, GPUI API addition or per-node field
+is introduced.
+
+## Measured sticky realization and placement (SEC-6)
+
+Mounted and windowed estimated-extent lists publish the same `StickyPlacement`
+fields and coordinate system as fixed lists. Selection uses the existing measured
+seek at the leading padding edge and sparse predecessor/successor queries. Header
+extent, natural start and successor start come from the measured/estimated prefix;
+an unmounted windowed header keeps its remembered extent until the existing memory
+caps evict it, then uses the estimate. An unmounted successor still pushes the header.
+Hidden and measured-zero governing headers terminate their intervals without fallback.
+The additional selection work is O(log H) plus existing prefix/seek work, with no
+metadata or logical-row scan. Tests exercise 1M logical rows and 10k section markers
+with deterministic boundary-comparison and chunk-work bounds per selection.
+
+A mounted active header enters candidate admission outside the ordinary window.
+Deduplication precedes the 512-row cap. Surfaces with estimated-list metadata use
+five shared measurement phases: focus, sticky header, natural leading anchor,
+viewport, overscan. Surfaces without such metadata retain their four phases. Every
+phase shares the existing 32 intrinsic computations per surface frame; a header
+gets no extra token. The candidate cache includes the phase policy so adding or
+removing metadata on another list cannot reuse a differently phased cached order.
+A measured pin is ready only when its ordinary row measurement and layout are valid
+and it belongs to the published ready set. Otherwise its placement is unready.
+Unmounted headers do not request measurement continuations.
+
+Measurement correction uses the existing natural leading-row anchor, never the
+pinned screen origin. A taller header can cover more content while the natural
+leading item stays at the same screen position. The current header's first intrinsic
+measurement can correct its estimate and the offset once; the same signature then
+reuses its measurement. Regression tests count header computations and pending
+continuations. Remembered geometry survives reservoir removal, with the ordinary
+per-list and per-surface remembered-extent caps unchanged.
+
+Window keys and placement memos include metadata identity, active marker/occupied
+extent, mounted-index revision, geometry, offset, focus and surface placement epoch.
+Index revision also invalidates on an extent change that clipping could hide from
+the occupied rectangle. Windowed measured placement now shares quiet-phase memo
+skips; surface-cap eviction advances the placement epoch because logical prefixes
+can change independently of the mounted index. Readiness is refreshed after normal
+placement and is not written into natural Taffy geometry.
+
+S7 must consume this state once for both ready subtrees and unready placeholders,
+including remembered/estimated unmounted pins and headers larger than the viewport.
+Keep its fields and logical padding-relative coordinate interpretation unchanged.
+S8 must preserve the natural anchor contract, then apply explicit focus reveal;
+header growth alone does not move an item to the bottom of the overlay. Paint,
+hit testing, focus/reveal and accessibility presentation remain integration work in
+their respective stages. No new GPUI, Taffy or JS API is used here.

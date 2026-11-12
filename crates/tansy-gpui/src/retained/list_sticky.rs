@@ -13,6 +13,12 @@ thread_local! {
     static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Boundary comparisons on this test thread, for measured selection complexity tests.
+#[cfg(test)]
+pub(super) fn comparison_count() -> usize {
+    COMPARISONS.with(std::cell::Cell::get)
+}
+
 /// Item position before a logical row, distinct from layout's visible-row rank.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ItemRank(pub(super) u32);
@@ -136,7 +142,7 @@ pub(super) fn sticky_origin(
         .min(next_start.unwrap_or(f64::INFINITY) - scroll_offset - extent)
 }
 
-/// One fixed header's presentation geometry in logical points relative to the
+/// One header's presentation geometry in logical points relative to the
 /// leading padding edge. Later paint/input stages must share this transform.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct StickyPlacement {

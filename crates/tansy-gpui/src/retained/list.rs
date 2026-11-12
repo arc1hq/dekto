@@ -43,6 +43,7 @@ const MAX_ADMITTED_ROWS: usize = 512;
 /// Surface-wide tokens and per-list admission survive focus and rehover retries.
 pub(super) struct RowWorkBudget {
     remaining: usize,
+    sticky_phase: bool,
     admitted: HashMap<NodeId, HashSet<NodeId>>,
     #[cfg(test)]
     computations: Vec<NodeId>,
@@ -54,6 +55,7 @@ impl Default for RowWorkBudget {
     fn default() -> Self {
         Self {
             remaining: ROW_COMPUTATIONS_PER_FRAME,
+            sticky_phase: false,
             admitted: HashMap::new(),
             #[cfg(test)]
             computations: Vec::new(),
@@ -87,6 +89,10 @@ impl RowWorkBudget {
             return true;
         }
         admitted.len() < MAX_ADMITTED_ROWS && admitted.insert(row)
+    }
+
+    fn final_phase(&self) -> u8 {
+        if self.sticky_phase { 4 } else { 3 }
     }
 
     fn take(&mut self) -> bool {
@@ -771,6 +777,10 @@ impl Renderer {
                     geometry,
                     offset,
                     list_row_of(tree, id, self.focus.reveal),
+                    index
+                        .sticky_placement()
+                        .and_then(|placement| placement.node),
+                    self.row_work.sticky_phase,
                 )
                 .len(),
                 None => self.measured_candidates(tree, id, geometry, offset).len(),
@@ -1748,8 +1758,15 @@ impl Renderer {
     ) {
         let initial: Vec<_> = lists.iter().map(|&slot| self.nodes.ticket(slot)).collect();
         self.placements.placed.clear();
+        self.row_work.sticky_phase = self.estimated_lists.iter().any(|id| {
+            props(live(tree, *id))
+                .and_then(|props| props.list.as_deref())
+                .is_some_and(|config| !config.row_metadata.is_empty())
+        });
         let phases = if self.estimated_lists.is_empty() {
             1
+        } else if self.row_work.sticky_phase {
+            5
         } else {
             4
         };
@@ -2146,18 +2163,26 @@ impl Renderer {
         self.list_presented.insert(id, presented);
         self.reveal_list_row(tree, slot, geometry);
         if matches!(presented.configuration.mode, Mode::Measured) {
-            if let Some(state) = self
-                .list_indices
-                .get_mut(&id)
-                .and_then(|index| index.sticky.as_mut())
-            {
-                state.placement = None;
-            }
+            self.update_sticky(
+                tree,
+                id,
+                geometry,
+                main_axis(self.list_offset(id), geometry.axis),
+                scale,
+            );
             if self.windowed_lists.contains_key(&id) {
                 self.layout_windowed_measured(tree, slot, geometry, window);
             } else {
                 self.layout_measured_list(tree, slot, geometry, window);
             }
+            self.update_sticky(
+                tree,
+                id,
+                geometry,
+                main_axis(self.list_offset(id), geometry.axis),
+                scale,
+            );
+            self.refresh_measured_sticky(id);
             return;
         }
 
@@ -2185,7 +2210,7 @@ impl Renderer {
             scroll.logical_offset().y
         };
         let id = self.nodes.get(slot).id;
-        self.update_fixed_sticky(tree, id, geometry, offset, scale);
+        self.update_sticky(tree, id, geometry, offset, scale);
         let sticky = self
             .list_indices
             .get(&id)
@@ -2409,6 +2434,7 @@ impl Renderer {
                 ));
                 scroll.place_logical(along(axis, corrected));
                 if previous_extent.to_bits() != measured.to_bits() {
+                    self.update_sticky(tree, id, geometry, corrected, window.scale_factor());
                     candidates = self.window_candidates(tree, id, geometry, corrected).into();
                 }
             } else {
@@ -2493,6 +2519,11 @@ impl Renderer {
             geometry,
             offset,
             list_row_of(tree, id, self.focus.reveal),
+            self.list_indices
+                .get(&id)
+                .and_then(RowIndex::sticky_placement)
+                .and_then(|placement| placement.node),
+            self.row_work.sticky_phase,
         );
         let mut measured = Vec::new();
         let mut processed = HashSet::with_capacity(candidates.len());
@@ -2602,6 +2633,13 @@ impl Renderer {
             f64::from(geometry.end),
         );
         self.windowed_lists.insert(id, state);
+        self.update_sticky(
+            tree,
+            id,
+            geometry,
+            main_axis(self.list_offset(id), axis),
+            window.scale_factor(),
+        );
         self.place_windowed_measured(tree, slot, ListGeometry { length, ..geometry }, window);
     }
 
@@ -2633,6 +2671,10 @@ impl Renderer {
             let freed = other
                 .rows
                 .enforce_cap(other.leading, bytes.saturating_sub(excess));
+            if freed > 0 {
+                // Eviction can change prefixes without changing the mounted index.
+                self.placements.touch();
+            }
             excess = excess.saturating_sub(freed);
             if excess == 0 {
                 return;
@@ -2652,6 +2694,17 @@ impl Renderer {
     ) {
         let id = self.nodes.get(slot).id;
         let offset = main_axis(self.list_offset(id), geometry.axis);
+        let inputs = self.placement_inputs(tree, id, geometry, offset);
+        if self.placements.placed.get(&id).is_some_and(|placed| {
+            Some(placed.inputs) == inputs
+                && (self.row_phase < self.row_work.final_phase() || placed.settled)
+        }) {
+            #[cfg(test)]
+            {
+                self.placements.skipped += 1;
+            }
+            return;
+        }
         let state = self
             .windowed_lists
             .get(&id)
@@ -2665,8 +2718,14 @@ impl Renderer {
             geometry,
             offset,
             list_row_of(tree, id, self.focus.reveal),
+            self.list_indices
+                .get(&id)
+                .and_then(RowIndex::sticky_placement)
+                .and_then(|placement| placement.node),
+            self.row_work.sticky_phase,
         );
         let mut ready = Vec::new();
+        let mut settled = true;
         for candidate in candidates {
             if !self.row_work.admit(id, candidate.id) {
                 continue;
@@ -2682,11 +2741,20 @@ impl Renderer {
                     start: row_start(&state.rows, candidate.row, geometry),
                     extent: info.extent,
                 });
-            } else if self.row_phase == 3 {
-                self.measurement_pending = true;
+            } else {
+                settled = false;
+                if self.row_phase == self.row_work.final_phase() {
+                    self.measurement_pending = true;
+                }
             }
         }
-        self.publish_ready_rows(tree, slot, ready, geometry, offset, window);
+        settled &= self.publish_ready_rows(tree, slot, ready, geometry, offset, window);
+        self.placements.touch();
+        if let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
+            self.placements
+                .placed
+                .insert(id, Placed { inputs, settled });
+        }
     }
 
     /// `measured_candidates`, reused while its inputs are unchanged. Every layout phase
@@ -2711,6 +2779,7 @@ impl Renderer {
             return self.measured_candidates(tree, id, geometry, offset);
         }
         let key = window_key(
+            self.row_work.sticky_phase,
             tree,
             id,
             geometry,
@@ -2781,7 +2850,14 @@ impl Renderer {
                 "a candidate order matches the reference order"
             );
         }
-        candidates
+        prioritize_measured_pin(
+            candidates,
+            index
+                .sticky_placement()
+                .and_then(|placement| placement.node),
+            list_row_of(tree, id, self.focus.reveal),
+            self.row_work.sticky_phase,
+        )
     }
 
     /// The order `measured_candidates` returns, without its test-build accounting.
@@ -2991,7 +3067,8 @@ impl Renderer {
         let offset = main_axis(self.list_offset(id), geometry.axis);
         let inputs = self.placement_inputs(tree, id, geometry, offset);
         let unchanged = self.placements.placed.get(&id).is_some_and(|placed| {
-            Some(placed.inputs) == inputs && (self.row_phase < 3 || placed.settled)
+            Some(placed.inputs) == inputs
+                && (self.row_phase < self.row_work.final_phase() || placed.settled)
         });
         if unchanged {
             #[cfg(test)]
@@ -3038,6 +3115,7 @@ impl Renderer {
             epoch: self.placements.epoch,
             revision: index.revision(),
             key: window_key(
+                self.row_work.sticky_phase,
                 tree,
                 id,
                 geometry,
@@ -3121,7 +3199,7 @@ impl Renderer {
                 });
             } else {
                 settled = false;
-                if self.row_phase == 3 {
+                if self.row_phase == self.row_work.final_phase() {
                     self.measurement_pending = true;
                 }
             }
@@ -3148,7 +3226,7 @@ impl Renderer {
         for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
             if !wanted.contains(&self.nodes.get(row).id) {
                 settled = false;
-                if self.row_phase == 3 {
+                if self.row_phase == self.row_work.final_phase() {
                     self.release_row(tree, row);
                 } else {
                     self.nodes.get_mut(slot).children.push(row);
@@ -3745,6 +3823,33 @@ fn windowed_desired(
     desired
 }
 
+/// Insert before truncating, so a distant pin cannot be starved by viewport rows.
+/// The separate pin phase preserves surface-wide focus > pin > anchor > viewport
+/// > overscan priority while all five phases share one computation budget.
+fn prioritize_measured_pin(
+    mut candidates: Vec<(NodeId, u8)>,
+    pin: Option<NodeId>,
+    focus: Option<NodeId>,
+    sticky_phase: bool,
+) -> Vec<(NodeId, u8)> {
+    for (_, priority) in &mut candidates {
+        if sticky_phase && *priority > 0 {
+            *priority += 1;
+        }
+    }
+    if let Some(pin) = pin {
+        candidates.retain(|&(row, _)| row != pin);
+        let position = usize::from(
+            candidates
+                .first()
+                .is_some_and(|&(row, _)| Some(row) == focus),
+        );
+        candidates.insert(position, (pin, u8::from(Some(pin) != focus)));
+        candidates.truncate(MAX_ADMITTED_ROWS);
+    }
+    candidates
+}
+
 /// One mounted row of a measured windowed list's layout window; see
 /// `windowed_candidates`.
 #[derive(Clone, Copy)]
@@ -3752,7 +3857,8 @@ struct WindowedCandidate {
     id: NodeId,
     row: LogicalRow,
     /// The layout phase that measures it, as in `candidate_order`: 0 holds the focus
-    /// reveal, 1 is the leading row, 2 intersects the viewport, 3 is overscan.
+    /// reveal, 1 is the sticky pin, 2 is the leading row, 3 intersects the viewport,
+    /// and 4 is overscan.
     priority: u8,
 }
 
@@ -3768,6 +3874,8 @@ fn windowed_candidates(
     geometry: ListGeometry,
     offset: f64,
     focus: Option<NodeId>,
+    pin: Option<NodeId>,
+    sticky_phase: bool,
 ) -> Vec<WindowedCandidate> {
     let rows = &state.rows;
     if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
@@ -3778,9 +3886,9 @@ fn windowed_candidates(
     let viewport = f64::from(geometry.viewport);
     let lower = (offset - geometry.overscan).max(0.0);
     let upper = offset + viewport + geometry.overscan;
-    let Some(first) = rows.seek(lower, gap, padding) else {
-        return Vec::new();
-    };
+    let first = rows
+        .seek(lower, gap, padding)
+        .unwrap_or(LogicalRow(rows.count()));
     let end = rows.seek(upper, gap, padding).map_or(rows.count(), |row| {
         row.0 + u32::from(row_start(rows, row, geometry) < upper)
     });
@@ -3865,6 +3973,45 @@ fn windowed_candidates(
             },
         );
     }
+    prioritize_windowed_pin(candidates, state, pin, focus, sticky_phase)
+}
+
+/// Adds the active mounted pin without walking any part of its intervening gap.
+fn prioritize_windowed_pin(
+    mut candidates: Vec<WindowedCandidate>,
+    state: &Windowed,
+    pin: Option<NodeId>,
+    focus: Option<NodeId>,
+    sticky_phase: bool,
+) -> Vec<WindowedCandidate> {
+    if sticky_phase {
+        for candidate in &mut candidates {
+            if candidate.priority > 0 {
+                candidate.priority += 1;
+            }
+        }
+    }
+    if let Some(id) = pin
+        && let Some(&row) = state.identities.get(&id)
+        && core_invariant(state.rows.row_info(row)).visible
+        && core_invariant(state.rows.row_info(row)).extent > 0.0
+    {
+        candidates.retain(|candidate| candidate.id != id);
+        let position = usize::from(
+            candidates
+                .first()
+                .is_some_and(|candidate| Some(candidate.id) == focus),
+        );
+        candidates.insert(
+            position,
+            WindowedCandidate {
+                id,
+                row,
+                priority: u8::from(Some(id) != focus),
+            },
+        );
+        candidates.truncate(MAX_ADMITTED_ROWS);
+    }
     candidates
 }
 
@@ -3914,6 +4061,7 @@ pub(crate) struct CandidateOrderWork {
 /// The inputs outside the index of list `id`'s candidate order at `offset`, with
 /// `reveal` the pending focus reveal target.
 fn window_key(
+    sticky_phase: bool,
     tree: &Tree,
     id: NodeId,
     geometry: ListGeometry,
@@ -3922,6 +4070,7 @@ fn window_key(
     sticky: Option<super::list_sticky::StickyPlacement>,
 ) -> WindowKey {
     WindowKey {
+        sticky_phase,
         offset: offset.to_bits(),
         gap: geometry.gap.to_bits(),
         padding_start: geometry.start.to_bits(),
@@ -3929,7 +4078,17 @@ fn window_key(
         overscan: geometry.overscan.to_bits(),
         measurable: list_cross(geometry) > 0.0,
         focus_row: list_row_of(tree, id, reveal),
-        sticky_marker: sticky.map(|placement| (placement.row, geometry.extent.to_bits())),
+        sticky_marker: sticky.map(|placement| {
+            (
+                placement.row,
+                if geometry.horizontal {
+                    placement.occupied.width
+                } else {
+                    placement.occupied.height
+                }
+                .to_bits(),
+            )
+        }),
         metadata_identity: props(live(tree, id))
             .and_then(|props| props.list.as_deref())
             .map_or(0, |config| config.row_metadata.entries().as_ptr() as usize),
@@ -4068,7 +4227,7 @@ impl Renderer {
         }
     }
 
-    fn update_fixed_sticky(
+    fn update_sticky(
         &mut self,
         tree: &Tree,
         id: NodeId,
@@ -4089,7 +4248,7 @@ impl Renderer {
             return;
         };
         let previous = state.placement;
-        state.placement = fixed_sticky_placement(
+        state.placement = sticky_placement(
             &mut state.index,
             index,
             self.windowed_lists.get(&id),
@@ -4129,6 +4288,39 @@ impl Renderer {
             .get_mut(&id)
             .unwrap_or_else(|| unreachable!("list index"))
             .sticky = Some(state);
+    }
+
+    /// A measured pin is ready only after its ordinary budgeted layout succeeds.
+    fn refresh_measured_sticky(&mut self, id: NodeId) {
+        let ready = self
+            .list_indices
+            .get(&id)
+            .and_then(RowIndex::sticky_placement)
+            .and_then(|placement| placement.node)
+            .is_some_and(|node| {
+                let index = self
+                    .list_indices
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                index.measured(node)
+                    && self
+                        .nodes
+                        .slot(node)
+                        .is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout))
+                    && self.nodes.slot(id).is_some_and(|list| {
+                        self.nodes
+                            .slot(node)
+                            .is_some_and(|row| self.nodes.get(list).children.contains(&row))
+                    })
+            });
+        if let Some(placement) = self
+            .list_indices
+            .get_mut(&id)
+            .and_then(|index| index.sticky.as_mut())
+            .and_then(|state| state.placement.as_mut())
+        {
+            placement.ready = ready;
+        }
     }
 
     fn admit_fixed_sticky(
@@ -4173,7 +4365,7 @@ impl Renderer {
 
 /// Maps a point to the last logical start that has reached it, including hidden
 /// boundaries and the last row when trailing padding extends beyond all row ends.
-fn fixed_leading_row(
+fn sticky_leading_row(
     index: &RowIndex,
     windowed: Option<&Windowed>,
     geometry: ListGeometry,
@@ -4231,7 +4423,7 @@ fn fixed_leading_row(
     }
 }
 
-fn fixed_sticky_placement(
+fn sticky_placement(
     sticky: &mut super::list_sticky::StickyIndex,
     index: &RowIndex,
     windowed: Option<&Windowed>,
@@ -4243,7 +4435,7 @@ fn fixed_sticky_placement(
         return None;
     }
     let edge = offset + f64::from(geometry.start);
-    let leading = fixed_leading_row(index, windowed, geometry, edge)?;
+    let leading = sticky_leading_row(index, windowed, geometry, edge)?;
     let row = sticky.active(leading)?;
     let node = windowed.map_or_else(
         || index.logical_node(row),
@@ -4256,7 +4448,7 @@ fn fixed_sticky_placement(
             })
         },
     );
-    let (visible, natural) = windowed.map_or_else(
+    let (visible, natural, extent) = windowed.map_or_else(
         || {
             let node = node.unwrap_or_else(|| unreachable!("validated mounted metadata"));
             (
@@ -4265,16 +4457,18 @@ fn fixed_sticky_placement(
                     .unwrap_or_else(|| unreachable!("logical nodes are indexed"))
                     .0,
                 row_start(index, node, geometry),
+                row_extent(index, node, geometry),
             )
         },
         |state| {
             (
                 core_invariant(state.rows.row_info(row)).visible,
                 row_start(&state.rows, row, geometry),
+                row_extent(&state.rows, row, geometry),
             )
         },
     );
-    sticky.set_drawable(row, visible && geometry.extent > 0.0);
+    sticky.set_drawable(row, visible && extent > 0.0);
     if sticky.drawable_active(leading).is_none() || natural > edge {
         return None;
     }
@@ -4295,14 +4489,14 @@ fn fixed_sticky_placement(
     let origin = super::list_sticky::sticky_origin(
         natural - f64::from(geometry.start),
         offset,
-        geometry.extent,
+        extent,
         next.map(|start| start - f64::from(geometry.start)),
     );
     Some(super::list_sticky::StickyPlacement::fixed(
         row,
         node,
         origin,
-        geometry.extent,
+        extent,
         geometry.sticky_clip(scale),
         f64::from(list_cross(geometry) / scale),
         geometry.horizontal,
@@ -4693,29 +4887,29 @@ mod geometry_tests {
         let mut sticky = StickyIndex::new(&metadata);
         let mut index = RowIndex::build_extents((0..10).map(|row| (id(row), true, ITEM)));
         let geometry = geometry(false);
-        let pushed = fixed_sticky_placement(&mut sticky, &index, None, geometry, 69.0, 1.0)
+        let pushed = sticky_placement(&mut sticky, &index, None, geometry, 69.0, 1.0)
             .unwrap_or_else(|| unreachable!("expected test placement"));
         assert_eq!(pushed.row, LogicalRow(0));
         assert_eq!(pushed.origin, -17.0);
         index.set_visible(id(3), false);
-        assert!(fixed_sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0).is_none());
+        assert!(sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0).is_none());
         index.set_visible(id(3), true);
         assert_eq!(
-            fixed_sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0)
+            sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0)
                 .unwrap_or_else(|| unreachable!("expected test placement"))
                 .row,
             LogicalRow(3)
         );
         let mut zero = geometry;
         zero.extent = 0.0;
-        assert!(fixed_sticky_placement(&mut sticky, &index, None, zero, 72.0, 1.0).is_none());
-        assert!(fixed_sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0).is_some());
+        assert!(sticky_placement(&mut sticky, &index, None, zero, 72.0, 1.0).is_none());
+        assert!(sticky_placement(&mut sticky, &index, None, geometry, 72.0, 1.0).is_some());
         // Trailing padding can scroll the leading edge beyond every row's end.
         let mut padded = geometry;
         padded.end = 1_000.0;
         padded.length = 1_240.0;
         assert_eq!(
-            fixed_sticky_placement(&mut sticky, &index, None, padded, 1_000.0, 1.0)
+            sticky_placement(&mut sticky, &index, None, padded, 1_000.0, 1.0)
                 .map(|placement| placement.row),
             Some(LogicalRow(3))
         );
@@ -4888,6 +5082,12 @@ mod sticky_tests {
         test: impl FnOnce(&mut VisualTestContext, &Entity<Surface>) -> TestResult,
     ) -> TestResult {
         let windowed = config.windowed;
+        let measured = measured_extent(config.extent);
+        let intrinsic_extent = match config.extent {
+            tansy_core::ListExtent::Estimated(extent) => extent.get(),
+            tansy_core::ListExtent::Fixed(_) => 20.0,
+        };
+        let horizontal = config.axis == ListAxis::Horizontal;
         let mut app = TestAppContext::single();
         let (entity, cx) = app.add_window_view(|window, cx| {
             let mut tree = Tree::default();
@@ -4929,6 +5129,26 @@ mod sticky_tests {
                         id: child,
                         kind: Kind::View(Props {
                             press: true,
+                            style: if measured {
+                                Style {
+                                    width: horizontal.then(|| {
+                                        Length::Points(
+                                            NonNegative::new(intrinsic_extent)
+                                                .unwrap_or_else(|_| unreachable!("test extent")),
+                                        )
+                                    }),
+                                    height: (!horizontal).then(|| {
+                                        Length::Points(
+                                            NonNegative::new(intrinsic_extent)
+                                                .unwrap_or_else(|_| unreachable!("test extent")),
+                                        )
+                                    }),
+                                    ..Style::default()
+                                }
+                            } else {
+                                Style::default()
+                            }
+                            .into(),
                             ..Props::default()
                         }),
                     },
@@ -4991,6 +5211,566 @@ mod sticky_tests {
                 .unwrap_or_else(|| unreachable!("expected test state"))
                 .sticky_placement()
         })
+    }
+
+    fn measured_config(horizontal: bool, windowed: bool) -> ListConfig {
+        let mut declaration = config(horizontal, windowed);
+        declaration.extent = ListExtent::Estimated(
+            tansy_core::EstimatedItemExtent::new(20.0)
+                .unwrap_or_else(|_| unreachable!("test estimate")),
+        );
+        declaration
+    }
+
+    fn resize_header(
+        cx: &mut VisualTestContext,
+        entity: &Entity<Surface>,
+        row: u32,
+        extent: f64,
+        horizontal: bool,
+    ) -> TestResult {
+        let dimension = Some(Length::Points(NonNegative::new(extent)?));
+        apply(
+            cx,
+            entity,
+            vec![Op::Patch {
+                id: id(FIRST + u64::from(row)),
+                props: PropsPatch {
+                    style: Patch::Set(
+                        Style {
+                            width: if horizontal { dimension } else { None },
+                            height: if horizontal { None } else { dimension },
+                            ..Style::default()
+                        }
+                        .into(),
+                    ),
+                    ..PropsPatch::default()
+                },
+            }],
+        )
+    }
+
+    #[test]
+    fn measured_pin_off_window_tall_resize_anchor_and_quiet_both_modes_axes() -> TestResult {
+        for horizontal in [false, true] {
+            for windowed in [false, true] {
+                let mut declaration = measured_config(horizontal, windowed);
+                declaration.row_metadata = metadata(&[(0, true), (900, true)]);
+                let runs = if windowed {
+                    vec![
+                        ListRun { start: 0, count: 1 },
+                        ListRun {
+                            start: 500,
+                            count: 100,
+                        },
+                    ]
+                } else {
+                    vec![ListRun {
+                        start: 0,
+                        count: 1000,
+                    }]
+                };
+                with_list(declaration, 1000, &runs, |cx, entity| {
+                    scroll(cx, entity, 10_000.0);
+                    let pin = placement(cx, entity).unwrap_or_else(|| unreachable!("measured pin"));
+                    assert_eq!(pin.row, LogicalRow(0));
+                    assert!(pin.ready);
+                    assert_eq!(pin.origin, 0.0);
+                    resize_header(cx, entity, 0, 240.0, horizontal)?;
+                    let taller =
+                        placement(cx, entity).unwrap_or_else(|| unreachable!("tall measured pin"));
+                    assert!(taller.ready);
+                    assert_eq!(
+                        if horizontal {
+                            taller.occupied.width
+                        } else {
+                            taller.occupied.height
+                        },
+                        100.0
+                    );
+                    cx.update(|_, cx| {
+                        let surface = entity.read(cx);
+                        let renderer = &surface.renderer;
+                        let offset = main_axis(
+                            renderer.list_offset(id(LIST)),
+                            live_axis(&surface.tree, id(LIST)),
+                        );
+                        assert_eq!(
+                            offset, 10_220.0,
+                            "natural leading row stays at the same screen position"
+                        );
+                        assert!(
+                            renderer
+                                .row_work
+                                .admitted
+                                .get(&id(LIST))
+                                .is_some_and(|rows| rows.len() <= MAX_ADMITTED_ROWS
+                                    && rows.contains(&id(FIRST)))
+                        );
+                        assert!(renderer.row_work.computations.len() <= ROW_COMPUTATIONS_PER_FRAME);
+                    });
+                    for _ in 0..3 {
+                        cx.update(|window, _| window.refresh());
+                    }
+                    cx.update(|_, cx| {
+                        let renderer = &entity.read(cx).renderer;
+                        assert!(!renderer.measurement_pending, "pin correction converges");
+                        assert!(renderer.placements.skipped > 0);
+                        assert!(renderer.row_work.computations.is_empty());
+                    });
+                    for hidden in [true, false] {
+                        apply(
+                            cx,
+                            entity,
+                            vec![Op::Patch {
+                                id: id(FIRST),
+                                props: PropsPatch {
+                                    hidden: Patch::Set(hidden),
+                                    ..PropsPatch::default()
+                                },
+                            }],
+                        )?;
+                        assert_eq!(placement(cx, entity).is_none(), hidden);
+                    }
+                    resize_header(cx, entity, 0, 0.0, horizontal)?;
+                    assert!(
+                        placement(cx, entity).is_none(),
+                        "zero header must not fall back"
+                    );
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measured_pin_first_measurement_corrects_once_and_unmounted_successor_pushes() -> TestResult {
+        let mut declaration = measured_config(false, true);
+        declaration.row_metadata = metadata(&[(1000, true), (2000, true)]);
+        with_list(
+            declaration,
+            10_000,
+            &[
+                ListRun {
+                    start: 1000,
+                    count: 1,
+                },
+                ListRun {
+                    start: 1990,
+                    count: 10,
+                },
+            ],
+            |cx, entity| {
+                resize_header(cx, entity, 1000, 80.0, false)?;
+                scroll(cx, entity, 39_990.0);
+                let pin =
+                    placement(cx, entity).unwrap_or_else(|| unreachable!("first measured pin"));
+                assert!(pin.ready);
+                assert_eq!(pin.origin, -70.0);
+                assert_eq!(pin.occupied.height, 10.0);
+                let mut pin_computations = cx.update(|_, cx| {
+                    entity
+                        .read(cx)
+                        .renderer
+                        .row_work
+                        .computations
+                        .iter()
+                        .filter(|&&row| row == id(FIRST + 1000))
+                        .count()
+                });
+                let mut continuations = 0;
+                for _ in 0..3 {
+                    continuations += usize::from(
+                        cx.update(|_, cx| entity.read(cx).renderer.measurement_pending),
+                    );
+                    cx.update(|window, _| window.refresh());
+                    pin_computations += cx.update(|_, cx| {
+                        entity
+                            .read(cx)
+                            .renderer
+                            .row_work
+                            .computations
+                            .iter()
+                            .filter(|&&row| row == id(FIRST + 1000))
+                            .count()
+                    });
+                }
+                assert_eq!(pin_computations, 1);
+                assert!(continuations <= 1);
+                assert_eq!(placement(cx, entity), Some(pin));
+                cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn measured_hidden_or_zero_successor_never_falls_back_to_previous_header() -> TestResult {
+        for windowed in [false, true] {
+            let mut declaration = measured_config(false, windowed);
+            declaration.row_metadata = metadata(&[(0, true), (10, true)]);
+            with_list(
+                declaration,
+                30,
+                &[ListRun {
+                    start: 0,
+                    count: 30,
+                }],
+                |cx, entity| {
+                    scroll(cx, entity, 250.0);
+                    assert!(placement(cx, entity).is_some_and(|pin| pin.row == LogicalRow(10)));
+                    apply(
+                        cx,
+                        entity,
+                        vec![Op::Patch {
+                            id: id(FIRST + 10),
+                            props: PropsPatch {
+                                hidden: Patch::Set(true),
+                                ..PropsPatch::default()
+                            },
+                        }],
+                    )?;
+                    assert!(placement(cx, entity).is_none());
+                    apply(
+                        cx,
+                        entity,
+                        vec![Op::Patch {
+                            id: id(FIRST + 10),
+                            props: PropsPatch {
+                                hidden: Patch::Set(false),
+                                ..PropsPatch::default()
+                            },
+                        }],
+                    )?;
+                    resize_header(cx, entity, 10, 0.0, false)?;
+                    assert!(placement(cx, entity).is_none());
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measured_windowed_remembers_unmounted_header_and_successor_geometry() -> TestResult {
+        let mut declaration = measured_config(false, true);
+        declaration.row_metadata = metadata(&[(0, true), (1000, true)]);
+        with_list(
+            declaration,
+            2000,
+            &[
+                ListRun { start: 0, count: 1 },
+                ListRun {
+                    start: 1000,
+                    count: 1,
+                },
+            ],
+            |cx, entity| {
+                resize_header(cx, entity, 0, 80.0, false)?;
+                scroll(cx, entity, 20_060.0);
+                resize_header(cx, entity, 1000, 60.0, false)?;
+                // Replacing the reservoir must preserve both valid extents in LogicalRows.
+                apply(
+                    cx,
+                    entity,
+                    vec![
+                        Op::Remove {
+                            parent: id(LIST),
+                            child: id(FIRST),
+                        },
+                        Op::Destroy { id: id(FIRST) },
+                        Op::Remove {
+                            parent: id(LIST),
+                            child: id(FIRST + 1000),
+                        },
+                        Op::Destroy {
+                            id: id(FIRST + 1000),
+                        },
+                        Op::ListRows(Box::new(ListRowsRequest::new(
+                            id(LIST),
+                            1,
+                            2000,
+                            Box::new([]),
+                            Box::new([]),
+                        )?)),
+                    ],
+                )?;
+                scroll(cx, entity, 20_050.0);
+                let pin =
+                    placement(cx, entity).unwrap_or_else(|| unreachable!("remembered placeholder"));
+                assert_eq!(pin.row, LogicalRow(0));
+                assert_eq!(pin.node, None);
+                assert!(!pin.ready);
+                assert_eq!(pin.origin, -70.0);
+                assert_eq!(pin.occupied.height, 10.0);
+                scroll(cx, entity, 20_070.0);
+                let next =
+                    placement(cx, entity).unwrap_or_else(|| unreachable!("remembered successor"));
+                assert_eq!(next.row, LogicalRow(1000));
+                assert_eq!(next.occupied.height, 60.0);
+                cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn measured_invalid_pin_uses_bounded_existing_extent_rejection() -> TestResult {
+        for windowed in [false, true] {
+            let mut declaration = measured_config(false, windowed);
+            declaration.row_metadata = metadata(&[(0, true)]);
+            let runs = if windowed {
+                vec![
+                    ListRun { start: 0, count: 1 },
+                    ListRun {
+                        start: 500,
+                        count: 10,
+                    },
+                ]
+            } else {
+                vec![ListRun {
+                    start: 0,
+                    count: 1000,
+                }]
+            };
+            with_list(declaration, 1000, &runs, |cx, entity| {
+                scroll(cx, entity, 10_000.0);
+                let mut ops = vec![Op::Patch {
+                    id: id(FIRST),
+                    props: PropsPatch {
+                        style: Patch::Set(Style::default().into()),
+                        ..PropsPatch::default()
+                    },
+                }];
+                for child in [FIRST + 5000, FIRST + 5001] {
+                    ops.extend([
+                        Op::Create {
+                            id: id(child),
+                            kind: Kind::View(Props {
+                                style: Style {
+                                    height: Some(Length::Points(NonNegative::new(
+                                        tansy_core::MAX_MAGNITUDE,
+                                    )?)),
+                                    width: Some(Length::Points(NonNegative::new(10.0)?)),
+                                    ..Style::default()
+                                }
+                                .into(),
+                                ..Props::default()
+                            }),
+                        },
+                        Op::Append {
+                            parent: id(FIRST),
+                            child: id(child),
+                        },
+                    ]);
+                }
+                apply(cx, entity, ops)?;
+                cx.update(|_, cx| {
+                    assert_eq!(
+                        entity
+                            .read(cx)
+                            .renderer
+                            .list_indices
+                            .get(&id(LIST))
+                            .unwrap_or_else(|| unreachable!("test index"))
+                            .intrinsic_layouts,
+                        1
+                    );
+                });
+                for _ in 0..3 {
+                    cx.update(|window, _| window.refresh());
+                }
+                cx.update(|_, cx| {
+                    let renderer = &entity.read(cx).renderer;
+                    assert!(!renderer.measurement_pending);
+                    assert!(renderer.row_work.computations.is_empty());
+                });
+                assert!(placement(cx, entity).is_some_and(|pin| pin.occupied.height == 20.0));
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measured_evicted_pin_remeasures_once_and_settles() -> TestResult {
+        let mut declaration = measured_config(false, true);
+        declaration.row_metadata = metadata(&[(0, true)]);
+        with_list(
+            declaration,
+            2000,
+            &[
+                ListRun { start: 0, count: 1 },
+                ListRun {
+                    start: 500,
+                    count: 10,
+                },
+            ],
+            |cx, entity| {
+                resize_header(cx, entity, 0, 80.0, false)?;
+                scroll(cx, entity, 10_060.0);
+                cx.update(|window, cx| {
+                    entity.update(cx, |surface, _| {
+                        let state = surface
+                            .renderer
+                            .windowed_lists
+                            .get_mut(&id(LIST))
+                            .unwrap_or_else(|| unreachable!("test logical rows"));
+                        state.rows.enforce_cap(LogicalRow(500), 0);
+                        assert!(!core_invariant(state.rows.row_info(LogicalRow(0))).remembered);
+                    });
+                    window.refresh();
+                });
+                let corrected =
+                    placement(cx, entity).unwrap_or_else(|| unreachable!("remeasured pin"));
+                assert!(corrected.ready);
+                assert_eq!(corrected.occupied.height, 80.0);
+                for _ in 0..3 {
+                    cx.update(|window, _| window.refresh());
+                }
+                assert_eq!(placement(cx, entity), Some(corrected));
+                cx.update(|_, cx| {
+                    let renderer = &entity.read(cx).renderer;
+                    assert!(!renderer.measurement_pending);
+                    assert!(renderer.row_work.computations.is_empty());
+                });
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn measured_pin_shares_real_admission_and_computation_caps() -> TestResult {
+        for windowed in [false, true] {
+            let mut declaration = measured_config(false, windowed);
+            declaration.extent = ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(1.0)?);
+            declaration.row_metadata = metadata(&[(0, true)]);
+            with_list(
+                declaration,
+                2000,
+                &[ListRun {
+                    start: 0,
+                    count: 2000,
+                }],
+                |cx, entity| {
+                    apply(
+                        cx,
+                        entity,
+                        vec![Op::Patch {
+                            id: id(LIST),
+                            props: PropsPatch {
+                                style: Patch::Set(
+                                    Style {
+                                        width: Some(Length::Points(NonNegative::new(100.0)?)),
+                                        height: Some(Length::Points(NonNegative::new(1000.0)?)),
+                                        ..Style::default()
+                                    }
+                                    .into(),
+                                ),
+                                ..PropsPatch::default()
+                            },
+                        }],
+                    )?;
+                    scroll(cx, entity, 500.0);
+                    assert!(placement(cx, entity).is_some_and(|pin| pin.ready));
+                    cx.update(|_, cx| {
+                        let renderer = &entity.read(cx).renderer;
+                        assert_eq!(
+                            renderer.row_work.admitted.get(&id(LIST)).map(HashSet::len),
+                            Some(MAX_ADMITTED_ROWS)
+                        );
+                        assert!(renderer.row_work.computations.len() <= ROW_COMPUTATIONS_PER_FRAME);
+                        assert!(
+                            renderer
+                                .row_work
+                                .admitted
+                                .get(&id(LIST))
+                                .is_some_and(|rows| rows.contains(&id(FIRST)))
+                        );
+                    });
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measured_million_rows_ten_thousand_sections_selection_is_logarithmic() -> TestResult {
+        let mut declaration = measured_config(false, true);
+        declaration.row_metadata = metadata(
+            &(0..10_000)
+                .map(|section| (section * 100, true))
+                .collect::<Vec<_>>(),
+        );
+        with_list(
+            declaration,
+            1_000_000,
+            &[
+                ListRun {
+                    start: 500_000,
+                    count: 1,
+                },
+                ListRun {
+                    start: 500_050,
+                    count: 10,
+                },
+            ],
+            |cx, entity| {
+                scroll(cx, entity, 10_001_000.0);
+                assert!(
+                    placement(cx, entity)
+                        .is_some_and(|pin| pin.row == LogicalRow(500_000) && pin.ready)
+                );
+                for _ in 0..8 {
+                    cx.update(|window, cx| {
+                        entity.update(cx, |surface, _| {
+                            let slot = surface
+                                .renderer
+                                .nodes
+                                .slot(id(LIST))
+                                .unwrap_or_else(|| unreachable!("test list"));
+                            let geometry = surface.renderer.list_geometry(
+                                &surface.tree,
+                                slot,
+                                window.scale_factor(),
+                            );
+                            let offset =
+                                main_axis(surface.renderer.list_offset(id(LIST)), geometry.axis);
+                            let comparisons = super::super::list_sticky::comparison_count();
+                            let (chunks, _) = super::super::list_logical::work_counters();
+                            surface.renderer.update_sticky(
+                                &surface.tree,
+                                id(LIST),
+                                geometry,
+                                offset,
+                                window.scale_factor(),
+                            );
+                            assert!(
+                                super::super::list_sticky::comparison_count() - comparisons <= 64
+                            );
+                            assert!(super::super::list_logical::work_counters().0 - chunks <= 512);
+                        });
+                    });
+                }
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn measured_pin_priority_deduplicates_before_cap() {
+        let focus = id(FIRST);
+        let pin = id(FIRST + 1000);
+        let rows = (0..MAX_ADMITTED_ROWS)
+            .map(|row| (id(FIRST + row as u64), if row == 0 { 0 } else { 2 }))
+            .collect();
+        let candidates = prioritize_measured_pin(rows, Some(pin), Some(focus), true);
+        assert_eq!(candidates.len(), MAX_ADMITTED_ROWS);
+        assert_eq!(candidates.first(), Some(&(focus, 0)));
+        assert_eq!(candidates.get(1), Some(&(pin, 1)));
+        assert_eq!(candidates.iter().filter(|&&(row, _)| row == pin).count(), 1);
     }
 
     #[test]

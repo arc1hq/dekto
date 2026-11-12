@@ -158,6 +158,7 @@ pub(super) struct WindowKey {
     pub(super) measurable: bool,
     pub(super) focus_row: Option<NodeId>,
     pub(super) metadata_identity: usize,
+    pub(super) sticky_phase: bool,
     pub(super) sticky_marker: Option<(super::list_logical::LogicalRow, u64)>,
 }
 
@@ -254,7 +255,7 @@ impl RowIndex {
         self.rows.get(row.0 as usize).map(|row| row.id)
     }
 
-    /// Latest fixed sticky state; geometry is relative to the leading padding edge.
+    /// Latest fixed or measured sticky state; geometry is relative to the leading padding edge.
     pub(super) fn sticky_placement(&self) -> Option<super::list_sticky::StickyPlacement> {
         self.sticky.as_ref().and_then(|state| state.placement)
     }
