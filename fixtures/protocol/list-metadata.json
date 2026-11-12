@@ -1205,6 +1205,71 @@
           "children": []
         }
       ]
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 65536,
+            "child": 65539
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "list": {
+                "set": {
+                  "axis": "vertical",
+                  "item_extent": 20.0,
+                  "row_metadata": [
+                    {
+                      "index": 2,
+                      "kind": "header"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "list_metadata",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 23,
+        "ops": [
+          {
+            "op": "list_rows",
+            "id": 65540,
+            "revision": 2,
+            "count": 2,
+            "mounted": [],
+            "splices": [
+              {
+                "at": 2,
+                "remove": 1,
+                "insert": 0
+              }
+            ]
+          }
+        ]
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "list_metadata",
+          "id": 65540
+        }
+      }
     }
   ]
 }

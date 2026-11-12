@@ -9,7 +9,7 @@ pub enum Resource {
     ListMetadataEntries,
     /// Submitted metadata entries, including replacements.
     BatchListMetadataEntries,
-    /// Reserved retained metadata entry budget.
+    /// Retained metadata entry budget.
     TotalListMetadataEntries,
     /// Bytes in one image source.
     ImageBytes,
@@ -58,7 +58,7 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
-    /// Reserved final list metadata/count mismatch (validated in SEC-2).
+    /// Final list metadata/count mismatch.
     #[error("invalid list metadata at {id:?}")]
     ListMetadata {
         /// Rejected list.

@@ -441,7 +441,7 @@ pub const MAX_LIST_METADATA_ENTRIES: usize = 65_536;
 /// Maximum submitted entries, including repeated replacements, in one batch.
 pub const MAX_BATCH_LIST_METADATA_ENTRIES: usize = 262_144;
 
-/// Reserved retained-tree budget; accounting is enforced by the next stage.
+/// Maximum sparse metadata entries retained across all live lists.
 pub const MAX_TOTAL_LIST_METADATA_ENTRIES: usize = 262_144;
 
 /// Classification of a logical row; unspecified rows are ordinary items.
@@ -639,6 +639,25 @@ mod metadata_tests {
     fn replacement_reset_and_rollback_restore_shared_table() {
         let mut tree = Tree::new();
         let original: Batch = serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":0,"kind":"header"}]}}}}]})).unwrap();
+        let mut original = original;
+        original.ops.extend([
+            Op::Create {
+                id: NodeId::new(65537).unwrap(),
+                kind: crate::Kind::View(crate::Props::default()),
+            },
+            Op::Create {
+                id: NodeId::new(65538).unwrap(),
+                kind: crate::Kind::View(crate::Props::default()),
+            },
+            Op::Append {
+                parent: NodeId::new(65536).unwrap(),
+                child: NodeId::new(65537).unwrap(),
+            },
+            Op::Append {
+                parent: NodeId::new(65536).unwrap(),
+                child: NodeId::new(65538).unwrap(),
+            },
+        ]);
         tree.apply(original).unwrap();
         let before = tree.clone();
         let replacement = json!({"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":1,"kind":"item","sticky":true}]}}}});

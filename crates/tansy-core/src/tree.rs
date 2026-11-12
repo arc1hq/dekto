@@ -187,6 +187,8 @@ struct Storage(Vec<Option<Node>>);
 
 #[cfg(test)]
 std::thread_local! {
+    static CHILD_COUNT_MAP_OPERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static METADATA_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static STORAGE_ACCESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -251,6 +253,55 @@ impl Storage {
     }
 }
 
+// Sparse counts keep ordinary parents off the list bookkeeping path.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct ListChildCounts(HashMap<NodeId, usize>);
+
+impl ListChildCounts {
+    fn access() {
+        #[cfg(test)]
+        CHILD_COUNT_MAP_OPERATIONS.with(|count| count.set(count.get() + 1));
+    }
+
+    fn get(&self, id: NodeId) -> usize {
+        Self::access();
+        self.0.get(&id).copied().unwrap_or(0)
+    }
+
+    fn take(&mut self, id: NodeId) -> usize {
+        Self::access();
+        self.0.remove(&id).unwrap_or(0)
+    }
+
+    fn set(&mut self, id: NodeId, children: usize) {
+        Self::access();
+        if children == 0 {
+            self.0.remove(&id);
+        } else {
+            self.0.insert(id, children);
+        }
+    }
+
+    fn increment(&mut self, id: NodeId) {
+        Self::access();
+        *self.0.entry(id).or_default() += 1;
+    }
+
+    fn decrement(&mut self, id: NodeId) {
+        Self::access();
+        let count = self
+            .0
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("attached list child has a counted parent"));
+        debug_assert!(*count > 0);
+        *count -= 1;
+        if *count == 0 {
+            Self::access();
+            self.0.remove(&id);
+        }
+    }
+}
+
 // Large payloads are boxed so a structural inverse stays small for wide lists.
 #[derive(Debug, Clone, PartialEq)]
 enum Undo {
@@ -289,6 +340,7 @@ enum Undo {
     Props {
         slot: Slot,
         props: Box<Props>,
+        children: Option<usize>,
     },
     Attached {
         parent: Slot,
@@ -302,6 +354,7 @@ enum Undo {
     Destroyed {
         slot: Slot,
         node: Box<Node>,
+        children: usize,
     },
     /// An accepted `set_input_state`; the replaced state is boxed like other payloads.
     InputApplied {
@@ -498,10 +551,11 @@ pub struct Tree {
     // Inputs that received `set_input_state` in the batch being applied. Empty outside
     // apply; the allocation is retained across commits like the journal's.
     requested: HashSet<NodeId>,
+    metadata_touched: HashSet<NodeId>,
+    // Counts only nonempty list parents, including detached subtrees.
+    child_counts: ListChildCounts,
     rows_requested: HashSet<NodeId>,
     rows_touched: HashSet<NodeId>,
-    // Per-batch counts survive mode resets and are maintained even while disabled.
-    rows_children: HashMap<NodeId, usize>,
     rows: HashMap<NodeId, crate::ListRowsState>,
     free: Vec<Slot>,
     roots: Vec<Slot>,
@@ -509,6 +563,7 @@ pub struct Tree {
     revision: u64,
     text_bytes: usize,
     image_bytes: usize,
+    list_metadata_entries: usize,
 }
 
 /// Tree totals a failed batch restores; the journal restores everything else.
@@ -517,12 +572,15 @@ struct Totals {
     high_water: Option<NodeId>,
     text_bytes: usize,
     image_bytes: usize,
+    list_metadata_entries: usize,
 }
 
 impl PartialEq for Tree {
     fn eq(&self, other: &Self) -> bool {
         // Reusable scratch allocations and marks are not retained application state.
-        self.rows == other.rows
+        self.child_counts == other.child_counts
+            && self.list_metadata_entries == other.list_metadata_entries
+            && self.rows == other.rows
             && self.slots == other.slots
             && self.ids == other.ids
             && self.free == other.free
@@ -803,6 +861,7 @@ impl Tree {
             high_water: previous_high_water,
             text_bytes: self.text_bytes,
             image_bytes: self.image_bytes,
+            list_metadata_entries: self.list_metadata_entries,
         };
         // The validation pass already visits every op. Reserve bounded mount storage
         // once instead of repeatedly copying the large inline node arena and journal.
@@ -822,11 +881,11 @@ impl Tree {
                 return Err(ApplyError::Op { op, reason });
             }
         }
-        if let Some(id) = self.rows_mismatch() {
+        if let Err(reason) = self.validate_list_counts() {
             self.abort(journal, saved);
-            return Err(fail(Reason::ListRows { id }));
+            return Err(fail(reason));
         }
-        self.rows_children.clear();
+        self.metadata_touched.clear();
         self.rows_requested.clear();
         self.rows_touched.clear();
         self.requested.clear();
@@ -841,7 +900,7 @@ impl Tree {
     /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
     /// back and restores the totals saved before its first op.
     fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
-        self.rows_children.clear();
+        self.metadata_touched.clear();
         self.rows_requested.clear();
         self.rows_touched.clear();
         self.requested.clear();
@@ -850,6 +909,68 @@ impl Tree {
         self.high_water = saved.high_water;
         self.text_bytes = saved.text_bytes;
         self.image_bytes = saved.image_bytes;
+        self.list_metadata_entries = saved.list_metadata_entries;
+        self.metadata_touched.clear();
+    }
+
+    /// Retained sparse entries across all live lists, including detached lists.
+    #[must_use]
+    pub fn list_metadata_entries(&self) -> usize {
+        self.list_metadata_entries
+    }
+
+    fn metadata_mismatch(&self) -> Option<NodeId> {
+        self.metadata_touched
+            .iter()
+            .copied()
+            .filter(|id| {
+                let Some(&slot) = self.ids.get(id) else {
+                    return false;
+                };
+                let Some(config) =
+                    common_props(&self.node(slot).kind).and_then(|props| props.list.as_deref())
+                else {
+                    return false;
+                };
+                #[cfg(test)]
+                METADATA_VALIDATIONS.with(|count| count.set(count.get() + 1));
+                let count = if config.windowed {
+                    self.rows
+                        .get(id)
+                        .unwrap_or_else(|| unreachable!("windowed list owns rows"))
+                        .count as usize
+                } else {
+                    self.child_counts.get(*id)
+                };
+                // Construction guarantees sorted indices, so only the maximum can fail.
+                config
+                    .row_metadata
+                    .entries()
+                    .last()
+                    .is_some_and(|entry| entry.index() as usize >= count)
+            })
+            .min()
+    }
+
+    fn metadata_total(&self, old: usize, new: usize) -> Result<usize, Reason> {
+        debug_assert!(old <= self.list_metadata_entries);
+        let total = self.list_metadata_entries - old + new;
+        limit(
+            Resource::TotalListMetadataEntries,
+            total,
+            crate::MAX_TOTAL_LIST_METADATA_ENTRIES,
+        )?;
+        Ok(total)
+    }
+
+    fn validate_list_counts(&self) -> Result<(), Reason> {
+        if let Some(id) = self.rows_mismatch() {
+            return Err(Reason::ListRows { id });
+        }
+        if let Some(id) = self.metadata_mismatch() {
+            return Err(Reason::ListMetadata { id });
+        }
+        Ok(())
     }
 
     fn rows_mismatch(&self) -> Option<NodeId> {
@@ -863,7 +984,7 @@ impl Tree {
                         .iter()
                         .map(|run| u64::from(run.count))
                         .sum::<u64>()
-                        != state.children as u64
+                        != self.child_counts.get(*id) as u64
                 })
             })
             .min()
@@ -919,7 +1040,7 @@ impl Tree {
                         change.list_rows = rows_differ;
                     });
                 }
-                Undo::Destroyed { slot, node } => {
+                Undo::Destroyed { slot, node, .. } => {
                     if !is_created(node.id) {
                         changes.destroyed.push(node.id);
                         if owns_latest_channel(&node.kind) {
@@ -958,7 +1079,7 @@ impl Tree {
                 Undo::Input { slot, props } => {
                     self.input_change(*slot, props, &mut changes, is_created);
                 }
-                Undo::Props { slot, props } => {
+                Undo::Props { slot, props, .. } => {
                     self.props_change(*slot, props, &mut changes, is_created);
                 }
                 Undo::Text { slot, text } => {
@@ -1417,7 +1538,12 @@ impl Tree {
         mut props: crate::PropsPatch,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
+        let metadata_changed = props
+            .list
+            .as_deref()
+            .is_some_and(|update| *update != Patch::Keep);
         let slot = self.slot(id)?;
+        let old_metadata = metadata_len(&self.node(slot).kind);
         self.apply_leaf_props(id, slot, &mut props, journal)?;
         let node = self.node_mut(slot);
         let current = match &mut node.kind {
@@ -1475,9 +1601,13 @@ impl Tree {
             crate::accessibility::declaration_bytes(old.accessibility.as_deref()),
             crate::accessibility::declaration_bytes(current.accessibility.as_deref()),
         );
+        let was_list = old.list.is_some();
+        let is_list = current.list.is_some();
+        let children = self.sync_list_count(slot, was_list, is_list);
         journal.push(Undo::Props {
             slot,
             props: Box::new(old),
+            children,
         });
         if conflict {
             return Err(Reason::Conflict { id });
@@ -1492,6 +1622,11 @@ impl Tree {
                 parent: self.node(parent).id,
                 child: id,
             });
+        }
+        if metadata_changed {
+            self.metadata_touched.insert(id);
+            self.list_metadata_entries =
+                self.metadata_total(old_metadata, metadata_len(&self.node(slot).kind))?;
         }
         // The journal entry above restores the old declaration if this fails.
         self.text_bytes = self.text_total(declared.0, declared.1)?;
@@ -1654,13 +1789,7 @@ impl Tree {
         if windowed != self.rows.contains_key(&id) {
             let previous = self.rows.remove(&id);
             if windowed {
-                let children = if let Some(children) = self.rows_children.get(&id) {
-                    *children
-                } else {
-                    let children = self.handle(slot).children().count();
-                    self.rows_children.insert(id, children);
-                    children
-                };
+                let children = self.child_counts.get(id);
                 self.rows.insert(
                     id,
                     crate::ListRowsState {
@@ -1700,6 +1829,7 @@ impl Tree {
         let previous = state.clone();
         state.update(&request)?;
         self.rows_touched.insert(id);
+        self.metadata_touched.insert(id);
         journal.push(Undo::Rows {
             id,
             slot,
@@ -1758,6 +1888,13 @@ impl Tree {
             slider.initialize(id)?;
         }
         self.charge_declaration(&mut kind)?;
+        let entries = kind_props_mut(&mut kind)
+            .and_then(|props| props.list.as_deref())
+            .map_or(0, |config| config.row_metadata.entries().len());
+        self.list_metadata_entries = self.metadata_total(0, entries)?;
+        if entries > 0 {
+            self.metadata_touched.insert(id);
+        }
         let (slot, reused) = self.allocate(Node {
             edit_state,
             id,
@@ -2012,6 +2149,12 @@ impl Tree {
             }
             let node = self.slots.take(slot);
             self.text_bytes -= owned_text_bytes(&node);
+            self.list_metadata_entries -= metadata_len(&node.kind);
+            let children = if list_config(&node.kind).is_some() {
+                self.child_counts.take(id)
+            } else {
+                0
+            };
             if let NodeKind::Element(Kind::Image(image)) = &node.kind {
                 self.image_bytes -= image.source.value.as_str().len();
             }
@@ -2020,6 +2163,7 @@ impl Tree {
             journal.push(Undo::Destroyed {
                 slot,
                 node: Box::new(node),
+                children,
             });
         }
         Ok(())
@@ -2126,13 +2270,15 @@ impl Tree {
     }
 
     fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
-        if !self.rows_children.is_empty() {
-            let id = self.node(parent).id;
-            if let Some(children) = self.rows_children.get_mut(&id) {
-                *children += 1;
+        let id = self.node(parent).id;
+        if let Some(config) = list_config(&self.node(parent).kind) {
+            let has_metadata = !config.row_metadata.entries().is_empty();
+            self.child_counts.increment(id);
+            if has_metadata {
+                self.metadata_touched.insert(id);
             }
         }
-        // Only windowed lists count children; ordinary trees skip the lookup.
+        // Keep the windowed declaration in sync with the authoritative child count.
         if !self.rows.is_empty() {
             let id = self.node(parent).id;
             if let Some(state) = self.rows.get_mut(&id) {
@@ -2161,13 +2307,15 @@ impl Tree {
     }
 
     fn detach(&mut self, parent: Slot, child: Slot) {
-        if !self.rows_children.is_empty() {
-            let id = self.node(parent).id;
-            if let Some(children) = self.rows_children.get_mut(&id) {
-                *children -= 1;
+        let id = self.node(parent).id;
+        if let Some(config) = list_config(&self.node(parent).kind) {
+            let has_metadata = !config.row_metadata.entries().is_empty();
+            self.child_counts.decrement(id);
+            if has_metadata {
+                self.metadata_touched.insert(id);
             }
         }
-        // Only windowed lists count children; ordinary trees skip the lookup.
+        // Keep the windowed declaration in sync with the authoritative child count.
         if !self.rows.is_empty() {
             let id = self.node(parent).id;
             if let Some(state) = self.rows.get_mut(&id) {
@@ -2192,6 +2340,44 @@ impl Tree {
         node.parent = None;
         node.previous = None;
         node.next = None;
+    }
+
+    // Membership changes alone walk children. Retaining the previous count makes
+    // rollback exact after inverse links, without walking those children again.
+    fn sync_list_count(&mut self, slot: Slot, was_list: bool, is_list: bool) -> Option<usize> {
+        if was_list == is_list {
+            return None;
+        }
+        let id = self.node(slot).id;
+        let previous = self.child_counts.take(id);
+        if is_list {
+            let mut count = 0;
+            let mut child = self.node(slot).first_child;
+            while let Some(slot) = child {
+                count += 1;
+                child = self.node(slot).next;
+            }
+            if count > 0 {
+                self.child_counts.set(id, count);
+            }
+        }
+        Some(previous)
+    }
+
+    fn restore_props(&mut self, slot: Slot, props: Props, children: Option<usize>) {
+        if let Some(children) = children {
+            let id = self.node(slot).id;
+            self.child_counts.set(id, children);
+        }
+        let target = match &mut self.node_mut(slot).kind {
+            NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
+            NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
+            NodeKind::Element(Kind::Slider(slider)) => &mut slider.props,
+            NodeKind::Element(Kind::Image(image)) => &mut image.props,
+            NodeKind::Element(Kind::ActivityIndicator(indicator)) => &mut indicator.props,
+            _ => unreachable!("props journal target changed kind"),
+        };
+        *target = props;
     }
 
     fn rollback(&mut self, journal: &mut Vec<Undo>) {
@@ -2242,20 +2428,11 @@ impl Tree {
                         .set_max_length(props.max_length_utf16);
                     node.kind = NodeKind::Element(Kind::TextInput(props));
                 }
-                Undo::Props { slot, props } => {
-                    // A props journal entry always belongs to a view or text node.
-                    let target = match &mut self.node_mut(slot).kind {
-                        NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
-                        NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
-                        NodeKind::Element(Kind::Slider(slider)) => &mut slider.props,
-                        NodeKind::Element(Kind::Image(image)) => &mut image.props,
-                        NodeKind::Element(Kind::ActivityIndicator(indicator)) => {
-                            &mut indicator.props
-                        }
-                        _ => unreachable!("props journal target changed kind"),
-                    };
-                    *target = *props;
-                }
+                Undo::Props {
+                    slot,
+                    props,
+                    children,
+                } => self.restore_props(slot, *props, children),
                 Undo::Attached { child, .. } => {
                     // link creates the parent before recording this inverse.
                     let parent = self.node(child).parent;
@@ -2269,7 +2446,14 @@ impl Tree {
                     child,
                     before,
                 } => self.link(parent, child, before),
-                Undo::Destroyed { slot, node } => {
+                Undo::Destroyed {
+                    slot,
+                    node,
+                    children,
+                } => {
+                    if children > 0 {
+                        self.child_counts.set(node.id, children);
+                    }
                     let retired = self.free.pop();
                     debug_assert_eq!(retired, Some(slot));
                     self.ids.insert(node.id, slot);
@@ -2286,7 +2470,16 @@ impl Tree {
             }
         }
         self.rows_touched.clear();
+        self.metadata_touched.clear();
     }
+}
+
+fn list_config(kind: &NodeKind) -> Option<&crate::ListConfig> {
+    common_props(kind).and_then(|props| props.list.as_deref())
+}
+
+fn metadata_len(kind: &NodeKind) -> usize {
+    list_config(kind).map_or(0, |config| config.row_metadata.entries().len())
 }
 
 fn patch<T: Default>(target: &mut T, update: Patch<T>) {
@@ -3183,4 +3376,102 @@ fn charge_batch_metadata(op: &Op, entries: &mut usize) -> Result<(), Reason> {
         crate::MAX_BATCH_LIST_METADATA_ENTRIES,
     )?;
     Ok(())
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod metadata_validation_tests {
+    // Fixture decoding and application are assertions in this focused counter test.
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::json;
+
+    fn decode(ops: Vec<serde_json::Value>) -> Batch {
+        serde_json::from_value(
+            json!({"version":PROTOCOL_VERSION,"ops":serde_json::Value::Array(ops)}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn non_list_mount_does_not_access_child_count_map() {
+        let mut tree = Tree::new();
+        tree.add_root(NodeId::new(0).unwrap()).unwrap();
+        let mut ops = Vec::new();
+        for id in 65_536..85_536 {
+            ops.push(json!({"op":"create","id":id,"kind":{"view":{}}}));
+            ops.push(json!({"op":"append","parent":if id == 65_536 {0} else {65_536},"child":id}));
+        }
+        CHILD_COUNT_MAP_OPERATIONS.with(|count| count.set(0));
+        tree.apply(decode(ops)).unwrap();
+        CHILD_COUNT_MAP_OPERATIONS.with(|count| assert_eq!(count.get(), 0));
+        assert!(tree.child_counts.0.is_empty());
+    }
+
+    #[test]
+    fn list_membership_counts_are_removed_and_restored_by_rollback() {
+        let mut tree = Tree::new();
+        let list = json!({"axis":"vertical","item_extent":20});
+        let setup = vec![
+            json!({"op":"create","id":65536,"kind":{"view":{"list":list}}}),
+            json!({"op":"create","id":65537,"kind":{"view":{}}}),
+            json!({"op":"append","parent":65536,"child":65537}),
+        ];
+        let empty = tree.clone();
+        let mut rejected = setup.clone();
+        rejected.push(json!({"op":"destroy","id":99999}));
+        assert!(tree.apply(decode(rejected)).is_err());
+        assert_eq!(tree, empty);
+        assert!(tree.child_counts.0.is_empty());
+        tree.apply(decode(setup)).unwrap();
+        let mounted = tree.clone();
+        let reset = json!({"op":"patch","id":65536,"props":{"list":"reset"}});
+        assert!(
+            tree.apply(decode(vec![
+                reset.clone(),
+                json!({"op":"remove","parent":65536,"child":65537}),
+                json!({"op":"destroy","id":99999}),
+            ]))
+            .is_err()
+        );
+        assert_eq!(tree, mounted);
+        tree.apply(decode(vec![reset])).unwrap();
+        assert!(tree.child_counts.0.is_empty());
+        let ordinary = tree.clone();
+        assert!(
+            tree.apply(decode(vec![
+                json!({"op":"patch","id":65536,"props":{"list":{"set":list}}}),
+                json!({"op":"remove","parent":65536,"child":65537}),
+                json!({"op":"destroy","id":99999}),
+            ]))
+            .is_err()
+        );
+        assert_eq!(tree, ordinary);
+        assert!(tree.child_counts.0.is_empty());
+    }
+
+    #[test]
+    fn unrelated_commits_do_not_visit_metadata_and_repeated_edits_validate_once() {
+        let mut tree = Tree::new();
+        let batch = |ops| {
+            serde_json::from_value::<Batch>(json!({"version":PROTOCOL_VERSION,"ops":ops})).unwrap()
+        };
+        tree.apply(batch(json!([
+            {"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":20,"row_metadata":[{"index":0,"kind":"header"}]}}}},
+            {"op":"create","id":65537,"kind":{"view":{}}},
+            {"op":"append","parent":65536,"child":65537},
+            {"op":"create","id":65538,"kind":{"raw":"old"}}
+        ]))).unwrap();
+        METADATA_VALIDATIONS.with(|count| count.set(0));
+        tree.apply(batch(json!([{"op":"text","id":65538,"text":"new"}])))
+            .unwrap();
+        METADATA_VALIDATIONS.with(|count| assert_eq!(count.get(), 0));
+        tree.apply(batch(json!([
+            {"op":"remove","parent":65536,"child":65537},
+            {"op":"append","parent":65536,"child":65537},
+            {"op":"remove","parent":65536,"child":65537},
+            {"op":"append","parent":65536,"child":65537}
+        ])))
+        .unwrap();
+        METADATA_VALIDATIONS.with(|count| assert_eq!(count.get(), 1));
+    }
 }

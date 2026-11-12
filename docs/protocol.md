@@ -232,8 +232,20 @@ counting repeated replacements. Live decoding checks both caps before accessing
 entries or allocating their native table. Core stores compact immutable shared
 entries so undo-journal config clones do not duplicate the table.
 
-SEC-1 validates and stores this declaration only. Final row-count validation,
-retained-tree accounting and the reserved `list_metadata {id}` reason are SEC-2.
+Core charges at most 262,144 entries across all live lists, including detached
+lists. Replacement, table omission, list reset and subtree destruction release
+previous entries; rollback restores the exact total and shared declarations.
+The retained cap is checked at each create/replacement in operation order.
+
+At batch end, core validates affected surviving lists against their final mounted
+child count or windowed logical count. Config patches and row edits may appear in
+either order. Child edits and `list_rows` trigger validation even without a config
+patch; switching out of windowed mode uses the final mounted count. Every index
+must be strictly below that count. Failure rejects the whole batch with batch-level
+`list_metadata {id}`, choosing the smallest offending list ID. Existing `list_rows`
+run/child mismatch validation takes precedence. Validation visits only affected
+lists and uses the maximum sorted index and maintained child counts, with no
+metadata or sibling scan per operation.
 Metadata always uses full logical coordinates, independent of `list_rows.mounted`.
 It is not automatically splice-remapped. The renderer currently ignores metadata:
 it adds no sticky placement or accessibility behavior.
@@ -1257,7 +1269,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 | --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | list_metadata_entries       | 65536                     | Entries in one sparse table                                                                                                                                           |
 | batch_list_metadata_entries | 262144                    | Submitted entries across creates and replacements                                                                                                                     |
-| total_list_metadata_entries | 262144                    | Reserved retained-tree budget (SEC-2)                                                                                                                                 |
+| total_list_metadata_entries | 262144                    | Entries retained across all live lists, including detached lists                                                                                                      |
 | depth                       | 256                       | Ancestors between a reachable node and its window root                                                                                                                |
 | nodes                       | 100000                    | Roots, attached and detached nodes                                                                                                                                    |
 | ops                         | 100000                    | All operations in one batch                                                                                                                                           |
@@ -1283,6 +1295,7 @@ Native root registration returns a Reason directly.
 
 | code            | Level           | Additional reason payload                                                                                                                                                                                                     | Trigger                                                                                               |
 | --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| list_metadata   | batch           | id:ID                                                                                                                                                                                                                         | Metadata index is outside final mounted/logical count; smallest offending list ID                     |
 | list_rows       | op/batch        | id:ID                                                                                                                                                                                                                         | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                    |
 | image_request   | op              | id:ID                                                                                                                                                                                                                         | Request decreased or changed source reused its request                                                |
 | slider_mode     | op              | id:ID                                                                                                                                                                                                                         | Conflicting create values, mounted value patch, or request on uncontrolled Slider                     |
@@ -1385,6 +1398,6 @@ Version 22 adds the `position` (`relative` or `absolute`) and `inset` Style fiel
 
 Version 23 adds bounded sparse `row_metadata` on every list declaration, compact
 shared core storage, submitted-entry accounting and strict entry validation.
-It reserves `list_metadata {id}` and the retained metadata budget for SEC-2's
+It defines `list_metadata {id}` and the retained metadata budget for
 final-count and retained-tree validation. Renderer and public component support
 follow separately; no new op or event is introduced.
