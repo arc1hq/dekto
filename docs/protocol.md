@@ -336,6 +336,13 @@ focus ring.
 JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
 exactly one of itemExtent or estimatedItemExtent, optional horizontal, overscan (points), style and hidden. It emits
 one list View with scroll none and one keyed host View wrapper per item.
+`List.stickyHeaderIndices` declares sorted unique sticky item indices. `SectionList`
+accepts immutable keyed sections and emits header boundaries, items, optional footers
+and leading/trailing section separator decoration rows. Item separators share the
+preceding item wrapper. Headers default to sticky and carry the header accessibility
+role, including null-rendered boundaries. Fixed `itemExtent` sizes every logical row,
+including decorations; use `estimatedItemExtent` for mixed heights. Windowed headers
+currently scroll away when outside the requested reservoir (predecessor pinning is deferred).
 
 In measured mode, `estimated_item_extent` is a provisional border-box main-axis
 hint, excluding gap, for never-measured rows. Native Taffy layout uses definite

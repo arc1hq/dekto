@@ -18,6 +18,8 @@ export interface ListWindow {
 export interface RowReader {
   keyAt(index: number): string;
   identityAt(index: number): unknown;
+  /** Optional namespace prevents raw identities in different sections from aliasing. */
+  identityScopeAt?(index: number): unknown;
 }
 
 /** Internal immutable snapshot, never exported from the package entry point. */
@@ -108,6 +110,8 @@ export function diffRows(
   while (
     start < previousEnd &&
     start < nextEnd &&
+    previousReader.identityScopeAt?.(start) ===
+      nextReader.identityScopeAt?.(start) &&
     previousReader.identityAt(start) === nextReader.identityAt(start)
   )
     start++;
@@ -116,6 +120,8 @@ export function diffRows(
   while (
     previousEnd > start &&
     nextEnd > start &&
+    previousReader.identityScopeAt?.(previousEnd - 1) ===
+      nextReader.identityScopeAt?.(nextEnd - 1) &&
     previousReader.identityAt(previousEnd - 1) ===
       nextReader.identityAt(nextEnd - 1)
   ) {

@@ -1,0 +1,397 @@
+{
+  "scenario": "section-list-windowed",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 23,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "list": {
+                "axis": "vertical",
+                "estimated_item_extent": 20,
+                "row_metadata": [
+                  {
+                    "index": 0,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 1,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 4,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 5,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 6,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 7,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 8,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 9,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 10,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 11,
+                    "kind": "header",
+                    "sticky": true
+                  },
+                  {
+                    "index": 13,
+                    "kind": "decoration"
+                  },
+                  {
+                    "index": 14,
+                    "kind": "decoration"
+                  }
+                ],
+                "windowed": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "raw": "a/leading"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "header"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "H:a"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65540
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "label": "accessible:a:0:x"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "raw": "a:0:x"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "raw": "x/y"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "list_rows",
+          "id": 65536,
+          "revision": 1,
+          "count": 15,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 3
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 15
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 23,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "destroy",
+          "id": 65537
+        },
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65540
+        },
+        {
+          "op": "destroy",
+          "id": 65540
+        },
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65543
+        },
+        {
+          "op": "destroy",
+          "id": 65543
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "label": "accessible:b:0:x"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "raw": "b:0:x"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65548
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "raw": "F:b"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
+        },
+        {
+          "op": "append",
+          "parent": 65551,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65551
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65555,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65556,
+          "kind": {
+            "raw": "b/trailing"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65555,
+          "child": 65556
+        },
+        {
+          "op": "append",
+          "parent": 65554,
+          "child": 65555
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65554
+        },
+        {
+          "op": "list_rows",
+          "id": 65536,
+          "revision": 1,
+          "count": 15,
+          "mounted": [
+            {
+              "start": 12,
+              "count": 3
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

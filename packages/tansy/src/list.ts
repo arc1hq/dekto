@@ -13,7 +13,12 @@ import {
   mapWindow,
   type RowSource,
 } from "./list-diff.js";
-import { type ListConfig, type ListRun, MAX_LIST_COUNT } from "./protocol.js";
+import {
+  type ListConfig,
+  type ListRowMetadata,
+  type ListRun,
+  MAX_LIST_COUNT,
+} from "./protocol.js";
 import type { HostProps, ListRangeRequest, ListRows } from "./shadow-tree.js";
 import { MAX_LAYOUT_POINTS, type StyleInput, type ViewStyle } from "./style.js";
 
@@ -27,6 +32,8 @@ interface ListCommonProps<T> {
    * commit is the app's choice.
    */
   initialNumToRender?: number;
+  /** Sorted unique logical item indices that stick at the leading edge. */
+  stickyHeaderIndices?: readonly number[];
   /** Items retained by React in source order. */
   data: readonly T[];
   /** Renders the content of one row. */
@@ -46,16 +53,20 @@ interface ListCommonProps<T> {
 }
 
 /** Declares exactly one fixed size or native measurement hint. */
-type ListSizing =
+export type ListSizing =
   | { itemExtent: number; estimatedItemExtent?: never }
   | { estimatedItemExtent: number; itemExtent?: never };
 
 /** Declares exactly one fixed size or native measurement hint. */
 export type ListProps<T> = ListCommonProps<T> & ListSizing;
 
-type IndexedListProps<T> = Omit<ListCommonProps<T>, "data" | "keyExtractor"> &
+type IndexedListProps<T> = Omit<
+  ListCommonProps<T>,
+  "data" | "keyExtractor" | "stickyHeaderIndices"
+> &
   ListSizing & {
     source: RowSource<T>;
+    rowMetadata?: ListRowMetadata[];
     arrayKeyExtractor?: (item: T, index: number) => string;
   };
 
@@ -75,8 +86,24 @@ const DEFAULT_INITIAL_NUM_TO_RENDER = 10;
 
 /** Declares rows and native list scrolling, optionally mounting only a reservoir. */
 export function List<T>(props: ListProps<T>): ReactNode {
+  const rowMetadata = props.stickyHeaderIndices?.map(
+    (index, position, indices) => {
+      if (
+        process.env.NODE_ENV !== "production" &&
+        (!Number.isInteger(index) ||
+          index < 0 ||
+          index >= props.data.length ||
+          (position > 0 && index <= (indices[position - 1] as number)))
+      )
+        throw new TypeError(
+          "stickyHeaderIndices must be sorted, unique and in range",
+        );
+      return { index, kind: "item" as const, sticky: true as const };
+    },
+  );
   return IndexedList({
     ...props,
+    ...(rowMetadata ? { rowMetadata } : {}),
     source: arrayRowSource(props.data, props.keyExtractor),
     arrayKeyExtractor: props.keyExtractor,
   });
@@ -121,6 +148,7 @@ function renderList<T>(
       ? { item_extent: props.itemExtent }
       : { estimated_item_extent: props.estimatedItemExtent }),
   };
+  if (props.rowMetadata?.length) list.row_metadata = props.rowMetadata;
   if (props.overscan !== undefined) list.overscan = props.overscan;
   const keys =
     process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;

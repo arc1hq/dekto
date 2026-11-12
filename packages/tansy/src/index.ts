@@ -35,5 +35,13 @@ export {
   TextInput,
   View,
 } from "./renderer.js";
+export {
+  type ItemSeparatorProps,
+  type Section,
+  type SectionItemInfo,
+  SectionList,
+  type SectionListProps,
+  type SectionSeparatorProps,
+} from "./section-list.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
