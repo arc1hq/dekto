@@ -100,7 +100,11 @@ interface Api {
     spec: MenuSpec | null,
     options?: { activity?: "visible" | "hidden" },
   ): void;
-  own(spec: MenuSpec, trigger: string | null, menuFirst?: boolean): void;
+  own(
+    spec: MenuSpec & { initialFocus?: "first" | "checked" },
+    trigger: string | null,
+    menuFirst?: boolean,
+  ): void;
   context(handlers: ContextHandlers): void;
   host(type: string, props: Record<string, unknown>): void;
   item(spec: ItemSpec): void;
@@ -470,6 +474,63 @@ test("an equal re-render sends nothing; a changed declaration patches the resolv
     ),
   );
   expect(anchorNode({ layer: set.set })).toBe(wrapper?.id);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("changing only initialFocus patches a mounted token-anchored menu", () => {
+  const runtime = realm();
+  const spec = { ...fileMenu, visible: true };
+  runtime.own(spec, "Pick");
+  const layer = onlyLayer(runtime.batches[0]);
+  const anchor = anchorNode(layer.props);
+  for (const initialFocus of ["checked", "first", "checked"] as const) {
+    const batchCount = runtime.batches.length;
+    runtime.own({ ...spec, initialFocus }, "Pick");
+    expect(runtime.batches).toHaveLength(batchCount + 1);
+    expect(runtime.batches.at(-1)?.ops).toEqual([
+      {
+        op: "patch",
+        id: layer.id,
+        props: {
+          layer: {
+            set: {
+              popover: {
+                anchor: { node: anchor },
+                side: "bottom",
+                align: "start",
+                offset: 0,
+                match_width: false,
+                navigation: "menu",
+                initial_focus: initialFocus,
+              },
+            },
+          },
+        },
+      },
+    ]);
+    runtime.own({ ...spec, initialFocus }, "Pick");
+    expect(runtime.batches).toHaveLength(batchCount + 1);
+  }
+  runtime.own(spec, "Pick");
+  expect(runtime.batches).toHaveLength(5);
+  expect(runtime.batches.at(-1)?.ops).toEqual([
+    {
+      op: "patch",
+      id: layer.id,
+      props: { layer: { set: layer.props.layer } },
+    },
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("absent and first initialFocus are equal on a token-anchored menu", () => {
+  const runtime = realm();
+  const spec = { ...fileMenu, visible: true };
+  runtime.own(spec, "Pick");
+  runtime.own({ ...spec, initialFocus: "first" }, "Pick");
+  runtime.own(spec, "Pick");
+  runtime.own(spec, "Pick");
+  expect(runtime.batches).toHaveLength(1);
   expect(runtime.errors).toEqual([]);
 });
 

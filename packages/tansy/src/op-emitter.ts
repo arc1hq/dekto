@@ -948,6 +948,7 @@ function equalLayer(
     previous.align === next.align &&
     previous.offset === next.offset &&
     previous.match_width === next.match_width &&
-    previous.navigation === next.navigation
+    previous.navigation === next.navigation &&
+    (previous.initial_focus ?? "first") === (next.initial_focus ?? "first")
   );
 }
