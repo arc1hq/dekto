@@ -1584,6 +1584,8 @@ const JUMPS: usize = 48;
 /// Prepend edits per window, and rows each prepends.
 const PREPENDS: usize = 12;
 const PREPEND_ROWS: u32 = 1_000;
+/// Hide-and-unhide pairs of `list_windowed_hide`.
+const HIDE_TOGGLES: usize = 40;
 /// Quiet frames sampled per window after a fling settles.
 const QUIET_FRAMES: usize = 24;
 /// Frames one settle may draw before the harness reports a livelock.
@@ -2103,6 +2105,108 @@ fn windowed_scroll_through(rows: u32) -> Result<WindowedMetrics> {
     Ok(metrics)
 }
 
+/// `list_windowed_hide`: a measured list scrolled through to its end first, so its
+/// remembered extents sit at the list cap, then ten steps back up; then
+/// `HIDE_TOGGLES` pairs of commits that hide and unhide one mounted row
+/// (`hide_frame`, `unhide_frame`), alternately the first row painted in the viewport
+/// (the anchor: the next row keeps its place, and the row comes back there) and the
+/// second (the first row stays still). Each is a commit that collapses or restores
+/// one logical row and splices none. Fails when a row moves from where the anchor
+/// keeps it.
+fn windowed_hide(rows: u32) -> Result<WindowedMetrics> {
+    use tansy_core::{Batch, Op, PROTOCOL_VERSION, Patch, PropsPatch};
+    let mut metrics = WindowedMetrics::default();
+    let mut bench = WindowedBench::new(rows, true, 1, &mut metrics)?;
+    let list = bench.list(0)?.list;
+    let limit = usize::try_from(rows)? * 30 / 480;
+    let mut steps = 0;
+    loop {
+        let before = bench.window.frames();
+        bench.window.scroll_node(list, 0.0, -FLING_STEP);
+        if bench.window.frames() == before {
+            break;
+        }
+        bench.settle(&mut metrics)?;
+        steps += 1;
+        if steps > limit {
+            return Err("scroll-through never reached the end".into());
+        }
+    }
+    for _ in 0..10 {
+        bench.wheel(0, -FLING_STEP)?;
+        bench.settle(&mut metrics)?;
+    }
+    let remembered = bench
+        .window
+        .list_remembered_bytes(list)
+        .ok_or("windowed list has no remembered state")?;
+    bench.keep = true;
+    let mut displacement: f32 = 0.0;
+    for toggle in 0..HIDE_TOGGLES {
+        let top = bench
+            .window
+            .painted_bounds(list)
+            .ok_or("windowed list was not painted")?
+            .y;
+        let mounted: Vec<_> = bench.list(0)?.responder.mounted().collect();
+        let mut painted: Vec<_> = mounted
+            .into_iter()
+            .filter_map(|row| bench.window.painted_bounds(row).map(|bounds| (row, bounds)))
+            .filter(|(_, bounds)| bounds.y + bounds.height > top)
+            .collect();
+        painted.sort_by(|(_, left), (_, right)| left.y.total_cmp(&right.y));
+        let [(first, first_bounds), (second, second_bounds), ..] = painted[..] else {
+            return Err("fewer than two rows painted in the viewport".into());
+        };
+        let (hidden, still, before) = if toggle % 2 == 0 {
+            (first, second, second_bounds.y)
+        } else {
+            (second, first, first_bounds.y)
+        };
+        for (hide, metric) in [(true, "hide_frame"), (false, "unhide_frame")] {
+            bench.window.handle().submit(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![Op::Patch {
+                    id: hidden,
+                    props: PropsPatch {
+                        hidden: Patch::Set(hide),
+                        ..PropsPatch::default()
+                    },
+                }],
+            })?;
+            let sample = frame(&mut bench.window)?;
+            bench.record(&mut metrics, metric, sample);
+            // Hiding the anchor row moves the viewport's top into the row before
+            // it, which then stays still when the row comes back, so the row comes
+            // back where the next row was.
+            let watched = if hide || toggle % 2 == 1 {
+                still
+            } else {
+                hidden
+            };
+            let after = bench
+                .window
+                .painted_bounds(watched)
+                .ok_or("the watched row left the window after a hide")?
+                .y;
+            displacement = displacement.max((after - before).abs());
+            if (after - before).abs() > 0.5 {
+                return Err(format!(
+                    "toggle {toggle} (hide {hide}): a row moved by {}pt from where the anchor keeps it; first {first_bounds:?}, second {second_bounds:?}, viewport top {top}",
+                    after - before
+                )
+                .into());
+            }
+            bench.settle(&mut metrics)?;
+        }
+    }
+    metrics.extra = format!(
+        "through_steps={steps} remembered={remembered} max_still_displacement_pt={displacement:.3}"
+    );
+    bench.finish(&mut metrics);
+    Ok(metrics)
+}
+
 fn print_windowed(
     rows: u32,
     shape: &str,
@@ -2175,6 +2279,14 @@ fn report_windowed_lists() -> Result<()> {
                 rows,
                 "list_windowed_held_fixed",
                 &mut windowed_held(rows, false)?,
+                &mut p95s,
+            )?;
+        }
+        if wanted("list_windowed_hide") {
+            print_windowed(
+                rows,
+                "list_windowed_hide",
+                &mut windowed_hide(rows)?,
                 &mut p95s,
             )?;
         }

@@ -621,10 +621,23 @@ growth doubles the leaves at 3/4 full, which leaves 3/8 of them full, so after a
 growth the floor already covers them and the charge does not jump. Without the
 floor, one pass would forget a third of the remembered rows. A shrink only lowers
 the charge. A 1M-row scroll-through plateaus at 433,856 remembered rows, charged
-4,194,240 bytes, of which 4,004,288 are really allocated. A commit that changes no
-logical row (no splice, no collapse change, same estimate) restores its anchor
-against the live index. Every range answer is such a commit. Only commits that
-change rows copy the index, in O(C).
+4,194,240 bytes, of which 4,004,288 are really allocated.
+
+A commit with no splice edits the index in place: every range answer, every hide
+or unhide of a mounted row, every estimate change. Before the edit, the anchor
+restore reads everything it needs from the old rows: the old offset, the anchor
+row's old extent and the old start of the fallback row. `PendingEdits` finds the
+fallback row from the commit's sorted collapse edits and the new estimate while the
+index is still unedited, in O(M log C) for M edits. It takes the nearer of two
+candidates: the nearest positive row whose visibility no edit changes (stepping
+past rows the edits collapse), and the nearest row that the edits unhide and that
+has a positive extent. Each value comes from the same call on the same index that
+a restore over a copy would make, so the offset is bit-identical to that restore.
+A seeded property test checks this over 10k to 1M rows. Deriving the old start from
+the new one minus the edits' summed deltas would not be: f64 sums depend on the
+summary tree's shape, which the edits change. In that test, 205 of 1,116
+collapse-only fallbacks differed in their low bits. Only splice commits still copy
+the index, in O(C), next to `apply`'s O(C) rebuild of the store.
 
 ### 14. Windowed-list range requests leave the frame through `App::defer`
 

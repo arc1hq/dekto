@@ -967,6 +967,96 @@ struct Located {
     before: Summary,
 }
 
+/// A commit's collapse edits and estimate, validated against an index they have not
+/// yet changed: [`LogicalRows::pending`]. Its queries answer for the edited rows
+/// while reading only the unedited index, so a restore can take what it needs from
+/// the rows before the edit without a copy of them.
+pub(super) struct PendingEdits<'edits> {
+    rows: &'edits LogicalRows,
+    /// Ascending, distinct rows below the count.
+    collapses: &'edits [(LogicalRow, bool)],
+    estimate: f64,
+}
+
+impl PendingEdits<'_> {
+    /// Whether `row`, below the count, will be visible: what its edit says, else what
+    /// it is. O(log M + log C).
+    pub(super) fn visible(&self, row: LogicalRow) -> bool {
+        self.collapsed(row).map_or_else(
+            || self.rows.located_row(self.rows.locate(row)).0.visible(),
+            |collapsed| !collapsed,
+        )
+    }
+
+    /// The collapse edit of `row`, if it has one.
+    fn collapsed(&self, row: LogicalRow) -> Option<bool> {
+        self.collapses
+            .binary_search_by_key(&row, |&(edited, _)| edited)
+            .ok()
+            .and_then(|position| self.collapses.get(position))
+            .map(|&(_, collapsed)| collapsed)
+    }
+
+    /// The nearest row strictly after (or before) `row`, below the count, that will
+    /// be positive, as [`LogicalRows::positive_neighbor`] answers once the edits
+    /// apply. Edits keep every remembered extent, so a row's extent then depends only
+    /// on the new estimate, and only edited rows change visibility. The answer is the
+    /// nearer of the nearest unedited-visibility candidate, found on the unedited
+    /// index under the new estimate while stepping past rows the edits collapse, and
+    /// the nearest row the edits make visible with a positive extent. Each step past
+    /// a collapsed row consumes one edit: O(M (log C + 64)) at worst.
+    pub(super) fn positive_neighbor(&self, row: LogicalRow, after: bool) -> Option<LogicalRow> {
+        let mut cursor = row;
+        let unedited = loop {
+            match self
+                .rows
+                .positive_neighbor_under(cursor, after, self.estimate)
+            {
+                Some(found) if self.collapsed(found) == Some(true) => cursor = found,
+                found => break found,
+            }
+        };
+        // Both partition points are at most the length, so neither split panics.
+        let nearer = |edited: LogicalRow| {
+            unedited.is_none_or(|unedited| {
+                if after {
+                    edited < unedited
+                } else {
+                    edited > unedited
+                }
+            })
+        };
+        let restored =
+            |&(edited, collapsed): &(LogicalRow, bool)| !collapsed && self.extent(edited) > 0.0;
+        let uncollapsed = if after {
+            let (_, later) = self
+                .collapses
+                .split_at(self.collapses.partition_point(|&(edited, _)| edited <= row));
+            later
+                .iter()
+                .take_while(|&&(edited, _)| nearer(edited))
+                .find(|edit| restored(edit))
+        } else {
+            let (earlier, _) = self
+                .collapses
+                .split_at(self.collapses.partition_point(|&(edited, _)| edited < row));
+            earlier
+                .iter()
+                .rev()
+                .take_while(|&&(edited, _)| nearer(edited))
+                .find(|edit| restored(edit))
+        };
+        uncollapsed.map(|&(edited, _)| edited).or(unedited)
+    }
+
+    /// Layout extent `row` will have when visible: its remembered extent, else the
+    /// new estimate.
+    fn extent(&self, row: LogicalRow) -> f64 {
+        let (state, remembered) = self.rows.located_row(self.rows.locate(row));
+        RowState::with(state.measured(), false).extent(remembered, self.estimate)
+    }
+}
+
 /// Native logical index of one windowed list. See the module documentation for how a
 /// row's extent is chosen. Geometry follows `RowIndex`: f64 sums, a gap after every
 /// visible row, collapsed rows take neither space nor gap, and `total` alone caps.
@@ -1016,6 +1106,7 @@ impl LogicalRows {
     }
 
     /// Extent of every row with no remembered measurement.
+    #[cfg(test)]
     pub(super) fn estimate(&self) -> f64 {
         self.estimate
     }
@@ -1243,8 +1334,10 @@ impl LogicalRows {
         // The chunk's charged interval ended in a gap or zero rows; rounding between
         // its row walk and its summary can land here too. So can an empty leaf: every
         // leaf before it was passed, so the answer is the next positive row.
-        let (next, rows_before) = self.positive_chunk(position, true)?;
-        Some(LogicalRow(rows_before + self.edge_positive(next, true)))
+        let (next, rows_before) = self.positive_chunk(position, true, self.estimate)?;
+        Some(LogicalRow(
+            rows_before + self.edge_positive(next, true, self.estimate),
+        ))
     }
 
     /// Seek within the last chunk before the empty leaf `position`. The descent passed
@@ -1314,18 +1407,23 @@ impl LogicalRows {
         }
     }
 
-    /// Nearest chunk strictly after (or before) `position` with a positive row, and
-    /// the rows before it. O(log C).
-    fn positive_chunk(&self, position: ChunkPosition, after: bool) -> Option<(ChunkPosition, u32)> {
-        let estimate = self.estimate;
+    /// Nearest chunk strictly after (or before) `position` with a row positive under
+    /// `estimate`, and the rows before it. O(log C).
+    fn positive_chunk(
+        &self,
+        position: ChunkPosition,
+        after: bool,
+        estimate: f64,
+    ) -> Option<(ChunkPosition, u32)> {
         let found = self
             .store
             .neighbor(position, after, |summary| summary.positive(estimate))?;
         Some((found, self.store.rows_before(found)))
     }
 
-    /// Offset of the first (or last) positive row of a chunk known to have one.
-    fn edge_positive(&self, position: ChunkPosition, first: bool) -> u32 {
+    /// Offset of the first (or last) row positive under `estimate` of a chunk known to
+    /// have one.
+    fn edge_positive(&self, position: ChunkPosition, first: bool, estimate: f64) -> u32 {
         match self.store.chunk(position) {
             Chunk::Uniform { count } => {
                 if first {
@@ -1335,7 +1433,7 @@ impl LogicalRows {
                 }
             }
             Chunk::Dense(rows) => {
-                let positive = |&offset: &u32| self.positive_row(rows, offset);
+                let positive = |&offset: &u32| positive_row(rows, offset, estimate);
                 let found = if first {
                     (0..rows.len()).find(positive)
                 } else {
@@ -1346,11 +1444,6 @@ impl LogicalRows {
         }
     }
 
-    fn positive_row(&self, rows: &DenseRows, offset: u32) -> bool {
-        let (state, remembered) = rows.row(offset);
-        state.extent(remembered, self.estimate) > 0.0
-    }
-
     /// Nearest positive row strictly after (or before) `row`, in O(log C + 64).
     pub(super) fn positive_neighbor(
         &self,
@@ -1358,6 +1451,17 @@ impl LogicalRows {
         after: bool,
     ) -> Result<Option<LogicalRow>, LogicalRowsError> {
         self.check_row(row)?;
+        Ok(self.positive_neighbor_under(row, after, self.estimate))
+    }
+
+    /// [`Self::positive_neighbor`] of a row below the count, as if the estimate were
+    /// `estimate`.
+    fn positive_neighbor_under(
+        &self,
+        row: LogicalRow,
+        after: bool,
+        estimate: f64,
+    ) -> Option<LogicalRow> {
         let located = self.locate(row);
         let chunk_start = located.before.rows;
         let within = match self.store.chunk(located.position) {
@@ -1370,10 +1474,10 @@ impl LogicalRows {
                 } else {
                     located.offset.checked_sub(1)
                 };
-                neighbor.filter(|_| self.estimate > 0.0)
+                neighbor.filter(|_| estimate > 0.0)
             }
             Chunk::Dense(rows) => {
-                let positive = |&offset: &u32| self.positive_row(rows, offset);
+                let positive = |&offset: &u32| positive_row(rows, offset, estimate);
                 if after {
                     (located.offset + 1..rows.len()).find(positive)
                 } else {
@@ -1382,13 +1486,12 @@ impl LogicalRows {
             }
         };
         if let Some(offset) = within {
-            return Ok(Some(LogicalRow(chunk_start + offset)));
+            return Some(LogicalRow(chunk_start + offset));
         }
-        Ok(self
-            .positive_chunk(located.position, after)
+        self.positive_chunk(located.position, after, estimate)
             .map(|(position, rows_before)| {
-                LogicalRow(rows_before + self.edge_positive(position, after))
-            }))
+                LogicalRow(rows_before + self.edge_positive(position, after, estimate))
+            })
     }
 
     /// Last positive row, in O(log C + 64).
@@ -1398,7 +1501,7 @@ impl LogicalRows {
             .store
             .edge(false, |summary| summary.positive(estimate))?;
         Some(LogicalRow(
-            self.store.rows_before(position) + self.edge_positive(position, false),
+            self.store.rows_before(position) + self.edge_positive(position, false, estimate),
         ))
     }
 
@@ -1454,25 +1557,29 @@ impl LogicalRows {
         );
     }
 
-    /// Whether [`Self::set_collapsed_many`] of `edits` would change some row, after
-    /// the same validation; changes nothing. Stops at the first changing edit, so a
-    /// batch of no-ops costs one locate per edit.
-    pub(super) fn collapses_change(
-        &self,
-        edits: &[(LogicalRow, bool)],
-    ) -> Result<bool, LogicalRowsError> {
+    /// The rows that [`Self::set_estimate`] of `estimate` and then
+    /// [`Self::set_collapsed_many`] of `collapses` would leave, readable while this
+    /// index still holds the rows before them. Validates both as those calls do, in
+    /// O(M) for M edits, so applying them afterwards cannot fail.
+    pub(super) fn pending<'edits>(
+        &'edits self,
+        collapses: &'edits [(LogicalRow, bool)],
+        estimate: f64,
+    ) -> Result<PendingEdits<'edits>, LogicalRowsError> {
+        let estimate = valid_extent(estimate)?;
         let mut previous = None;
-        for &(row, collapsed) in edits {
+        for &(row, _) in collapses {
             self.check_row(row)?;
             if previous.is_some_and(|previous| previous >= row.0) {
                 return Err(LogicalRowsError::CollapseNotAscending);
             }
             previous = Some(row.0);
-            if self.located_row(self.locate(row)).0.visible() == collapsed {
-                return Ok(true);
-            }
         }
-        Ok(false)
+        Ok(PendingEdits {
+            rows: self,
+            collapses,
+            estimate,
+        })
     }
 
     /// A copy of the whole index, for a restore that must read it as it was before
@@ -2091,6 +2198,12 @@ impl ListRows for LogicalRows {
         Self::rank(self, key).unwrap_or_else(|_| unreachable!("callers query rows the index holds"))
             as usize
     }
+}
+
+/// Whether the row at `offset` of `rows` has a positive layout extent under `estimate`.
+fn positive_row(rows: &DenseRows, offset: u32, estimate: f64) -> bool {
+    let (state, remembered) = rows.row(offset);
+    state.extent(remembered, estimate) > 0.0
 }
 
 /// Rows between the run `[start, end)` and `viewport`; zero when it holds it.

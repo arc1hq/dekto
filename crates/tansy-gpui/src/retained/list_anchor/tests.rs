@@ -1649,3 +1649,286 @@ fn seeded_logical_commits_match_the_naive_reference_and_mounted_rows()
     );
     Ok(())
 }
+
+// In-place restores: a commit with no splices edits the rows it restores across, and
+// must restore exactly as the snapshot restore over a copy of the rows before it does.
+
+/// Which branch of the restore a step took, so the stream proves it covers them all.
+#[derive(Debug, Default)]
+struct EditedTally {
+    start: usize,
+    absolute: usize,
+    kept: usize,
+    /// The fallback was found after the anchor, and how many of those had to step
+    /// past a row the edits collapse.
+    after: usize,
+    stepped: usize,
+    /// Fallbacks (either way) on a row that the edits make visible.
+    unhidden: usize,
+    before: usize,
+    none: usize,
+}
+
+impl EditedTally {
+    fn add(&mut self, other: &Self) {
+        self.start += other.start;
+        self.absolute += other.absolute;
+        self.kept += other.kept;
+        self.after += other.after;
+        self.stepped += other.stepped;
+        self.unhidden += other.unhidden;
+        self.before += other.before;
+        self.none += other.none;
+    }
+
+    fn note(
+        &mut self,
+        rows: &LogicalRows,
+        position: Position<LogicalRow>,
+        collapses: &[(LogicalRow, bool)],
+        estimate: f64,
+        offset: f64,
+    ) -> Result<(), LogicalRowsError> {
+        let pending = rows.pending(collapses, estimate)?;
+        match position {
+            _ if offset == 0.0 => self.start += 1,
+            Position::Absolute(_) => self.absolute += 1,
+            Position::Row(anchor) if pending.visible(anchor.key.0) => self.kept += 1,
+            Position::Row(anchor) => {
+                let row = anchor.key.0;
+                let found = if let Some(found) = pending.positive_neighbor(row, true) {
+                    self.after += 1;
+                    if rows.positive_neighbor(row, true)? != Some(found) {
+                        self.stepped += 1;
+                    }
+                    found
+                } else if let Some(found) = pending.positive_neighbor(row, false) {
+                    self.before += 1;
+                    found
+                } else {
+                    self.none += 1;
+                    return Ok(());
+                };
+                if !rows.row_info(found)?.visible {
+                    self.unhidden += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Extents whose f64 sums depend on their order (non-dyadic, tiny next to large,
+/// zero), so a restore that derived old starts from new ones by deltas would not
+/// match the snapshot restore bit for bit.
+fn awkward_extent(random: &mut Random) -> f64 {
+    match random.next() % 8 {
+        0 => 0.0,
+        1 => f64::from(random.next() % 1000) / 7.0,
+        2 => 1e-3 * f64::from(random.next() % 97),
+        3 => 4096.0 + f64::from(random.next() % 1000) / 3.0,
+        _ => random.points(),
+    }
+}
+
+/// A commit's collapse edits, ascending and distinct: mostly rows around `anchor`
+/// (the anchor row itself half the time, and runs after and before it so fallbacks
+/// step past several collapsed rows), some anywhere, and now and then everything
+/// from the anchor to one end.
+fn random_collapses(random: &mut Random, count: u32, anchor: u32) -> Vec<(LogicalRow, bool)> {
+    let mut edits = std::collections::BTreeMap::new();
+    let collapse_bias = random.next() % 4;
+    let pick = |random: &mut Random| random.next() % 4 >= collapse_bias.min(2);
+    if random.next().is_multiple_of(2) {
+        edits.insert(anchor, true);
+    }
+    for _ in 0..random.position(24) {
+        let distance = random.next() % 48;
+        let row = if random.next().is_multiple_of(3) {
+            anchor.saturating_sub(distance)
+        } else {
+            anchor.saturating_add(distance).min(count - 1)
+        };
+        let collapsed = pick(random);
+        edits.insert(row, collapsed);
+    }
+    for _ in 0..random.position(4) {
+        let collapsed = pick(random);
+        edits.insert(random.next() % count, collapsed);
+    }
+    if count <= 4096 && random.next().is_multiple_of(16) {
+        let rows = if random.next().is_multiple_of(2) {
+            anchor..count
+        } else {
+            0..anchor + 1
+        };
+        for row in rows {
+            edits.insert(row, true);
+        }
+    }
+    edits
+        .into_iter()
+        .map(|(row, collapsed)| (LogicalRow(row), collapsed))
+        .collect()
+}
+
+fn random_estimate(random: &mut Random) -> f64 {
+    match random.next() % 6 {
+        0 => 0.0,
+        1 => f64::from(random.next() % 1000) / 7.0,
+        _ => random.points(),
+    }
+}
+
+/// Offset bits and anchor bits, so -0.0 and 0.0 differ.
+fn restored_bits(restored: &Restored<LogicalRow>) -> (u64, Option<(Option<u32>, u64)>) {
+    (
+        restored.offset.to_bits(),
+        restored.position.map(|position| match position {
+            Position::Row(anchor) => (Some(anchor.key.0.0), anchor.within_row_points.to_bits()),
+            Position::Absolute(offset) => (None, offset.to_bits()),
+        }),
+    )
+}
+
+/// One step's random geometry and offset (written to `offset`), measurements around
+/// the viewport and far from it, an eviction now and then, and the commit's estimate.
+fn edited_step(
+    random: &mut Random,
+    rows: &mut LogicalRows,
+    offset: &mut f64,
+    count: u32,
+) -> Result<(Geometry, u32, f64), LogicalRowsError> {
+    let geometry = Geometry {
+        gap: [0.0, 4.0, 0.3][random.position(3)],
+        padding_start: [0.0, 12.0, 1.0 / 3.0][random.position(3)],
+        padding_end: [0.0, 8.0][random.position(2)],
+        viewport: [0.0, 240.0, 600.0][random.position(3)],
+    };
+    let total_points = rows.total(geometry.gap, geometry.padding_start, geometry.padding_end);
+    *offset = match random.next() % 10 {
+        0 => 0.0,
+        1 => total_points,
+        2 => total_points * f64::from(random.next() % 1000) / 1000.0,
+        _ => *offset + random.points() * 16.0 - 1000.0,
+    };
+    let viewport = rows
+        .seek(*offset, geometry.gap, geometry.padding_start)
+        .map_or(0, |row| row.0);
+    // Measure a window around the viewport and a far one, so Dense chunks,
+    // store growth and order-dependent sums accumulate; sometimes evict.
+    let mut measured = std::collections::BTreeMap::new();
+    for far in [viewport, random.next() % count] {
+        let first = far.saturating_sub(random.next() % 64);
+        for row in first..(first + random.next() % 96).min(count) {
+            measured.insert(row, awkward_extent(random));
+        }
+    }
+    let measured: Vec<(LogicalRow, f64)> = measured
+        .into_iter()
+        .map(|(row, extent)| (LogicalRow(row), extent))
+        .collect();
+    rows.set_extents(&measured)?;
+    if random.next().is_multiple_of(8) {
+        rows.enforce_cap(LogicalRow(viewport), 16 << random.position(10));
+    }
+    let estimate = if random.next().is_multiple_of(3) {
+        random_estimate(random)
+    } else {
+        rows.estimate()
+    };
+    Ok((geometry, viewport, estimate))
+}
+
+#[test]
+fn seeded_edited_restores_match_the_snapshot_restore_bit_for_bit() -> Result<(), LogicalRowsError> {
+    let mut total = EditedTally::default();
+    for (seed, count, steps) in [
+        (0x00c1_8a11_0000_0200_u64, 200_u32, 1500),
+        (0x00c1_8a11_0001_0000, 10_000, 1500),
+        (0x00c1_8a11_0010_0000, 100_000, 800),
+        (0x00c1_8a11_0100_0000, 1_000_000, 800),
+    ] {
+        let mut random = Random(seed);
+        let mut rows = LogicalRows::new(count, 25.0)?;
+        let mut tally = EditedTally::default();
+        let mut offset = 0.0;
+        for step in 0..steps {
+            let (geometry, viewport, estimate) =
+                edited_step(&mut random, &mut rows, &mut offset, count)?;
+            // A commit with splices keeps the snapshot restore; it only reshapes the
+            // store for the next steps.
+            if random.next().is_multiple_of(12) {
+                let at = random.next() % count;
+                let removed = (random.next() % 32).min(count - at);
+                let splice = Splice {
+                    at,
+                    remove: removed,
+                    insert: removed,
+                };
+                if splice.remove > 0 {
+                    rows.splice(&[splice])?;
+                }
+                rows.set_estimate(estimate)?;
+                rows.set_collapsed_many(random_collapses(&mut random, count, viewport))?;
+                continue;
+            }
+            let position = Position::capture(&rows, geometry, offset);
+            let anchor = match position {
+                Position::Row(anchor) => anchor.key.0.0,
+                Position::Absolute(_) => viewport,
+            };
+            let collapses = if random.next().is_multiple_of(4) {
+                Vec::new()
+            } else {
+                random_collapses(&mut random, count, anchor)
+            };
+            let old_offset = match position {
+                Position::Absolute(offset) => offset,
+                Position::Row(anchor) => {
+                    ListRows::start(&rows, anchor.key.0, geometry.gap, geometry.padding_start)
+                        + anchor.within_row_points
+                }
+            };
+            tally.note(&rows, position, &collapses, estimate, old_offset)?;
+            let old = rows.clone();
+            let mut new = rows.clone();
+            new.set_estimate(estimate)?;
+            new.set_collapsed_many(collapses.iter().copied())?;
+            let expected =
+                position.restore_spliced(&old, geometry, &new, geometry, &old.splice_map(&[])?);
+            let actual = position.restore_edited(&mut rows, geometry, &collapses, estimate)?;
+            assert_eq!(
+                restored_bits(&actual),
+                restored_bits(&expected),
+                "count {count} step {step}: {actual:?} against {expected:?}"
+            );
+            assert_eq!(
+                rows.total(geometry.gap, geometry.padding_start, geometry.padding_end)
+                    .to_bits(),
+                new.total(geometry.gap, geometry.padding_start, geometry.padding_end)
+                    .to_bits()
+            );
+            assert_eq!(rows.visible_count(), new.visible_count());
+            offset = actual.offset;
+        }
+        assert!(
+            tally.kept > 100 && tally.after > 100 && tally.before > 0,
+            "count {count}: {tally:?}"
+        );
+        total.add(&tally);
+    }
+    // The stream reaches every branch, at every size.
+    assert!(
+        total.start > 300
+            && total.absolute > 0
+            && total.kept > 1000
+            && total.after > 600
+            && total.stepped > 100
+            && total.unhidden > 20
+            && total.before > 20
+            && total.none > 0,
+        "{total:?}"
+    );
+    Ok(())
+}

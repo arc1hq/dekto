@@ -999,25 +999,45 @@ impl Renderer {
         let map = core_invariant(state.rows.splice_map(splices));
         let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map);
         let estimate = config.extent.get();
-        // Most commits only mount or unmount rows (every range answer is one), which
-        // leaves every logical row as it was; the anchor restore then reads the same
-        // index on both sides. Snapshotting the index costs O(C) with two allocations
-        // per Dense chunk, so it is taken only when this commit changes a row.
-        let changes_rows = !splices.is_empty()
-            || state.rows.estimate().to_bits() != estimate.to_bits()
-            || core_invariant(state.rows.collapses_change(&collapse_edits));
-        let old = changes_rows.then(|| state.rows.snapshot());
-        core_invariant(state.rows.splice(splices));
-        debug_assert_eq!(state.rows.count(), declaration.count());
-        core_invariant(state.rows.set_estimate(estimate));
-        if changes_rows {
+        let offset = main_axis(self.list_offset(node.id()), config.axis);
+        // Without splices, a commit (every range answer, every hide or unhide, every
+        // estimate change) edits rows in place, and the restore reads what it needs
+        // from the old rows before the edits apply. Snapshotting the index instead
+        // would cost O(C) with two allocations per Dense chunk. Splices still read a
+        // snapshot; `apply` rebuilds the store for them anyway.
+        let restored = if splices.is_empty() {
+            debug_assert_eq!(state.rows.count(), declaration.count());
+            if let Some(geometry) = state.geometry {
+                let position = Position::capture(&state.rows, geometry, offset);
+                Some((
+                    geometry,
+                    core_invariant(position.restore_edited(
+                        &mut state.rows,
+                        geometry,
+                        &collapse_edits,
+                        estimate,
+                    )),
+                ))
+            } else {
+                core_invariant(state.rows.set_estimate(estimate));
+                core_invariant(state.rows.set_collapsed_many(collapse_edits));
+                None
+            }
+        } else {
+            let old = state.rows.snapshot();
+            core_invariant(state.rows.splice(splices));
+            debug_assert_eq!(state.rows.count(), declaration.count());
+            core_invariant(state.rows.set_estimate(estimate));
             core_invariant(state.rows.set_collapsed_many(collapse_edits));
-        }
-        if let Some(geometry) = state.geometry {
-            let old = old.as_ref().unwrap_or(&state.rows);
-            let offset = main_axis(self.list_offset(node.id()), config.axis);
-            let position = Position::capture(old, geometry, offset);
-            let restored = position.restore_spliced(old, geometry, &state.rows, geometry, &map);
+            state.geometry.map(|geometry| {
+                let position = Position::capture(&old, geometry, offset);
+                (
+                    geometry,
+                    position.restore_spliced(&old, geometry, &state.rows, geometry, &map),
+                )
+            })
+        };
+        if let Some((geometry, restored)) = restored {
             self.place_windowed_offset(
                 node.id(),
                 config.axis,

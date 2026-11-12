@@ -429,7 +429,7 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
 }
 
 #[::core::prelude::v1::test]
-fn a_commit_that_changes_no_logical_row_takes_no_index_snapshot() -> TestResult {
+fn only_a_splice_commit_takes_an_index_snapshot() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 0.0)?)?;
@@ -448,7 +448,40 @@ fn a_commit_that_changes_no_logical_row_takes_no_index_snapshot() -> TestResult 
     assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
     assert_eq!(offset(cx, &entity), at);
     assert!(logical(cx, &entity, 3)?.1);
-    // A splice changes logical rows, so the restore reads a snapshot of the old ones.
+    // Hiding and unhiding a row above the anchor collapses and restores one logical
+    // row, and an estimate patch changes every unmeasured one. Each edits the rows in
+    // place, and the restore reads what it needs before the edit, without a copy.
+    for hidden in [true, false] {
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(FIRST),
+                props: PropsPatch {
+                    hidden: Patch::Set(hidden),
+                    ..Default::default()
+                },
+            }],
+        )?;
+        settle(cx);
+        assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
+        assert_eq!(offset(cx, &entity), if hidden { at - 15.0 } else { at });
+    }
+    commit(
+        cx,
+        &entity,
+        vec![Op::Patch {
+            id: id(LIST),
+            props: PropsPatch {
+                list: Some(Box::new(Patch::Set(config(35.0, 0.0, true)?))),
+                ..Default::default()
+            },
+        }],
+    )?;
+    settle(cx);
+    assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
+    assert_eq!(offset(cx, &entity), at);
+    // A splice renumbers logical rows, so the restore still reads a snapshot.
     commit(
         cx,
         &entity,
