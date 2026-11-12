@@ -158,3 +158,5 @@ mod popover_a11y;
 mod context_menu;
 
 mod position;
+
+mod progress_bar;

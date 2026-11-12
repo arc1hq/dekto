@@ -2,7 +2,13 @@ import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import type { FocusProps } from "./focus-props.js";
 import type { AccessibilityRole } from "./protocol.js";
-import { Pressable, type PressableProps, Text, View } from "./renderer.js";
+import {
+  Pressable,
+  type PressableProps,
+  Text,
+  View,
+  type ViewProps,
+} from "./renderer.js";
 import {
   parseColor,
   type StyleInput,
@@ -372,4 +378,95 @@ export function Slider(props: SliderProps): ReactNode {
           }),
     },
   });
+}
+
+/** A determinate horizontal progress bar; use ActivityIndicator for unknown progress. */
+export interface ProgressBarProps
+  extends Pick<
+    AccessibilityProps,
+    | "accessibilityLabel"
+    | "aria-label"
+    | "accessibilityHint"
+    | "tooltip"
+    | "accessibilityElementsHidden"
+    | "aria-hidden"
+  > {
+  /**
+   * Completed fraction. A finite number is clamped to 0..1, so rounding just past an
+   * end draws an empty or full bar, as Slider clamps its value; -0 is 0. NaN,
+   * infinities and non-numbers throw a TypeError during render.
+   */
+  value: number;
+  /** Fill colour; defaults to #007AFF. */
+  color?: string;
+  /** Track colour; defaults to #d9dce1. When set it wins over a `style` background. */
+  trackColor?: string;
+  /**
+   * Track style, after the defaults of width 160, height 4 and borderRadius 2. Its
+   * background replaces the default track colour but not an explicit `trackColor`.
+   * Padding and borders shrink the area the fill spans; the fill keeps radius 2.
+   */
+  style?: StyleInput<ViewStyle>;
+  /** Removes the bar from layout, paint and the semantic tree. */
+  hidden?: boolean;
+}
+
+const PROGRESS_TRACK = "#d9dce1";
+
+const progressStyles = StyleSheet.create({
+  track: { width: 160, height: 4, borderRadius: 2 },
+  fill: { height: "100%", flexShrink: 0, borderRadius: 2 },
+});
+
+/**
+ * Two Views: a track that declares one read-only `progressbar` semantic with the
+ * numeric value `{now: value, min: 0, max: 1}`, and an accessibility-hidden fill
+ * whose width is that fraction of the track's content box. Changes snap: width has
+ * no native transition. The bar has no default name; give it a label.
+ */
+export function ProgressBar(props: ProgressBarProps): ReactNode {
+  const { value, color, trackColor } = props;
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new TypeError(
+      `ProgressBar value must be a finite number: ${String(value)}`,
+    );
+  // Math.max(-0, 0) is +0, so a clamped -0 is already canonical.
+  const fraction = Math.min(Math.max(value, 0), 1);
+  const percent = fraction * 100;
+  // Below 1e-6 String() switches to exponent notation, which a "N%" length rejects;
+  // such a fill is far below one device pixel of any layout-sized track.
+  const fill = createElement(View, {
+    accessibilityElementsHidden: true,
+    style: [
+      progressStyles.fill,
+      {
+        width: `${percent < 1e-6 ? 0 : percent}%`,
+        backgroundColor: color ?? ACCENT,
+      },
+    ],
+  });
+  // Named props only: an untyped caller's press, focus or children never reach it.
+  const track: ViewProps = {
+    accessibilityRole: "progressbar",
+    accessibilityValue: { now: fraction, min: 0, max: 1 },
+    style: [
+      progressStyles.track,
+      { backgroundColor: PROGRESS_TRACK },
+      props.style,
+      trackColor === undefined ? false : { backgroundColor: trackColor },
+    ],
+  };
+  if (props.hidden !== undefined) track.hidden = props.hidden;
+  if (props.accessibilityLabel !== undefined)
+    track.accessibilityLabel = props.accessibilityLabel;
+  if (props["aria-label"] !== undefined)
+    track["aria-label"] = props["aria-label"];
+  if (props.accessibilityHint !== undefined)
+    track.accessibilityHint = props.accessibilityHint;
+  if (props.tooltip !== undefined) track.tooltip = props.tooltip;
+  if (props.accessibilityElementsHidden !== undefined)
+    track.accessibilityElementsHidden = props.accessibilityElementsHidden;
+  if (props["aria-hidden"] !== undefined)
+    track["aria-hidden"] = props["aria-hidden"];
+  return createElement(View, track, fill);
 }

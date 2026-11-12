@@ -2062,3 +2062,24 @@ Production headless regressions exercise input in the same outer GPUI update as
 apply, with frame counters proving pointer dispatch precedes paint, and fake-clock
 modal exits. Cycle and valid-submenu tests count continuation callbacks after
 settling. No per-node paint record, JS scheduling or wire declaration changed.
+
+## ProgressBar component (PB-2)
+
+`ProgressBar` is JS composition over two Views, with no native state. The track
+declares role `progressbar` and the numeric value `{now, min: 0, max: 1}`, which PB-1
+publishes as one ProgressIndicator. The fill is accessibility-hidden and absent from
+the semantic tree. Its width is the fraction of the track's content box as a percent
+length. `value` clamps finite numbers to 0..1, so rounding just past an end never
+throws; NaN, infinities and non-numbers throw during render. Fractions whose
+percentage would print in exponent notation (below 1e-8) draw an empty fill,
+because a `"N%"` length admits only plain decimals. The declared value keeps the
+exact fraction.
+
+Fill changes snap: width has no native transition, and a static bar requests no
+frames. The fill keeps radius 2 whatever the track's radius, and the overflow clip is
+rectangular, so a custom track radius is not traced by the fill. A progress update
+is one batch: one style patch for the fill and one accessibility patch for the
+track. Scene tests cover fill bounds at 0, 0.4 and 1 at 1x and 2x, a custom size,
+hidden bars and the published semantic. The component adds 287 bytes gzip to a
+minified bundle that already uses View. A live AX dump and VoiceOver check remain
+open.

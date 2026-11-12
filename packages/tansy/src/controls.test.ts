@@ -11,7 +11,7 @@ import { batchSchema } from "./protocol.schema.js";
 // The real reconciler and emitter run in a bare realm, as in renderer.test.ts, so
 // these tests see exactly the batches native would receive.
 const source = `import React, {Activity, useState} from 'react';
-import {createRoot, ActivityIndicator, Checkbox, Slider, Switch, Text, View} from './src/index.ts';
+import {createRoot, ActivityIndicator, Checkbox, ProgressBar, Slider, Switch, Text, View} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 const label = (text) => text === undefined ? undefined : h(Text, null, text);
@@ -30,6 +30,7 @@ globalThis.api = {
   sliderState(props) {root.render(h(SliderState, props))},
   slider(props, mode) { root.render(mode === "unmount" ? null : h(View, {hidden: mode === "hidden"}, h(Activity, {mode: mode === "activity" ? "hidden" : "visible"}, h(Slider, props)))) },
   indicator(props) { root.render(h(ActivityIndicator, props)) },
+  progress(props) { root.render(h(ProgressBar, props)) },
   checkbox(props, text) { root.render(h(Checkbox, props, label(text))) },
   switch(props, text) { root.render(h(Switch, props, label(text))) },
 };`;
@@ -55,6 +56,7 @@ interface Api {
   sliderState(props: Props): void;
   controlledSliderState(props: Props): void;
   indicator(props: Props): void;
+  progress(props: Props): void;
   checkbox(props: Props, text?: string): void;
   switch(props: Props, text?: string): void;
 }
@@ -1260,5 +1262,269 @@ test("range changes compare with new snapping and reconcile through a native ran
   valueChange(runtime, 0.5, 1);
   expect(calls).toEqual([0.5]);
   expect(runtime.batches).toHaveLength(2);
+  expect(runtime.errors).toEqual([]);
+});
+
+const TRACK = [217, 220, 225, 255];
+
+/** The track and fill of the one ProgressBar the first batch creates. */
+function progressNodes(runtime: ReturnType<typeof realm>) {
+  const nodes = created(runtime.batches[0]);
+  const track = find(runtime.batches[0], role("progressbar"));
+  const fill = find(
+    runtime.batches[0],
+    (props) =>
+      (props.accessibility as { hidden?: boolean } | undefined)?.hidden ===
+        true && props !== nodes.get(track),
+  );
+  return {
+    track: nodes.get(track),
+    fill: nodes.get(fill),
+    ids: { track, fill },
+  };
+}
+
+test("ProgressBar is a progressbar track with a numeric value over a hidden fill", () => {
+  const runtime = realm();
+  runtime.render("progress", { value: 0.4, accessibilityLabel: "Uploading" });
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.batches[0]?.ops).toEqual([
+    {
+      op: "create",
+      id: 65536,
+      kind: {
+        view: {
+          style: {
+            width: { points: 160 },
+            height: { points: 4 },
+            border_radius: 2,
+            background: TRACK,
+          },
+          accessibility: {
+            role: "progressbar",
+            label: "Uploading",
+            value: { now: 0.4, min: 0, max: 1 },
+          },
+        },
+      },
+    },
+    {
+      op: "create",
+      id: 65537,
+      kind: {
+        view: {
+          style: {
+            width: { percent: 40 },
+            height: { percent: 100 },
+            shrink: 0,
+            border_radius: 2,
+            background: BLUE,
+          },
+          accessibility: { hidden: true },
+        },
+      },
+    },
+    { op: "append", parent: 65536, child: 65537 },
+    { op: "append", parent: 0, child: 65536 },
+  ]);
+});
+
+test("ProgressBar clamps finite values to 0..1 and its fill matches the value", () => {
+  for (const [value, now, percent] of [
+    [0, 0, 0],
+    [0.4, 0.4, 40],
+    [1, 1, 100],
+    [-1, 0, 0],
+    [-0, 0, 0],
+    [1.0000001, 1, 100],
+    [2, 1, 100],
+    [Number.MAX_VALUE, 1, 100],
+    [-Number.MAX_VALUE, 0, 0],
+    // Its percentage would print in exponent form, which no "N%" length accepts.
+    [5e-9, 5e-9, 0],
+    [1e-6, 1e-6, 1e-6 * 100],
+  ] as const) {
+    const runtime = realm();
+    runtime.render("progress", { value });
+    expect(runtime.errors).toEqual([]);
+    const { track, fill } = progressNodes(runtime);
+    expect(track?.accessibility).toEqual({
+      role: "progressbar",
+      value: { now, min: 0, max: 1 },
+    });
+    expect(fill?.style).toMatchObject({ width: { percent } });
+  }
+});
+
+test("ProgressBar canonicalizes -0 before anything reaches the wire", async () => {
+  const { ProgressBar } = await import("./controls.js");
+  const element = ProgressBar({ value: -0 }) as {
+    props: { accessibilityValue: { now: number } };
+  };
+  expect(Object.is(element.props.accessibilityValue.now, 0)).toBe(true);
+});
+
+test("ProgressBar rejects NaN, infinities and non-numbers before sending", () => {
+  for (const value of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    "0.5",
+    undefined,
+    null,
+    true,
+    {},
+  ]) {
+    const runtime = realm();
+    runtime.render("progress", { value });
+    expect(runtime.batches).toEqual([]);
+    expect(String(runtime.errors[0]?.[1])).toMatch(
+      /TypeError: ProgressBar value must be a finite number/,
+    );
+  }
+});
+
+test("ProgressBar sizes, colours and their precedence over style", () => {
+  const runtime = realm();
+  runtime.render("progress", {
+    value: 0.25,
+    color: "#ff0000",
+    style: { width: 240, height: 6, backgroundColor: "#00ff00", margin: 2 },
+  });
+  const { track, fill } = progressNodes(runtime);
+  expect(track?.style).toEqual({
+    width: { points: 240 },
+    height: { points: 6 },
+    border_radius: 2,
+    margin: [2, 2, 2, 2],
+    background: [0, 255, 0, 255],
+  });
+  expect(fill?.style).toMatchObject({
+    width: { percent: 25 },
+    background: [255, 0, 0, 255],
+  });
+  const explicit = realm();
+  explicit.render("progress", {
+    value: 0.25,
+    trackColor: "#0000ff",
+    style: { backgroundColor: "#00ff00" },
+  });
+  expect(progressNodes(explicit).track?.style).toMatchObject({
+    background: [0, 0, 255, 255],
+  });
+});
+
+test("ProgressBar rejects invalid colours before sending", () => {
+  for (const props of [
+    { value: 0.5, color: "blue" },
+    { value: 0.5, trackColor: "#12" },
+  ]) {
+    const runtime = realm();
+    runtime.render("progress", props);
+    expect(runtime.batches).toEqual([]);
+    expect(runtime.errors.length).toBeGreaterThan(0);
+  }
+});
+
+test("ProgressBar hidden, aliases and tooltip reach the track only", () => {
+  const runtime = realm();
+  runtime.render("progress", {
+    value: 0.5,
+    hidden: true,
+    accessibilityLabel: "ignored",
+    "aria-label": "Copying",
+    accessibilityHint: "Copies 3 files",
+    tooltip: "Half done",
+    accessibilityElementsHidden: false,
+    "aria-hidden": true,
+  });
+  const { track, fill } = progressNodes(runtime);
+  expect(track).toMatchObject({
+    hidden: true,
+    accessibility: {
+      role: "progressbar",
+      label: "Copying",
+      hint: "Copies 3 files",
+      tooltip: "Half done",
+      hidden: true,
+      value: { now: 0.5, min: 0, max: 1 },
+    },
+  });
+  expect(fill).not.toHaveProperty("hidden");
+  expect(fill?.accessibility).toEqual({ hidden: true });
+});
+
+test("ProgressBar ignores untyped press, focus, children, role and value overrides", () => {
+  const runtime = realm();
+  runtime.render("progress", {
+    value: 0.5,
+    onPress: () => {},
+    focusable: true,
+    children: "text",
+    accessibilityRole: "button",
+    accessibilityValue: { text: "lie" },
+    accessibilityState: { disabled: true },
+  });
+  expect(runtime.errors).toEqual([]);
+  const nodes = created(runtime.batches[0]);
+  expect(nodes.size).toBe(2);
+  const { track } = progressNodes(runtime);
+  expect(track).not.toHaveProperty("press");
+  expect(track).not.toHaveProperty("focusable");
+  expect(track?.accessibility).toEqual({
+    role: "progressbar",
+    value: { now: 0.5, min: 0, max: 1 },
+  });
+});
+
+test("ProgressBar updates are one batch per commit and equal rerenders send nothing", () => {
+  const runtime = realm();
+  const props = () => ({
+    value: 0.4,
+    style: { width: 200 },
+    color: "#ff0000",
+    accessibilityLabel: "Uploading",
+  });
+  runtime.render("progress", props());
+  runtime.render("progress", props());
+  expect(runtime.batches).toHaveLength(1);
+  const { ids } = progressNodes(runtime);
+  runtime.render("progress", { ...props(), value: 0.6 });
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: ids.fill,
+      props: {
+        style: {
+          set: {
+            width: { percent: 60 },
+            height: { percent: 100 },
+            shrink: 0,
+            border_radius: 2,
+            background: [255, 0, 0, 255],
+          },
+        },
+      },
+    },
+    {
+      op: "patch",
+      id: ids.track,
+      props: {
+        accessibility: {
+          set: {
+            role: "progressbar",
+            label: "Uploading",
+            value: { now: 0.6, min: 0, max: 1 },
+          },
+        },
+      },
+    },
+  ]);
+  // Both clamp to the same full bar, so the canonical declarations are equal.
+  runtime.render("progress", { ...props(), value: 1 });
+  runtime.render("progress", { ...props(), value: 1.0000001 });
+  expect(runtime.batches).toHaveLength(3);
   expect(runtime.errors).toEqual([]);
 });

@@ -838,6 +838,8 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
         check_gallery_menus(&handle, &receiver, &first, &check_heap)?;
         check_heap()?;
         check_gallery_pickers(&handle, &receiver, &first, &check_heap)?;
+        check_heap()?;
+        check_gallery_progress(&handle, &receiver, &first)?;
         check_heap()
     })();
     handle.shutdown();
@@ -1167,6 +1169,56 @@ fn check_gallery_menus(
         )?,
         "Close menu dialog",
     );
+    Ok(())
+}
+
+/// The numeric value a `ProgressBar` track declares, from its create or patch op.
+fn progress_value(accessibility: Option<&tansy_core::Accessibility>) -> Option<f64> {
+    use tansy_core::AccessibilityRole;
+    accessibility
+        .filter(|declared| declared.role == Some(AccessibilityRole::ProgressBar))
+        .and_then(|declared| declared.value.as_ref())
+        .filter(|value| value.min() == Some(0.0) && value.max() == Some(1.0))
+        .and_then(|value| value.now())
+}
+
+/// The card's two bars mount as numeric progress semantics and each press clamps,
+/// patches and wraps them in one batch.
+fn check_gallery_progress(
+    handle: &Handle,
+    receiver: &Receiver<Output>,
+    first: &Batch,
+) -> TestResult {
+    use tansy_core::Patch;
+    let download = gallery_label(first, "Download progress")?;
+    let remaining = gallery_label(first, "Remaining progress")?;
+    let created = |node: NodeId| {
+        first.ops.iter().find_map(|operation| match operation {
+            Op::Create {
+                id,
+                kind: Kind::View(props),
+            } if *id == node => progress_value(props.accessibility.as_deref()),
+            _ => None,
+        })
+    };
+    assert_eq!(created(download), Some(0.4));
+    assert_eq!(created(remaining), Some(0.6));
+    let advance = gallery_label(first, "Advance progress")?;
+    // 1.0000001 clamps to a full bar and its complement to an empty one, then wraps.
+    for (now, rest) in [(1.0, 0.0), (0.0, 1.0), (0.4, 0.6)] {
+        let batch = gallery_press(handle, receiver, advance)?;
+        let patched = |node: NodeId| {
+            batch.ops.iter().find_map(|operation| match operation {
+                Op::Patch { id, props } if *id == node => match props.accessibility.as_deref() {
+                    Some(Patch::Set(declared)) => progress_value(Some(declared)),
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        assert_eq!(patched(download), Some(now), "{batch:?}");
+        assert_eq!(patched(remaining), Some(rest), "{batch:?}");
+    }
     Ok(())
 }
 

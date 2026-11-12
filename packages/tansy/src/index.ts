@@ -6,6 +6,8 @@ export {
   type ActivityIndicatorProps,
   Checkbox,
   type CheckboxProps,
+  ProgressBar,
+  type ProgressBarProps,
   Slider,
   type SliderProps,
   Switch,
