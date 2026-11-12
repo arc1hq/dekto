@@ -422,11 +422,13 @@ impl Renderer {
         let mut pending = Pending::default();
         renderer.queue_resync(root_slot, &mut pending);
         renderer.finish(tree, pending, &[]);
+        renderer.settle_modal_focus(tree);
         renderer
     }
 
     /// Root-only declarations bound this scan to root children once per relevant commit.
     fn refresh_layers(&mut self, tree: &Tree) {
+        let previous_modal = self.topmost_modal;
         let previous = std::mem::take(&mut self.layers);
         self.topmost_modal = None;
         for child in live(tree, self.nodes.get(self.root).id).children() {
@@ -450,6 +452,7 @@ impl Renderer {
                 });
             }
         }
+        self.prepare_modal_focus(tree, previous_modal);
         self.pending_show
             .retain(|id| self.layers.get(id) == Some(&true));
     }
@@ -474,6 +477,7 @@ impl Renderer {
 
     fn retire_resources(&mut self, destroyed: &[NodeId]) {
         for id in destroyed {
+            self.focus.returns.remove(id);
             self.animation.remove(*id);
             self.ready_images.remove(id);
             self.resized_images.remove(id);
@@ -491,7 +495,6 @@ impl Renderer {
     /// Brings derived state in step with one successful commit of `tree`.
     pub(crate) fn apply(&mut self, tree: &Tree, changes: &ChangeSet) {
         self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
-        self.retire_resources(&changes.destroyed);
         let mut pending = Pending::default();
         // List discovery needs these core lookups; reuse them in both ordinary commit
         // passes instead of paying an extra identity lookup for every mounted node.
@@ -501,6 +504,7 @@ impl Renderer {
             .map(|change| (change, live(tree, change.id)))
             .collect();
         self.prepare_layers(tree, &live_changes, &mut pending);
+        self.retire_resources(&changes.destroyed);
         self.refresh_animations(&live_changes);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         self.invalidate_measurements(&live_changes);
@@ -601,6 +605,7 @@ impl Renderer {
         }
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
+        self.settle_modal_focus(tree);
         self.validate_focus(tree);
     }
 

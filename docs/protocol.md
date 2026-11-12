@@ -484,7 +484,7 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 - Native posts `show` after the first frame that draws a newly opened layer, and
   `dismiss` once per transition of `open` from true to false, right after that batch
   applies. Reopening re-arms both. Mounting a layer closed posts neither.
-- Not yet native: focus scope, Escape (`request_close`), accessibility scoping and
+- Not yet native: Escape (`request_close`), accessibility scoping and
   animation (every `animation` value currently snaps).
 
 ## Focus and keyboard
@@ -507,6 +507,17 @@ Native focus and keyboard behavior follows these rules.
   roots, skip hidden subtrees and wrap. There is no tab-index prop. Traversal
   scrolls the target into view in every scroll ancestor using the minimal offset
   change, clamped to the available range.
+- **Modal scope:** while a modal is topmost, focus is inside its subtree or absent.
+  Tab and Shift+Tab traverse and wrap within that subtree, skipping hidden and
+  closed layers. Opening cancels pending background list traversal. Initial focus
+  is the first focusable node in pre-order (the layer itself first), or none;
+  it inherits focus-visible and reveals the target as Tab does. A composing input
+  losing focus commits its marked text through the existing composition-settle path.
+  On close, removal, destruction or hiding, restore the saved target if it is live,
+  shown, focusable and in the new scope. Otherwise choose the first focusable node
+  in the next modal, or clear focus when no modal remains. Closing a lower modal
+  splices return targets through its saved target, preserving page restoration.
+  Blur precedes focus, after the batch's input replies and slider events.
 - **Activation:** on a focused node with `press`, Enter delivers press on key-down.
   Space applies pressed state on key-down and delivers press on key-up only if
   focus has not moved. A focused TextInput is never activated by keys: Enter
@@ -524,7 +535,8 @@ Native focus and keyboard behavior follows these rules.
   follow the refusal rule in Event delivery; repeat key-down events are also
   dropped when the event queue is full.
 - **Key-up routing:** each initial key-down records its target. Key-up goes to that
-  target if it is still live, shown, attached and focusable, even if focus moved.
+  target if it is still live, shown, attached, focusable and in the active modal
+  scope, even if focus moved.
   Tab therefore sends both key events to the old focus target. A key-down with no
   focus records no target. Repeat key-down does not replace the recorded target.
 - **Combined presses:** pointer and Space are independent sources of pressed state;
@@ -537,7 +549,7 @@ Native focus and keyboard behavior follows these rules.
 - **Off the JS thread:** all focus, navigation, activation and style resolution
   runs on the main thread and keeps working while JS is blocked.
 - **Out of scope:** imperative focus()/blur(), autoFocus, tab order props, focus
-  scopes, arrow keys and window-level shortcuts.
+  scopes beyond modal layers, arrow keys and window-level shortcuts.
 
 `Modifiers` is exactly `{control, alt, shift, platform, function}`, with every field
 required and boolean. Key names are native strings such as `a`, `enter`, `tab`,

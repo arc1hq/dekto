@@ -13,6 +13,43 @@ pub(super) struct PendingTraversal {
     pub(super) reverse: bool,
 }
 
+/// A saved focus identity and its owning modal scope, retained across target destruction.
+#[derive(Clone, Copy)]
+pub(super) struct ReturnTarget {
+    target: Option<NodeId>,
+    scope: Option<NodeId>,
+}
+
+/// Resolve each closing link at most once, including when many scopes close in one
+/// batch. Links point to older records, so the chain is acyclic by construction.
+fn resolve_return(
+    mut returned: ReturnTarget,
+    closed: &HashMap<NodeId, ReturnTarget>,
+    resolved: &mut HashMap<NodeId, ReturnTarget>,
+) -> ReturnTarget {
+    let mut path = Vec::new();
+    while let Some(scope) = returned.scope {
+        if let Some(cached) = resolved.get(&scope) {
+            returned = *cached;
+            break;
+        }
+        let Some(next) = closed.get(&scope) else {
+            break;
+        };
+        path.push(scope);
+        debug_assert!(path.len() <= closed.len(), "return links are acyclic");
+        returned = *next;
+    }
+    for scope in path {
+        resolved.insert(scope, returned);
+    }
+    returned
+}
+
+struct ModalTransition {
+    returned: Option<NodeId>,
+}
+
 #[derive(Default)]
 pub(super) struct Focus {
     pub(super) target: Option<NodeId>,
@@ -28,6 +65,8 @@ pub(super) struct Focus {
     pub(super) space: Option<NodeId>,
     pub(super) pointer_press: Option<NodeId>,
     pub(super) traversal: Option<PendingTraversal>,
+    pub(super) returns: HashMap<NodeId, ReturnTarget>,
+    transition: Option<ModalTransition>,
     keys: HashMap<String, NodeId>,
     events: Vec<Event>,
     pub(super) visits: u64,
@@ -79,7 +118,96 @@ impl Renderer {
     }
 
     pub(super) fn eligible(&self, tree: &Tree, id: NodeId) -> bool {
-        tree.get(id).is_some_and(can_focus) && self.shown(tree, id)
+        tree.get(id).is_some_and(can_focus) && self.shown(tree, id) && self.in_focus_scope(tree, id)
+    }
+
+    /// The common no-layer path must not add an ancestor walk to traversal.
+    pub(super) fn in_focus_scope(&self, tree: &Tree, id: NodeId) -> bool {
+        self.layers.is_empty()
+            || self
+                .topmost_modal
+                .is_none_or(|modal| tree.get(id).is_some_and(|node| descendant_of(node, modal)))
+    }
+
+    /// Splice closing scopes before retiring their return records. The scope identity
+    /// survives destruction of the target itself, so out-of-order closes still restore.
+    pub(super) fn prepare_modal_focus(&mut self, tree: &Tree, previous: Option<NodeId>) {
+        let closing: Vec<_> = self
+            .focus
+            .returns
+            .keys()
+            .copied()
+            .filter(|id| self.layers.get(id) != Some(&true) || !self.shown(tree, *id))
+            .collect();
+        let mut closed = HashMap::with_capacity(closing.len());
+        for id in closing {
+            let returned = self
+                .focus
+                .returns
+                .remove(&id)
+                .unwrap_or_else(|| unreachable!("closing records were collected from the map"));
+            closed.insert(id, returned);
+        }
+        let mut resolved = HashMap::with_capacity(closed.len());
+        let restore = previous
+            .and_then(|id| closed.get(&id).or_else(|| self.focus.returns.get(&id)))
+            .copied()
+            .map(|returned| resolve_return(returned, &closed, &mut resolved));
+        for returned in self.focus.returns.values_mut() {
+            *returned = resolve_return(*returned, &closed, &mut resolved);
+        }
+        if previous == self.topmost_modal {
+            return;
+        }
+        self.focus.traversal = None;
+        self.focus.cancel_reveal();
+        let target = if let Some(modal) = self.topmost_modal {
+            // A newly exposed lower modal inherits the closing scope's return
+            // chain, rather than retaining focus inside that closed scope.
+            let returned = if previous.is_some_and(|id| !self.focus.returns.contains_key(&id)) {
+                restore.unwrap_or_else(|| {
+                    unreachable!("every previous topmost modal has a return record")
+                })
+            } else {
+                ReturnTarget {
+                    target: self.focus.target,
+                    scope: previous,
+                }
+            };
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.focus.returns.entry(modal)
+            {
+                entry.insert(returned);
+                None
+            } else {
+                restore.and_then(|returned| returned.target)
+            }
+        } else {
+            restore.and_then(|returned| returned.target)
+        };
+        self.focus.transition = Some(ModalTransition { returned: target });
+    }
+
+    /// Apply the prepared transition after all derived nodes are ready for restyling.
+    pub(super) fn settle_modal_focus(&mut self, tree: &Tree) {
+        let Some(ModalTransition { returned }) = self.focus.transition.take() else {
+            return;
+        };
+        let target = returned.filter(|id| self.eligible(tree, *id)).or_else(|| {
+            let root = tree.get(self.topmost_modal?)?;
+            let mut cursor = root;
+            loop {
+                if can_focus(cursor) {
+                    return Some(cursor.id());
+                }
+                cursor = next(cursor, root);
+                if cursor.id() == root.id() {
+                    return None;
+                }
+            }
+        });
+        self.change_focus(tree, target, self.focus.visible);
+        self.focus.reveal = target;
     }
 
     pub(super) fn validate_focus(&mut self, tree: &Tree) {
@@ -170,7 +298,7 @@ impl Renderer {
     }
 
     fn tab_from(&mut self, tree: &Tree, reverse: bool, start: Option<NodeId>) {
-        let root_id = self.nodes.get(self.root).id;
+        let root_id = self.topmost_modal.unwrap_or(self.nodes.get(self.root).id);
         let Some(root) = tree.get(root_id) else {
             unreachable!("surface root remains registered");
         };
@@ -205,7 +333,10 @@ impl Renderer {
         let Some(traversal) = self.focus.traversal else {
             return;
         };
-        if !self.shown(tree, traversal.list) || !self.traversal_valid(traversal) {
+        if !self.in_focus_scope(tree, traversal.list)
+            || !self.shown(tree, traversal.list)
+            || !self.traversal_valid(traversal)
+        {
             self.focus.traversal = None;
             return;
         }
@@ -428,12 +559,15 @@ impl Renderer {
 }
 
 fn next<'tree>(mut node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree> {
-    if !props(node).is_some_and(|props| props.hidden)
+    if !props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
         && let Some(child) = node.children().next()
     {
         return child;
     }
     loop {
+        if node.id() == root.id() {
+            return root;
+        }
         if let Some(sibling) = node.next_sibling() {
             return sibling;
         }
@@ -452,7 +586,7 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree>
     } else {
         return node.parent().unwrap_or(root);
     };
-    while !props(cursor).is_some_and(|props| props.hidden) {
+    while !props(cursor).is_some_and(|props| props.hidden || super::layer_closed(props)) {
         let Some(child) = cursor.children().next_back() else {
             break;
         };
@@ -462,7 +596,9 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree>
 }
 
 pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
-    role(node).is_some() && props(node).is_some_and(|props| props.focusable && !props.hidden)
+    role(node).is_some()
+        && props(node)
+            .is_some_and(|props| props.focusable && !props.hidden && !super::layer_closed(props))
 }
 
 /// Includes the ancestor itself, so reverse traversal stops before focusing the list.

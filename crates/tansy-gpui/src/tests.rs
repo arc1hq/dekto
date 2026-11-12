@@ -146,3 +146,4 @@ mod windowed_hostile;
 mod windowed_accessibility;
 
 mod modal;
+mod modal_focus;
