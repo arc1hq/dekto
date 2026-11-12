@@ -127,13 +127,25 @@ impl Reference {
 /// remembered byte count, all recomputed from scratch.
 fn check_store(index: &LogicalRows) {
     let store = &index.store;
-    assert_eq!(
-        store.capacity,
-        store.chunks.len().max(1).next_power_of_two()
-    );
+    assert!(store.capacity.is_power_of_two());
+    assert_eq!(store.slots.len(), store.capacity);
     assert_eq!(store.nodes.len(), store.capacity * 2);
+    assert!(
+        store.capacity <= 8 || store.occupied * 8 >= store.capacity,
+        "{} chunks on {} leaves",
+        store.occupied,
+        store.capacity
+    );
     let mut bytes = 0;
-    for (position, chunk) in store.chunks.iter().enumerate() {
+    let mut occupied = 0;
+    let mut previous: Option<&Chunk> = None;
+    for (position, slot) in store.slots.iter().enumerate() {
+        let leaf = store.nodes[store.capacity + position];
+        let Some(chunk) = slot else {
+            assert_eq!(leaf, Summary::default(), "stale empty leaf {position}");
+            continue;
+        };
+        occupied += 1;
         assert!(chunk.rows() > 0, "empty chunk at {position}");
         if let Chunk::Dense(rows) = chunk {
             assert!(rows.len() <= DENSE_ROWS);
@@ -148,26 +160,23 @@ fn check_store(index: &LogicalRows) {
                 }
             }
         }
-        if position > 0 {
-            match (&store.chunks[position - 1], chunk) {
-                (Chunk::Uniform { .. }, Chunk::Uniform { .. }) => {
-                    unreachable!("adjacent Uniform chunks at {position}")
-                }
-                (Chunk::Dense(left), Chunk::Dense(right)) => {
-                    assert!(
-                        left.len() + right.len() > DENSE_ROWS,
-                        "mergeable at {position}"
-                    );
-                }
-                _ => {}
+        match (previous, chunk) {
+            (Some(Chunk::Uniform { .. }), Chunk::Uniform { .. }) => {
+                unreachable!("adjacent Uniform chunks at {position}")
             }
+            (Some(Chunk::Dense(left)), Chunk::Dense(right)) => {
+                assert!(
+                    left.len() + right.len() > DENSE_ROWS,
+                    "mergeable at {position}"
+                );
+            }
+            _ => {}
         }
-        assert_eq!(store.nodes[store.capacity + position], chunk.summary());
+        assert_eq!(leaf, chunk.summary());
         bytes += chunk.remembered_bytes();
+        previous = Some(chunk);
     }
-    for position in store.chunks.len()..store.capacity {
-        assert_eq!(store.nodes[store.capacity + position], Summary::default());
-    }
+    assert_eq!(store.occupied, occupied);
     for cursor in 1..store.capacity {
         assert_eq!(
             store.nodes[cursor],
@@ -403,12 +412,12 @@ fn random_streams_over_a_million_rows_match_the_reference() {
 #[test]
 fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
     let heap = |index: &LogicalRows| {
-        index.store.chunks.capacity() * size_of::<Chunk>()
+        index.store.slots.capacity() * size_of::<Option<Chunk>>()
             + index.store.nodes.capacity() * size_of::<Summary>()
     };
     let one = LogicalRows::new(1, 40.0).unwrap_or_else(|_| unreachable!("valid"));
     let mut million = LogicalRows::new(1_000_000, 40.0).unwrap_or_else(|_| unreachable!("valid"));
-    assert_eq!(million.store.chunks.len(), 1);
+    assert_eq!(million.store.occupied, 1);
     assert_eq!(heap(&million), heap(&one));
     assert_eq!(million.remembered_bytes(), 0);
     // The model's middle splice: inserted rows merge into the surrounding run.
@@ -420,14 +429,14 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
         }]),
         Ok(1_000_004)
     );
-    assert_eq!(million.store.chunks.len(), 1);
+    assert_eq!(million.store.occupied, 1);
     assert_eq!(million.remembered_bytes(), 0);
-    assert!(million.store.chunks.capacity() <= 4);
+    assert!(million.store.slots.capacity() <= 4);
     assert_eq!(million.start(row(999_999), 0.0, 0.0), Ok(999_999.0 * 40.0));
     // Collapsing and restoring a row leaves no Dense chunk after the next pass.
     assert_eq!(million.set_collapsed(row(10), true), Ok(()));
     // The window [0, 64) starts the list: one Dense chunk, then the rest of the run.
-    assert_eq!(million.store.chunks.len(), 2);
+    assert_eq!(million.store.occupied, 2);
     assert_eq!(million.set_collapsed(row(10), false), Ok(()));
     assert_eq!(
         million.splice(&[Splice {
@@ -437,7 +446,7 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
         }]),
         Ok(1_000_005)
     );
-    assert_eq!(million.store.chunks.len(), 1);
+    assert_eq!(million.store.occupied, 1);
     assert_eq!(million.remembered_bytes(), 0);
 }
 
@@ -445,18 +454,18 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
 fn first_measurement_densifies_one_aligned_window() -> Result<(), LogicalRowsError> {
     let mut index = LogicalRows::new(1000, 10.0)?;
     index.set_extent(row(130), 25.0)?;
-    let rows: Vec<_> = index.store.chunks.iter().map(Chunk::rows).collect();
+    let rows: Vec<_> = index.store.chunks().map(Chunk::rows).collect();
     assert_eq!(rows, [128, 64, 808]);
-    let before = index.store.chunks.len();
+    let before = index.store.occupied;
     // A neighbour in the same window edits in place.
     let steps = counter(&CHUNK_STEPS);
     index.set_extent(row(191), 5.0)?;
     assert_eq!(counter(&CHUNK_STEPS), steps);
-    assert_eq!(index.store.chunks.len(), before);
+    assert_eq!(index.store.occupied, before);
     // A window clipped by the run's start, then one by the list's end.
     index.set_extent(row(0), 1.0)?;
     index.set_extent(row(999), 1.0)?;
-    let rows: Vec<_> = index.store.chunks.iter().map(Chunk::rows).collect();
+    let rows: Vec<_> = index.store.chunks().map(Chunk::rows).collect();
     assert_eq!(rows, [64, 64, 64, 768, 40]);
     // Windows align to absolute indices, so a run that starts mid-window clips.
     let mut shifted = LogicalRows::new(200, 10.0)?;
@@ -467,7 +476,7 @@ fn first_measurement_densifies_one_aligned_window() -> Result<(), LogicalRowsErr
         insert: 10,
     }])?;
     shifted.set_extent(row(150), 1.0)?;
-    let rows: Vec<_> = shifted.store.chunks.iter().map(Chunk::rows).collect();
+    let rows: Vec<_> = shifted.store.chunks().map(Chunk::rows).collect();
     assert_eq!(rows, [74, 64, 54, 18]);
     check_store(&shifted);
     // Row 0, rows 1..130 at the estimate, row 130, rows 131..191, then row 191.
@@ -485,7 +494,7 @@ fn splices_apply_in_running_coordinates_and_merge_neighbours() -> Result<(), Log
         index.set_extent(row(target), 1.0)?;
     }
     // Windows [0, 64) and [64, 100): adjacent, but 100 rows do not fit in one chunk.
-    assert_eq!(index.store.chunks.len(), 2);
+    assert_eq!(index.store.occupied, 2);
     // Prepend one row, then remove the old rows 64..100 (now 65..101): rows 10 and 11
     // shift to 11 and 12, and the second Dense chunk goes entirely.
     index.splice(&[
@@ -514,7 +523,7 @@ fn splices_apply_in_running_coordinates_and_merge_neighbours() -> Result<(), Log
         remove: 88,
         insert: 0,
     }])?;
-    let rows: Vec<_> = index.store.chunks.iter().map(Chunk::rows).collect();
+    let rows: Vec<_> = index.store.chunks().map(Chunk::rows).collect();
     assert_eq!(rows, [40]);
     assert_eq!(index.row_info(row(39))?.extent, 2.0);
     check_store(&index);
@@ -537,7 +546,7 @@ fn spread(chunks: u32) -> LogicalRows {
 #[test]
 fn a_commit_of_many_splices_is_one_linear_pass() -> Result<(), LogicalRowsError> {
     let mut index = spread(1024);
-    let chunks = index.store.chunks.len();
+    let chunks = index.store.occupied;
     assert_eq!(chunks, 2048);
     let mut random = Random(7);
     let splices = random_splices(&mut random, index.count(), 256);
@@ -567,8 +576,8 @@ fn a_commit_of_many_splices_is_one_linear_pass() -> Result<(), LogicalRowsError>
 #[test]
 fn seeks_and_queries_cost_log_chunks_plus_one_chunk() -> Result<(), LogicalRowsError> {
     let index = spread(4096);
-    let chunks = index.store.chunks.len();
-    let height = chunks.next_power_of_two().trailing_zeros() as usize;
+    let chunks = index.store.occupied;
+    let height = index.store.capacity.trailing_zeros() as usize;
     let total = index.total(1.0, 0.0, 0.0);
     let mut random = Random(11);
     for _ in 0..200 {
@@ -600,7 +609,7 @@ fn seeks_and_queries_cost_log_chunks_plus_one_chunk() -> Result<(), LogicalRowsE
 #[test]
 fn an_estimate_edit_touches_no_chunk() -> Result<(), LogicalRowsError> {
     let mut index = spread(512);
-    let chunks = format!("{:?}", index.store.chunks);
+    let chunks = format!("{:?}", index.store.slots);
     let nodes = index.store.nodes.clone();
     let target = row(index.count() - 1);
     let before = index.start(target, 0.0, 0.0)?;
@@ -618,7 +627,7 @@ fn an_estimate_edit_touches_no_chunk() -> Result<(), LogicalRowsError> {
         ),
         steps
     );
-    assert_eq!(format!("{:?}", index.store.chunks), chunks);
+    assert_eq!(format!("{:?}", index.store.slots), chunks);
     assert_eq!(index.store.nodes, nodes);
     let unknown_before = f64::from(target.0 - 512);
     assert_eq!(
@@ -674,7 +683,7 @@ fn cap_eviction_forgets_the_farthest_chunks_first() -> Result<(), LogicalRowsErr
     assert_eq!(index.enforce_cap(row(viewport), cap), 0);
     assert_eq!(index.enforce_cap(row(viewport), 0), 19 * per_chunk);
     assert_eq!(index.remembered_bytes(), per_chunk);
-    assert_eq!(index.store.chunks.len(), 2);
+    assert_eq!(index.store.occupied, 2);
     check_store(&index);
     Ok(())
 }
@@ -731,7 +740,7 @@ fn every_invalid_input_is_a_typed_error_and_changes_nothing() -> Result<(), Logi
     }
     let mut index = spread(4);
     index.set_collapsed(row(5), true)?;
-    let snapshot = format!("{:?}", index.store.chunks);
+    let snapshot = format!("{:?}", index.store.slots);
     let estimate = index.estimate();
     let count = index.count();
     let out = row(count);
@@ -799,7 +808,7 @@ fn every_invalid_input_is_a_typed_error_and_changes_nothing() -> Result<(), Logi
     for (splices, error) in cases {
         assert_eq!(index.splice(&splices), Err(error), "{splices:?}");
     }
-    assert_eq!(format!("{:?}", index.store.chunks), snapshot);
+    assert_eq!(format!("{:?}", index.store.slots), snapshot);
     assert_eq!(index.estimate().to_bits(), estimate.to_bits());
     assert_eq!(index.count(), count);
     // Boundary cases that are valid: removing up to the count, and an `at` equal to the
@@ -1261,7 +1270,7 @@ fn bulk_collapse_of_a_large_reservoir_has_linear_chunk_work() -> Result<(), Logi
     let before = counter(&CHUNK_STEPS);
     rows.set_collapsed_many((0..100_000).map(|row| (LogicalRow(row * 2), true)))?;
     assert_eq!(rows.visible_count(), 900_000);
-    assert!(rows.store.chunks.capacity() <= rows.store.chunks.len() * 2);
+    assert!(rows.store.slots.capacity() <= rows.store.occupied * 4);
     assert!(counter(&CHUNK_STEPS) - before < 1_000_000);
     Ok(())
 }
@@ -1507,5 +1516,217 @@ fn batched_first_measurements_of_many_rows_cost_one_linear_pass() -> Result<(), 
         work.push(chunks);
     }
     assert!(work[1] <= 4 * work[0] + 8, "{work:?} is not linear");
+    Ok(())
+}
+
+/// Chunk work on this thread so far: builder pushes and source takes, chunks the
+/// store moves, and leaves it scans.
+fn chunk_work() -> usize {
+    counter(&CHUNK_STEPS) + counter(&STORE_MOVES) + counter(&SLOT_STEPS)
+}
+
+/// `pairs` Dense windows of measured rows, each followed by a Uniform run of three
+/// windows, built directly so the setup costs one rebuild.
+fn sparse(pairs: u32) -> LogicalRows {
+    let chunks = (0..pairs)
+        .flat_map(|_| {
+            [
+                Chunk::Dense(DenseRows::new(
+                    vec![7.0; DENSE_ROWS as usize].into_boxed_slice(),
+                    vec![RowState::Measured; DENSE_ROWS as usize].into_boxed_slice(),
+                )),
+                Chunk::Uniform {
+                    count: 3 * DENSE_ROWS,
+                },
+            ]
+        })
+        .collect();
+    LogicalRows {
+        store: ChunkStore::new(chunks),
+        estimate: 10.0,
+    }
+}
+
+#[test]
+fn a_measurement_pass_touches_its_windows_not_every_chunk() -> Result<(), LogicalRowsError> {
+    let pairs = 6000;
+    let mut index = sparse(pairs);
+    let chunks = index.store.occupied;
+    assert!(chunks >= 10_000);
+    let (passes, per_pass) = (400_u32, 3_u32);
+    let before = chunk_work();
+    for pass in 0..passes {
+        // Three far-apart fresh windows per pass, each the middle of a Uniform run, so
+        // every one splits its run in three and the store must make room.
+        let edits: Vec<_> = [pass, pairs / 2 + pass, pairs - 1 - pass]
+            .into_iter()
+            .map(|pair| (row(pair * 4 * DENSE_ROWS + 2 * DENSE_ROWS + 5), 3.0))
+            .collect();
+        index.set_extents(&edits)?;
+    }
+    let work = chunk_work() - before;
+    check_store(&index);
+    assert_eq!(
+        index.store.occupied,
+        chunks + 2 * (passes * per_pass) as usize
+    );
+    // A merge pass per measurement pass would move every chunk: passes · C. The local
+    // edits' amortized O(log² C) moves stay far under a few hundred per window.
+    let budget = (passes * per_pass) as usize * 400;
+    assert!(work <= budget, "{work} chunk steps > {budget}");
+    assert!(budget * 8 < passes as usize * chunks);
+    for pair in [0, pairs / 2 + 7, pairs - 1] {
+        let measured = row(pair * 4 * DENSE_ROWS + 2 * DENSE_ROWS + 5);
+        assert_eq!(index.row_info(measured)?.extent, 3.0);
+        assert!(!index.row_info(row(measured.0 + 1))?.remembered);
+    }
+    let expected = f64::from(pairs) * (64.0 * 7.0 + 192.0 * 10.0)
+        - f64::from(passes * per_pass) * (10.0 - 3.0);
+    assert_eq!(index.total(0.0, 0.0, 0.0), expected);
+    Ok(())
+}
+
+#[test]
+fn far_jumps_with_prepends_between_passes_match_the_reference() -> Result<(), LogicalRowsError> {
+    let mut random = Random(0xc16);
+    let count = 200_000;
+    let mut index = LogicalRows::new(count, 40.0)?;
+    let mut reference = Reference::new(count, 40.0);
+    for step in 0..400 {
+        let current = index.count();
+        // Alternate between the two ends, one fresh window each.
+        let base = if step % 2 == 0 {
+            random.below(current / 8)
+        } else {
+            current - 1 - random.below(current / 8)
+        };
+        let window = base - base % DENSE_ROWS;
+        let mut rows: Vec<u32> = (0..=random.below(4))
+            .map(|_| (window + random.below(DENSE_ROWS)).min(current - 1))
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let edits: Vec<_> = rows
+            .iter()
+            .map(|&target| (row(target), random.pick(&EXTENTS)))
+            .collect();
+        index.set_extents(&edits)?;
+        for &(target, extent) in &edits {
+            reference.rows[target.0 as usize].measured = Some(extent as f32);
+        }
+        if step % 5 == 0 {
+            let target = row(random.below(current));
+            index.set_collapsed(target, true)?;
+            reference.rows[target.0 as usize].collapsed = true;
+        }
+        // A JS that prepends or trims the head between passes.
+        let splice = if step % 3 == 0 {
+            Splice {
+                at: 0,
+                remove: random.below(3),
+                insert: random.below(3) + 1,
+            }
+        } else {
+            Splice {
+                at: 0,
+                remove: 0,
+                insert: 1,
+            }
+        };
+        index.splice(&[splice])?;
+        reference.splice(&[splice]);
+        if step % 7 == 0 {
+            let cap = index.remembered_bytes() * 3 / 4;
+            index.enforce_cap(row(random.below(index.count())), cap);
+            assert!(index.remembered_bytes() <= cap || index.store.root().evictable == 0);
+            for (position, reference_row) in reference.rows.iter_mut().enumerate() {
+                if reference_row.measured.is_some()
+                    && !index.row_info(row(position as u32))?.remembered
+                {
+                    assert!(!reference_row.collapsed, "evicted a collapsed row");
+                    reference_row.measured = None;
+                }
+            }
+        }
+        if step % 40 == 0 {
+            check_store(&index);
+            verify(&index, &reference, &mut random);
+        }
+    }
+    check_store(&index);
+    verify(&index, &reference, &mut random);
+    Ok(())
+}
+
+#[test]
+fn a_million_row_scroll_through_plateaus_under_the_list_cap() -> Result<(), LogicalRowsError> {
+    let count = 1_000_000;
+    let mut index = LogicalRows::new(count, 40.0)?;
+    let per_chunk = DENSE_CHUNK_BYTES + 64 * DENSE_ROW_BYTES;
+    let per_pass = 48;
+    let mut plateau = None;
+    let mut evictions = 0;
+    let before = chunk_work();
+    let mut first = 0;
+    while first < count {
+        let end = (first + per_pass).min(count);
+        let edits: Vec<_> = (first..end)
+            .map(|target| (row(target), 10.0 + f64::from(target % 20)))
+            .collect();
+        index.set_extents(&edits)?;
+        let freed = index.enforce_cap(row(first), LIST_REMEMBERED_BYTES);
+        evictions += freed / per_chunk;
+        let bytes = index.remembered_bytes();
+        assert!(
+            bytes <= LIST_REMEMBERED_BYTES,
+            "{bytes} bytes at row {first}"
+        );
+        if freed > 0 {
+            // Whole 64-row windows go, so the list sits within one of the cap.
+            assert!(bytes + per_chunk > LIST_REMEMBERED_BYTES);
+            plateau.get_or_insert(first);
+        }
+        first = end;
+    }
+    let work = chunk_work() - before;
+    check_store(&index);
+    let plateau = plateau.unwrap_or_else(|| unreachable!("a million rows exceed the cap"));
+    let kept = LIST_REMEMBERED_BYTES / per_chunk;
+    assert_eq!(index.remembered_bytes(), kept * per_chunk);
+    // Eviction starts once the kept windows are measured, and forgets the rest.
+    assert!(plateau.abs_diff(kept as u32 * DENSE_ROWS) <= DENSE_ROWS);
+    assert_eq!(evictions, (count / DENSE_ROWS) as usize - kept);
+    // Far rows read the estimate again; the latest stay remembered.
+    assert_eq!(index.row_info(row(0))?.extent, 40.0);
+    let oldest_kept = count - kept as u32 * DENSE_ROWS;
+    assert!(!index.row_info(row(oldest_kept - 1))?.remembered);
+    assert!(index.row_info(row(oldest_kept))?.remembered);
+    assert_eq!(index.row_info(row(count - 1))?.extent, 10.0 + 19.0);
+    // Every window is densified once and forgotten once, each with amortized
+    // O(log² C) store moves: linear in the windows. A merge pass per measurement
+    // pass, or an eviction pass over every chunk, would cost passes · C.
+    let windows = (count / DENSE_ROWS) as usize;
+    let budget = windows * 1000;
+    assert!(work <= budget, "{work} chunk steps for {windows} windows");
+    let passes = count.div_ceil(per_pass) as usize;
+    assert!(budget * 8 < passes * kept);
+    Ok(())
+}
+
+#[test]
+fn a_local_rewrite_reaches_past_an_all_unknown_neighbour() -> Result<(), LogicalRowsError> {
+    let mut index = LogicalRows::new(1000, 10.0)?;
+    index.set_collapsed(row(70), true)?;
+    // Restoring edits in place and leaves an all-Unknown Dense window between runs.
+    index.set_collapsed(row(70), false)?;
+    let rows: Vec<_> = index.store.chunks().map(Chunk::rows).collect();
+    assert_eq!(rows, [64, 64, 872]);
+    // Densifying the next run rebuilds that window as Uniform, which then merges with
+    // the run before it too, as a whole rebuild would.
+    index.set_extent(row(300), 5.0)?;
+    let rows: Vec<_> = index.store.chunks().map(Chunk::rows).collect();
+    assert_eq!(rows, [256, 64, 680]);
+    check_store(&index);
+    assert_eq!(index.start(row(301), 0.0, 0.0)?, 300.0 * 10.0 + 5.0);
     Ok(())
 }

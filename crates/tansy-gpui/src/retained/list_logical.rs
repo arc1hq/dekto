@@ -23,6 +23,10 @@ pub(super) const SURFACE_REMEMBERED_BYTES: usize = 16 << 20;
 /// window of this many rows that holds it, so neighbouring measurements share it.
 const DENSE_ROWS: u32 = 64;
 
+/// A batch whose edits open at least one fresh window per this many chunks is applied
+/// in one merge pass; see [`LogicalRows::merge_pass`].
+const MERGE_PASS_RATIO: usize = 16;
+
 /// Remembered bytes charged per Dense chunk beyond its rows: the chunk record and its
 /// share of the summary tree (two nodes per leaf).
 const DENSE_CHUNK_BYTES: usize = size_of::<Chunk>() + 2 * size_of::<Summary>();
@@ -35,6 +39,8 @@ const DENSE_ROW_BYTES: usize = size_of::<f32>() + size_of::<RowState>();
 thread_local! {
     static TREE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHUNK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SLOT_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static STORE_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ROW_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HUNK_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static EXTENT_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -191,6 +197,9 @@ struct Summary {
     visible: u32,
     /// Visible rows that take the estimate.
     unknown: u32,
+    /// Dense chunks with no collapsed row: what eviction may forget. It fills the
+    /// padding after `unknown`, so the summary stays 24 bytes.
+    evictable: u32,
     /// Sum of the visible measured rows' extents.
     measured_sum: f64,
 }
@@ -201,6 +210,7 @@ impl Summary {
             rows: count,
             visible: count,
             unknown: count,
+            evictable: 0,
             measured_sum: 0.0,
         }
     }
@@ -210,6 +220,7 @@ impl Summary {
             rows: self.rows + right.rows,
             visible: self.visible + right.visible,
             unknown: self.unknown + right.unknown,
+            evictable: self.evictable + right.evictable,
             measured_sum: self.measured_sum + right.measured_sum,
         }
     }
@@ -278,6 +289,9 @@ impl DenseRows {
                 }
             }
         }
+        // Eviction may forget a chunk with no collapsed row; a collapsed row is state
+        // of a mounted row rather than a remembered extent.
+        summary.evictable = u32::from(summary.visible == summary.rows);
         self.summary = summary;
     }
 
@@ -288,10 +302,6 @@ impl DenseRows {
     /// Whether every row is Unknown, so the chunk says no more than a Uniform run.
     fn uninformative(&self) -> bool {
         self.summary.unknown == self.summary.rows
-    }
-
-    fn pinned(&self) -> bool {
-        self.summary.visible != self.summary.rows
     }
 
     // Callers pass offsets below `len`, from a located row or a bounded scan.
@@ -408,15 +418,10 @@ impl Chunk {
             Self::Dense(rows) => rows.remembered_bytes(),
         }
     }
-
-    /// Whether eviction may forget this chunk: Dense with no collapsed row, since a
-    /// collapsed row is state of a mounted row rather than a remembered extent.
-    fn evictable(&self) -> bool {
-        matches!(self, Self::Dense(rows) if !rows.pinned())
-    }
 }
 
-/// Position of a chunk in logical order; a distinct index space from logical rows.
+/// A leaf of the chunk store's summary tree, which holds one chunk or none; chunks
+/// are in logical order across leaves. A distinct index space from logical rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ChunkPosition(usize);
 
@@ -499,39 +504,82 @@ impl ChunkSource {
     }
 }
 
-/// The chunk vector and a complete binary summary tree over it, with chunk `k` at leaf
-/// `capacity + k`; slot zero and the leaves past the last chunk hold empty summaries.
-/// Every method keeps each leaf equal to its chunk's summary and each internal node
-/// equal to the combination of its children, recomputed rather than adjusted.
+/// An aligned run of leaves that is exactly one subtree: `first` is a multiple of
+/// `size`, `size` is a power of two, and the run ends at or before the capacity.
+#[derive(Clone, Copy, Debug)]
+struct Window {
+    first: usize,
+    size: usize,
+}
+
+impl Window {
+    fn slots(self) -> std::ops::Range<usize> {
+        self.first..self.first + self.size
+    }
+
+    /// The window of twice the size that holds this one.
+    fn parent(self) -> Self {
+        let size = self.size * 2;
+        Self {
+            first: self.first - self.first % size,
+            size,
+        }
+    }
+
+    /// The other half of [`Self::parent`].
+    fn sibling(self) -> Self {
+        Self {
+            first: self.first ^ self.size,
+            size: self.size,
+        }
+    }
+}
+
+/// Chunks in logical order on the leaves of a complete binary summary tree, with
+/// empty leaves between them (a packed-memory array): an edit that adds chunks moves
+/// only the chunks of one aligned window that still has room, instead of renumbering
+/// every later chunk and rebuilding the whole tree. Leaf `k` is `slots[k]` at tree
+/// node `capacity + k`; an empty leaf holds the empty summary, so descents by rows,
+/// visible rows or positive rows never end on one.
+///
+/// Every method keeps each leaf equal to its slot's summary and each internal node
+/// equal to the combination of its children, recomputed rather than adjusted, and
+/// keeps `occupied` and `remembered_bytes` equal to what the slots hold.
+///
+/// Density: a rebuild spreads n chunks over the smallest power of two of at least 2n
+/// leaves. A window of `size` leaves at height `h` of a tree of height `H` may hold
+/// at most `size - size·h / 4H` chunks, so the root fills to 3/4 before it grows, and
+/// a store that falls under 1/8 full shrinks. Adding a chunk costs amortized
+/// O(log² C) moves; growing and shrinking are O(C) rebuilds at most once per Ω(C)
+/// edits.
 #[derive(Clone, Debug)]
 struct ChunkStore {
-    chunks: Vec<Chunk>,
+    slots: Vec<Option<Chunk>>,
     nodes: Vec<Summary>,
     capacity: usize,
+    occupied: usize,
     remembered_bytes: usize,
 }
 
 impl ChunkStore {
-    // Leaves are written before the reverse pass, and every internal node's children
-    // lie below 2 * capacity.
-    #[allow(clippy::indexing_slicing)]
+    /// `chunks`, in order, spread evenly over at least twice as many leaves.
     fn new(chunks: Vec<Chunk>) -> Self {
-        let capacity = chunks.len().max(1).next_power_of_two();
-        let mut nodes = vec![Summary::default(); capacity * 2];
-        let mut remembered_bytes = 0;
-        for (position, chunk) in chunks.iter().enumerate() {
-            nodes[capacity + position] = chunk.summary();
-            remembered_bytes += chunk.remembered_bytes();
-        }
-        for cursor in (1..capacity).rev() {
-            nodes[cursor] = nodes[cursor * 2].combine(nodes[cursor * 2 + 1]);
-        }
-        Self {
-            chunks,
-            nodes,
+        let capacity = chunks.len().saturating_mul(2).max(1).next_power_of_two();
+        let mut store = Self {
+            slots: std::iter::repeat_with(|| None).take(capacity).collect(),
+            nodes: vec![Summary::default(); capacity * 2],
             capacity,
-            remembered_bytes,
-        }
+            occupied: 0,
+            remembered_bytes: 0,
+        };
+        store.lay_out(
+            Window {
+                first: 0,
+                size: capacity,
+            },
+            chunks,
+        );
+        store
     }
 
     // Cursors start at the root or a valid leaf and stay below 2 * capacity.
@@ -547,33 +595,324 @@ impl ChunkStore {
         self.node(1)
     }
 
-    // Positions come from a tree descent bounded by the chunk count.
-    #[allow(clippy::indexing_slicing)]
-    fn chunk(&self, position: ChunkPosition) -> &Chunk {
-        debug_assert!(position.0 < self.chunks.len());
-        &self.chunks[position.0]
+    /// The chunk at a leaf, or None for an empty leaf.
+    fn get(&self, position: ChunkPosition) -> Option<&Chunk> {
+        debug_assert!(position.0 < self.capacity);
+        self.slots.get(position.0).and_then(Option::as_ref)
     }
 
-    /// Changes one Dense chunk in place and recomputes its leaf-to-root path.
-    // Same position invariant as `chunk`; a leaf's ancestors are all in storage.
+    /// The chunk at an occupied leaf.
+    fn chunk(&self, position: ChunkPosition) -> &Chunk {
+        self.get(position).unwrap_or_else(|| {
+            unreachable!("descents by rows, visible rows or positive rows end on a chunk")
+        })
+    }
+
+    /// Recomputes every ancestor of tree node `cursor`.
+    // A node's ancestors are all in storage.
     #[allow(clippy::indexing_slicing)]
-    fn update_dense(&mut self, position: ChunkPosition, edit: impl FnOnce(&mut DenseRows)) {
-        let Chunk::Dense(rows) = &mut self.chunks[position.0] else {
-            unreachable!("callers densify before editing a row in place")
-        };
-        edit(rows);
-        let mut cursor = self.capacity + position.0;
-        self.nodes[cursor] = rows.summary;
+    fn update_ancestors(&mut self, mut cursor: usize) {
         while cursor > 1 {
             cursor /= 2;
             self.nodes[cursor] = self.nodes[cursor * 2].combine(self.nodes[cursor * 2 + 1]);
         }
     }
 
+    /// Changes one Dense chunk in place and recomputes its leaf-to-root path.
+    // Same position invariant as `chunk`; a leaf's node is in storage.
+    #[allow(clippy::indexing_slicing)]
+    fn update_dense(&mut self, position: ChunkPosition, edit: impl FnOnce(&mut DenseRows)) {
+        let Some(Chunk::Dense(rows)) = &mut self.slots[position.0] else {
+            unreachable!("callers densify before editing a row in place")
+        };
+        self.remembered_bytes -= rows.remembered_bytes();
+        edit(rows);
+        self.remembered_bytes += rows.remembered_bytes();
+        let cursor = self.capacity + position.0;
+        self.nodes[cursor] = rows.summary;
+        self.update_ancestors(cursor);
+    }
+
+    /// Empties a leaf without touching the tree; callers refill or clear it, with
+    /// [`Self::put`] or a window layout, before the store is read again.
+    // Positions come from descents, so they are leaves.
+    #[allow(clippy::indexing_slicing)]
+    fn take(&mut self, position: ChunkPosition) -> Option<Chunk> {
+        let chunk = self.slots[position.0].take()?;
+        self.occupied -= 1;
+        self.remembered_bytes -= chunk.remembered_bytes();
+        Some(chunk)
+    }
+
+    /// Fills an empty leaf with `chunk`, or leaves it empty, and recomputes its
+    /// leaf-to-root path.
+    // Same position invariant as `take`.
+    #[allow(clippy::indexing_slicing)]
+    fn put(&mut self, position: ChunkPosition, chunk: Option<Chunk>) {
+        #[cfg(test)]
+        count(&STORE_MOVES, 1);
+        debug_assert!(
+            self.slots[position.0].is_none(),
+            "callers take before they put"
+        );
+        let cursor = self.capacity + position.0;
+        self.nodes[cursor] = chunk.as_ref().map_or_else(Summary::default, Chunk::summary);
+        if let Some(chunk) = &chunk {
+            self.occupied += 1;
+            self.remembered_bytes += chunk.remembered_bytes();
+        }
+        self.slots[position.0] = chunk;
+        self.update_ancestors(cursor);
+    }
+
+    /// Spreads `chunks` evenly over an empty `window` and recomputes the window's
+    /// nodes and their ancestors: O(window + log C).
+    // Window slots and their tree nodes lie inside storage; see `Window`.
+    #[allow(clippy::indexing_slicing)]
+    fn lay_out(&mut self, window: Window, chunks: Vec<Chunk>) {
+        let placed = chunks.len();
+        debug_assert!(placed <= window.size);
+        debug_assert!(self.slots[window.slots()].iter().all(Option::is_none));
+        // Chunk `j` goes to leaf `first + floor(j · size / placed)`, stepped without a
+        // product so no width can overflow.
+        let step = window.size.checked_div(placed).unwrap_or(0);
+        let step_remainder = window.size.checked_rem(placed).unwrap_or(0);
+        let (mut offset, mut remainder) = (0, 0);
+        for chunk in chunks {
+            #[cfg(test)]
+            count(&STORE_MOVES, 1);
+            self.occupied += 1;
+            self.remembered_bytes += chunk.remembered_bytes();
+            self.slots[window.first + offset] = Some(chunk);
+            offset += step;
+            remainder += step_remainder;
+            if remainder >= placed {
+                offset += 1;
+                remainder -= placed;
+            }
+        }
+        #[cfg(test)]
+        count(&SLOT_STEPS, window.size);
+        for slot in window.slots() {
+            self.nodes[self.capacity + slot] = self.slots[slot]
+                .as_ref()
+                .map_or_else(Summary::default, Chunk::summary);
+        }
+        let (mut first, mut width) = (self.capacity + window.first, window.size);
+        while width > 1 {
+            first /= 2;
+            width /= 2;
+            for cursor in first..first + width {
+                self.nodes[cursor] = self.nodes[cursor * 2].combine(self.nodes[cursor * 2 + 1]);
+            }
+        }
+        self.update_ancestors(first);
+    }
+
+    /// Chunks of `window` in order, taken out, with `run` in place of the empty leaf
+    /// `position` when it lies inside. The window's tree nodes are left stale for a
+    /// following [`Self::lay_out`] or rebuild.
+    // Window slots lie inside storage.
+    #[allow(clippy::indexing_slicing)]
+    fn drain(&mut self, window: Window, position: ChunkPosition, run: Vec<Chunk>) -> Vec<Chunk> {
+        let mut chunks = Vec::with_capacity(window.size.min(self.occupied + run.len()));
+        let mut run = Some(run);
+        #[cfg(test)]
+        count(&SLOT_STEPS, window.size);
+        for slot in window.slots() {
+            if slot == position.0 {
+                chunks.extend(run.take().into_iter().flatten());
+            }
+            if let Some(chunk) = self.take(ChunkPosition(slot)) {
+                #[cfg(test)]
+                count(&STORE_MOVES, 1);
+                chunks.push(chunk);
+            }
+        }
+        chunks.extend(run.into_iter().flatten());
+        chunks
+    }
+
+    /// Chunks the store holds, in order, leaving it empty.
     fn take_chunks(&mut self) -> Vec<Chunk> {
-        let chunks = std::mem::take(&mut self.chunks);
+        let everything = Window {
+            first: 0,
+            size: self.capacity,
+        };
+        let chunks = self.drain(everything, ChunkPosition(self.capacity), Vec::new());
         *self = Self::new(Vec::new());
         chunks
+    }
+
+    /// Occupied leaves of `window`.
+    fn occupied_in(&self, window: Window) -> usize {
+        #[cfg(test)]
+        count(&SLOT_STEPS, window.size);
+        self.slots
+            .get(window.slots())
+            .unwrap_or_else(|| unreachable!("windows lie inside the leaves"))
+            .iter()
+            .filter(|slot| slot.is_some())
+            .count()
+    }
+
+    /// Most chunks `window`, at `height` levels above the leaves, may hold.
+    fn room(&self, window: Window, height: usize) -> usize {
+        let tree_height = self.capacity.trailing_zeros() as usize;
+        if tree_height == 0 {
+            window.size
+        } else {
+            window.size - window.size * height / (4 * tree_height)
+        }
+    }
+
+    /// Puts `run`, at least two chunks, in order at the empty leaf `position`: the
+    /// smallest window around it with room for them is laid out again, or, when even
+    /// the root is too full, the store is rebuilt larger.
+    fn insert_run(&mut self, position: ChunkPosition, run: Vec<Chunk>) {
+        debug_assert!(run.len() >= 2 && self.get(position).is_none());
+        let mut window = Window {
+            first: position.0,
+            size: 1,
+        };
+        let (mut held, mut height) = (0, 0);
+        loop {
+            if held + run.len() <= self.room(window, height) {
+                let chunks = self.drain(window, position, run);
+                self.lay_out(window, chunks);
+                return;
+            }
+            if window.size >= self.capacity {
+                break;
+            }
+            held += self.occupied_in(window.sibling());
+            window = window.parent();
+            height += 1;
+        }
+        let chunks = self.drain(window, position, run);
+        *self = Self::new(chunks);
+    }
+
+    /// Replaces the chunks at `positions` (ascending occupied leaves with no chunk
+    /// between consecutive ones) by `rebuild` of them, in order. Chunks beyond the
+    /// leaves freed are inserted at the last one; a store left under 1/8 full is
+    /// rebuilt smaller.
+    fn rewrite(
+        &mut self,
+        positions: &[ChunkPosition],
+        rebuild: impl FnOnce(Vec<Chunk>) -> Vec<Chunk>,
+    ) {
+        let taken = positions
+            .iter()
+            .map(|&position| {
+                self.take(position)
+                    .unwrap_or_else(|| unreachable!("rewritten leaves hold chunks"))
+            })
+            .collect();
+        let mut chunks = rebuild(taken);
+        let Some((&last, leading)) = positions.split_last() else {
+            unreachable!("a rewrite names at least one chunk")
+        };
+        if chunks.len() > positions.len() {
+            let run = chunks.split_off(leading.len());
+            for (&position, chunk) in leading.iter().zip(chunks) {
+                self.put(position, Some(chunk));
+            }
+            self.insert_run(last, run);
+            return;
+        }
+        let mut chunks = chunks.into_iter();
+        for &position in positions {
+            self.put(position, chunks.next());
+        }
+        if self.capacity > 8 && self.occupied * 8 < self.capacity {
+            let everything = self.take_chunks();
+            *self = Self::new(everything);
+        }
+    }
+
+    /// Nearest leaf strictly after (or before) `position` whose summary is `wanted`,
+    /// in O(log C) node visits. `wanted` must hold for a node whenever it holds for
+    /// one of its children.
+    fn neighbor(
+        &self,
+        position: ChunkPosition,
+        after: bool,
+        wanted: impl Fn(Summary) -> bool,
+    ) -> Option<ChunkPosition> {
+        let mut cursor = self.capacity + position.0;
+        while cursor > 1 {
+            let sibling = cursor ^ 1;
+            if (sibling > cursor) == after && wanted(self.node(sibling)) {
+                cursor = sibling;
+                while cursor < self.capacity {
+                    let preferred = cursor * 2 + usize::from(!after);
+                    cursor = if wanted(self.node(preferred)) {
+                        preferred
+                    } else {
+                        preferred ^ 1
+                    };
+                }
+                return Some(ChunkPosition(cursor - self.capacity));
+            }
+            cursor /= 2;
+        }
+        None
+    }
+
+    /// First (or last) leaf whose summary is `wanted`, under the same condition as
+    /// [`Self::neighbor`], in O(log C) node visits.
+    fn edge(&self, first: bool, wanted: impl Fn(Summary) -> bool) -> Option<ChunkPosition> {
+        if !wanted(self.root()) {
+            return None;
+        }
+        let mut cursor = 1;
+        while cursor < self.capacity {
+            let preferred = cursor * 2 + usize::from(!first);
+            cursor = if wanted(self.node(preferred)) {
+                preferred
+            } else {
+                preferred ^ 1
+            };
+        }
+        Some(ChunkPosition(cursor - self.capacity))
+    }
+
+    /// Rows in every leaf before `position`.
+    fn rows_before(&self, position: ChunkPosition) -> u32 {
+        let mut cursor = self.capacity + position.0;
+        let mut rows = 0;
+        while cursor > 1 {
+            if cursor & 1 == 1 {
+                rows += self.node(cursor - 1).rows;
+            }
+            cursor /= 2;
+        }
+        rows
+    }
+
+    /// Occupied chunks in order, for structural tests.
+    #[cfg(test)]
+    fn chunks(&self) -> impl Iterator<Item = &Chunk> {
+        self.slots.iter().flatten()
+    }
+}
+
+/// Distinct aligned 64-row windows that a sorted batch's edits open in Uniform runs.
+#[derive(Clone, Copy, Debug, Default)]
+struct FreshWindows {
+    windows: usize,
+    last: Option<u32>,
+}
+
+impl FreshWindows {
+    /// Notes an edit of `row`, which lies in `chunk`; rows arrive ascending.
+    fn note(&mut self, row: LogicalRow, chunk: &Chunk) {
+        let window = row.0 / DENSE_ROWS;
+        if matches!(chunk, Chunk::Uniform { .. }) && self.last != Some(window) {
+            self.windows += 1;
+            self.last = Some(window);
+        }
     }
 }
 
@@ -591,10 +930,13 @@ struct Located {
 /// visible row, collapsed rows take neither space nor gap, and `total` alone caps.
 ///
 /// Costs, for C chunks and S splices: queries O(log C + 64); a measurement or collapse
-/// in a Dense chunk O(64 + log C) and the first one in a Uniform run O(C), which
-/// `set_extents` and `set_collapsed_many` pay once per batch rather than per row; a commit's
-/// splices O(C + S·64); an estimate change O(1); a cap enforcement O(C). C stays
-/// O(remembered rows / 64 + live splice points + 1).
+/// in a Dense chunk O(64 + log C), and the first one in a Uniform run O(64 + log C)
+/// plus an amortized O(log² C) insertion into the store, so a measurement pass that
+/// opens k windows is O(k (64 + log² C)) amortized and independent of C; a batch that
+/// opens C / 16 windows or more takes one O(C + 64k) merge pass instead. A commit's
+/// splices are one O(C + S·64) merge pass; an estimate change O(1); a cap enforcement
+/// that forgets e chunks O(e log C) amortized. C stays O(remembered rows / 64 + live
+/// splice points + 1).
 #[derive(Clone, Debug)]
 pub(super) struct LogicalRows {
     store: ChunkStore,
@@ -852,17 +1194,41 @@ impl LogicalRows {
             }
         }
         let position = ChunkPosition(cursor - self.store.capacity);
-        if position.0 >= self.store.chunks.len() {
-            return None;
+        if self.store.get(position).is_none()
+            && let Some(found) = self.seek_previous(position, offset, gap, padding_start)
+        {
+            return Some(found);
         }
         let base = self.base(before, gap, padding_start);
         if let Some(within) = self.seek_in_chunk(position, base, offset, gap) {
             return Some(LogicalRow(before.rows + within));
         }
         // The chunk's charged interval ended in a gap or zero rows; rounding between
-        // its row walk and its summary can land here too.
+        // its row walk and its summary can land here too. So can an empty leaf: every
+        // leaf before it was passed, so the answer is the next positive row.
         let (next, rows_before) = self.positive_chunk(position, true)?;
         Some(LogicalRow(rows_before + self.edge_positive(next, true)))
+    }
+
+    /// Seek within the last chunk before the empty leaf `position`. The descent passed
+    /// it by its summary, which can round below the end its row walk gives, so it is
+    /// checked by that walk, placed as `start` and `end` place it, before the search
+    /// moves on.
+    fn seek_previous(
+        &self,
+        position: ChunkPosition,
+        offset: f64,
+        gap: f64,
+        padding_start: f64,
+    ) -> Option<LogicalRow> {
+        let previous = self
+            .store
+            .neighbor(position, false, |summary| summary.rows > 0)?;
+        let located = self.locate(LogicalRow(self.store.rows_before(previous)));
+        debug_assert_eq!(located.position, previous);
+        let base = self.base(located.before, gap, padding_start);
+        let within = self.seek_in_chunk(previous, base, offset, gap)?;
+        Some(LogicalRow(located.before.rows + within))
     }
 
     fn seek_in_chunk(
@@ -872,7 +1238,7 @@ impl LogicalRows {
         offset: f64,
         gap: f64,
     ) -> Option<u32> {
-        match self.store.chunk(position) {
+        match self.store.get(position)? {
             Chunk::Uniform { count: rows } => {
                 if self.estimate <= 0.0 {
                     return None;
@@ -915,38 +1281,10 @@ impl LogicalRows {
     /// the rows before it. O(log C).
     fn positive_chunk(&self, position: ChunkPosition, after: bool) -> Option<(ChunkPosition, u32)> {
         let estimate = self.estimate;
-        let mut cursor = self.store.capacity + position.0;
-        while cursor > 1 {
-            let sibling = cursor ^ 1;
-            if (sibling > cursor) == after && self.store.node(sibling).positive(estimate) {
-                cursor = sibling;
-                while cursor < self.store.capacity {
-                    let preferred = cursor * 2 + usize::from(!after);
-                    cursor = if self.store.node(preferred).positive(estimate) {
-                        preferred
-                    } else {
-                        preferred ^ 1
-                    };
-                }
-                let found = ChunkPosition(cursor - self.store.capacity);
-                return Some((found, self.rows_before(cursor)));
-            }
-            cursor /= 2;
-        }
-        None
-    }
-
-    /// Rows in every leaf before tree `leaf`.
-    fn rows_before(&self, leaf: usize) -> u32 {
-        let mut cursor = leaf;
-        let mut rows = 0;
-        while cursor > 1 {
-            if cursor & 1 == 1 {
-                rows += self.store.node(cursor - 1).rows;
-            }
-            cursor /= 2;
-        }
-        rows
+        let found = self
+            .store
+            .neighbor(position, after, |summary| summary.positive(estimate))?;
+        Some((found, self.store.rows_before(found)))
     }
 
     /// Offset of the first (or last) positive row of a chunk known to have one.
@@ -1019,21 +1357,11 @@ impl LogicalRows {
     /// Last positive row, in O(log C + 64).
     pub(super) fn last_positive(&self) -> Option<LogicalRow> {
         let estimate = self.estimate;
-        if !self.store.root().positive(estimate) {
-            return None;
-        }
-        let mut cursor = 1;
-        while cursor < self.store.capacity {
-            let right = cursor * 2 + 1;
-            cursor = if self.store.node(right).positive(estimate) {
-                right
-            } else {
-                right - 1
-            };
-        }
-        let position = ChunkPosition(cursor - self.store.capacity);
+        let position = self
+            .store
+            .edge(false, |summary| summary.positive(estimate))?;
         Some(LogicalRow(
-            self.rows_before(cursor) + self.edge_positive(position, false),
+            self.store.rows_before(position) + self.edge_positive(position, false),
         ))
     }
 
@@ -1059,70 +1387,86 @@ impl LogicalRows {
 
     /// Collapses (a mounted row became hidden) or restores `row`. Restoring brings
     /// back its remembered extent, or the estimate if it has none.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the renderer batches collapse edits with set_collapsed_many"
+        )
+    )]
     pub(super) fn set_collapsed(
         &mut self,
         row: LogicalRow,
         collapsed: bool,
     ) -> Result<(), LogicalRowsError> {
         self.check_row(row)?;
-        let located = self.locate(row);
-        let (state, remembered) = self.located_row(located);
+        self.collapse_row(row, collapsed);
+        Ok(())
+    }
+
+    /// [`Self::set_collapsed`] of a row below the count.
+    fn collapse_row(&mut self, row: LogicalRow, collapsed: bool) {
+        let (state, remembered) = self.located_row(self.locate(row));
         if state.visible() != collapsed {
-            return Ok(());
+            return;
         }
         self.edit_row(
             row,
             |state| RowState::with(state.measured(), collapsed),
             remembered,
         );
-        Ok(())
     }
 
-    /// Applies sorted, distinct collapse edits atomically in O(C + 64M) chunk
-    /// work, avoiding one whole-index rebuild per newly collapsed row. Queries to
-    /// discard unchanged edits cost O(M log C); empty edits keep storage untouched.
+    /// Applies sorted, distinct collapse edits atomically: validation and discarding
+    /// unchanged edits cost O(M log C) and empty edits keep storage untouched. The
+    /// changed rows then apply one by one, or in one merge pass when they open many
+    /// windows; see [`Self::merge_pass`].
     pub(super) fn set_collapsed_many(
         &mut self,
         edits: impl IntoIterator<Item = (LogicalRow, bool)>,
     ) -> Result<(), LogicalRowsError> {
         let mut previous = None;
         let mut changed = Vec::new();
+        let mut fresh = FreshWindows::default();
         for (row, collapsed) in edits {
             self.check_row(row)?;
             if previous.is_some_and(|previous| previous >= row.0) {
                 return Err(LogicalRowsError::CollapseNotAscending);
             }
             previous = Some(row.0);
-            if self.row_info(row)?.visible == collapsed {
+            let located = self.locate(row);
+            if self.located_row(located).0.visible() == collapsed {
                 changed.push((row, collapsed));
+                fresh.note(row, self.store.chunk(located.position));
             }
         }
-        if changed.is_empty() {
-            return Ok(());
+        if changed.len() > 1 && self.merge_pass(fresh) {
+            self.edit_windows(changed, |state, extent, collapsed| {
+                (RowState::with(state.measured(), collapsed), extent)
+            });
+        } else {
+            for (row, collapsed) in changed {
+                self.collapse_row(row, collapsed);
+            }
         }
-        if let [(row, collapsed)] = changed.as_slice() {
-            return self.set_collapsed(*row, *collapsed);
-        }
-        self.edit_windows(changed, |state, extent, collapsed| {
-            (RowState::with(state.measured(), collapsed), extent)
-        });
         Ok(())
     }
 
     /// Remembers one measurement pass's extents, each rounded to f32 as `set_extent`
     /// rounds, keeping every row's collapse state. `extents` name distinct rows in
-    /// ascending order; every edit is validated before anything changes. When each row
-    /// already lies in a Dense chunk the edits apply in place, O(k (64 + log C)) for k
-    /// edits; otherwise one merge pass densifies every touched 64-row window, O(C +
-    /// 64k). Either way a pass costs at most one rebuild, so measuring M rows first in
-    /// order costs O(C + 64M), not one O(C) rebuild per newly touched window.
+    /// ascending order; every edit is validated before anything changes. Edits apply
+    /// one by one: O(64 + log C) in a Dense chunk, and the first in a Uniform run
+    /// densifies its 64-row window locally, O(64 + log C) plus the store's amortized
+    /// O(log² C) insertion. A pass that opens k windows thus costs O(k (64 + log² C))
+    /// amortized, independent of C, unless k is a sixteenth of C or more, when one
+    /// O(C + 64k) = O(64k) merge pass replaces it; see [`Self::merge_pass`].
     pub(super) fn set_extents(
         &mut self,
         extents: &[(LogicalRow, f64)],
     ) -> Result<(), LogicalRowsError> {
         let mut previous = None;
         let mut edits = Vec::with_capacity(extents.len());
-        let mut in_place = true;
+        let mut fresh = FreshWindows::default();
         for &(row, extent) in extents {
             self.check_row(row)?;
             if previous.is_some_and(|previous| previous >= row.0) {
@@ -1130,20 +1474,30 @@ impl LogicalRows {
             }
             previous = Some(row.0);
             edits.push((row, to_f32(valid_extent(extent)?)));
-            in_place &= matches!(self.store.chunk(self.locate(row).position), Chunk::Dense(_));
+            fresh.note(row, self.store.chunk(self.locate(row).position));
         }
         #[cfg(test)]
         count(&EXTENT_PASSES, 1);
-        if in_place {
-            for (row, extent) in edits {
-                self.edit_row(row, |state| RowState::with(true, !state.visible()), extent);
-            }
-        } else {
+        if self.merge_pass(fresh) {
             self.edit_windows(edits, |state, _, extent| {
                 (RowState::with(true, !state.visible()), extent)
             });
+        } else {
+            for (row, extent) in edits {
+                self.edit_row(row, |state| RowState::with(true, !state.visible()), extent);
+            }
         }
         Ok(())
+    }
+
+    /// Whether a batch that opens `fresh` windows in Uniform runs should rebuild in
+    /// one merge pass instead of densifying each window locally. The pass costs O(C +
+    /// 64k) for k windows, which is O(64k) once k is at least C / 16; below that the
+    /// local edits' O(k log² C) is the cheaper bound and does not grow with C. Tests
+    /// that measure thousands of fresh rows in one pass rely on the merge pass's
+    /// linear chunk work.
+    fn merge_pass(&self, fresh: FreshWindows) -> bool {
+        fresh.windows > 0 && fresh.windows.saturating_mul(MERGE_PASS_RATIO) >= self.store.occupied
     }
 
     /// One merge pass over the chunks that rewrites the aligned 64-row window of every
@@ -1225,22 +1579,53 @@ impl LogicalRows {
         }
     }
 
-    /// Rebuilds with the chunk at `position` replaced by `pieces`, in O(C).
-    fn replace(&mut self, position: ChunkPosition, pieces: [Chunk; 3]) {
-        let old = self.store.take_chunks();
-        let mut builder = ChunkBuilder::with_capacity(old.len() + 2);
-        let mut pieces = Some(pieces);
-        for (index, chunk) in old.into_iter().enumerate() {
-            if index == position.0 {
-                for piece in pieces.take().into_iter().flatten() {
-                    builder.push(piece);
+    /// Replaces the chunk at `position` by `pieces` and normalizes them against the
+    /// chunks around it, with the result a whole rebuild would give around them, in
+    /// O(log C + 64) plus the store's amortized O(log² C) insertion. In a normalized
+    /// store only the replaced chunk's two neighbours can merge with the pieces. An
+    /// all-Unknown Dense chunk that an in-place edit left behind becomes Uniform when
+    /// it is rebuilt and may then merge one chunk further, so the run also takes in
+    /// each next neighbour while it and the run's end are both uninformative.
+    fn replace(&mut self, position: ChunkPosition, pieces: impl IntoIterator<Item = Chunk>) {
+        let mut before = self.run_side(position, false);
+        let after = self.run_side(position, true);
+        let replaced = before.len();
+        before.reverse();
+        before.push(position);
+        before.extend(after);
+        self.store.rewrite(&before, |chunks| {
+            let mut builder = ChunkBuilder::with_capacity(chunks.len() + 2);
+            let mut pieces = Some(pieces);
+            for (index, chunk) in chunks.into_iter().enumerate() {
+                if index == replaced {
+                    for piece in pieces.take().into_iter().flatten() {
+                        builder.push(piece);
+                    }
+                } else {
+                    builder.push(chunk);
                 }
-            } else {
-                builder.push(chunk);
             }
+            builder.chunks
+        });
+    }
+
+    /// Chunks after (or before) `position` that a rewrite of it must take in, nearest
+    /// first; see [`Self::replace`].
+    fn run_side(&self, position: ChunkPosition, after: bool) -> Vec<ChunkPosition> {
+        let informative = |position| match self.store.chunk(position) {
+            Chunk::Uniform { .. } => false,
+            Chunk::Dense(rows) => !rows.uninformative(),
+        };
+        let mut side = Vec::new();
+        let mut edge = position;
+        while let Some(next) = self.store.neighbor(edge, after, |summary| summary.rows > 0) {
+            if !side.is_empty() && (informative(edge) || informative(next)) {
+                break;
+            }
+            side.push(next);
+            edge = next;
         }
-        debug_assert!(pieces.is_none(), "the replaced chunk exists");
-        self.store = ChunkStore::new(builder.chunks);
+        side
     }
 
     /// Applies one commit's splices in a single merge pass, then rebuilds the tree
@@ -1337,65 +1722,31 @@ impl LogicalRows {
     /// Forgets whole Dense chunks, farthest from `viewport` first, until the remembered
     /// bytes are at most `cap`; their rows take the estimate again. Chunks holding a
     /// collapsed row are kept, since that is state of a mounted row. Returns the bytes
-    /// freed. O(C): farthest chunks are always at one of the two ends of what remains.
+    /// freed. The farthest chunks are always the first and last evictable ones, which
+    /// the summary tree finds in O(log C), and each is forgotten by a local rewrite, so
+    /// evicting e chunks costs O(e log C) amortized rather than a pass over C.
     pub(super) fn enforce_cap(&mut self, viewport: LogicalRow, cap: usize) -> usize {
         let before = self.remembered_bytes();
-        if before <= cap {
-            return 0;
-        }
-        let chunks = &self.store.chunks;
-        let mut evict = vec![false; chunks.len()];
-        let mut bytes = before;
-        let (mut left, mut right) = (0, chunks.len());
-        let (mut left_start, mut right_end) = (0, self.count());
-        // Every index passed below lies in `left..right`, a subrange of the chunks.
-        let chunk = |index: usize| {
-            chunks
-                .get(index)
-                .unwrap_or_else(|| unreachable!("eviction cursors stay inside the chunks"))
-        };
-        let rows = |index: usize| chunk(index).rows();
-        let evictable = |index: usize| chunk(index).evictable();
-        while bytes > cap {
-            while left < right && !evictable(left) {
-                left_start += rows(left);
-                left += 1;
-            }
-            while right > left && !evictable(right - 1) {
-                right_end -= rows(right - 1);
-                right -= 1;
-            }
-            if left >= right {
+        let evictable = |summary: Summary| summary.evictable > 0;
+        while self.remembered_bytes() > cap {
+            let (Some(left), Some(right)) = (
+                self.store.edge(true, evictable),
+                self.store.edge(false, evictable),
+            ) else {
                 break;
-            }
-            let left_distance = distance(left_start, left_start + rows(left), viewport.0);
-            let right_distance = distance(right_end - rows(right - 1), right_end, viewport.0);
-            let chosen = if left_distance >= right_distance {
-                left_start += rows(left);
-                left += 1;
-                left - 1
+            };
+            let span = |position| {
+                let start = self.store.rows_before(position);
+                distance(start, start + self.store.chunk(position).rows(), viewport.0)
+            };
+            let chosen = if span(left) >= span(right) {
+                left
             } else {
-                right_end -= rows(right - 1);
-                right -= 1;
                 right
             };
-            bytes -= chunk(chosen).remembered_bytes();
-            *evict
-                .get_mut(chosen)
-                .unwrap_or_else(|| unreachable!("one eviction flag per chunk")) = true;
+            let rows = self.store.chunk(chosen).rows();
+            self.replace(chosen, [Chunk::Uniform { count: rows }]);
         }
-        let old = self.store.take_chunks();
-        let mut builder = ChunkBuilder::with_capacity(old.len());
-        for (chunk, evicted) in old.into_iter().zip(evict) {
-            builder.push(if evicted {
-                Chunk::Uniform {
-                    count: chunk.rows(),
-                }
-            } else {
-                chunk
-            });
-        }
-        self.store = ChunkStore::new(builder.chunks);
         before - self.remembered_bytes()
     }
 }

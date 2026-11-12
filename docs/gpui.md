@@ -593,6 +593,18 @@ consume those relative placements. Indicator ratios also stay f64 until their
 viewport-relative geometry is narrowed. Ordinary ScrollView geometry retains
 its Taffy f32 content limit.
 
+A windowed list's logical rows (`retained/list_logical.rs`) are run-length chunks
+on the leaves of one summary tree, with empty leaves between chunks (a
+packed-memory array). The first measurement in a never-measured run densifies
+its 64-row window by a local rewrite of that chunk and its two neighbours. Only one
+small aligned window of leaves moves to make room, so a measurement pass that opens k
+windows costs O(k (64 + log² C)) amortized for C chunks, whatever C is. Cap
+eviction finds the first and last evictable chunks through the tree and forgets
+them the same way. Two cases still rebuild the whole store in O(C): a batch that
+opens at least C / 16 windows, which is O(64k) anyway, and every commit with
+splices. A JS that prepends on every commit therefore pays one O(C) pass per
+commit, never one per measurement pass. Nothing here depends on GPUI.
+
 ### 14. Windowed-list range requests leave the frame through `App::defer`
 
 Native `list_range` requests are computed once per drawn frame from final geometry,

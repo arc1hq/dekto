@@ -723,6 +723,13 @@ impl Renderer {
         self.list_indices.contains_key(&id)
     }
 
+    /// Bytes windowed list `id` remembers for measured extents and collapsed rows, as
+    /// charged against its cap; `None` when `id` has no windowed state. O(1).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn remembered_bytes(&self, id: NodeId) -> Option<usize> {
+        Some(self.windowed_lists.get(&id)?.rows.remembered_bytes())
+    }
+
     /// Window state of list `id` after the latest frame; `None` when `id` has no
     /// realized list state. Counting measured rows costs O(rows); test support only.
     #[cfg(any(test, feature = "test-support"))]

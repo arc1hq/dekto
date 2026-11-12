@@ -287,6 +287,14 @@ impl Headless {
         })
     }
 
+    /// Bytes windowed list `list` remembers for measured extents after the latest
+    /// frame, as charged against its 4 MiB cap, or `None` when `list` is not a
+    /// realized windowed list. O(1).
+    pub fn list_remembered_bytes(&mut self, list: NodeId) -> Option<usize> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.remembered_bytes(list))
+    }
+
     /// Returns the already registered native root.
     #[must_use]
     pub fn root(&self) -> NodeId {

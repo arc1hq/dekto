@@ -2019,7 +2019,7 @@ fn windowed_held(rows: u32, measured: bool) -> Result<WindowedMetrics> {
 
 /// Scroll-through: one window flings one viewport per frame from the top to the end
 /// of a measured list, measuring every row it passes. Early and late frames are timed
-/// apart, because each measurement pass merges over every remembered chunk. The
+/// apart, so a cost that grows with the remembered chunks shows as a gap. The
 /// content length at the end is printed beside the style and estimate totals.
 fn windowed_scroll_through(rows: u32) -> Result<WindowedMetrics> {
     let mut metrics = WindowedMetrics::default();
@@ -2032,6 +2032,10 @@ fn windowed_scroll_through(rows: u32) -> Result<WindowedMetrics> {
     let mut steps = 0;
     let mut samples = Vec::new();
     let mut lengths = Vec::new();
+    // Remembered bytes after each settled step: the largest seen, and per eighth of
+    // the run, so a plateau under the 4 MiB list cap shows in the report.
+    let mut remembered_max = 0;
+    let mut remembered = Vec::new();
     let started = Instant::now();
     loop {
         let before = bench.window.frames();
@@ -2048,8 +2052,14 @@ fn windowed_scroll_through(rows: u32) -> Result<WindowedMetrics> {
         metrics.wheel_frames += 1;
         bench.settle(&mut metrics)?;
         steps += 1;
+        let bytes = bench
+            .window
+            .list_remembered_bytes(list)
+            .ok_or("windowed list has no remembered state")?;
+        remembered_max = remembered_max.max(bytes);
         if steps % (limit / 8).max(1) == 0 {
             lengths.push(format!("{steps}:{:.0}", bench.offset(0)?));
+            remembered.push(format!("{steps}:{bytes}"));
         }
         if steps > limit {
             return Err("scroll-through never reached the end".into());
@@ -2084,9 +2094,10 @@ fn windowed_scroll_through(rows: u32) -> Result<WindowedMetrics> {
         return Err("the scrolled-through list still requests frames".into());
     }
     metrics.extra = format!(
-        "steps={steps} offsets={} wall_s={:.1} content_pt={length:.1} styled_rows_pt={styled:.1} estimated_pt={total_estimated:.1} settled",
+        "steps={steps} offsets={} wall_s={:.1} content_pt={length:.1} styled_rows_pt={styled:.1} estimated_pt={total_estimated:.1} remembered_max={remembered_max} remembered={} settled",
         lengths.join("/"),
-        elapsed.as_secs_f64()
+        elapsed.as_secs_f64(),
+        remembered.join("/")
     );
     bench.finish(&mut metrics);
     Ok(metrics)
