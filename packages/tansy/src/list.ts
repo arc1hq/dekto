@@ -21,7 +21,12 @@ import {
   MAX_LIST_COUNT,
 } from "./protocol.js";
 import type { HostProps, ListRangeRequest, ListRows } from "./shadow-tree.js";
-import { MAX_LAYOUT_POINTS, type StyleInput, type ViewStyle } from "./style.js";
+import {
+  MAX_LAYOUT_POINTS,
+  type StyleInput,
+  StyleSheet,
+  type ViewStyle,
+} from "./style.js";
 
 /** FlatList-shaped API with opt-in bounded React mounting. */
 interface ListCommonProps<T> {
@@ -81,6 +86,12 @@ function measurement(value: number, name: string, positive: boolean): void {
       `${name} must be finite, ${positive ? "greater than" : "at least"} 0 and at most ${MAX_LAYOUT_POINTS}`,
     );
 }
+
+// A row wrapper lays its children out along the list's axis, as React Native's
+// horizontal cells do, so a SectionList item separator sharing its item's wrapper
+// sits beside the item. Vertical wrappers keep the default column and no style, so
+// their ops are unchanged. One registered object normalizes once for every row.
+const rowStyles = StyleSheet.create({ horizontal: { flexDirection: "row" } });
 
 /** Rows a windowed List mounts before native asks for any, as in React Native. */
 const DEFAULT_INITIAL_NUM_TO_RENDER = 10;
@@ -154,6 +165,7 @@ function renderList<T>(
   const keys =
     process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;
   if (rowsState) list.windowed = true;
+  const rowProps = props.horizontal ? { style: rowStyles.horizontal } : {};
   const renderRow = (item: T, index: number): ReactNode => {
     const key = props.source.keyAt(index);
     if (process.env.NODE_ENV !== "production" && keys) {
@@ -163,7 +175,7 @@ function renderList<T>(
     }
     return createElement(
       "View",
-      { ...props.getItemAccessibility?.(item, index), key },
+      { ...rowProps, ...props.getItemAccessibility?.(item, index), key },
       props.renderItem({ item, index }),
     );
   };

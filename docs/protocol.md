@@ -336,13 +336,25 @@ viewport remain in Tab order and may hold focus, but cannot be revealed or draw 
 focus ring.
 JS `List` takes readonly data, renderItem({item,index}), keyExtractor(item,index),
 exactly one of itemExtent or estimatedItemExtent, optional horizontal, overscan (points), style and hidden. It emits
-one list View with scroll none and one keyed host View wrapper per item.
+one list View with scroll none and one keyed host View wrapper per item. A wrapper
+lays its children out along the list's axis, as React Native's horizontal cells do: in
+a horizontal list every wrapper carries the one shared style `flexDirection: "row"`,
+and in a vertical list wrappers carry no style and keep the default column. Inside a
+row, children therefore take their own main-axis size and, unless they set
+`alignSelf`, stretch across the list, on either axis (`flexGrow: 1` fills a fixed
+row). Switching `horizontal` patches each mounted wrapper's style once, together with
+the `list` patch, and creates no node.
 `List.stickyHeaderIndices` declares sorted unique sticky item indices. `SectionList`
 accepts immutable keyed sections and emits header boundaries, items, optional footers
 and leading/trailing section separator decoration rows. Item separators share the
-preceding item wrapper. Headers default to sticky and carry the header accessibility
-role, including null-rendered boundaries. Fixed `itemExtent` sizes every logical row,
-including decorations; use `estimatedItemExtent` for mixed heights. A windowed list
+preceding item wrapper, so a separator follows its item along the list's axis (below
+it in a vertical list, after it in a horizontal one) without an extra host node per
+row. The wrapper is the row: a fixed `itemExtent` covers the item and its separator
+together, and a measured list measures the wrapper, so the separator's extent is part
+of its item's row on both axes. Headers default to sticky and carry the header
+accessibility role, including null-rendered boundaries. Fixed `itemExtent` sizes
+every logical row, including decorations; use `estimatedItemExtent` for mixed
+heights. A windowed list
 (SectionList or `List.stickyHeaderIndices`) also mounts, as one extra one-row run, the
 row that governs the leading edge at the start of each nonempty mounted range: the
 last header or sticky item at or before that start, none when it is a nonsticky

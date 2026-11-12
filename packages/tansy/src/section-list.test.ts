@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { IndexedList, List } from "./list.js";
 import { diffRows } from "./list-diff.js";
+import type { Batch, Op } from "./protocol.js";
 import {
   type Section,
   sectionIndex,
@@ -358,4 +359,88 @@ test("per-section key extractors win, with development item-key validation scope
   expect(() =>
     IndexedList({ source: local, itemExtent: 20, renderItem: () => null }),
   ).not.toThrow();
+});
+
+/** The list's row wrappers in creation order, with their created style and child count. */
+function rowWrappers(batches: readonly Batch[]) {
+  const ops = batches.flatMap((batch) => batch.ops);
+  const created = new Map<number, Op & { op: "create" }>();
+  for (const op of ops) if (op.op === "create") created.set(op.id, op);
+  const list = [...created.values()].find(
+    (op) => "view" in op.kind && op.kind.view.list !== undefined,
+  );
+  if (list === undefined) throw new Error("Missing list View");
+  const childCount = (parent: number) =>
+    ops.filter((op) => op.op === "append" && op.parent === parent).length;
+  return ops.flatMap((op) => {
+    if ((op.op !== "append" && op.op !== "insert") || op.parent !== list.id)
+      return [];
+    const create = created.get(op.child);
+    if (create === undefined || !("view" in create.kind))
+      throw new Error(`Row ${op.child} is not a created View`);
+    return [
+      {
+        id: op.child,
+        style: create.kind.view.style,
+        children: childCount(op.child),
+      },
+    ];
+  });
+}
+
+test("horizontal rows lay out their content, item separators included, along the list's axis", () => {
+  for (const options of [
+    { estimatedItemExtent: 20 },
+    { itemExtent: 20 },
+    { estimatedItemExtent: 20, windowed: true },
+  ]) {
+    const app = runtime();
+    app.show(sections, { ...options, horizontal: true });
+    if ("windowed" in options) app.request(3, 15);
+    const rows = rowWrappers(app.batches);
+    expect(rows).toHaveLength(15);
+    for (const row of rows) expect(row.style).toEqual({ direction: "row" });
+    // The separator stays in the preceding item's wrapper: no extra host node.
+    expect(rows[2]?.children).toBe(2);
+    expect(JSON.stringify(app.batches)).toContain("x/y");
+    expect(JSON.stringify(app.batches)).toContain("accessible:a:0:x");
+  }
+  const vertical = runtime();
+  vertical.show(sections, { estimatedItemExtent: 20 });
+  for (const row of rowWrappers(vertical.batches))
+    expect(row.style).toBeUndefined();
+  const list = runtime();
+  list.list(["a", "b"], { itemExtent: 20, horizontal: true });
+  expect(rowWrappers(list.batches).map((row) => row.style)).toEqual([
+    { direction: "row" },
+    { direction: "row" },
+  ]);
+});
+
+test("switching horizontal patches each row wrapper once and creates nothing", () => {
+  const app = runtime();
+  const options = { estimatedItemExtent: 20 };
+  app.show(sections, options);
+  const rows = rowWrappers(app.batches).map((row) => row.id);
+  for (const horizontal of [true, false]) {
+    const before = app.batches.length;
+    app.show(sections, { ...options, horizontal });
+    expect(app.batches).toHaveLength(before + 1);
+    const ops = app.batches[before]?.ops ?? [];
+    expect(ops.every((op) => op.op === "patch")).toBe(true);
+    const patched = ops.flatMap((op) => (op.op === "patch" ? [op.id] : []));
+    expect(new Set(patched).size).toBe(patched.length);
+    const ascending = (left: number, right: number) => left - right;
+    expect(patched.filter((id) => id !== 65536).sort(ascending)).toEqual(
+      [...rows].sort(ascending),
+    );
+    for (const op of ops)
+      if (op.op === "patch" && op.id !== 65536)
+        expect(op.props).toEqual({
+          style: horizontal ? { set: { direction: "row" } } : "reset",
+        });
+    // An unchanged render sends nothing.
+    app.show(sections, { ...options, horizontal });
+    expect(app.batches).toHaveLength(before + 1);
+  }
 });

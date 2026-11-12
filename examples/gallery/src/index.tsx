@@ -1128,6 +1128,15 @@ function SectionItemSeparator(): ReactNode {
   );
 }
 
+/** A horizontal list's row wrapper is a row, so its separator is a vertical line. */
+function SectionColumnSeparator(): ReactNode {
+  return (
+    <View
+      style={{ width: SECTION_SEPARATOR_EXTENT, backgroundColor: "#dee2e6" }}
+    />
+  );
+}
+
 /** Press counters survive rows leaving the mounted window. */
 type PressCounts = ReadonlyMap<string, number>;
 
@@ -1286,11 +1295,9 @@ function SectionListSection(): ReactNode {
             >{`End of section ${section.key}`}</Text>
           </View>
         )}
-        // A separator shares its item's column wrapper, so in a horizontal list it
-        // would stack under the item; only the vertical list draws them.
-        {...(horizontal
-          ? {}
-          : { ItemSeparatorComponent: SectionItemSeparator })}
+        ItemSeparatorComponent={
+          horizontal ? SectionColumnSeparator : SectionItemSeparator
+        }
         renderItem={({ item, section }) => {
           const label = `Section ${section.key} item ${item + 1}`;
           const key = `${section.key}.${item}`;
