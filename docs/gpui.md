@@ -833,3 +833,27 @@ rebuilds from the tree as before. A focused slider inside an unrealized list row
 published by `lists.rs` with its role but without numeric values or adjust actions.
 Real VoiceOver adjustment has not been exercised; the headless tests call the
 listener body.
+
+## Native sticky boundary queries (SEC-4)
+
+`retained/list_sticky.rs` builds `StickyIndex` in O(H) space/time from validated
+v23 `ListMetadata`, reusing `list_logical::LogicalRow`. Sorted header boundaries
+(including nonsticky headers) and sticky item markers form one interval index;
+decorations form no boundaries. `active` selects the predecessor only if sticky,
+while `next_boundary` selects the strict successor, including hidden boundaries.
+Every query and per-marker `set_drawable` update is O(log H). `drawable_active`
+checks exactly one governing marker: collapsed/zero-extent boundaries terminate
+previous intervals without drawing or searching backward through hidden sections.
+Unknown/unmounted markers default to drawable for later placeholder realization.
+On metadata replacement, rebuild and replay known collapse/zero-extent states;
+restore drawable state when a marker becomes positive and uncollapsed.
+
+`non_item_rank` counts all headers/decorations before a logical row; `item_rank`
+returns a distinct `ItemRank`, counting sticky items as items. These are declared
+ranks including hidden rows; visible accessibility ranks still require collapse
+summaries in the accessibility stage. The pure `sticky_origin` function computes
+`min(max(start - offset, 0), next_start - offset - extent)` in f64, with no successor
+represented by positive infinity. S5 must supply geometry, synchronize drawable
+state, realize the active row/placeholder, and invalidate placement on metadata,
+marker or extent changes. This module alone changes no layout, paint, input,
+focus or accessibility behavior.

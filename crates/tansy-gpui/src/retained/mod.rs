@@ -33,6 +33,9 @@ mod list_anchor;
 mod list_binding;
 mod list_index;
 mod list_logical;
+// SEC-4 exposes queries for the subsequent sticky realization stage (S5).
+#[allow(dead_code)]
+mod list_sticky;
 mod nodes;
 mod paint;
 mod scroll;
