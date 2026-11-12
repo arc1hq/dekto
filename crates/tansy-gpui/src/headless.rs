@@ -909,3 +909,83 @@ mod scale_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+impl Headless {
+    /// Applies a batch and dispatches input inside the same outer update, before draw.
+    pub(crate) fn blocking_test_before_paint(
+        &mut self,
+        batch: tansy_core::Batch,
+        key: Option<&str>,
+        release_before_paint: bool,
+        press_before_commit: bool,
+    ) -> Result<(), tansy_core::ApplyError> {
+        use gpui::InputEvent;
+        self.context.update(|window, cx| {
+            let before = self.view.read(cx).renderer.frames();
+            let down = gpui::MouseDownEvent {
+                position: gpui::point(gpui::px(10.0), gpui::px(10.0)),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            if press_before_commit {
+                window.dispatch_event(down.clone().to_platform_input(), cx);
+            }
+            self.view
+                .update(cx, |surface, cx| surface.apply(batch, cx))?;
+            assert_eq!(self.view.read(cx).renderer.frames(), before);
+            let committed_focus = self.view.read(cx).renderer.blocking_test_focus_target();
+            if let Some(key) = key {
+                window.dispatch_event(
+                    gpui::KeyDownEvent {
+                        keystroke: gpui::Keystroke {
+                            key: key.to_owned(),
+                            ..Default::default()
+                        },
+                        is_held: false,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            } else {
+                let position = gpui::point(gpui::px(10.0), gpui::px(10.0));
+                if !press_before_commit {
+                    window.dispatch_event(down.to_platform_input(), cx);
+                }
+                if release_before_paint {
+                    window.dispatch_event(
+                        gpui::MouseUpEvent {
+                            position,
+                            button: gpui::MouseButton::Left,
+                            modifiers: gpui::Modifiers::default(),
+                            click_count: 1,
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                }
+            }
+            let after = self.view.read(cx).renderer.frames();
+            if key.is_none() {
+                assert_eq!(after, before);
+            }
+            let renderer = &self.view.read(cx).renderer;
+            if !press_before_commit || release_before_paint {
+                assert!(renderer.pressed().is_empty());
+            }
+            if key.is_none() {
+                assert_eq!(renderer.blocking_test_focus_target(), committed_focus);
+            }
+            Ok(())
+        })
+    }
+
+    /// Reads native focus without drawing a frame.
+    pub(crate) fn blocking_test_focus(&mut self) -> Option<NodeId> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.blocking_test_focus_target())
+    }
+}

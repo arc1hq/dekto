@@ -315,6 +315,11 @@ pub(crate) struct Renderer {
     layers: HashMap<NodeId, bool>,
     /// Last shown open layer in root child order, refreshed only by relevant commits.
     topmost_blocking: Option<NodeId>,
+    /// Scope represented by the last completed paint, independent of later commits.
+    painted_blocking: Option<NodeId>,
+    pointer_consumed: bool,
+    /// Root child order of popover layers, rebuilt only on relevant commits.
+    layer_order: HashMap<NodeId, usize>,
     popovers: HashMap<NodeId, popover::State>,
     /// Openings awaiting their first drawn frame, in commit/root order.
     pending_show: Vec<NodeId>,
@@ -391,6 +396,9 @@ impl Renderer {
             root: root_slot,
             layers: HashMap::new(),
             topmost_blocking: None,
+            painted_blocking: None,
+            pointer_consumed: false,
+            layer_order: HashMap::new(),
             popovers: HashMap::new(),
             pending_show: Vec::new(),
             restyle: Vec::new(),
@@ -447,6 +455,17 @@ impl Renderer {
         let previous = std::mem::take(&mut self.layers);
         let previous_popovers = std::mem::take(&mut self.popovers);
         self.topmost_blocking = None;
+        self.layer_order.clear();
+        for (order, child) in live(tree, self.nodes.get(self.root).id)
+            .children()
+            .enumerate()
+        {
+            if props(child).is_some_and(|props| {
+                matches!(props.layer.as_deref(), Some(tansy_core::Layer::Popover(_)))
+            }) {
+                self.layer_order.insert(child.id(), order);
+            }
+        }
         for child in live(tree, self.nodes.get(self.root).id).children() {
             let Some(props) = props(child) else {
                 unreachable!("core root children are styled elements");
@@ -457,6 +476,7 @@ impl Renderer {
                     self.nodes.get(self.root).id,
                     child.id(),
                     declaration.anchor,
+                    |layer| self.anchor_layer_valid(child.id(), layer),
                 );
                 if !valid
                     && previous_popovers
@@ -516,8 +536,22 @@ impl Renderer {
             .retain(|id| self.layers.get(id) == Some(&true) && !self.popovers.contains_key(id));
     }
 
-    /// Consumes popover padding and outside presses before composition or focus changes.
+    /// Takes the consumed-down marker so its matching release cannot activate.
+    pub(crate) fn take_consumed_pointer(&mut self) -> bool {
+        std::mem::take(&mut self.pointer_consumed)
+    }
+
+    /// Rejects release activation outside the currently committed blocking layer.
+    pub(crate) fn in_pointer_scope(&self, tree: &Tree, id: NodeId) -> bool {
+        self.in_focus_scope(tree, id)
+    }
+
+    /// Consumes unpainted blocking scopes and popover padding/outside presses before focus.
     pub(crate) fn consume_popover_press(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
+        if self.topmost_blocking.is_some() && self.topmost_blocking != self.painted_blocking {
+            self.pointer_consumed = true;
+            return true;
+        }
         if self.popovers.is_empty() {
             return false;
         }
@@ -1731,4 +1765,12 @@ fn scroll_axes(props: &Props) -> Scroll {
 
 fn layer_closed(props: &Props) -> bool {
     matches!(props.layer.as_deref(), Some(tansy_core::Layer::Modal(modal)) if !modal.open)
+}
+
+#[cfg(test)]
+impl Renderer {
+    /// Reads the current focus identity for prepaint input regression tests.
+    pub(crate) fn blocking_test_focus_target(&self) -> Option<tansy_core::NodeId> {
+        self.focus.target
+    }
 }

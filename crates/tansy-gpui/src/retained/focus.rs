@@ -443,7 +443,13 @@ impl Renderer {
         {
             return false;
         }
-        let mut cursor = hit.and_then(|id| tree.get(id));
+        let Some(hit) = hit
+            .and_then(|id| tree.get(id))
+            .filter(|node| descendant_of(*node, menu))
+        else {
+            return false;
+        };
+        let mut cursor = Some(hit);
         let mut target = Some(menu).filter(|id| self.eligible(tree, *id));
         while let Some(node) = cursor {
             if !descendant_of(node, menu) {

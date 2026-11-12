@@ -429,10 +429,15 @@ impl Surface {
         position: Point<Pixels>,
         primary: bool,
     ) -> (Option<(Event, EventCallback)>, bool) {
-        let release = self.renderer.release(&self.tree, position, primary);
+        let consumed = self.renderer.take_consumed_pointer();
+        let release = self
+            .renderer
+            .release(&self.tree, position, primary && !consumed);
         let press = release
             .target
-            .filter(|&node| self.deliverable(node))
+            .filter(|&node| {
+                self.deliverable(node) && self.renderer.in_pointer_scope(&self.tree, node)
+            })
             .map(|node| {
                 (
                     Event {

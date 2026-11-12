@@ -31,6 +31,7 @@ pub(super) fn valid_anchor(
     root: NodeId,
     popover: NodeId,
     anchor: PopoverAnchor,
+    layer_valid: impl Fn(NodeId) -> bool,
 ) -> bool {
     let PopoverAnchor::Node(anchor) = anchor else {
         return true;
@@ -44,7 +45,8 @@ pub(super) fn valid_anchor(
     for _ in 0..256 {
         #[cfg(test)]
         VALIDATION_STEPS.with(|steps| steps.set(steps.get() + 1));
-        if node.id() == popover
+        if !layer_valid(node.id())
+            || node.id() == popover
             || props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
         {
             return false;
@@ -62,19 +64,47 @@ pub(super) fn valid_anchor(
 }
 
 impl Renderer {
+    /// Earlier popovers must already be valid: their own anchors may have failed.
+    pub(super) fn anchor_layer_valid(&self, popover: NodeId, layer: NodeId) -> bool {
+        let Some(order) = self.layer_order.get(&layer) else {
+            return true;
+        };
+        let own = self
+            .layer_order
+            .get(&popover)
+            .unwrap_or_else(|| unreachable!("anchor validation visits registered rooted popovers"));
+        order < own
+            && self
+                .popovers
+                .get(&layer)
+                .unwrap_or_else(|| unreachable!("earlier popovers are validated before later ones"))
+                .valid
+    }
+
     /// Posts close only for valid-to-invalid transitions after an applied batch.
     pub(super) fn validate_popovers(&mut self, tree: &Tree) {
         let root = self.nodes.get(self.root).id;
         let previous = self.topmost_blocking;
-        for (id, state) in &mut self.popovers {
-            let valid = valid_anchor(tree, root, *id, state.declaration.anchor);
+        let mut ordered: Vec<_> = self.popovers.keys().copied().collect();
+        ordered.sort_unstable_by_key(|id| self.layer_order.get(id).copied());
+        for id in ordered {
+            let state = self
+                .popovers
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("ordered IDs come from popovers"));
+            let valid = valid_anchor(tree, root, id, state.declaration.anchor, |layer| {
+                self.anchor_layer_valid(id, layer)
+            });
             if state.valid && !valid {
                 self.focus.post(tansy_core::Event {
-                    node: *id,
+                    node: id,
                     kind: tansy_core::EventKind::RequestClose,
                 });
             }
-            state.valid = valid;
+            self.popovers
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("ordered IDs come from popovers"))
+                .valid = valid;
         }
         self.topmost_blocking = super::live(tree, root)
             .children()

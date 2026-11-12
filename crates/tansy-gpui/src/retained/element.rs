@@ -113,6 +113,7 @@ impl Element for SurfaceElement {
             let fill = crate::style::color(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
+            renderer.painted_blocking = renderer.topmost_blocking;
             renderer.count_a11y_listeners(&targets);
             // The platform text handler exists only while a TextInput is focused. Its
             // element bounds are the field's content box; a field culled this frame

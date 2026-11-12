@@ -2033,3 +2033,32 @@ numbers. Consumer and production-surface tests cover these policies and estimate
 list rows. This verifies modeled publication and pinned adapter source, not live
 AX attributes, VoiceOver speech or update announcements; those remain a live
 acceptance gate. No component, animation, native control state or new action is added.
+
+## Committed menu scope and ordered anchors (MENU-FIX2)
+
+The element records the blocking scope represented by each completed paint.
+Pointer-down consumes input when a committed blocking layer differs from that
+painted scope, before composition, focus or pressed handling. Its release is
+consumed too; no light dismissal is guessed from stale geometry. Surface release
+also checks current scope, so a background press begun before opening cannot
+activate through a new popover or modal. GPUI's pinned key dispatcher already
+draws a dirty window before key routing; Down and Escape retain that behavior.
+
+Anchor validation now rejects anchors inside the same or a later popover layer,
+and inside an earlier invalid popover. A commit builds a layer-order lookup once;
+each anchor still uses at most 256 ancestor steps with constant-time lookups.
+Validation proceeds in layer order so invalidity propagates forward without
+recursive anchor walks. Mutual anchors therefore invalidate both layers, post
+one request_close each per transition, and stop scheduling width continuations.
+A later submenu anchored inside an earlier valid menu still matches its width.
+These rules supersede MENU-S2's allowance for anchors in later popover layers.
+
+Real pointer movement changes menu highlight only if the actual topmost hit
+belongs to the menu subtree. A closing modal can still block its restored menu;
+moving across that occluded menu preserves the restored item. Once the exit
+deadline passes, pointer-follow resumes, including the layer fallback over padding.
+
+Production headless regressions exercise input in the same outer GPUI update as
+apply, with frame counters proving pointer dispatch precedes paint, and fake-clock
+modal exits. Cycle and valid-submenu tests count continuation callbacks after
+settling. No per-node paint record, JS scheduling or wire declaration changed.

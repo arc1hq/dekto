@@ -800,12 +800,19 @@ No new op, error code or Startup shape is introduced. Popovers have no animation
 `show` and `dismiss` remain modal-only. Native places the content-sized box against
 its anchor, flipping and snapping inside the window. Missing, detached, foreign-root,
 root, hidden, self/subtree anchors and anchors inside a closed (`open: false`) modal
-are invalid. Native checks at most 256 ancestor steps per popover per relevant
+are invalid. Anchors inside the same or a later popover layer are invalid too;
+anchors inside an earlier invalid popover are invalid. A later popover may anchor
+inside an earlier valid one. Native checks at most 256 ancestor steps per popover per relevant
 batch. Invalid anchors paint and block nothing and request close once per new/valid-to-invalid transition.
 
 The topmost blocking layer is the last shown open modal or valid popover in layer
 paint order. Only that popover blocks pointer and wheel input across the window,
 including when its valid anchor has never painted and no box can yet be placed.
+Before a newly committed topmost blocking layer (popover or modal) has a painted
+hit frame representing that scope, pointer-down and its matching release are
+consumed without Press, pressed state, focus change or `request_close`: inside/outside
+is not yet known. Release also revalidates the current blocking scope, so a press
+begun before opening cannot activate the content it now blocks.
 Any button press-down outside its placed box posts one `request_close` and is
 consumed before composition, focus or pressed-state handling; release activates
 nothing below, including the trigger. Pressing padding does nothing. Outside hover
@@ -934,8 +941,10 @@ Native focus and keyboard behavior follows these rules.
   extends a non-empty, unexpired buffer, otherwise activates as below; Enter retains
   activation below. A pointer move at the last stored position does nothing: it
   recomputes neither hover nor menu focus. Real pointer movement inside the placed
-  box focuses the innermost focusable hit ancestor with focus-visible, or the focusable
-  layer over padding/separators. Leaving preserves focus. Layout re-hover does not
+  box changes highlight only when the actual topmost hit belongs to that menu's
+  layer: it focuses the innermost focusable hit ancestor with focus-visible, or the
+  focusable layer over padding/separators. An occluding layer preserves the menu's
+  current highlight, including during modal exit. Leaving preserves focus. Layout re-hover does not
   move focus. One item boundary crossing emits at most one blur/focus pair. Closing
   restores the saved trigger through the return chain; a menu above a dialog
   returns focus scope to that dialog. All navigation works while JS is blocked.
