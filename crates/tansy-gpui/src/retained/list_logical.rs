@@ -27,12 +27,21 @@ const DENSE_ROWS: u32 = 64;
 /// in one merge pass; see [`LogicalRows::merge_pass`].
 const MERGE_PASS_RATIO: usize = 16;
 
-/// Remembered bytes charged per Dense chunk beyond its rows: the chunk record and its
-/// share of the summary tree (two nodes per leaf).
-const DENSE_CHUNK_BYTES: usize = size_of::<Chunk>() + 2 * size_of::<Summary>();
+/// Bytes one leaf of the chunk store allocates: its slot and its two summary-tree
+/// nodes (`nodes` holds two per leaf). Chunks live inline in their slots.
+const LEAF_BYTES: usize = size_of::<Option<Chunk>>() + 2 * size_of::<Summary>();
 
-/// Remembered bytes charged per Dense row: its extent and its state.
+/// Heap bytes of one Dense row: its extent and its state, each in a boxed slice of
+/// exactly the chunk's length.
 const DENSE_ROW_BYTES: usize = size_of::<f32>() + size_of::<RowState>();
+
+/// Leaves charged per chunk at least, as `RESERVED_LEAVES / RESERVED_PER` = 8/3: the
+/// leaves per chunk right after the store grows, so a growth never raises the charge;
+/// see [`ChunkStore::charged_bytes`].
+const RESERVED_LEAVES: usize = 8;
+
+/// Denominator of the reserved leaves per chunk; see [`RESERVED_LEAVES`].
+const RESERVED_PER: usize = 3;
 
 // Per-thread, so parallel tests cannot see each other's work.
 #[cfg(test)]
@@ -44,6 +53,7 @@ thread_local! {
     static ROW_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HUNK_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static EXTENT_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Chunk steps and `set_extents` calls on this test thread so far, for renderer tests.
@@ -53,6 +63,12 @@ pub(super) fn work_counters() -> (usize, usize) {
         CHUNK_STEPS.with(std::cell::Cell::get),
         EXTENT_PASSES.with(std::cell::Cell::get),
     )
+}
+
+/// Whole-index snapshots taken on this test thread so far, for renderer tests.
+#[cfg(test)]
+pub(super) fn snapshot_count() -> usize {
+    SNAPSHOTS.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
@@ -349,8 +365,9 @@ impl DenseRows {
         )
     }
 
-    fn remembered_bytes(&self) -> usize {
-        DENSE_CHUNK_BYTES + self.states.len() * DENSE_ROW_BYTES
+    /// Heap bytes of the rows; the chunk record itself lives in a store leaf.
+    fn heap_bytes(&self) -> usize {
+        self.states.len() * DENSE_ROW_BYTES
     }
 
     /// Start and layout extent of each row in order from `base`. Seek, start and end
@@ -412,10 +429,10 @@ impl Chunk {
         }
     }
 
-    fn remembered_bytes(&self) -> usize {
+    fn heap_bytes(&self) -> usize {
         match self {
             Self::Uniform { .. } => 0,
-            Self::Dense(rows) => rows.remembered_bytes(),
+            Self::Dense(rows) => rows.heap_bytes(),
         }
     }
 }
@@ -544,7 +561,8 @@ impl Window {
 ///
 /// Every method keeps each leaf equal to its slot's summary and each internal node
 /// equal to the combination of its children, recomputed rather than adjusted, and
-/// keeps `occupied` and `remembered_bytes` equal to what the slots hold.
+/// keeps `occupied` and `heap_bytes` equal to what the slots hold. `slots` holds
+/// exactly `capacity` leaves and `nodes` exactly `2 · capacity` summaries.
 ///
 /// Density: a rebuild spreads n chunks over the smallest power of two of at least 2n
 /// leaves. A window of `size` leaves at height `h` of a tree of height `H` may hold
@@ -558,7 +576,8 @@ struct ChunkStore {
     nodes: Vec<Summary>,
     capacity: usize,
     occupied: usize,
-    remembered_bytes: usize,
+    /// Heap bytes of every Dense chunk's rows.
+    heap_bytes: usize,
 }
 
 impl ChunkStore {
@@ -570,7 +589,7 @@ impl ChunkStore {
             nodes: vec![Summary::default(); capacity * 2],
             capacity,
             occupied: 0,
-            remembered_bytes: 0,
+            heap_bytes: 0,
         };
         store.lay_out(
             Window {
@@ -625,9 +644,9 @@ impl ChunkStore {
         let Some(Chunk::Dense(rows)) = &mut self.slots[position.0] else {
             unreachable!("callers densify before editing a row in place")
         };
-        self.remembered_bytes -= rows.remembered_bytes();
+        self.heap_bytes -= rows.heap_bytes();
         edit(rows);
-        self.remembered_bytes += rows.remembered_bytes();
+        self.heap_bytes += rows.heap_bytes();
         let cursor = self.capacity + position.0;
         self.nodes[cursor] = rows.summary;
         self.update_ancestors(cursor);
@@ -640,7 +659,7 @@ impl ChunkStore {
     fn take(&mut self, position: ChunkPosition) -> Option<Chunk> {
         let chunk = self.slots[position.0].take()?;
         self.occupied -= 1;
-        self.remembered_bytes -= chunk.remembered_bytes();
+        self.heap_bytes -= chunk.heap_bytes();
         Some(chunk)
     }
 
@@ -659,7 +678,7 @@ impl ChunkStore {
         self.nodes[cursor] = chunk.as_ref().map_or_else(Summary::default, Chunk::summary);
         if let Some(chunk) = &chunk {
             self.occupied += 1;
-            self.remembered_bytes += chunk.remembered_bytes();
+            self.heap_bytes += chunk.heap_bytes();
         }
         self.slots[position.0] = chunk;
         self.update_ancestors(cursor);
@@ -682,7 +701,7 @@ impl ChunkStore {
             #[cfg(test)]
             count(&STORE_MOVES, 1);
             self.occupied += 1;
-            self.remembered_bytes += chunk.remembered_bytes();
+            self.heap_bytes += chunk.heap_bytes();
             self.slots[window.first + offset] = Some(chunk);
             offset += step;
             remainder += step_remainder;
@@ -878,6 +897,29 @@ impl ChunkStore {
         Some(ChunkPosition(cursor - self.capacity))
     }
 
+    /// An upper bound on the bytes the store allocates: every leaf (slot and nodes)
+    /// plus the heap of every Dense chunk's rows, with the leaves counted as at least
+    /// 8/3 per chunk.
+    ///
+    /// That floor is the hysteresis. The leaves allocated jump at a rebuild while the
+    /// chunks do not: a growth doubles the leaves when the root is 3/4 full, which
+    /// leaves 3/8 of them full, and a shrink halves or more under 1/8 full. Charging
+    /// the leaves alone would make a growth raise the charge by half the leaf bytes at
+    /// once, and cap enforcement would then forget a third of the remembered rows in
+    /// one pass; after a growth, though, `capacity <= 8/3 · occupied` already (for
+    /// growths that insert at most `capacity / 4` chunks, which every local rewrite
+    /// does once the store has more than a few dozen leaves), so the floor alone sets
+    /// the charge and the growth leaves it as it was. A shrink can only lower the
+    /// charge. The floor moves with the chunks alone, so evicting one chunk frees its
+    /// rows and at most its share of the leaves, and enforcement stops within one
+    /// chunk of the cap unless that last eviction shrank the store. A commit's splices rebuild the store at density between 1/4
+    /// and 1/2, which can raise the charge by at most half the floor, once per commit
+    /// whose splice pass is O(C) anyway.
+    fn charged_bytes(&self) -> usize {
+        let reserved = (self.occupied * RESERVED_LEAVES).div_ceil(RESERVED_PER);
+        self.capacity.max(reserved) * LEAF_BYTES + self.heap_bytes
+    }
+
     /// Rows in every leaf before `position`.
     fn rows_before(&self, position: ChunkPosition) -> u32 {
         let mut cursor = self.capacity + position.0;
@@ -974,13 +1016,6 @@ impl LogicalRows {
     }
 
     /// Extent of every row with no remembered measurement.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the renderer reads its declared estimate from config"
-        )
-    )]
     pub(super) fn estimate(&self) -> f64 {
         self.estimate
     }
@@ -991,10 +1026,12 @@ impl LogicalRows {
         Ok(())
     }
 
-    /// Bytes held for remembered extents and collapsed rows, as charged against
-    /// [`LIST_REMEMBERED_BYTES`] and, later, a surface-wide budget.
+    /// Bytes charged against [`LIST_REMEMBERED_BYTES`] and the surface budget: an
+    /// upper bound on what the chunk store allocates for remembered extents,
+    /// collapsed rows and the summary tree over them, as allocation sizes (allocator
+    /// rounding aside). A never-measured list is charged a few leaves.
     pub(super) fn remembered_bytes(&self) -> usize {
-        self.store.remembered_bytes
+        self.store.charged_bytes()
     }
 
     fn check_row(&self, row: LogicalRow) -> Result<(), LogicalRowsError> {
@@ -1417,6 +1454,35 @@ impl LogicalRows {
         );
     }
 
+    /// Whether [`Self::set_collapsed_many`] of `edits` would change some row, after
+    /// the same validation; changes nothing. Stops at the first changing edit, so a
+    /// batch of no-ops costs one locate per edit.
+    pub(super) fn collapses_change(
+        &self,
+        edits: &[(LogicalRow, bool)],
+    ) -> Result<bool, LogicalRowsError> {
+        let mut previous = None;
+        for &(row, collapsed) in edits {
+            self.check_row(row)?;
+            if previous.is_some_and(|previous| previous >= row.0) {
+                return Err(LogicalRowsError::CollapseNotAscending);
+            }
+            previous = Some(row.0);
+            if self.located_row(self.locate(row)).0.visible() == collapsed {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// A copy of the whole index, for a restore that must read it as it was before
+    /// an edit: O(C), with two allocations per Dense chunk.
+    pub(super) fn snapshot(&self) -> Self {
+        #[cfg(test)]
+        count(&SNAPSHOTS, 1);
+        self.clone()
+    }
+
     /// Applies sorted, distinct collapse edits atomically: validation and discarding
     /// unchanged edits cost O(M log C) and empty edits keep storage untouched. The
     /// changed rows then apply one by one, or in one merge pass when they open many
@@ -1724,30 +1790,45 @@ impl LogicalRows {
     /// collapsed row are kept, since that is state of a mounted row. Returns the bytes
     /// freed. The farthest chunks are always the first and last evictable ones, which
     /// the summary tree finds in O(log C), and each is forgotten by a local rewrite, so
-    /// evicting e chunks costs O(e log C) amortized rather than a pass over C.
+    /// evicting e chunks costs O(e log C) amortized rather than a pass over C. Every
+    /// eviction lowers the charge (see [`ChunkStore::charged_bytes`]), so the loop ends,
+    /// and it stops at the first state under the cap.
     pub(super) fn enforce_cap(&mut self, viewport: LogicalRow, cap: usize) -> usize {
         let before = self.remembered_bytes();
-        let evictable = |summary: Summary| summary.evictable > 0;
         while self.remembered_bytes() > cap {
-            let (Some(left), Some(right)) = (
-                self.store.edge(true, evictable),
-                self.store.edge(false, evictable),
-            ) else {
+            let charged = self.remembered_bytes();
+            if !self.evict_farthest(viewport) {
                 break;
-            };
-            let span = |position| {
-                let start = self.store.rows_before(position);
-                distance(start, start + self.store.chunk(position).rows(), viewport.0)
-            };
-            let chosen = if span(left) >= span(right) {
-                left
-            } else {
-                right
-            };
-            let rows = self.store.chunk(chosen).rows();
-            self.replace(chosen, [Chunk::Uniform { count: rows }]);
+            }
+            debug_assert!(self.remembered_bytes() < charged, "an eviction frees bytes");
         }
         before - self.remembered_bytes()
+    }
+
+    /// Forgets the evictable Dense chunk farthest from `viewport`, ties to the left;
+    /// false when no chunk is evictable. The rewrite only merges chunks and frees the
+    /// chunk's rows, so the charge falls: its heap is positive and neither the chunks
+    /// nor the leaves grow.
+    fn evict_farthest(&mut self, viewport: LogicalRow) -> bool {
+        let evictable = |summary: Summary| summary.evictable > 0;
+        let (Some(left), Some(right)) = (
+            self.store.edge(true, evictable),
+            self.store.edge(false, evictable),
+        ) else {
+            return false;
+        };
+        let span = |position| {
+            let start = self.store.rows_before(position);
+            distance(start, start + self.store.chunk(position).rows(), viewport.0)
+        };
+        let chosen = if span(left) >= span(right) {
+            left
+        } else {
+            right
+        };
+        let rows = self.store.chunk(chosen).rows();
+        self.replace(chosen, [Chunk::Uniform { count: rows }]);
+        true
     }
 }
 

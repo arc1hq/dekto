@@ -806,6 +806,12 @@ impl Renderer {
         super::list_logical::work_counters()
     }
 
+    /// Whole logical-index snapshots taken on this test thread.
+    #[cfg(test)]
+    pub(crate) fn logical_snapshots() -> usize {
+        super::list_logical::snapshot_count()
+    }
+
     /// Lowers windowed list `list`'s remembered-extent cap, so eviction is testable
     /// without megabytes of rows.
     #[cfg(test)]
@@ -969,17 +975,28 @@ impl Renderer {
             // they invalidate mounted rows only, which remeasure under the anchor.
             state.rows = core_invariant(LogicalRows::new(state.rows.count(), config.extent.get()));
         }
-        let old = state.rows.clone();
-        let map = core_invariant(old.splice_map(splices));
+        let map = core_invariant(state.rows.splice_map(splices));
+        let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map);
+        let estimate = config.extent.get();
+        // Most commits only mount or unmount rows (every range answer is one), which
+        // leaves every logical row as it was; the anchor restore then reads the same
+        // index on both sides. Snapshotting the index costs O(C) with two allocations
+        // per Dense chunk, so it is taken only when this commit changes a row.
+        let changes_rows = !splices.is_empty()
+            || state.rows.estimate().to_bits() != estimate.to_bits()
+            || core_invariant(state.rows.collapses_change(&collapse_edits));
+        let old = changes_rows.then(|| state.rows.snapshot());
         core_invariant(state.rows.splice(splices));
         debug_assert_eq!(state.rows.count(), declaration.count());
-        core_invariant(state.rows.set_estimate(config.extent.get()));
-        let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map);
-        core_invariant(state.rows.set_collapsed_many(collapse_edits));
+        core_invariant(state.rows.set_estimate(estimate));
+        if changes_rows {
+            core_invariant(state.rows.set_collapsed_many(collapse_edits));
+        }
         if let Some(geometry) = state.geometry {
+            let old = old.as_ref().unwrap_or(&state.rows);
             let offset = main_axis(self.list_offset(node.id()), config.axis);
-            let position = Position::capture(&old, geometry, offset);
-            let restored = position.restore_spliced(&old, geometry, &state.rows, geometry, &map);
+            let position = Position::capture(old, geometry, offset);
+            let restored = position.restore_spliced(old, geometry, &state.rows, geometry, &map);
             self.place_windowed_offset(
                 node.id(),
                 config.axis,

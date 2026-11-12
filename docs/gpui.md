@@ -605,6 +605,19 @@ opens at least C / 16 windows, which is O(64k) anyway, and every commit with
 splices. A JS that prepends on every commit therefore pays one O(C) pass per
 commit, never one per measurement pass. Nothing here depends on GPUI.
 
+The 4 MiB per-list and 16 MiB per-surface caps bound real allocation. The charge
+is the heap of every Dense chunk's rows (5 bytes a row) plus 112 bytes a leaf: a
+64-byte `Option<Chunk>` slot and two 24-byte tree nodes. Leaves are counted as the
+allocated capacity, but at least 8/3 per chunk. That floor is the hysteresis. A
+growth doubles the leaves at 3/4 full, which leaves 3/8 of them full, so after a
+growth the floor already covers them and the charge does not jump. Without the
+floor, one pass would forget a third of the remembered rows. A shrink only lowers
+the charge. A 1M-row scroll-through plateaus at 433,856 remembered rows, charged
+4,194,240 bytes, of which 4,004,288 are really allocated. A commit that changes no
+logical row (no splice, no collapse change, same estimate) restores its anchor
+against the live index. Every range answer is such a commit. Only commits that
+change rows copy the index, in O(C).
+
 ### 14. Windowed-list range requests leave the frame through `App::defer`
 
 Native `list_range` requests are computed once per drawn frame from final geometry,

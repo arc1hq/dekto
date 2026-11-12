@@ -398,14 +398,19 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
     ops.extend(list(OTHER, OTHER + 1, 200, 15.0, config(20.0, 0.0, true)?));
     ops.push(rows_op_on(OTHER, 1_000, 1, &[(0, 200)], &[(0, 0, 1_000)])?);
     start(cx, &entity, ops)?;
-    let (_, _, chunk) = logical(cx, &entity, 0)?;
     for _ in 0..20 {
         wheel(cx, 100.0);
         settle(cx);
     }
-    assert_eq!(logical(cx, &entity, 0)?.2, 3 * chunk);
-    crate::retained::Renderer::cap_surface_remembered_extents(4 * chunk);
-    // The second list densifies its second chunk: five chunks against a cap of four.
+    // The first list remembers three chunks, the second one.
+    for row in [0, 70, 135] {
+        assert!(logical(cx, &entity, row)?.1, "row {row}");
+    }
+    assert!(!logical_on(cx, &entity, OTHER, 70)?.1);
+    let cap = logical(cx, &entity, 0)?.2 + logical_on(cx, &entity, OTHER, 0)?.2;
+    crate::retained::Renderer::cap_surface_remembered_extents(cap);
+    // The second list densifies its second chunk, which takes the surface over a cap
+    // that held exactly what both lists remembered.
     for _ in 0..10 {
         wheel_at(cx, 150.0, 100.0);
         settle(cx);
@@ -419,11 +424,42 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
         !logical(cx, &entity, 0)?.1,
         "the other list's farthest chunk goes"
     );
-    assert!(logical(cx, &entity, 135)?.1);
+    assert!(logical(cx, &entity, 0)?.2 + logical_on(cx, &entity, OTHER, 0)?.2 <= cap);
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn a_commit_that_changes_no_logical_row_takes_no_index_snapshot() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 0.0)?)?;
+    wheel(cx, 40.0);
+    settle(cx);
+    let at = offset(cx, &entity);
+    let snapshots = crate::retained::Renderer::logical_snapshots();
+    // A range answer: ten more rows mounted, every logical row as it was. Copying
+    // the index here would cost O(remembered chunks) on every mount.
+    let mut mount: Vec<Op> = (FIRST + 10..FIRST + 20)
+        .flat_map(|row| [view(row, styled(sized(200.0, 15.0))), append(LIST, row)])
+        .collect();
+    mount.push(rows_op(1_000, 1, &[(0, 20)], &[])?);
+    commit(cx, &entity, mount)?;
+    settle(cx);
+    assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
+    assert_eq!(offset(cx, &entity), at);
+    assert!(logical(cx, &entity, 3)?.1);
+    // A splice changes logical rows, so the restore reads a snapshot of the old ones.
+    commit(
+        cx,
+        &entity,
+        vec![rows_op(1_001, 2, &[(0, 20)], &[(1_000, 0, 1)])?],
+    )?;
+    settle(cx);
     assert_eq!(
-        logical(cx, &entity, 0)?.2 + logical_on(cx, &entity, OTHER, 0)?.2,
-        4 * chunk
+        crate::retained::Renderer::logical_snapshots(),
+        snapshots + 1
     );
+    assert_eq!(offset(cx, &entity), at);
     Ok(())
 }
 

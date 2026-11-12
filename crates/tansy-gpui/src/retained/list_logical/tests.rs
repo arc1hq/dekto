@@ -123,13 +123,45 @@ impl Reference {
     }
 }
 
+/// Bytes the store really allocates, from the allocation sizes: the slot and node
+/// vectors' capacities and every Dense chunk's boxed slices.
+fn real_bytes(index: &LogicalRows) -> usize {
+    let store = &index.store;
+    let rows: usize = store
+        .chunks()
+        .map(|chunk| match chunk {
+            Chunk::Uniform { .. } => 0,
+            Chunk::Dense(rows) => {
+                rows.extents.len() * size_of::<f32>() + rows.states.len() * size_of::<RowState>()
+            }
+        })
+        .sum();
+    store.slots.capacity() * size_of::<Option<Chunk>>()
+        + store.nodes.capacity() * size_of::<Summary>()
+        + rows
+}
+
+/// Heap bytes of the remembered rows alone, in rows.
+fn remembered_rows(index: &LogicalRows) -> usize {
+    index.store.heap_bytes / DENSE_ROW_BYTES
+}
+
 /// Structural invariants of the store: normalization, leaves, internal nodes and the
-/// remembered byte count, all recomputed from scratch.
+/// heap byte count, all recomputed from scratch, and the charge bounding the bytes
+/// really allocated.
 fn check_store(index: &LogicalRows) {
     let store = &index.store;
     assert!(store.capacity.is_power_of_two());
     assert_eq!(store.slots.len(), store.capacity);
+    assert_eq!(store.slots.capacity(), store.capacity);
     assert_eq!(store.nodes.len(), store.capacity * 2);
+    assert_eq!(store.nodes.capacity(), store.capacity * 2);
+    let real = real_bytes(index);
+    assert!(
+        real <= index.remembered_bytes(),
+        "{real} bytes allocated, {} charged",
+        index.remembered_bytes()
+    );
     assert!(
         store.capacity <= 8 || store.occupied * 8 >= store.capacity,
         "{} chunks on {} leaves",
@@ -173,7 +205,7 @@ fn check_store(index: &LogicalRows) {
             _ => {}
         }
         assert_eq!(leaf, chunk.summary());
-        bytes += chunk.remembered_bytes();
+        bytes += chunk.heap_bytes();
         previous = Some(chunk);
     }
     assert_eq!(store.occupied, occupied);
@@ -183,7 +215,7 @@ fn check_store(index: &LogicalRows) {
             store.nodes[cursor * 2].combine(store.nodes[cursor * 2 + 1]),
         );
     }
-    assert_eq!(store.remembered_bytes, bytes);
+    assert_eq!(store.heap_bytes, bytes);
 }
 
 fn reference_seek(geometry: &Geometry, reference: &Reference, offset: f64) -> Option<u32> {
@@ -419,7 +451,8 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
     let mut million = LogicalRows::new(1_000_000, 40.0).unwrap_or_else(|_| unreachable!("valid"));
     assert_eq!(million.store.occupied, 1);
     assert_eq!(heap(&million), heap(&one));
-    assert_eq!(million.remembered_bytes(), 0);
+    assert_eq!(million.store.heap_bytes, 0);
+    assert!(million.remembered_bytes() <= 4 * LEAF_BYTES);
     // The model's middle splice: inserted rows merge into the surrounding run.
     assert_eq!(
         million.splice(&[Splice {
@@ -430,7 +463,8 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
         Ok(1_000_004)
     );
     assert_eq!(million.store.occupied, 1);
-    assert_eq!(million.remembered_bytes(), 0);
+    assert_eq!(million.store.heap_bytes, 0);
+    assert!(million.remembered_bytes() <= 4 * LEAF_BYTES);
     assert!(million.store.slots.capacity() <= 4);
     assert_eq!(million.start(row(999_999), 0.0, 0.0), Ok(999_999.0 * 40.0));
     // Collapsing and restoring a row leaves no Dense chunk after the next pass.
@@ -447,7 +481,8 @@ fn a_million_never_measured_rows_are_one_chunk_of_constant_size() {
         Ok(1_000_005)
     );
     assert_eq!(million.store.occupied, 1);
-    assert_eq!(million.remembered_bytes(), 0);
+    assert_eq!(million.store.heap_bytes, 0);
+    assert!(million.remembered_bytes() <= 4 * LEAF_BYTES);
 }
 
 #[test]
@@ -643,19 +678,32 @@ fn an_estimate_edit_touches_no_chunk() -> Result<(), LogicalRowsError> {
 #[test]
 fn cap_eviction_forgets_the_farthest_chunks_first() -> Result<(), LogicalRowsError> {
     let mut index = spread(64);
-    let per_chunk = index.remembered_bytes() / 64;
-    assert_eq!(per_chunk, DENSE_CHUNK_BYTES + 64 * DENSE_ROW_BYTES);
     // A collapsed row pins the farthest chunk: it is mounted state, not memory.
     index.set_collapsed(row(4), true)?;
     let viewport = 40 * 128 + 10;
-    let cap = 20 * per_chunk;
+    let full = index.remembered_bytes();
+    let cap = full / 3;
+    // Enforcement is one farthest eviction after another, stopping at the first
+    // state under the cap: replayed step by step on a copy.
+    let mut stepped = index.clone();
+    let mut steps = 0;
+    while stepped.remembered_bytes() > cap {
+        let before = stepped.remembered_bytes();
+        assert!(stepped.evict_farthest(row(viewport)));
+        assert!(
+            stepped.remembered_bytes() < before,
+            "an eviction frees bytes"
+        );
+        steps += 1;
+    }
     let freed = index.enforce_cap(row(viewport), cap);
+    assert_eq!(freed, full - index.remembered_bytes());
     assert!(index.remembered_bytes() <= cap);
-    assert!(
-        index.remembered_bytes() + per_chunk > cap,
-        "evicted more than needed"
+    assert_eq!(
+        format!("{:?}", index.store.slots),
+        format!("{:?}", stepped.store.slots)
     );
-    assert_eq!(freed, 44 * per_chunk);
+    assert_eq!(remembered_rows(&index), (64 - steps) * 64);
     check_store(&index);
     let mut kept = Vec::new();
     let mut evicted = Vec::new();
@@ -681,8 +729,8 @@ fn cap_eviction_forgets_the_farthest_chunks_first() -> Result<(), LogicalRowsErr
     assert!(!index.row_info(row(4))?.visible);
     // Under the cap nothing happens; a zero cap forgets all but the pinned chunk.
     assert_eq!(index.enforce_cap(row(viewport), cap), 0);
-    assert_eq!(index.enforce_cap(row(viewport), 0), 19 * per_chunk);
-    assert_eq!(index.remembered_bytes(), per_chunk);
+    assert!(index.enforce_cap(row(viewport), 0) > 0);
+    assert_eq!(remembered_rows(&index), 64);
     assert_eq!(index.store.occupied, 2);
     check_store(&index);
     Ok(())
@@ -700,11 +748,13 @@ fn eviction_ties_and_the_list_cap() -> Result<(), LogicalRowsError> {
         }])?;
         Ok(index)
     };
-    let per_chunk = DENSE_CHUNK_BYTES + 64 * DENSE_ROW_BYTES;
     for (viewport, left_evicted) in [(96, true), (95, false), (97, true), (0, false), (300, true)] {
         let mut index = tied()?;
-        assert_eq!(index.remembered_bytes(), 2 * per_chunk);
-        assert_eq!(index.enforce_cap(row(viewport), per_chunk), per_chunk);
+        assert_eq!(remembered_rows(&index), 128);
+        // One byte over the cap: exactly one chunk goes.
+        let cap = index.remembered_bytes() - 1;
+        assert!(index.enforce_cap(row(viewport), cap) > 0);
+        assert_eq!(remembered_rows(&index), 64);
         assert_eq!(
             index.row_info(row(3))?.remembered,
             !left_evicted,
@@ -719,7 +769,10 @@ fn eviction_ties_and_the_list_cap() -> Result<(), LogicalRowsError> {
     // The list budget is a real cap: past it, the next enforcement evicts.
     let mut index = spread(1);
     assert_eq!(index.enforce_cap(row(0), LIST_REMEMBERED_BYTES), 0);
-    assert_eq!(index.enforce_cap(row(0), per_chunk - 1), per_chunk);
+    let charged = index.remembered_bytes();
+    assert!(index.enforce_cap(row(0), charged - 1) > 0);
+    assert_eq!(remembered_rows(&index), 0);
+    check_store(&index);
     Ok(())
 }
 
@@ -819,7 +872,8 @@ fn every_invalid_input_is_a_typed_error_and_changes_nothing() -> Result<(), Logi
     );
     assert_eq!(index.splice(&[splice(0, count + 4, 0)]), Ok(0));
     assert_eq!(index.splice(&[]), Ok(0));
-    assert_eq!(index.remembered_bytes(), 0);
+    assert_eq!(index.store.heap_bytes, 0);
+    assert!(index.remembered_bytes() <= 4 * LEAF_BYTES);
     check_store(&index);
     Ok(())
 }
@@ -920,6 +974,8 @@ fn sizes_are_as_reported() {
     // Recorded in the stage report; a change here should update it.
     assert_eq!(size_of::<Summary>(), 24);
     assert!(size_of::<Chunk>() <= 64, "{}", size_of::<Chunk>());
+    assert_eq!(size_of::<Option<Chunk>>(), 64);
+    assert_eq!(LEAF_BYTES, 112);
     assert_eq!(DENSE_ROW_BYTES, 5);
 }
 
@@ -1658,14 +1714,19 @@ fn far_jumps_with_prepends_between_passes_match_the_reference() -> Result<(), Lo
     Ok(())
 }
 
+/// Most bytes one eviction can free without shrinking the store: a whole window's
+/// rows plus the reserved leaves of the two chunks its rewrite can merge away.
+const MOST_FREED_BY_ONE_EVICTION: usize = DENSE_ROWS as usize * DENSE_ROW_BYTES
+    + (2 * RESERVED_LEAVES).div_ceil(RESERVED_PER) * LEAF_BYTES;
+
 #[test]
 fn a_million_row_scroll_through_plateaus_under_the_list_cap() -> Result<(), LogicalRowsError> {
     let count = 1_000_000;
     let mut index = LogicalRows::new(count, 40.0)?;
-    let per_chunk = DENSE_CHUNK_BYTES + 64 * DENSE_ROW_BYTES;
     let per_pass = 48;
     let mut plateau = None;
-    let mut evictions = 0;
+    let mut evicted_rows = 0;
+    let mut most_real = 0;
     let before = chunk_work();
     let mut first = 0;
     while first < count {
@@ -1674,16 +1735,26 @@ fn a_million_row_scroll_through_plateaus_under_the_list_cap() -> Result<(), Logi
             .map(|target| (row(target), 10.0 + f64::from(target % 20)))
             .collect();
         index.set_extents(&edits)?;
+        let measured = remembered_rows(&index);
+        let capacity = index.store.capacity;
         let freed = index.enforce_cap(row(first), LIST_REMEMBERED_BYTES);
-        evictions += freed / per_chunk;
+        evicted_rows += measured - remembered_rows(&index);
         let bytes = index.remembered_bytes();
+        let real = real_bytes(&index);
+        most_real = most_real.max(real);
+        // The charge bounds the bytes really allocated, and the cap bounds the charge.
+        assert!(real <= bytes, "{real} > {bytes} at row {first}");
         assert!(
             bytes <= LIST_REMEMBERED_BYTES,
             "{bytes} bytes at row {first}"
         );
         if freed > 0 {
-            // Whole 64-row windows go, so the list sits within one of the cap.
-            assert!(bytes + per_chunk > LIST_REMEMBERED_BYTES);
+            // Whole windows go, so the list sits within one of the cap, unless the
+            // last eviction shrank the store.
+            assert!(
+                index.store.capacity < capacity
+                    || bytes + MOST_FREED_BY_ONE_EVICTION > LIST_REMEMBERED_BYTES
+            );
             plateau.get_or_insert(first);
         }
         first = end;
@@ -1691,14 +1762,18 @@ fn a_million_row_scroll_through_plateaus_under_the_list_cap() -> Result<(), Logi
     let work = chunk_work() - before;
     check_store(&index);
     let plateau = plateau.unwrap_or_else(|| unreachable!("a million rows exceed the cap"));
-    let kept = LIST_REMEMBERED_BYTES / per_chunk;
-    assert_eq!(index.remembered_bytes(), kept * per_chunk);
+    let kept = remembered_rows(&index);
+    assert_eq!(kept % DENSE_ROWS as usize, 0);
     // Eviction starts once the kept windows are measured, and forgets the rest.
-    assert!(plateau.abs_diff(kept as u32 * DENSE_ROWS) <= DENSE_ROWS);
-    assert_eq!(evictions, (count / DENSE_ROWS) as usize - kept);
+    assert!(plateau.abs_diff(kept as u32) <= 2 * DENSE_ROWS);
+    assert_eq!(evicted_rows + kept, count as usize);
+    // The plateau, recorded in the stage report: the store really holds most of the
+    // cap, so the charge is not loose by more than a quarter.
+    assert_eq!(kept, 433_856);
+    assert!(most_real * 4 > LIST_REMEMBERED_BYTES * 3, "{most_real}");
     // Far rows read the estimate again; the latest stay remembered.
     assert_eq!(index.row_info(row(0))?.extent, 40.0);
-    let oldest_kept = count - kept as u32 * DENSE_ROWS;
+    let oldest_kept = count - kept as u32;
     assert!(!index.row_info(row(oldest_kept - 1))?.remembered);
     assert!(index.row_info(row(oldest_kept))?.remembered);
     assert_eq!(index.row_info(row(count - 1))?.extent, 10.0 + 19.0);
@@ -1709,7 +1784,70 @@ fn a_million_row_scroll_through_plateaus_under_the_list_cap() -> Result<(), Logi
     let budget = windows * 1000;
     assert!(work <= budget, "{work} chunk steps for {windows} windows");
     let passes = count.div_ceil(per_pass) as usize;
-    assert!(budget * 8 < passes * kept);
+    assert!(budget * 8 < passes * kept / DENSE_ROWS as usize);
+    Ok(())
+}
+
+#[test]
+fn far_jumps_under_the_cap_never_allocate_more_than_it() -> Result<(), LogicalRowsError> {
+    // Every pass measures one viewport somewhere in a million rows, so every window
+    // stands alone between Uniform runs: the most leaves per remembered row.
+    let count = 1_000_000;
+    let mut index = LogicalRows::new(count, 40.0)?;
+    let mut random = Random(17);
+    let mut most_real = 0;
+    let mut evicting = false;
+    for pass in 0..30_000 {
+        let at = random.below(count - 48);
+        let edits: Vec<_> = (at..at + 48)
+            .map(|target| (row(target), 5.0 + f64::from(target % 7)))
+            .collect();
+        index.set_extents(&edits)?;
+        evicting |= index.enforce_cap(row(at), LIST_REMEMBERED_BYTES) > 0;
+        let real = real_bytes(&index);
+        most_real = most_real.max(real);
+        assert!(real <= index.remembered_bytes(), "pass {pass}");
+        assert!(
+            index.remembered_bytes() <= LIST_REMEMBERED_BYTES,
+            "pass {pass}"
+        );
+        if pass % 5_000 == 0 {
+            check_store(&index);
+        }
+    }
+    assert!(evicting, "the jumps outgrow the cap");
+    check_store(&index);
+    assert!(most_real * 2 > LIST_REMEMBERED_BYTES, "{most_real}");
+    Ok(())
+}
+
+#[test]
+fn a_store_growth_never_makes_enforcement_forget_a_burst() -> Result<(), LogicalRowsError> {
+    // Across caps, wherever the store happens to grow relative to the cap, one pass
+    // that measures 48 new rows forgets at most about as many old ones: a charge that
+    // followed the allocated leaves alone would jump by half of them at a growth and
+    // forget a third of the remembered rows in that pass.
+    let count = 200_000;
+    let per_pass = 48;
+    for cap in (0..24).map(|step| (64 << 10) + step * (40 << 10)) {
+        let mut index = LogicalRows::new(count, 40.0)?;
+        let mut first = 0;
+        while first < count {
+            let end = (first + per_pass).min(count);
+            let edits: Vec<_> = (first..end).map(|target| (row(target), 12.0)).collect();
+            let before = remembered_rows(&index);
+            index.set_extents(&edits)?;
+            let measured = remembered_rows(&index);
+            index.enforce_cap(row(first), cap);
+            let forgotten = measured - remembered_rows(&index);
+            assert!(
+                forgotten <= measured - before + 2 * DENSE_ROWS as usize,
+                "cap {cap}: {forgotten} rows forgotten at row {first}"
+            );
+            first = end;
+        }
+        check_store(&index);
+    }
     Ok(())
 }
 
