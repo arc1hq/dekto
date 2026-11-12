@@ -12,7 +12,11 @@ use gpui::{
 };
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityText, Checked, NodeId, Props, Tree,
 };
@@ -40,6 +44,40 @@ pub(super) struct Cache {
     /// snapshot read its values. It moves neither the tree revision nor the layout,
     /// so the next quiet frame refreshes only the published slider values.
     stale_values: bool,
+    /// Names derived for unlabelled headings, reused by every build until a batch
+    /// lands. Interior so a build, which reads the renderer, can fill it.
+    headings: Cell<HeadingNames>,
+}
+
+/// Content-only heading names (`lists::Scope::Content`) for one tree revision. Such a
+/// name reads only core state that changes solely by an accepted batch (kinds, raw
+/// text, children, `hidden`, `press`, `focusable` and declarations; never a field's
+/// live value or a slider's position, which are controls it skips), and every
+/// accepted batch advances `Tree::revision`. So one entry stays exact for its
+/// revision, and scrolling, focus or hover frames publish a heading without walking it.
+#[derive(Default)]
+struct HeadingNames {
+    revision: Option<u64>,
+    names: HashMap<NodeId, Box<str>>,
+}
+
+impl Cache {
+    /// The content-only name of heading `node`, derived at most once per tree revision.
+    fn heading_name(&self, tree: &Tree, node: tansy_core::NodeRef<'_>) -> String {
+        let mut headings = self.headings.take();
+        if headings.revision != Some(tree.revision()) {
+            // Any batch may have changed any heading's subtree or reused its id.
+            headings.names.clear();
+            headings.revision = Some(tree.revision());
+        }
+        let name = headings
+            .names
+            .entry(node.id())
+            .or_insert_with(|| lists::summary(tree, node, lists::Scope::Content).into())
+            .to_string();
+        self.headings.set(headings);
+        name
+    }
 }
 
 /// Changed frames own their nodes so publication can move them into GPUI. Only
@@ -431,7 +469,7 @@ impl Snapshot {
             && !rows
                 .as_ref()
                 .is_some_and(|rows| lists::publishes_focus(rows, focused_row));
-        let semantic = realized_semantic(tree, state, core, list, row);
+        let semantic = realized_semantic(tree, renderer, state, core, list, row);
         let parent = if let Some(mut node) = semantic {
             if properties.is_some_and(|props| props.layer.is_some()) {
                 node.set_modal();
@@ -616,6 +654,7 @@ fn scrolled_origin(state: &super::NodeState, absolute: Origin, list: bool, scale
 /// Constructs semantics separately from traversal, so row roles share the ordinary declaration policy.
 fn realized_semantic(
     tree: &Tree,
+    renderer: &Renderer,
     state: &super::NodeState,
     core: tansy_core::NodeRef<'_>,
     list: bool,
@@ -648,7 +687,7 @@ fn realized_semantic(
                 let text = realized_text(tree, state);
                 let summary = text
                     .is_none()
-                    .then(|| switch_summary(tree, core, role, declaration))
+                    .then(|| derived_name(tree, renderer, core, role, declaration))
                     .flatten();
                 let text = text.or_else(|| summary.as_deref().map(NodeText::Content));
                 Some(describe(role, text, declaration))
@@ -879,18 +918,28 @@ fn realized_text<'a>(tree: &'a Tree, state: &'a super::NodeState) -> Option<Node
     }
 }
 
-/// The bounded subtree summary that names an unlabelled realized Switch, or `None`
-/// for any other node. AccessKit names a button or a checkbox from its descendants
-/// but publishes a Switch with no name unless it carries one itself, so a Switch whose
-/// label is its child text would otherwise be read as an unnamed control.
-fn switch_summary(
+/// The name an unlabelled Switch or Heading derives from its subtree, or `None` for
+/// any other node and for a declared label, which always wins. The AccessKit consumer
+/// names only buttons, checkboxes, links, menu items and radio buttons from their
+/// descendants, and macOS reads `AXTitle` from that name, so a Switch or a header
+/// whose text is its child would otherwise publish no name. A Switch reads its whole
+/// subtree, as a row does; a Heading reads only its content (`lists::Scope::Content`),
+/// cached per tree revision. Both are bounded by `lists::summary`'s node and byte caps.
+fn derived_name(
     tree: &Tree,
+    renderer: &Renderer,
     node: tansy_core::NodeRef<'_>,
     role: Role,
     declaration: Option<&Accessibility>,
 ) -> Option<String> {
-    let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
-    (role == Role::Switch && !labelled).then(|| lists::summary(tree, node))
+    if declaration.is_some_and(|declaration| declaration.label.is_some()) {
+        return None;
+    }
+    match role {
+        Role::Switch => Some(lists::summary(tree, node, lists::Scope::Subtree)),
+        Role::Heading => Some(renderer.a11y_cache.heading_name(tree, node)),
+        _ => None,
+    }
 }
 
 /// A published node of `role` carrying the node's text and declared semantics.

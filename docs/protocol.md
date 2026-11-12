@@ -146,7 +146,14 @@ may parent it.
   cannot drop an off-screen ancestor of that focus; focus elsewhere restores the clip.
   Buttons and checkboxes without a label are named from their descendants by the
   platform; a `switch` without a label is named natively by a bounded summary of its
-  subtree text (as list rows are). `hidden: true` removes the
+  subtree text (as list rows are). Neither AccessKit nor macOS names a heading from
+  its contents, so a `header` without a label is named natively by the same bounded
+  summary restricted to content: nested controls (a TextInput or Slider, a declared
+  `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `menuitem` or `textbox`,
+  or, without a declared role, a `press` or `focusable` node) are skipped with their
+  subtrees, as they publish their own names. It is derived at most once per accepted
+  batch, the same for a pinned SectionList header and a row without layout; an
+  unmounted header placeholder stays unnamed. `hidden: true` removes the
   whole subtree, including a focused node inside it (focus then falls back to the
   surface).
 - Lists (native only, no wire change): a list View publishes `List` and each published
@@ -160,8 +167,8 @@ may parent it.
   drops all but the first row outside a clipping list on each side, so while a
   published row holds focus the list does not mark itself as clipping. A row without
   layout is a childless node at the box `item_extent` arithmetic gives it, named by its
-  declared `label`, else by the text of its subtree in tree order (paragraphs and
-  labelled descendants separated by one space, a labelled descendant read by its label,
+  declared `label`, else (a header by its content, as above) by the text of its
+  subtree in tree order (paragraphs and labelled descendants separated by one space, a labelled descendant read by its label,
   hidden and accessibility-hidden subtrees skipped, at most 512 nodes and 4096 bytes).
   It advertises ScrollIntoView, which reveals it by index arithmetic; the next frame
   publishes the new rows. When focus is inside such a row, the focused node is

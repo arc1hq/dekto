@@ -1267,8 +1267,14 @@ plus `occupied`, intersected with ancestor clips. Large main-axis prefixes are n
 subtracted after narrowing to f32. Natural layout is unchanged.
 
 Unmounted headers publish childless, busy, unnamed Heading nodes with only
-ScrollIntoView. Item placeholders remain busy ListItems with item ranks. Unmounted
-decorations are omitted; mounted decorations require meaningful semantics and never
+ScrollIntoView. A mounted header without a declared label is named by its content
+summary (`lists::Scope::Content`: text and labelled non-controls, nested controls
+skipped), because the AccessKit consumer names only buttons, checkboxes, links, menu
+items and radio buttons from descendants and macOS `AXTitle` reads that name. The
+pinned, natural and unlaid paths share `derived_name`; names are cached per
+`Tree::revision`, so scroll, focus and hover frames cost one lookup per published
+heading and a batch costs at most 512 nodes and 4096 bytes per published heading.
+Item placeholders remain busy ListItems with item ranks. Unmounted decorations are omitted; mounted decorations require meaningful semantics and never
 receive an item position. ScrollIntoView validates live core/binding identities and
 reveals a pinned header's displayed occupied box through outer scrollers, excluding
 its owning list, so the request does not jump back to its natural row.

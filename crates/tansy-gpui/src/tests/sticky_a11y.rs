@@ -747,3 +747,87 @@ fn decorations_keep_meaningful_mounted_text_but_omit_empty_wrappers() -> TestRes
         },
     )
 }
+
+/// Ops giving header row `row` a title paragraph and a nested pressable button with
+/// its own text, the gallery's section header shape; ids start at `base`.
+fn titled_header(row: u64, base: u64, title: &str) -> Vec<Op> {
+    let paragraph = |paragraph: u64, raw: u64, text: &str, parent: u64| {
+        vec![
+            Op::Create {
+                id: id(paragraph),
+                kind: Kind::Text(Props::default()),
+            },
+            Op::Create {
+                id: id(raw),
+                kind: Kind::Raw(text.into()),
+            },
+            Op::Append {
+                parent: id(paragraph),
+                child: id(raw),
+            },
+            Op::Append {
+                parent: id(parent),
+                child: id(paragraph),
+            },
+        ]
+    };
+    let mut ops = paragraph(base, base + 1, title, FIRST + row);
+    ops.extend([
+        Op::Create {
+            id: id(base + 2),
+            kind: Kind::View(Props {
+                press: true,
+                accessibility: Some(Box::new(Accessibility {
+                    role: Some(AccessibilityRole::Button),
+                    ..Accessibility::default()
+                })),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: id(FIRST + row),
+            child: id(base + 2),
+        },
+    ]);
+    ops.extend(paragraph(base + 3, base + 4, "Mark", base + 2));
+    ops
+}
+
+#[test]
+fn pinned_and_unlaid_headers_are_named_by_their_title_not_their_controls() -> TestResult {
+    for windowed in [false, true] {
+        let mut declaration = config(false, windowed);
+        declaration.row_metadata = metadata(&[(0, true), (990, true)]);
+        with_list(
+            declaration,
+            1000,
+            &[ListRun {
+                start: 0,
+                count: 1000,
+            }],
+            |cx, entity| {
+                let mut ops = titled_header(0, 90_000, "Section 1");
+                ops.extend(titled_header(990, 90_010, "Section 2"));
+                apply(cx, entity, ops)?;
+                // Rows 985..990 fill the viewport: row 0 is pinned and translated, and
+                // header row 990 is the trailing neighbour, published without layout.
+                scroll(cx, entity, 19_700.0);
+                let pin = placement(cx, entity).unwrap_or_else(|| unreachable!("pin"));
+                assert_eq!(pin.row, LogicalRow(0));
+                let published = snapshot(cx, entity);
+                let pinned = entry(&published, FIRST);
+                assert_eq!(pinned.role(), Role::Heading);
+                assert_eq!(pinned.label(), Some("Section 1"), "windowed={windowed}");
+                assert_eq!(entry(&published, 90_000).value(), Some("Section 1"));
+                let neighbour = entry(&published, FIRST + 990);
+                assert_eq!(neighbour.role(), Role::Heading);
+                assert!(neighbour.bounds().is_some());
+                assert_eq!(neighbour.label(), Some("Section 2"), "windowed={windowed}");
+                // Childless: it took the unrealized path, not a realized one.
+                assert!(!published.entries.iter().any(|entry| entry.id == id(90_010)));
+                Ok(())
+            },
+        )?;
+    }
+    Ok(())
+}

@@ -6,8 +6,8 @@
 //! as childless nodes from core state alone: an index-arithmetic box, the declared
 //! label or a bounded summary of the row's text, and the actions a request can serve.
 use super::{
-    Index, NodeText, Realized, Shape, Snapshot, Work, actions::Actions, declared_role, describe,
-    implicit_role, on_slider, physical_bounds,
+    Index, NodeText, Realized, Shape, Snapshot, Work, actions::Actions, declared_role,
+    derived_name, describe, implicit_role, on_slider, physical_bounds,
 };
 use crate::retained::{
     Renderer,
@@ -75,7 +75,7 @@ pub(super) fn queue_rows(
                 .unwrap_or_else(|| unreachable!("mounted decoration is live"));
             let meaningful = props(core)
                 .is_some_and(|props| props.accessibility.is_some() || props.press)
-                || !summary(tree, core).is_empty();
+                || !summary(tree, core, Scope::Subtree).is_empty();
             if !meaningful {
                 continue;
             }
@@ -416,7 +416,7 @@ impl Snapshot {
             row.clip.map_or(bounds, |clip| bounds.intersect(&clip)),
             scale,
         );
-        let mut node = unrealized(tree, core, role, declared);
+        let mut node = unrealized(tree, renderer, core, role, declared);
         node.set_bounds(bounds);
         if let Some(position) = row.semantics.position {
             node.set_position_in_set(position);
@@ -455,7 +455,7 @@ impl Snapshot {
         };
         // A transparent focus target falls back to the host, as in a realized row.
         if let Some(role) = role {
-            let mut node = unrealized(tree, target, role, declared);
+            let mut node = unrealized(tree, renderer, target, role, declared);
             node.set_bounds(bounds);
             let (actions, slider) = unrealized_actions(&mut node, target);
             let focused = self.append(target.id(), node, actions, Some(index));
@@ -483,9 +483,11 @@ fn unrealized_actions(published: &mut gpui::accesskit::Node, node: NodeRef<'_>) 
 }
 
 /// A node of `role` for `node` without derived state: a field publishes its value;
-/// anything else without a declared label is named by its subtree's summary.
+/// anything else without a declared label is named by its subtree's summary, a
+/// heading by the same content-only name it has when realized.
 fn unrealized(
     tree: &Tree,
+    renderer: &Renderer,
     node: NodeRef<'_>,
     role: Role,
     declared: Option<&Accessibility>,
@@ -500,17 +502,33 @@ fn unrealized(
         return described;
     }
     let labelled = declared.is_some_and(|declaration| declaration.label.is_some());
-    let summary = (!labelled).then(|| summary(tree, node));
+    let summary = derived_name(tree, renderer, node, role, declared)
+        .or_else(|| (!labelled).then(|| summary(tree, node, Scope::Subtree)));
     describe(role, summary.as_deref().map(NodeText::Content), declared)
 }
 
-/// The text of `root`'s subtree in tree order, for a node that has no layout to read.
-/// Raw text inside one paragraph joins as written; paragraphs, fields and labelled
-/// descendants are separated by one space. A descendant's declared label replaces its
-/// subtree, as it would replace it as a name. Display-hidden and accessibility-hidden
-/// subtrees are skipped. At most `MAX_SUMMARY_NODES` nodes are visited and the result
-/// is cut at a character boundary to `MAX_ACCESSIBILITY_TEXT_BYTES`.
-pub(super) fn summary(tree: &Tree, root: NodeRef<'_>) -> String {
+/// Which descendants a [`summary`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    /// Everything a row or a switch shows, nested controls' labels and field values
+    /// included: such a node is read as one control, or has no children to read.
+    Subtree,
+    /// Only the content that titles a heading: nested controls (see [`is_control`])
+    /// are skipped with their subtrees, since they publish as separate elements with
+    /// their own names, and folding "Mark section 2" into a heading's title would
+    /// announce an action label as part of every section title.
+    Content,
+}
+
+/// The text of `root`'s subtree in tree order, for a node that has no layout to read
+/// or that the platform does not name from its children. Raw text inside one
+/// paragraph joins as written; paragraphs, fields and labelled descendants are
+/// separated by one space. A descendant's declared label replaces its subtree, as it
+/// would replace it as a name. Display-hidden and accessibility-hidden subtrees are
+/// skipped, and so are nested controls under [`Scope::Content`]. At most
+/// `MAX_SUMMARY_NODES` nodes are visited and the result is cut at a character
+/// boundary to `MAX_ACCESSIBILITY_TEXT_BYTES`.
+pub(super) fn summary(tree: &Tree, root: NodeRef<'_>, scope: Scope) -> String {
     let mut text = Summary::default();
     let mut pending = vec![(root, false)];
     let mut visits = 0;
@@ -527,9 +545,11 @@ pub(super) fn summary(tree: &Tree, root: NodeRef<'_>) -> String {
         if declared.is_some_and(|declaration| declaration.hidden) {
             continue;
         }
-        if node.id() != root.id()
-            && let Some(label) = declared.and_then(|declaration| declaration.label.as_ref())
-        {
+        let nested = node.id() != root.id();
+        if nested && scope == Scope::Content && is_control(node) {
+            continue;
+        }
+        if nested && let Some(label) = declared.and_then(|declaration| declaration.label.as_ref()) {
             text.block(label.as_str());
             continue;
         }
@@ -563,6 +583,39 @@ pub(super) fn summary(tree: &Tree, root: NodeRef<'_>) -> String {
         );
     }
     text.text
+}
+
+/// Whether `node` is a control that publishes as its own element: a field or slider,
+/// a node whose declared role is interactive, or, without a declared role, a node that
+/// takes a press or keyboard focus. A declared non-interactive role (or `none`) wins
+/// over `press` and `focusable`, as it does for the published role.
+fn is_control(node: NodeRef<'_>) -> bool {
+    if matches!(
+        node.kind(),
+        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_) | tansy_core::Kind::Slider(_))
+    ) {
+        return true;
+    }
+    let properties = props(node);
+    match properties
+        .and_then(|props| props.accessibility.as_deref())
+        .and_then(|declaration| declaration.role)
+    {
+        Some(role) => declared_role(role).is_some_and(|role| {
+            matches!(
+                role,
+                Role::Button
+                    | Role::Link
+                    | Role::CheckBox
+                    | Role::Switch
+                    | Role::RadioButton
+                    | Role::Tab
+                    | Role::MenuItem
+                    | Role::TextInput
+            )
+        }),
+        None => properties.is_some_and(|props| props.press || props.focusable),
+    }
 }
 
 /// A summary under construction, never longer than `MAX_ACCESSIBILITY_TEXT_BYTES`.
@@ -620,7 +673,7 @@ impl Summary {
 mod tests {
     use super::super::tests::{create, id, tree};
     use super::*;
-    use tansy_core::{AccessibilityText, Kind, Props, TextInputProps};
+    use tansy_core::{AccessibilityRole, AccessibilityText, Kind, Props, TextInputProps};
 
     fn labelled(label: &str) -> Props {
         Props {
@@ -638,6 +691,7 @@ mod tests {
             tree,
             tree.get(id(65_536))
                 .unwrap_or_else(|| unreachable!("test row")),
+            Scope::Subtree,
         )
     }
 
@@ -681,6 +735,64 @@ mod tests {
         assert_eq!(
             summarized(&tree(ops)),
             "Hello, world Second Avatar draft End"
+        );
+    }
+
+    #[test]
+    fn content_summaries_skip_controls_by_published_role_and_read_everything_else() {
+        let role = |role: Option<AccessibilityRole>, press: bool, focusable: bool| Props {
+            press,
+            focusable,
+            accessibility: role.map(|role| {
+                Box::new(Accessibility {
+                    role: Some(role),
+                    ..Accessibility::default()
+                })
+            }),
+            ..Props::default()
+        };
+        let mut ops = create(65_536, Kind::View(Props::default()), 0);
+        let mut next = 65_537;
+        for (props, text) in [
+            // Controls: an undeclared press or focus target, and declared controls.
+            (role(None, true, false), "pressed"),
+            (role(None, false, true), "focused"),
+            (
+                role(Some(AccessibilityRole::CheckBox), false, false),
+                "checked",
+            ),
+            (
+                role(Some(AccessibilityRole::MenuItem), false, false),
+                "menu",
+            ),
+            // Content: a declared role that is not a control wins over press and
+            // focus, and `none` publishes nothing of its own, so its text is content.
+            (role(Some(AccessibilityRole::None), true, true), "Plain"),
+            (role(Some(AccessibilityRole::Text), true, false), "Caption"),
+            (
+                role(Some(AccessibilityRole::Toolbar), false, false),
+                "Tools",
+            ),
+        ] {
+            ops.extend(create(next, Kind::View(props), 65_536));
+            ops.extend(create(next + 1, Kind::Text(Props::default()), next));
+            ops.extend(create(next + 2, Kind::Raw(text.into()), next + 1));
+            next += 3;
+        }
+        let slider = tansy_core::SliderProps {
+            max: 10.0,
+            default_value: Some(3.0),
+            ..tansy_core::SliderProps::default()
+        };
+        ops.extend(create(next, Kind::Slider(Box::new(slider)), 65_536));
+        let tree = tree(ops);
+        let root = tree
+            .get(id(65_536))
+            .unwrap_or_else(|| unreachable!("test row"));
+        assert_eq!(summary(&tree, root, Scope::Content), "Plain Caption Tools");
+        assert_eq!(
+            summary(&tree, root, Scope::Subtree),
+            "pressed focused checked menu Plain Caption Tools"
         );
     }
 

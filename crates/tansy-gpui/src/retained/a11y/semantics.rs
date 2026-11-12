@@ -1043,3 +1043,169 @@ fn stopped_or_explicitly_transparent_indicator_needs_no_accessibility_clip_bound
     assert!(published(&consumer, 65_536).is_none());
     assert!(published(&consumer, 65_537).is_none());
 }
+
+/// A pressable `button` View holding one paragraph, as JS `Pressable` emits it.
+fn button(value: u64, raw: u64, label: &str, parent: u64) -> Vec<Op> {
+    let mut ops = create(
+        value,
+        view(Props {
+            press: true,
+            ..with(declared(Some(AccessibilityRole::Button), None))
+        }),
+        parent,
+    );
+    ops.extend(paragraph(raw, raw + 1, Props::default(), label, value));
+    ops
+}
+
+#[test]
+fn an_unlabelled_header_view_is_named_by_its_content_and_a_button_by_the_consumer() {
+    let header = || view(with(declared(Some(AccessibilityRole::Header), None)));
+    // The gallery's section header: a title paragraph and a nested action button.
+    let mut ops = create(65_536, header(), 0);
+    ops.extend(paragraph(
+        65_537,
+        65_538,
+        Props::default(),
+        "Section 2",
+        65_536,
+    ));
+    ops.extend(button(65_539, 65_540, "Mark section 2", 65_536));
+    // A declared label wins over the content.
+    ops.extend(create(
+        65_542,
+        view(with(declared(
+            Some(AccessibilityRole::Header),
+            Some("Chapter"),
+        ))),
+        0,
+    ));
+    ops.extend(paragraph(65_543, 65_544, Props::default(), "Title", 65_542));
+    // Content is paragraphs and labelled non-controls, in tree order, through
+    // transparent Views. Hidden text and every kind of control are skipped.
+    let hidden = with(Accessibility {
+        hidden: true,
+        ..Accessibility::default()
+    });
+    let icon = with(declared(None, Some("Star")));
+    ops.extend(create(65_545, header(), 0));
+    ops.extend(create(65_546, image(icon), 65_545));
+    ops.extend(create(65_547, view(Props::default()), 65_545));
+    ops.extend(paragraph(
+        65_548,
+        65_549,
+        Props::default(),
+        "Favourites",
+        65_547,
+    ));
+    ops.extend(paragraph(65_550, 65_551, hidden, "Muted", 65_545));
+    let focusable = Props {
+        focusable: true,
+        ..Props::default()
+    };
+    ops.extend(create(65_552, view(focusable), 65_545));
+    ops.extend(paragraph(65_553, 65_554, Props::default(), "Card", 65_552));
+    let field = TextInputProps {
+        default_value: "draft".into(),
+        ..TextInputProps::default()
+    };
+    ops.extend(create(65_555, Kind::TextInput(Box::new(field)), 65_545));
+    ops.extend(create(
+        65_556,
+        view(with(declared(Some(AccessibilityRole::Link), Some("More")))),
+        65_545,
+    ));
+    // A header with no content publishes no name rather than an empty one.
+    ops.extend(create(65_557, header(), 0));
+    // A header paragraph already names itself from its own text.
+    ops.extend(paragraph(
+        65_558,
+        65_559,
+        with(declared(Some(AccessibilityRole::Header), None)),
+        "Inline",
+        0,
+    ));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    for (heading, name) in [
+        (65_536, Some("Section 2")),
+        (65_542, Some("Chapter")),
+        (65_545, Some("Star Favourites")),
+        (65_557, None),
+        (65_558, Some("Inline")),
+    ] {
+        let published = node(&consumer, heading);
+        assert_eq!(published.role(), Role::Heading, "{heading}");
+        assert_eq!(published.label().as_deref(), name, "{heading}");
+    }
+    // The title is published as the heading's name and still as its child text.
+    assert_eq!(children(&consumer, 65_536), [65_537, 65_539]);
+    assert_eq!(
+        node(&consumer, 65_537).value().as_deref(),
+        Some("Section 2")
+    );
+    // A button publishes no name of its own: the consumer names it from its
+    // descendant text, so this change leaves it alone.
+    let snapshot = Snapshot::build(&tree, &Renderer::new(&tree, id(0)), Bounds::default(), 1.0);
+    let entry = snapshot
+        .entries
+        .iter()
+        .find(|entry| entry.id == id(65_539))
+        .unwrap_or_else(|| unreachable!("the button is published"));
+    assert_eq!(entry.node.role(), Role::Button);
+    assert_eq!(entry.node.label(), None);
+    assert_eq!(
+        node(&consumer, 65_539).label().as_deref(),
+        Some("Mark section 2")
+    );
+}
+
+#[test]
+fn heading_names_are_derived_once_per_tree_revision() {
+    let mut ops = create(
+        65_536,
+        view(with(declared(Some(AccessibilityRole::Header), None))),
+        0,
+    );
+    ops.extend(paragraph(65_537, 65_538, Props::default(), "One", 65_536));
+    let mut tree = tree(ops);
+    let mut renderer = Renderer::new(&tree, id(0));
+    let name = |tree: &Tree, renderer: &Renderer| node(&load(tree, renderer), 65_536).label();
+    assert_eq!(name(&tree, &renderer).as_deref(), Some("One"));
+    // Replace the derived name behind the cache's back: a later build at the same
+    // revision publishes it, so it read the cache rather than the subtree.
+    let mut headings = renderer.a11y_cache.headings.take();
+    assert_eq!(headings.revision, Some(tree.revision()));
+    assert_eq!(headings.names.len(), 1);
+    headings.names.insert(id(65_536), "Cached".into());
+    renderer.a11y_cache.headings.set(headings);
+    assert_eq!(name(&tree, &renderer).as_deref(), Some("Cached"));
+    // Any accepted batch, even one that leaves the heading alone, invalidates it.
+    apply(&mut tree, &mut renderer, Vec::new());
+    assert_eq!(name(&tree, &renderer).as_deref(), Some("One"));
+    apply(
+        &mut tree,
+        &mut renderer,
+        vec![Op::Text {
+            id: id(65_538),
+            text: "Two".into(),
+        }],
+    );
+    assert_eq!(name(&tree, &renderer).as_deref(), Some("Two"));
+    // A declared label is never cached: it is the name as declared.
+    apply(
+        &mut tree,
+        &mut renderer,
+        vec![Op::Patch {
+            id: id(65_536),
+            props: PropsPatch {
+                accessibility: Some(Box::new(Patch::Set(declared(
+                    Some(AccessibilityRole::Header),
+                    Some("Declared"),
+                )))),
+                ..PropsPatch::default()
+            },
+        }],
+    );
+    assert_eq!(name(&tree, &renderer).as_deref(), Some("Declared"));
+}
