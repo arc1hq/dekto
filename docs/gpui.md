@@ -316,22 +316,44 @@ semantics for synthetic-node listeners and an explicit handled Blur result.
 
 ### 6. IME candidate bounds between edits and paint
 
-The macOS `firstRectForCharacterRange` bridge turns None into an all-zero screen rect
-(crates/gpui_macos/src/window.rs:3491). Returning None merely because the current
-shaping is stale moves the candidate window to a screen corner. Tansy maps requests
-through the last painted shaping, clamps fallback rectangles to the known content
-box, and uses the prior caret for text beyond that shaping; it invalidates platform
-coordinates after edits and after changed focused paint
-(crates/tansy-gpui/src/retained/input.rs:437;
-crates/tansy-gpui/src/application.rs:652;
-crates/tansy-gpui/src/retained/input.rs:583). Only a never-recorded input without a
-known content box, or an unrouted input, legitimately returns None
-(crates/tansy-gpui/src/tests/typing.rs:830).
-Changes to coordinate space, query timing or invalidation can revive candidate jumps.
-Catch with `ime_geometry_survives_edits_and_refreshes_only_after_changed_focused_paints`
-(crates/tansy-gpui/src/tests/typing.rs:730), then real IME composition while typing,
-scrolling, resizing and switching fields. Upstream ask: documented fallback behavior
-and candidate-coordinate invalidation lifecycle.
+The macOS `firstRectForCharacterRange` bridge ignores `actualRange`, returns the
+handler rectangle directly, and turns None into an all-zero screen rectangle
+(`crates/gpui_macos/src/window.rs:3491` at the pinned revision). Multiline
+`bounds_for_range` therefore returns only the first visual-row fragment, including
+a caret-width rectangle for an empty range. `selection_bounds_for_range` returns
+individual row fragments; macOS does not call that API at this pin.
+
+`PlatformInputHandler::compute_ime_candidate_bounds` (`gpui/src/platform.rs:2175`)
+walks backward through UTF-16 indices to locate the start of the caret's visual row.
+Each multiline query uses chunk-prefix binary searches, bounded chunk-local UTF-16
+conversion, and row lookup. Only the requested row is shaped, with one most-recent
+query shape retained by revision, byte range and look. Cold row-detail cache misses
+retain InputLines' existing chunk materialization costs, including potentially large
+single paragraphs. First-fragment queries never enumerate intervening selected rows.
+
+Before every geometry callback, `sync_input_ime` consumes damage for just the routed
+input. Thus AppKit queries immediately following native edits or `setMarkedText`
+see current text/wrapping without waiting for paint or JS. Row shapes are produced
+on demand at the last recorded content width; multiline geometry never falls back
+to old glyphs or clamps new rows into the previous viewport. Only inputs without a
+recorded content box, invalid ranges, and unrouted inputs return no geometry.
+Multiline reversed, out-of-range and half-surrogate ranges are rejected; non-finite
+points are rejected. Finite point hits clamp above/below the row span and past row
+ends, using binary row search and the single-line grapheme hit algorithm.
+
+All multiline query rectangles pass through `MultilineState::ime_to_window`.
+MTI-5 must apply the internal content scroll translation there; point queries derive
+their inverse origin from that same mapping. This base has no internal scroll offset.
+Single-line stale-shaping/clamp fallback remains unchanged. Focused multiline paints
+invalidate platform coordinates when text/caret, content, clip, scale or line height
+changes; identical geometry does not invalidate again.
+
+Catch regressions with `multiline_ime_*` in `tests/multiline_ime.rs` and
+`tests/typing.rs`, alongside the existing single-line geometry tests. MTI-9 must
+check actual Japanese/Chinese composition across soft wraps and empty paragraphs,
+candidate placement at the caret-row start immediately after edits, and placement
+after internal/ancestor scrolling, resize and focus changes. Headless tests do not
+prove AppKit screen conversion or real-font glyph placement.
 
 ### 7. Animation scheduling: one coalesced next-frame request
 

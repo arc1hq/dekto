@@ -17,10 +17,6 @@ pub(super) struct ByteOffset(pub usize);
 
 /// A UTF-16 offset in the whole input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "UTF-16 geometry belongs to MTI-7")
-)]
 pub(super) struct Utf16Offset(pub usize);
 
 /// A zero-based visual row in the whole input.
@@ -284,6 +280,8 @@ pub(super) struct InputLines {
     totals: Totals,
     width: Pixels,
     work: Work,
+    #[cfg(test)]
+    pub(super) lookup_steps: std::cell::Cell<usize>,
 }
 
 impl InputLines {
@@ -306,6 +304,8 @@ impl InputLines {
             totals: Totals::default(),
             width,
             work: Work::default(),
+            #[cfg(test)]
+            lookup_steps: std::cell::Cell::new(0),
         };
         let chunks = Self::partition(text, true);
         for mut chunk in chunks {
@@ -344,13 +344,7 @@ impl InputLines {
     }
 
     /// Returns counters and starts a fresh measurement interval.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by tests; platform geometry integration follows in MTI-7"
-        )
-    )]
+    #[cfg(test)]
     pub fn take_work(&mut self) -> Work {
         std::mem::take(&mut self.work)
     }
@@ -699,7 +693,11 @@ impl InputLines {
 
     fn byte_chunk(&self, byte: usize) -> usize {
         self.chunks
-            .partition_point(|chunk| chunk.prefix.bytes <= byte)
+            .partition_point(|chunk| {
+                #[cfg(test)]
+                self.lookup_steps.set(self.lookup_steps.get() + 1);
+                chunk.prefix.bytes <= byte
+            })
             .saturating_sub(1)
     }
 
@@ -710,7 +708,11 @@ impl InputLines {
         }
         let chunk = self
             .chunks
-            .partition_point(|chunk| chunk.prefix.rows <= row.0)
+            .partition_point(|chunk| {
+                #[cfg(test)]
+                self.lookup_steps.set(self.lookup_steps.get() + 1);
+                chunk.prefix.rows <= row.0
+            })
             .saturating_sub(1);
         let prefix = self.chunks.at(chunk).prefix;
         let detail = self.materialize(chunk, wrapper);
@@ -744,13 +746,6 @@ impl InputLines {
     }
 
     /// Converts a scalar boundary to UTF-16; never splits a surrogate pair.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by tests; platform geometry integration follows in MTI-7"
-        )
-    )]
     pub fn utf16_for_byte(&self, byte: ByteOffset) -> Result<Utf16Offset, LineError> {
         if byte.0 > self.totals.bytes {
             return Err(LineError::Offset);
@@ -766,20 +761,17 @@ impl InputLines {
     }
 
     /// Converts UTF-16 scalar boundaries to bytes, rejecting half-surrogate offsets.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by tests; platform geometry integration follows in MTI-7"
-        )
-    )]
     pub fn byte_for_utf16(&self, units: Utf16Offset) -> Result<ByteOffset, LineError> {
         if units.0 > self.totals.utf16 {
             return Err(LineError::Offset);
         }
         let chunk = self.chunks.at(self
             .chunks
-            .partition_point(|chunk| chunk.prefix.utf16 <= units.0)
+            .partition_point(|chunk| {
+                #[cfg(test)]
+                self.lookup_steps.set(self.lookup_steps.get() + 1);
+                chunk.prefix.utf16 <= units.0
+            })
             .saturating_sub(1));
         let mut count = chunk.prefix.utf16;
         for (byte, character) in chunk.text.char_indices() {

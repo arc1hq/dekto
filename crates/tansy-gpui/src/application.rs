@@ -871,44 +871,56 @@ impl gpui::EntityInputHandler for Surface {
         &mut self,
         range_utf16: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let (id, _) = self.routed()?;
         self.renderer
-            .input_range_bounds(&self.tree, id, utf16_range(range_utf16))
+            .sync_input_ime(&mut self.tree, id, window.text_system());
+        self.renderer
+            .input_ime_bounds(
+                &self.tree,
+                id,
+                utf16_range(range_utf16),
+                window.text_system(),
+                false,
+            )
+            .into_iter()
+            .next()
     }
 
     fn selection_bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
-        // A single line has one fragment; an empty range selects nothing.
-        if range_utf16.is_empty() {
+        let Some((id, _)) = self.routed() else {
             return Vec::new();
-        }
-        self.routed()
-            .and_then(|(id, _)| {
-                self.renderer
-                    .input_range_bounds(&self.tree, id, utf16_range(range_utf16))
-            })
-            .filter(|bounds| bounds.size.width > Pixels::ZERO)
-            .into_iter()
-            .collect()
+        };
+        self.renderer
+            .sync_input_ime(&mut self.tree, id, window.text_system());
+        self.renderer.input_ime_bounds(
+            &self.tree,
+            id,
+            utf16_range(range_utf16),
+            window.text_system(),
+            true,
+        )
     }
 
     fn character_index_for_point(
         &mut self,
         point: Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let (id, _) = self.routed()?;
         self.renderer
-            .input_index_for_point(&self.tree, id, point)
+            .sync_input_ime(&mut self.tree, id, window.text_system());
+        self.renderer
+            .input_ime_index(&self.tree, id, point, window.text_system())
             .map(|offset| offset.0)
     }
 

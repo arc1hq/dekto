@@ -9,7 +9,7 @@ fn config() -> tansy_core::Multiline {
         .unwrap_or_else(|error| unreachable!("test config: {error}"))
 }
 
-fn frame() -> Frame {
+pub(super) fn frame() -> Frame {
     Frame {
         number: 1,
         content: Bounds {

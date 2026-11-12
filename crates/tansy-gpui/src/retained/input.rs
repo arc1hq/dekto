@@ -146,6 +146,7 @@ pub(crate) struct PaintedInput {
 /// decoration do not affect the coordinates the platform queries.
 #[derive(PartialEq)]
 struct Coordinates {
+    multiline_look: Option<Look>,
     generation: u64,
     content: Bounds<Pixels>,
     clip: Bounds<Pixels>,
@@ -409,35 +410,7 @@ impl InputState {
             return 0;
         }
         let local = x - placement.origin.x;
-        // GPUI's estimate is a glyph start, which can be inside a cluster, and is the
-        // line end for any x past the last glyph's start; the true nearest boundary is
-        // an edge of its cluster or one of their neighbours.
-        let hit = text.floor_char_boundary(shaped.line.closest_index_for_x(local));
-        let cluster = editing::grapheme_range(text, ByteOffset(hit));
-        let previous = cluster.start.0.checked_sub(1).map_or(0, |before| {
-            editing::grapheme_range(text, ByteOffset(text.floor_char_boundary(before)))
-                .start
-                .0
-        });
-        let next = text
-            .get(cluster.end.0..)
-            .and_then(|rest| rest.chars().next())
-            .map_or(text.len(), |scalar| {
-                editing::grapheme_range(text, ByteOffset(cluster.end.0 + scalar.len_utf8()))
-                    .end
-                    .0
-            });
-        let distance = |offset: usize| f32::from((shaped.line.x_for_index(offset) - local).abs());
-        // Ties keep the earliest candidate.
-        [cluster.end.0, previous, next]
-            .into_iter()
-            .fold(cluster.start.0, |best, candidate| {
-                if distance(candidate) < distance(best) {
-                    candidate
-                } else {
-                    best
-                }
-            })
+        nearest_grapheme(&shaped.line, text, local)
     }
 
     /// Window x of the caret before UTF-16 offset `offset`.
@@ -556,11 +529,48 @@ impl InputState {
         Some(Self::caret_rect(placement, shaped, edit.selection().head.0))
     }
 
+    /// `AppKit` must refresh after layout or caret movement changes the painted geometry.
+    fn refresh_multiline_coordinates(&mut self, window: &mut Window) {
+        let multiline = self
+            .multiline
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("multiline paint"));
+        let frame = multiline
+            .frame
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("record before paint"));
+        if frame.focused {
+            let coordinates = Coordinates {
+                multiline_look: Some(self.look.clone()),
+                generation: multiline
+                    .revision
+                    .unwrap_or_else(|| unreachable!("record seeds revision")),
+                content: frame.content,
+                clip: frame.clip,
+                origin: multiline
+                    .caret
+                    .map_or(frame.content.origin, |caret| caret.origin),
+                line_height: multiline.line_height,
+                scale: frame.scale,
+                head: usize::from(multiline.affinity == super::input_lines::Affinity::Upstream),
+            };
+            if self.coordinates.as_ref() != Some(&coordinates) {
+                self.coordinates = Some(coordinates);
+                window.invalidate_character_coordinates();
+                #[cfg(test)]
+                {
+                    self.coordinate_invalidations += 1;
+                }
+            }
+        }
+    }
+
     /// Paints the selection behind the line, the line, then the caret, all inside the
     /// clipped content box recorded this frame.
     pub(super) fn paint(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(multiline) = &self.multiline {
             multiline.paint(window, cx);
+            self.refresh_multiline_coordinates(window);
             return;
         }
         let (Some(placement), Some(shaped)) = (&self.placement, &self.shaped) else {
@@ -625,6 +635,7 @@ impl InputState {
         );
         if let Some((_, head)) = &placement.focus {
             let coordinates = Coordinates {
+                multiline_look: None,
                 generation: shaped.generation,
                 content: placement.content,
                 clip: placement.clip,
@@ -660,6 +671,38 @@ impl InputState {
             });
         }
     }
+}
+
+fn nearest_grapheme(line: &ShapedLine, text: &str, local: Pixels) -> usize {
+    // GPUI's estimate is a glyph start, which can be inside a cluster, and is the
+    // line end for any x past the last glyph's start; the true nearest boundary is
+    // an edge of its cluster or one of their neighbours.
+    let hit = text.floor_char_boundary(line.closest_index_for_x(local));
+    let cluster = editing::grapheme_range(text, ByteOffset(hit));
+    let previous = cluster.start.0.checked_sub(1).map_or(0, |before| {
+        editing::grapheme_range(text, ByteOffset(text.floor_char_boundary(before)))
+            .start
+            .0
+    });
+    let next = text
+        .get(cluster.end.0..)
+        .and_then(|rest| rest.chars().next())
+        .map_or(text.len(), |scalar| {
+            editing::grapheme_range(text, ByteOffset(cluster.end.0 + scalar.len_utf8()))
+                .end
+                .0
+        });
+    let distance = |offset: usize| f32::from((line.x_for_index(offset) - local).abs());
+    // Ties keep the earliest candidate.
+    [cluster.end.0, previous, next]
+        .into_iter()
+        .fold(cluster.start.0, |best, candidate| {
+            if distance(candidate) < distance(best) {
+                candidate
+            } else {
+                best
+            }
+        })
 }
 
 /// Keep fallback geometry inside the last content box, including its caret width.
@@ -737,10 +780,78 @@ impl Renderer {
     /// frame; `None` before its first recording.
     pub(crate) fn input_content_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {
         let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        if let Some(multiline) = &state.multiline {
+            return Some(multiline.frame.as_ref()?.content);
+        }
         Some(state.placement.as_ref()?.content)
     }
 
+    /// Refresh only the queried input from core damage before an immediate OS query.
+    pub(crate) fn sync_input_ime(&mut self, tree: &mut Tree, id: NodeId, text: &WindowTextSystem) {
+        let Some(slot) = self.nodes.slot(id) else {
+            return;
+        };
+        let state = self.nodes.get_mut(slot);
+        if let Some(input) = state.input_mut()
+            && let Some(multiline) = &mut input.multiline
+        {
+            let damage = tree.take_input_damage(id);
+            let edit = tree
+                .edit_state(id)
+                .unwrap_or_else(|| unreachable!("live input"));
+            multiline.sync(edit, damage, &input.look, text);
+        }
+    }
+
+    /// Exact multiline IME geometry; single-line inputs retain their fallback policy.
+    pub(crate) fn input_ime_bounds(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        range: Range<Utf16Offset>,
+        text: &WindowTextSystem,
+        selection: bool,
+    ) -> Vec<Bounds<Pixels>> {
+        let Some(slot) = self.nodes.slot(id) else {
+            return Vec::new();
+        };
+        let Some(edit) = tree.edit_state(id) else {
+            return Vec::new();
+        };
+        let Some(state) = self.nodes.get_mut(slot).input_mut() else {
+            return Vec::new();
+        };
+        if let Some(multiline) = &mut state.multiline {
+            return multiline.ime_bounds(edit, range, &state.look, text, selection);
+        }
+        if selection && range.is_empty() {
+            return Vec::new();
+        }
+        state
+            .range_bounds(edit, self.frame, range)
+            .into_iter()
+            .filter(|bounds| !selection || bounds.size.width > Pixels::ZERO)
+            .collect()
+    }
+
+    /// Resolves a point against current multiline rows without waiting for paint.
+    pub(crate) fn input_ime_index(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        point: Point<Pixels>,
+        text: &WindowTextSystem,
+    ) -> Option<Utf16Offset> {
+        let state = self.nodes.get_mut(self.nodes.slot(id)?).input_mut()?;
+        let edit = tree.edit_state(id)?;
+        if let Some(multiline) = &mut state.multiline {
+            return multiline.ime_index(edit, point, &state.look, text);
+        }
+        state.index_for_point(edit, self.frame, point)
+    }
+
     /// `InputState::range_bounds` of input `id` against the latest frame.
+    #[cfg(test)]
     pub(crate) fn input_range_bounds(
         &self,
         tree: &Tree,
@@ -749,17 +860,6 @@ impl Renderer {
     ) -> Option<Bounds<Pixels>> {
         let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
         state.range_bounds(tree.edit_state(id)?, self.frame, range)
-    }
-
-    /// `InputState::index_for_point` of input `id` against the latest frame.
-    pub(crate) fn input_index_for_point(
-        &self,
-        tree: &Tree,
-        id: NodeId,
-        point: Point<Pixels>,
-    ) -> Option<Utf16Offset> {
-        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
-        state.index_for_point(tree.edit_state(id)?, self.frame, point)
     }
 
     /// Queues a `change_text` snapshot of input `id` when it subscribes or is
@@ -1136,6 +1236,14 @@ impl InputRow {
     }
 }
 
+/// One on-demand row, keyed by edit revision and style as well as its byte range.
+struct ImeShape {
+    revision: u64,
+    range: Range<usize>,
+    look: Look,
+    line: ShapedLine,
+}
+
 /// Multiline measurement and visible-row shaping; platform geometry remains separate.
 struct MultilineState {
     config: tansy_core::Multiline,
@@ -1155,6 +1263,9 @@ struct MultilineState {
     color: Hsla,
     affinity: super::input_lines::Affinity,
     affinity_revision: Option<u64>,
+    ime_shape: Option<ImeShape>,
+    #[cfg(test)]
+    ime_shapes: usize,
 }
 
 impl MultilineState {
@@ -1177,6 +1288,9 @@ impl MultilineState {
             color: gpui::black(),
             affinity: super::input_lines::Affinity::Downstream,
             affinity_revision: None,
+            ime_shape: None,
+            #[cfg(test)]
+            ime_shapes: 0,
         }
     }
 
@@ -1480,6 +1594,176 @@ impl MultilineState {
     }
 }
 
+impl MultilineState {
+    /// All IME rectangles pass through this content-to-window mapping. MTI-5 can
+    /// apply the input scroll offset here, with the inverse in `ime_index`.
+    fn ime_to_window(frame: &Frame, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        bounds.origin += frame.content.origin;
+        let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
+        bounds.origin = gpui::point(snap(bounds.origin.x), snap(bounds.origin.y));
+        bounds
+    }
+
+    fn ime_line(
+        &mut self,
+        edit: &EditState,
+        range: Range<usize>,
+        look: &Look,
+        text: &WindowTextSystem,
+    ) -> ShapedLine {
+        if let Some(cached) = &self.ime_shape
+            && cached.revision == edit.revision()
+            && cached.range == range
+            && cached.look == *look
+        {
+            return cached.line.clone();
+        }
+        #[cfg(test)]
+        {
+            self.ime_shapes += 1;
+        }
+        let line = shape_row(edit.text(), range.clone(), look, 1., text);
+        self.ime_shape = Some(ImeShape {
+            revision: edit.revision(),
+            range,
+            look: look.clone(),
+            line: line.clone(),
+        });
+        line
+    }
+
+    /// First-rect queries never enumerate the rest of the selected rows.
+    fn ime_bounds(
+        &mut self,
+        edit: &EditState,
+        range: Range<Utf16Offset>,
+        look: &Look,
+        text: &WindowTextSystem,
+        selection: bool,
+    ) -> Vec<Bounds<Pixels>> {
+        use super::input_lines::{Affinity, RowIndex, Utf16Offset as LineUtf16};
+        let Some(frame) = self.frame.as_ref() else {
+            return Vec::new();
+        };
+        let frame = Frame {
+            number: frame.number,
+            content: frame.content,
+            clip: frame.clip,
+            opacity: frame.opacity,
+            focused: frame.focused,
+            scale: frame.scale,
+        };
+        let height = look.metrics.snapped_line_height(frame.scale);
+        let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+        let index = self.index(f32::from(frame.content.size.width), look, text);
+        let Ok(start) = index.lines.byte_for_utf16(LineUtf16(range.start.0)) else {
+            return Vec::new();
+        };
+        let Ok(end) = index.lines.byte_for_utf16(LineUtf16(range.end.0)) else {
+            return Vec::new();
+        };
+        if start.0 > end.0 || (selection && start == end) {
+            return Vec::new();
+        }
+        let Ok(first) = index
+            .lines
+            .row_for_byte(start, Affinity::Downstream, &mut wrapper)
+        else {
+            return Vec::new();
+        };
+        let Ok(last) = index
+            .lines
+            .row_for_byte(end, Affinity::Upstream, &mut wrapper)
+        else {
+            return Vec::new();
+        };
+        let last = if selection {
+            last.0.max(first.0)
+        } else {
+            first.0
+        };
+        let mut fragments = Vec::new();
+        for row in first.0..=last {
+            let range = self
+                .index(f32::from(frame.content.size.width), look, text)
+                .lines
+                .row(RowIndex(row), &mut wrapper)
+                .unwrap_or_else(|error| unreachable!("validated row: {error}"));
+            let range = range.start.0..range.end.0;
+            if selection && range.start >= end.0 {
+                continue;
+            }
+            let line = self.ime_line(edit, range.clone(), look, text);
+            let left = line.x_for_index(start.0.saturating_sub(range.start).min(range.len()));
+            let right = line.x_for_index(end.0.saturating_sub(range.start).min(range.len()));
+            // Core's byte limit bounds row counts to exactly representable f32 values.
+            #[allow(clippy::cast_precision_loss)]
+            let top = height * row as f32;
+            fragments.push(Self::ime_to_window(
+                &frame,
+                Bounds {
+                    origin: gpui::point(left, top),
+                    size: gpui::size((right - left).max(px(CARET_WIDTH)), height),
+                },
+            ));
+        }
+        fragments
+    }
+
+    fn ime_index(
+        &mut self,
+        edit: &EditState,
+        point: Point<Pixels>,
+        look: &Look,
+        text: &WindowTextSystem,
+    ) -> Option<Utf16Offset> {
+        use super::input_lines::{ByteOffset as LineByte, RowIndex};
+        if !f32::from(point.x).is_finite() || !f32::from(point.y).is_finite() {
+            return None;
+        }
+        let frame = self.frame.as_ref()?;
+        let height = look.metrics.snapped_line_height(frame.scale);
+        let origin = Self::ime_to_window(
+            frame,
+            Bounds {
+                origin: gpui::point(Pixels::ZERO, Pixels::ZERO),
+                size: gpui::size(Pixels::ZERO, Pixels::ZERO),
+            },
+        )
+        .origin;
+        let width = f32::from(frame.content.size.width);
+        let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+        let index = self.index(width, look, text);
+        // Binary search the implicit, uniformly spaced row tops, clamping both ends.
+        let mut low = 0;
+        let mut high = index.lines.rows();
+        while low < high {
+            let middle = low + (high - low) / 2;
+            // The core byte limit bounds every row index.
+            #[allow(clippy::cast_precision_loss)]
+            let top = origin.y + height * middle as f32;
+            if top <= point.y {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let range = index
+            .lines
+            .row(RowIndex(low.saturating_sub(1)), &mut wrapper)
+            .ok()?;
+        let range = range.start.0..range.end.0;
+        let line = self.ime_line(edit, range.clone(), look, text);
+        let source = edit.text().get(range.clone())?;
+        let byte = nearest_grapheme(&line, source, point.x - origin.x) + range.start;
+        self.index(width, look, text)
+            .lines
+            .utf16_for_byte(LineByte(byte))
+            .ok()
+            .map(|offset| Utf16Offset(offset.0))
+    }
+}
+
 fn shape_row(
     source: &str,
     range: Range<usize>,
@@ -1636,3 +1920,7 @@ impl Renderer {
 #[cfg(test)]
 #[path = "../tests/multiline.rs"]
 mod multiline_tests;
+
+#[cfg(test)]
+#[path = "../tests/multiline_ime.rs"]
+mod multiline_ime_tests;

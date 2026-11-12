@@ -1144,3 +1144,64 @@ fn forwarded_undo_cancels_preedit_without_undoing_prior_typing() -> TestResult {
     assert_eq!(field.text(), "");
     Ok(())
 }
+
+#[test]
+fn multiline_ime_immediate_native_composition_matches_next_paint() -> Result<(), Box<dyn Error>> {
+    let mut app = TestAppContext::single();
+    let mut field = field(&mut app, "old", |props| {
+        props.multiline = Some(
+            tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 2, Some(4))
+                .unwrap_or_else(|error| unreachable!("config: {error}")),
+        );
+    })?;
+    let range = Bounds {
+        origin: gpui::point(px(0.), px(0.)),
+        size: gpui::size(px(800.), px(600.)),
+    };
+    let invalidations = |field: &mut Field| {
+        field.handler(|surface, _, _| surface.renderer.input_coordinate_invalidations(id(INPUT)))
+    };
+    let initial = invalidations(&mut field).ok_or("input")?;
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(initial));
+    let before = field.handler(|surface, window, cx| {
+        surface.replace_and_mark_text_in_range(
+            Some(0..3),
+            "marked first row with lots of wrapping content\n\n🙂last",
+            None,
+            window,
+            cx,
+        );
+        let end = surface
+            .tree
+            .edit_state(id(INPUT))
+            .map(|edit| edit.text().encode_utf16().count())
+            .unwrap_or_default();
+        surface.bounds_for_range(end..end, range, window, cx)
+    });
+    field.redraw();
+    let after = field.handler(|surface, window, cx| {
+        let end = surface
+            .tree
+            .edit_state(id(INPUT))
+            .map(|edit| edit.text().encode_utf16().count())
+            .unwrap_or_default();
+        surface.bounds_for_range(end..end, range, window, cx)
+    });
+    assert_eq!(invalidations(&mut field), Some(initial + 1));
+    field.redraw();
+    assert_eq!(invalidations(&mut field), Some(initial + 1));
+    assert!(before.is_some());
+    assert_eq!(before, after);
+    assert!(before.ok_or("before")?.origin.y > range.origin.y + px(30.));
+    let committed = field.handler(|surface, window, cx| {
+        surface.replace_text_in_range(Some(0..1), "new paragraph\n", window, cx);
+        surface.bounds_for_range(14..14, range, window, cx)
+    });
+    field.redraw();
+    assert_eq!(
+        committed,
+        field.handler(|surface, window, cx| surface.bounds_for_range(14..14, range, window, cx))
+    );
+    Ok(())
+}
