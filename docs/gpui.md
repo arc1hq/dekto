@@ -299,12 +299,30 @@ nested views, clipped content and virtual lists. Upstream ask: nested synthetic-
 builder with explicit coordinate space and active-descendant contract.
 
 TextInputs publish `read_only` when `editable` is false, including multiline fields.
-The pinned macOS adapter enables `setAccessibilityValue:` when text ranges are
-supported and the node is not read-only, or when SetValue is advertised
-(accesskit_macos-0.26.3/src/node.rs:1238). TextInputs advertise Click, Focus and
-optionally ScrollIntoView, with no text-editing actions. An `editable` patch dirties
-the full accessibility snapshot in `Renderer::apply`; the in-place refresh is only
-for slider values. Consumer tests cover both field kinds and patches in both directions.
+The pinned macOS adapter allows the `setAccessibilityValue:` selector when text
+ranges are supported and the node is not read-only, or when SetValue is advertised
+(accesskit_macos-0.26.3/src/node.rs:1238). Tansy publishes the input value directly,
+without TextRun children, so the consumer reports `supports_text_ranges() == false`.
+TextInputs advertise Click, Focus and optionally ScrollIntoView, with no text-editing
+actions. The selector gate therefore returns false for editable and read-only inputs.
+An `editable` patch dirties the full accessibility snapshot in `Renderer::apply`;
+the in-place refresh is only for slider values. Consumer tests cover both field kinds
+and patches in both directions.
+
+This selector gate does **not** make `AXValue` report as non-settable on macOS 26.5.1.
+A live AX probe of both field kinds finds that AppKit calls the gate, receives false,
+then falls back to `respondsToSelector(setAccessibilityValue:)` in
+`_accessibilityConvenienceIsAttributeSettable`. AccessKitNode implements the setter
+unconditionally and inherits no `accessibilityIsAttributeSettable:` implementation,
+so `AXUIElementIsAttributeSettable(AXValue)` returns success/true for both editable
+and read-only fields. `AXUIElementSetAttributeValue` also returns success, but the
+false selector gate prevents the setter from running; the field values stay unchanged.
+Tansy additionally registers no SetValue listener on inputs and rejects string-valued
+SetValue requests. Correct read-only publication is necessary but does not fix this
+adapter/AppKit query discrepancy. An upstream adapter fix must make the settable query
+honor the same eligibility policy; no Tansy publication change preserving input
+semantics is known to do so. Hiding the input from accessibility would remove the
+query target at the cost of all assistive access and is not an acceptable workaround.
 
 ### 5. Accessibility action lifecycle and Blur fallback
 
