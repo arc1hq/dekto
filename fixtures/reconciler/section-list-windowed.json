@@ -273,7 +273,7 @@
           "kind": {
             "view": {
               "accessibility": {
-                "label": "accessible:b:0:x"
+                "role": "header"
               }
             }
           }
@@ -289,7 +289,7 @@
           "op": "create",
           "id": 65550,
           "kind": {
-            "raw": "b:0:x"
+            "raw": "H:b"
           }
         },
         {
@@ -311,7 +311,11 @@
           "op": "create",
           "id": 65551,
           "kind": {
-            "view": {}
+            "view": {
+              "accessibility": {
+                "label": "accessible:b:0:x"
+              }
+            }
           }
         },
         {
@@ -325,7 +329,7 @@
           "op": "create",
           "id": 65553,
           "kind": {
-            "raw": "F:b"
+            "raw": "b:0:x"
           }
         },
         {
@@ -361,7 +365,7 @@
           "op": "create",
           "id": 65556,
           "kind": {
-            "raw": "b/trailing"
+            "raw": "F:b"
           }
         },
         {
@@ -380,11 +384,51 @@
           "child": 65554
         },
         {
+          "op": "create",
+          "id": 65557,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65558,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65559,
+          "kind": {
+            "raw": "b/trailing"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65559
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65557
+        },
+        {
           "op": "list_rows",
           "id": 65536,
           "revision": 1,
           "count": 15,
           "mounted": [
+            {
+              "start": 11,
+              "count": 1
+            },
             {
               "start": 12,
               "count": 3

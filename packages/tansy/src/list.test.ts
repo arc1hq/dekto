@@ -1,7 +1,13 @@
 import { build } from "esbuild";
 import { Children, isValidElement, type ReactNode } from "react";
 import { expect, test } from "vitest";
-import { List, listWindowRuns, requestedListWindow } from "./list.js";
+import {
+  governingStickyRow,
+  List,
+  listWindowRuns,
+  requestedListWindow,
+  stickyBoundaries,
+} from "./list.js";
 
 const props = {
   data: ["a", "b"],
@@ -236,6 +242,48 @@ test("runs include a pin before or after the reservoir exactly once", () => {
   expect(listWindowRuns({ start: 10, end: 10, focus: 15 })).toEqual([
     { start: 15, count: 1 },
   ]);
+});
+
+test("a sticky pin and a focus pin merge into at most three sorted runs", () => {
+  const range = { start: 10, end: 20 };
+  expect(listWindowRuns({ ...range, focus: 25 }, 4)).toEqual([
+    { start: 4, count: 1 },
+    { start: 10, count: 10 },
+    { start: 25, count: 1 },
+  ]);
+  // A focus pin before the header pin still sorts first.
+  expect(listWindowRuns({ ...range, focus: 2 }, 4)).toEqual([
+    { start: 2, count: 1 },
+    { start: 4, count: 1 },
+    { start: 10, count: 10 },
+  ]);
+  expect(listWindowRuns({ ...range, focus: 4 }, 4)).toEqual([
+    { start: 4, count: 1 },
+    { start: 10, count: 10 },
+  ]);
+  expect(listWindowRuns({ ...range, focus: 15 }, 4)).toEqual([
+    { start: 4, count: 1 },
+    { start: 10, count: 10 },
+  ]);
+  expect(listWindowRuns({ ...range, focus: null }, 10)).toEqual([
+    { start: 10, count: 10 },
+  ]);
+});
+
+test("the governing sticky row skips decorations and stops at nonsticky headers", () => {
+  const boundaries = stickyBoundaries([
+    { index: 2, kind: "header", sticky: true },
+    { index: 5, kind: "decoration" },
+    { index: 6, kind: "decoration" },
+    { index: 9, kind: "header" },
+    { index: 12, kind: "item", sticky: true },
+  ]);
+  expect(boundaries.map((entry) => entry.index)).toEqual([2, 9, 12]);
+  const governing = [0, 1, 2, 3, 6, 8, 9, 11, 12, 99].map((row) =>
+    governingStickyRow(boundaries, row),
+  );
+  expect(governing).toEqual([null, null, 2, 2, 2, 2, null, null, 12, 12]);
+  expect(governingStickyRow(stickyBoundaries(undefined), 5)).toBeNull();
 });
 
 test("windowed Lists reject a logical count above the wire cap before rendering", () => {

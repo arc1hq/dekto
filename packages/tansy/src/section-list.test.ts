@@ -1,119 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { expect, test } from "vitest";
-import type { Host } from "./host.js";
 import { IndexedList, List } from "./list.js";
 import { diffRows } from "./list-diff.js";
-import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
-import { batchSchema } from "./protocol.schema.js";
 import { type Section, sectionIndex, sectionSource } from "./section-list.js";
-
-const compiled = await build({
-  stdin: {
-    resolveDir: new URL(".", import.meta.url).pathname,
-    contents: `
-      import {createElement as h} from 'react';
-      import {createRoot, SectionList, Text} from './index.ts';
-      const root = createRoot(0);
-      const keyExtractor = item => item;
-      const renderItem = ({item, index, section}) => h(Text, null, section.key + ':' + index + ':' + item);
-      const renderSectionHeader = ({section}) => h(Text, null, 'H:' + section.key);
-      const renderSectionFooter = ({section}) => h(Text, null, 'F:' + section.key);
-      const ItemSeparatorComponent = ({leadingItem, trailingItem}) => h(Text, null, leadingItem + '/' + trailingItem);
-      const SectionSeparatorComponent = ({section, edge}) => h(Text, null, section.key + '/' + edge);
-      const nullHeader = () => null;
-      const overrideRender = ({item, index, section}) => h(Text, null, 'override:' + section.key + ':' + index + ':' + item);
-      const overrideKey = (item, index) => 'override:' + index;
-      const overrideSeparator = ({section, leadingItem, trailingItem}) => h(Text, null, 'override-separator:' + section.key + ':' + leadingItem + ':' + trailingItem);
-      const accessibility = ({item, index, section}) => ({accessibilityLabel: 'accessible:' + section.key + ':' + index + ':' + item});
-      globalThis.api = { show(sections, options = {}) {
-        if (options.overrides) sections = sections.map((section, index) => index === 0
-          ? {...section, renderItem: overrideRender, keyExtractor: overrideKey, ItemSeparatorComponent: overrideSeparator} : section);
-        root.render(h(SectionList, {sections, keyExtractor, renderItem, getItemAccessibility: accessibility,
-          renderSectionHeader: options.nullHeader ? nullHeader : renderSectionHeader,
-          renderSectionFooter, ItemSeparatorComponent, SectionSeparatorComponent,
-          initialNumToRender: 3, ...options}));
-      }};
-    `,
-  },
-  bundle: true,
-  write: false,
-  format: "iife",
-  platform: "node",
-  define: { "process.env.NODE_ENV": '"production"' },
-});
-const code = compiled.outputFiles[0]?.text;
-if (!code) throw new Error("Missing SectionList test bundle");
-
-function runtime() {
-  const batches: Batch[] = [];
-  const tasks = new Map<number, () => void>();
-  let nextTask = 0;
-  let receivers: Parameters<Host["listen"]>[0] | undefined;
-  let revision = 0;
-  const host: Host = {
-    startup: { version: PROTOCOL_VERSION, roots: [0] },
-    acknowledge() {},
-    caught(error) {
-      throw error;
-    },
-    commit(batch) {
-      batchSchema.parse(batch);
-      batches.push(JSON.parse(JSON.stringify(batch)));
-      for (const op of batch.ops)
-        if (op.op === "list_rows") revision = op.revision;
-    },
-    listen(handlers) {
-      receivers = handlers;
-    },
-  };
-  const schedule = (callback: () => void) => {
-    tasks.set(++nextTask, callback);
-    return nextTask;
-  };
-  const context = runInNewContext(`${code}; globalThis`, {
-    __tansy: host,
-    console,
-    performance: { now: () => 0 },
-    setTimeout: schedule,
-    clearTimeout: (id: number) => tasks.delete(id),
-    setImmediate: schedule,
-    clearImmediate: (id: number) => tasks.delete(id),
-    queueMicrotask: schedule,
-  }) as {
-    api: { show(sections: readonly Section<string>[], options: object): void };
-  };
-  function drain() {
-    let count = 0;
-    while (tasks.size) {
-      if (++count > 1000) throw new Error("Unsettled SectionList scheduler");
-      const entry = tasks.entries().next().value;
-      if (!entry) throw new Error("Missing task");
-      tasks.delete(entry[0]);
-      entry[1]();
-    }
-  }
-  return {
-    batches,
-    show(sections: readonly Section<string>[], options: object) {
-      context.api.show(sections, options);
-      drain();
-    },
-    request(start: number, end: number, focus: number | null = null) {
-      receivers?.event({
-        node: 65536,
-        kind: "list_range",
-        priority: "continuous",
-        revision,
-        start,
-        end,
-        focus,
-      });
-      drain();
-    },
-  };
-}
+import { expectGolden, runtime } from "./section-list.test-helper.js";
 
 const sections = [
   { key: "a", data: ["x", "y"] },
@@ -137,19 +26,16 @@ for (const [name, options] of Object.entries(scenarios)) {
     if ("windowed" in options) {
       app.request(12, 15);
       const rows = app.batches.at(-1)?.ops.find((op) => op.op === "list_rows");
+      // Header 11 governs row 12, so it is mounted as a pin before the range.
       expect(rows).toMatchObject({
         count: 15,
-        mounted: [{ start: 12, count: 3 }],
+        mounted: [
+          { start: 11, count: 1 },
+          { start: 12, count: 3 },
+        ],
       });
     }
-    const golden = { scenario: name, roots: [0], batches: app.batches };
-    const path = new URL(
-      `../../../fixtures/reconciler/${name}.json`,
-      import.meta.url,
-    );
-    if (process.env.TANSY_UPDATE_GOLDENS === "1")
-      writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
-    expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+    expectGolden(name, app.batches);
     const declaration = app.batches[0]?.ops.find(
       (op) => op.op === "create" && "view" in op.kind && op.kind.view.list,
     );
@@ -355,7 +241,7 @@ test("cursors skip adjacent zero-row sections in both directions", () => {
   }
 });
 
-test("1M items in 10k sections touch only the mounted reservoir and requested rows", () => {
+test("1M items in 10k sections touch only the mounted reservoir, requested rows and their header", () => {
   let reads = 0;
   let lengths = 0;
   const data = new Proxy(
@@ -384,7 +270,11 @@ test("1M items in 10k sections touch only the mounted reservoir and requested ro
     app.batches.at(-1)?.ops.find((op) => op.op === "list_rows"),
   ).toMatchObject({
     count: 1_040_000,
-    mounted: [{ start: 900_000, count: 10 }],
+    // Section 8653 starts at 899_912 (104 rows each); its header is the pin.
+    mounted: [
+      { start: 899_913, count: 1 },
+      { start: 900_000, count: 10 },
+    ],
   });
 });
 

@@ -341,8 +341,16 @@ accepts immutable keyed sections and emits header boundaries, items, optional fo
 and leading/trailing section separator decoration rows. Item separators share the
 preceding item wrapper. Headers default to sticky and carry the header accessibility
 role, including null-rendered boundaries. Fixed `itemExtent` sizes every logical row,
-including decorations; use `estimatedItemExtent` for mixed heights. Windowed headers
-currently scroll away when outside the requested reservoir (predecessor pinning is deferred).
+including decorations; use `estimatedItemExtent` for mixed heights. A windowed list
+(SectionList or `List.stickyHeaderIndices`) also mounts, as one extra one-row run, the
+row that governs the leading edge at the start of each nonempty mounted range: the
+last header or sticky item at or before that start, none when it is a nonsticky
+header. The range, focus pin and this sticky pin form at most three ascending runs,
+each row once. The pin is derived in the same commit from the final range and the
+committed `row_metadata` (a binary search, no per-request scan), so section edits,
+removals and stickiness changes re-derive it; it never adds a batch or wire field, and
+a request whose runs equal the committed ones sends nothing. Native still decides
+which mounted row draws as the sticky header.
 
 In measured mode, `estimated_item_extent` is a provisional border-box main-axis
 hint, excluding gap, for never-measured rows. Native Taffy layout uses definite

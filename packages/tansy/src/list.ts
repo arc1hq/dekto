@@ -2,6 +2,7 @@ import {
   createElement,
   type ReactNode,
   useInsertionEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -211,20 +212,61 @@ export function requestedListWindow(
   return { start: request.start, end: request.end, focus: request.focus };
 }
 
-/** Produces ordered, nonempty runs with at most one extra pinned row. */
-export function listWindowRuns(window: ListWindow): ListRun[] {
+/**
+ * Produces at most three ascending, nonoverlapping runs: the range, the focus pin and
+ * the sticky pin, each pin as its own one-row run unless the range or the other pin
+ * already mounts that row.
+ */
+export function listWindowRuns(
+  window: ListWindow,
+  stickyPin: number | null = null,
+): ListRun[] {
   const runs: ListRun[] = [];
   if (window.end > window.start)
     runs.push({ start: window.start, count: window.end - window.start });
-  if (
-    window.focus !== null &&
-    (window.focus < window.start || window.focus >= window.end)
-  ) {
-    const pin = { start: window.focus, count: 1 };
-    if (window.focus < window.start) runs.unshift(pin);
-    else runs.push(pin);
+  const pins = [window.focus, stickyPin === window.focus ? null : stickyPin];
+  for (const pin of pins)
+    if (pin !== null && (pin < window.start || pin >= window.end))
+      runs.push({ start: pin, count: 1 });
+  return runs.sort((left, right) => left.start - right.start);
+}
+
+/**
+ * Headers and sticky entries of a metadata table, in index order: the boundaries of
+ * native's sticky index. Built once per table so that each window's sticky pin is a
+ * binary search, not a scan past decorations.
+ */
+export function stickyBoundaries(
+  metadata: readonly ListRowMetadata[] | undefined,
+): readonly ListRowMetadata[] {
+  return (
+    metadata?.filter(
+      (entry) => entry.kind === "header" || entry.sticky === true,
+    ) ?? []
+  );
+}
+
+/**
+ * The row native pins at the leading edge when `row` is there: the last header or
+ * sticky item at or before it, or null when there is none or that boundary is a
+ * nonsticky header, which ends the previous section's sticky interval.
+ * Reads O(log boundaries) entries.
+ */
+export function governingStickyRow(
+  boundaries: readonly ListRowMetadata[],
+  row: number,
+): number | null {
+  let lower = 0;
+  let upper = boundaries.length;
+  while (lower < upper) {
+    const middle = Math.floor((lower + upper) / 2);
+    // middle < upper <= length, so the entry exists.
+    if ((boundaries[middle] as ListRowMetadata).index <= row)
+      lower = middle + 1;
+    else upper = middle;
   }
-  return runs;
+  const boundary = boundaries[lower - 1];
+  return boundary?.sticky ? boundary.index : null;
 }
 
 interface CommittedList<T> {
@@ -279,6 +321,16 @@ function WindowedList<T>(props: IndexedListProps<T>): ReactNode {
         ? initialWindow(props.source.count)
         : mapWindow(baseline, splices);
   const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
+  // The sticky pin is derived, never stored: this render's table and mapped window
+  // are exactly what this commit sends, so section edits cannot leave it stale.
+  const boundaries = useMemo(
+    () => stickyBoundaries(props.rowMetadata),
+    [props.rowMetadata],
+  );
+  const stickyPin =
+    window.end > window.start
+      ? governingStickyRow(boundaries, window.start)
+      : null;
   // Not a layout effect: under a hidden Activity, React still commits this List's
   // host ops but disconnects layout effects, so the baseline would lag what native
   // was sent (a later edit would diff against old data and repeat a revision).
@@ -291,7 +343,7 @@ function WindowedList<T>(props: IndexedListProps<T>): ReactNode {
     {
       count: props.source.count,
       revision,
-      runs: listWindowRuns(window),
+      runs: listWindowRuns(window, stickyPin),
       splices,
     },
     (request) => {
