@@ -8,6 +8,7 @@ import type { PickerProps } from "./picker.js";
 import {
   type Batch,
   type Event,
+  type Modifiers,
   PROTOCOL_VERSION,
   type Props,
 } from "./protocol.js";
@@ -93,6 +94,7 @@ function realm(code = script) {
   const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
+  let now = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
   const host: Host = {
     startup: { version: PROTOCOL_VERSION, roots: [0] },
@@ -127,7 +129,7 @@ function realm(code = script) {
         errors.push(args);
       },
     },
-    performance: { now: () => 0 },
+    performance: { now: () => now },
     setTimeout: schedule,
     clearTimeout: cancel,
     setInterval: schedule,
@@ -156,6 +158,9 @@ function realm(code = script) {
       drain();
     };
   return {
+    advance(milliseconds: number) {
+      now += milliseconds;
+    },
     batches,
     errors,
     warnings,
@@ -255,18 +260,24 @@ function open(runtime: ReturnType<typeof realm>) {
   return onlyLayer(runtime.batches.at(-1));
 }
 
-function key(runtime: ReturnType<typeof realm>, name: string) {
+function key(
+  runtime: ReturnType<typeof realm>,
+  name: string,
+  modifiers: Partial<Modifiers> = {},
+  repeat = false,
+) {
   runtime.post({
     node: triggerOf(runtime).id,
     kind: "key_down",
     key: name,
-    repeat: false,
+    repeat,
     modifiers: {
       control: false,
       alt: false,
       shift: false,
       platform: false,
       function: false,
+      ...modifiers,
     },
     priority: "discrete",
   });
@@ -910,4 +921,267 @@ test("number values are distinct by number, never by their text", () => {
   expect(String(runtime.errors[0]?.[1])).toContain(
     "TypeError: Picker.Item values must be unique",
   );
+});
+
+function typedPicker(items = choices, selectedValue: string | number = "m") {
+  const runtime = realm();
+  const calls: unknown[] = [];
+  runtime.stableControlled({ ...spec, items, selectedValue }, (...args) =>
+    calls.push(args),
+  );
+  return { runtime, calls };
+}
+
+function releaseSpace(runtime: ReturnType<typeof realm>) {
+  runtime.post({
+    node: triggerOf(runtime).id,
+    kind: "key_up",
+    key: "space",
+    modifiers: {
+      control: false,
+      alt: false,
+      shift: false,
+      platform: false,
+      function: false,
+    },
+    priority: "discrete",
+  });
+  runtime.press(triggerOf(runtime).id);
+}
+
+test("closed s from Medium selects Small without opening or reparsing stable children", () => {
+  const { runtime, calls } = typedPicker();
+  key(runtime, "s");
+  expect(calls).toEqual([["s", 0]]);
+  expect(runtime.batches).toHaveLength(2);
+  expect(created(runtime.batches.slice(1))).toEqual([]);
+  expect(runtime.batches[1]?.ops).toContainEqual({
+    op: "patch",
+    id: triggerOf(runtime).id,
+    props: {
+      accessibility: {
+        set: {
+          role: "combobox",
+          label: "Size",
+          value: { text: "Small" },
+          state: { expanded: false },
+        },
+      },
+    },
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
+test("type-select skips disabled matches, wraps and starts at the first placeholder item", () => {
+  const { runtime, calls } = typedPicker([
+    ...choices,
+    { label: "Little", value: "little" },
+  ]);
+  key(runtime, "l");
+  expect(calls).toEqual([["little", 3]]);
+  runtime.advance(1001);
+  key(runtime, "s");
+  expect(calls).toEqual([
+    ["little", 3],
+    ["s", 0],
+  ]);
+  const placeholder = realm();
+  const selected: unknown[] = [];
+  placeholder.page({
+    items: choices,
+    onValueChange: (...args) => selected.push(args),
+  });
+  key(placeholder, "s");
+  expect(selected).toEqual([["s", 0]]);
+  const disabled = typedPicker();
+  key(disabled.runtime, "l");
+  expect(disabled.calls).toEqual([]);
+  expect(disabled.runtime.batches).toHaveLength(1);
+});
+
+const similarChoices = [
+  { label: "Small", value: "small" },
+  { label: "Smaller", value: "smaller" },
+  { label: "Medium", value: "m" },
+  { label: "Stone", value: "stone" },
+];
+
+test("repeated single characters cycle, including native repeats and Shift", () => {
+  const { runtime, calls } = typedPicker(similarChoices);
+  key(runtime, "S", { shift: true });
+  key(runtime, "s", {}, true);
+  key(runtime, "s", {}, true);
+  key(runtime, "s", {}, true);
+  expect(calls).toEqual([
+    ["stone", 3],
+    ["small", 0],
+    ["smaller", 1],
+    ["stone", 3],
+  ]);
+});
+
+test("sm within one second keeps the current matching item; no match emits nothing", () => {
+  const { runtime, calls } = typedPicker(similarChoices, "stone");
+  key(runtime, "s");
+  runtime.advance(1000);
+  key(runtime, "m");
+  expect(calls).toEqual([["small", 0]]);
+  key(runtime, "z");
+  expect(calls).toHaveLength(1);
+  expect(runtime.batches).toHaveLength(2);
+});
+
+test("a multi-character prefix searches forward if the current item no longer matches", () => {
+  const { runtime, calls } = typedPicker(similarChoices);
+  key(runtime, "s");
+  runtime.advance(999);
+  key(runtime, "m");
+  expect(calls).toEqual([
+    ["stone", 3],
+    ["small", 0],
+  ]);
+});
+
+test("prefix restarts strictly after one second on the fake monotonic clock", () => {
+  const { runtime, calls } = typedPicker(similarChoices);
+  key(runtime, "s");
+  runtime.advance(1001);
+  key(runtime, "m");
+  expect(calls).toEqual([
+    ["stone", 3],
+    ["m", 2],
+  ]);
+});
+
+test.each(["control", "alt", "platform", "function"] as const)(
+  "%s bypasses typing without extending its buffer",
+  (modifier) => {
+    const { runtime, calls } = typedPicker(similarChoices);
+    key(runtime, "s", { [modifier]: true });
+    key(runtime, "m");
+    expect(calls).toEqual([]);
+    expect(runtime.batches).toHaveLength(1);
+  },
+);
+
+test("disabled Picker ignores typing and repeat matches never report the current item", () => {
+  const runtime = realm();
+  const calls: unknown[] = [];
+  runtime.page({
+    ...spec,
+    enabled: false,
+    onValueChange: (...args) => calls.push(args),
+  });
+  key(runtime, "s");
+  expect(calls).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  runtime.page({
+    ...spec,
+    selectedValue: "s",
+    onValueChange: (...args) => calls.push(args),
+  });
+  key(runtime, "s");
+  key(runtime, "s");
+  expect(calls).toEqual([]);
+  expect(runtime.batches).toHaveLength(2);
+});
+
+test("Space extends a live prefix and suppresses only its release press", () => {
+  const { runtime, calls } = typedPicker([
+    { label: "Small one", value: "one" },
+    { label: "S two", value: "two" },
+    { label: "Medium", value: "m" },
+  ]);
+  key(runtime, "s");
+  runtime.advance(1000);
+  key(runtime, "space");
+  releaseSpace(runtime);
+  expect(calls).toEqual([
+    ["one", 0],
+    ["two", 1],
+  ]);
+  expect(withRole(runtime.batches, "menuitemradio")).toEqual([]);
+  // A later pointer press still opens normally.
+  open(runtime);
+  expect(withRole(runtime.batches, "menuitemradio")).toHaveLength(3);
+});
+
+test.each([false, true])(
+  "Space opens with an empty or expired buffer (expired=%s)",
+  (expired) => {
+    const { runtime } = typedPicker();
+    if (expired) {
+      key(runtime, "s");
+      runtime.advance(1001);
+    }
+    key(runtime, "space");
+    releaseSpace(runtime);
+    expect(withRole(runtime.batches, "menuitemradio")).toHaveLength(3);
+  },
+);
+
+test("blur and opening reset the closed prefix", () => {
+  const { runtime, calls } = typedPicker(similarChoices);
+  key(runtime, "s");
+  runtime.post({
+    node: triggerOf(runtime).id,
+    kind: "blur",
+    priority: "discrete",
+  });
+  key(runtime, "m");
+  expect(calls).toEqual([
+    ["stone", 3],
+    ["m", 2],
+  ]);
+  key(runtime, "s");
+  const layer = open(runtime);
+  runtime.requestClose(layer.id);
+  key(runtime, "m");
+  expect(calls.at(-1)).toEqual(["m", 2]);
+});
+
+test("Unicode printable keys match case-insensitively; control and named keys are ignored", () => {
+  const { runtime, calls } = typedPicker([
+    { label: "Éclair", value: "e" },
+    { label: "😀 smile", value: "emoji" },
+  ]);
+  for (const name of ["tab", "left", "\n", "\u0085"]) key(runtime, name);
+  expect(calls).toEqual([]);
+  key(runtime, "é");
+  runtime.advance(1001);
+  key(runtime, "😀");
+  expect(calls).toEqual([
+    ["e", 0],
+    ["emoji", 1],
+  ]);
+});
+
+test("label folding follows native scalar lowercase rather than contextual sigma", () => {
+  const { runtime, calls } = typedPicker([{ label: "ΟΣ", value: "greek" }]);
+  key(runtime, "ο");
+  key(runtime, "σ");
+  expect(calls).toEqual([["greek", 0]]);
+  const placeholder = realm();
+  const changes: unknown[] = [];
+  placeholder.page({
+    items: [{ label: "ΟΣ", value: "greek" }],
+    onValueChange: (...args) => changes.push(args),
+  });
+  key(placeholder, "ο");
+  key(placeholder, "σ");
+  // This owner ignores selection changes, so the second key must match too.
+  expect(changes).toEqual([
+    ["greek", 0],
+    ["greek", 0],
+  ]);
+});
+
+test("an overflowing unmatched prefix stays unmatched until expiry", () => {
+  const { runtime, calls } = typedPicker([{ label: "Ab", value: "ab" }]);
+  key(runtime, "x");
+  for (let index = 0; index < 100; index++) key(runtime, "a");
+  expect(calls).toEqual([]);
+  runtime.advance(1001);
+  key(runtime, "a");
+  expect(calls).toEqual([["ab", 0]]);
 });

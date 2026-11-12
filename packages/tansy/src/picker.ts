@@ -5,6 +5,7 @@ import {
   isValidElement,
   type ReactNode,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
@@ -76,6 +77,8 @@ function checkChildTypes(child: unknown): void {
 /** A Picker's validated items, kept for as long as its `children` reference. */
 interface ParsedItems {
   items: PickerItemProps[];
+  /** Folded labels for closed type-select, built on the first key, not per parse. */
+  folded?: { labels: string[]; maxPrefixLength: number };
   /** Zero-based item index by string value. */
   strings: Map<string, number>;
   /** Zero-based item index by number value, keyed by `String(value)`. */
@@ -115,6 +118,22 @@ function addItem(parsed: ParsedItems, child: unknown): void {
     parsed.items.length,
   );
   parsed.items.push(item);
+}
+
+// Native menu matching folds Unicode scalars independently (including sigma). Folding
+// waits for the first key so a re-render with fresh children pays nothing for it.
+function foldedLabels(parsed: ParsedItems) {
+  if (parsed.folded) return parsed.folded;
+  const labels: string[] = [];
+  let maxPrefixLength = 0;
+  for (const item of parsed.items) {
+    let folded = "";
+    for (const character of item.label) folded += character.toLowerCase();
+    labels.push(folded);
+    maxPrefixLength = Math.max(maxPrefixLength, folded.length);
+  }
+  parsed.folded = { labels, maxPrefixLength };
+  return parsed.folded;
 }
 
 // Children.forEach costs several times the item checks themselves in QuickJS, so
@@ -191,6 +210,12 @@ const styles = StyleSheet.create({
 export function Picker(props: PickerProps): ReactNode {
   const [open, setOpen] = useState(false);
   const token = useAnchorToken();
+  const typing = useRef({
+    prefix: "",
+    lastKey: 0,
+    consumedSpace: false,
+    suppressPress: false,
+  });
   if (props.selectedValue !== undefined) validateValue(props.selectedValue);
   // A render that throws caches nothing, so bad children throw on every render.
   const parsed = useMemo(() => parseItems(props.children), [props.children]);
@@ -215,9 +240,78 @@ export function Picker(props: PickerProps): ReactNode {
   if (props.accessibilityHint !== undefined)
     trigger.accessibilityHint = props.accessibilityHint;
   if (enabled) {
-    trigger.onPress = () => setOpen(true);
-    trigger.onKeyDown = ({ key }) => {
-      if (key === "up" || key === "down") setOpen(true);
+    const resetTyping = () => {
+      typing.current.prefix = "";
+      typing.current.consumedSpace = false;
+      typing.current.suppressPress = false;
+    };
+    trigger.onPress = () => {
+      if (typing.current.suppressPress) {
+        typing.current.suppressPress = false;
+        return;
+      }
+      resetTyping();
+      setOpen(true);
+    };
+    trigger.onBlur = resetTyping;
+    trigger.onKeyUp = ({ key }) => {
+      if (key === "space") {
+        // Native posts key-up immediately before its Space release press.
+        typing.current.suppressPress = typing.current.consumedSpace;
+        typing.current.consumedSpace = false;
+      }
+    };
+    trigger.onKeyDown = ({ key, modifiers, repeat }) => {
+      if (open) return;
+      if (key === "up" || key === "down") {
+        resetTyping();
+        setOpen(true);
+        return;
+      }
+      if (
+        modifiers.control ||
+        modifiers.alt ||
+        modifiers.platform ||
+        modifiers.function
+      )
+        return;
+      const character = key === "space" ? " " : key;
+      const code = character.codePointAt(0) ?? 0;
+      if (
+        character.length !== (code > 0xffff ? 2 : 1) ||
+        code < 32 ||
+        (code >= 127 && code <= 159) ||
+        (code >= 0xd800 && code <= 0xdfff)
+      )
+        return;
+      const state = typing.current;
+      const now = performance.now();
+      if (now - state.lastKey > 1000) state.prefix = "";
+      if (character === " ") {
+        if (!repeat) state.consumedSpace = state.prefix !== "";
+        if (!state.consumedSpace) return;
+      }
+      const folded = character.toLowerCase();
+      const { labels, maxPrefixLength } = foldedLabels(parsed);
+      if (state.prefix === folded) state.prefix = "";
+      // One extra unit records an unmatched overflow until expiry without allowing
+      // a held key to grow the buffer indefinitely. No item-sized work on render.
+      state.prefix = (state.prefix + folded).slice(0, maxPrefixLength + 1);
+      state.lastKey = now;
+      const prefix = state.prefix;
+      const first =
+        prefix.length > ((prefix.codePointAt(0) ?? 0) > 0xffff ? 2 : 1)
+          ? selected
+          : selected + 1;
+      for (let offset = 0; offset < items.length; offset++) {
+        const index = (Math.max(0, first) + offset) % items.length;
+        const item = items[index];
+        if (item?.enabled === false || !labels[index]?.startsWith(prefix))
+          continue;
+        if (item && index !== selected)
+          props.onValueChange?.(item.value, index);
+        return;
+      }
     };
     trigger.focusStyle = styles.focus;
   }

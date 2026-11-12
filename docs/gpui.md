@@ -1952,3 +1952,30 @@ The Click does not set the surface's last input to Pointer, so the modality that
 chooses a newly opened menu's initial focus is still whatever the user last did. Real
 VoiceOver AXPress has not been exercised for this stage. The tests drive the listener
 body through `application::accessibility_action`.
+
+## Closed Picker type-select (PICK-P7)
+
+A focused, enabled closed Picker handles printable JS `key_down` events using the
+host's monotonic `performance.now()`. The next enabled label with the lowercase
+prefix is selected without opening, wrapping after the controlled selection; a
+placeholder starts at item zero. Shift and repeats participate, while Control,
+Alt, platform and function bypass matching. Keys at most 1,000 ms apart extend
+the prefix. A larger gap restarts it; repeated single characters cycle matches.
+Longer prefixes keep a matching current item, and no match sends no callback.
+Blur and opening reset the prefix. The controlled owner still decides whether to
+apply `onValueChange(value, index)`.
+
+Lowercase labels and their maximum length are cached alongside parsed items per
+`children` reference. Each key scans at most one item cycle without allocating an
+item collection or folded labels; the prefix is bounded by the longest folded
+label plus one unmatched unit. Closed re-renders retain the cached parsing path
+and do no item scan. No timer, Rust change, wire change or dependency is needed.
+
+Space extends a live non-empty prefix, otherwise retains normal opening. Native
+Space still applies its pressed overlay and posts key-up followed by a separate
+press. Picker records a consumed Space and ignores that release press, leaving
+later pointer activation available. JS cannot suppress the native pressed overlay
+or its default dispatch. Up/Down and ordinary Enter/Space activation keep their
+existing opening behavior; open-menu type-ahead remains native. Closed matching
+receives the protocol's `key` string, so it cannot use GPUI's separate `key_char`
+that native open-menu matching uses for keyboard-layout-specific typed text.

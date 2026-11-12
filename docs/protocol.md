@@ -850,7 +850,15 @@ focus and declares disabled. `placeholder` is shown in grey when no item matches
 `style` lands on the trigger Pressable itself (also the anchor, with no wrapper);
 `itemStyle` styles value and item text. Press, Enter/Space activation and Up/Down
 open a bottom-start Menu with a ScrollView of radio items and `matchAnchorWidth`.
-Other closed-trigger keys do nothing. Native Menu handles open-menu navigation,
+While closed and focused, printable key-downs without Control/Alt/platform/function
+select the next enabled label matching a case-insensitive prefix, wrapping from the
+current selection (or starting at the first item for a placeholder), without opening.
+Shift and repeats participate. Keys at most 1 s apart on the host's monotonic
+`performance.now()` extend the prefix; a longer gap restarts it. Repeated single
+characters cycle; longer prefixes keep the current enabled item if it still matches.
+No match or a match of the current selection calls no callback. Space extends a
+non-empty, unexpired prefix, otherwise opens as above. Blur or opening clears the
+closed prefix. Other closed-trigger keys do nothing. Native Menu handles open-menu navigation,
 dismissal and focus restoration; opening always sets true, never toggles.
 `accessibilityLabel` (or `aria-label`, which wins) names both the trigger and the
 menu. The trigger declares role `combobox`, that plain label, `accessibilityHint`,
