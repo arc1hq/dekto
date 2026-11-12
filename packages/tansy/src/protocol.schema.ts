@@ -209,6 +209,18 @@ const patch = <T extends z.ZodType>(value: T) =>
     z.literal("reset"),
     z.strictObject({ set: value }),
   ]);
+export const multiline = z
+  .strictObject({
+    enter: z.enum(["newline", "submit"]).optional(),
+    min_lines: z.number().int().min(1).max(10_000).optional(),
+    max_lines: z.number().int().min(1).max(10_000).optional(),
+  })
+  .refine(
+    (value) =>
+      Object.values(value).every((field) => field !== undefined) &&
+      (value.max_lines === undefined ||
+        (value.min_lines ?? 1) <= value.max_lines),
+  );
 export const textInputProps = textProps
   .safeExtend({
     default_value: z
@@ -232,6 +244,7 @@ export const textInputProps = textProps
       .optional(),
     change_text: z.boolean().optional(),
     submit: z.boolean().optional(),
+    multiline: multiline.optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -321,6 +334,7 @@ export const propsPatch = z
     ),
     change_text: patch(z.boolean()),
     submit: patch(z.boolean()),
+    multiline: patch(multiline),
     style: patch(styleSchema),
     hover_style: patch(styleSchema),
     focus_style: patch(styleSchema),

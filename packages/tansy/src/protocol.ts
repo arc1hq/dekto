@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 20 as const;
+export const PROTOCOL_VERSION = 21 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -147,8 +147,14 @@ export interface Props {
 }
 /** Text props: the View shape without the View-only `scroll`, `list` and `layer`. */
 export type TextNodeProps = Omit<Props, "scroll" | "list" | "layer">;
+/** Presence selects creation-fixed multiline mode; omitted bounds default to 1/unbounded. */
+export interface Multiline {
+  enter?: "newline" | "submit";
+  min_lines?: number;
+  max_lines?: number;
+}
 /**
- * Single-line leaf declaration. `value` on create makes the input controlled with
+ * Input leaf declaration. `value` on create makes the input controlled with
  * that initial text; later values travel only as `set_input_state` ops.
  */
 export interface TextInputNodeProps extends TextNodeProps {
@@ -159,6 +165,7 @@ export interface TextInputNodeProps extends TextNodeProps {
   value?: string;
   change_text?: boolean;
   submit?: boolean;
+  multiline?: Multiline;
 }
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
@@ -185,6 +192,7 @@ export interface PropsPatch {
   value?: Patch<string | number>;
   change_text?: Patch<boolean>;
   submit?: Patch<boolean>;
+  multiline?: Patch<Multiline>;
   style?: Patch<Style>;
   hover_style?: Patch<Style>;
   focus_style?: Patch<Style>;

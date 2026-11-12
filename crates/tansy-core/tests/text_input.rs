@@ -912,3 +912,37 @@ fn a_rejected_batch_restores_the_limit_it_lowered() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn multiline_config_patch_preserves_live_state_and_reports_only_declaration() -> TestResult {
+    let mut tree = Tree::new();
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    tree.apply(batch(vec![Op::Create {
+        id,
+        kind: Kind::TextInput(Box::new(TextInputProps {
+            default_value: "a\nb".into(),
+            multiline: Some(Multiline::new(InputEnter::Newline, 1, None)?),
+            ..TextInputProps::default()
+        })),
+    }]))?;
+    let before = tree.edit_state(id).ok_or("missing input")?.clone();
+    let changes = tree.apply(batch(vec![Op::Patch {
+        id,
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                multiline: Patch::Set(Multiline::new(InputEnter::Submit, 2, Some(5))?),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    assert_eq!(tree.edit_state(id), Some(&before));
+    let change = changes
+        .live
+        .iter()
+        .find(|change| change.id == id)
+        .ok_or("missing change")?;
+    assert!(change.input);
+    assert_eq!(change.input_reply, None);
+    Ok(())
+}

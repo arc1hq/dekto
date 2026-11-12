@@ -1560,10 +1560,16 @@ impl Tree {
         let Some(patch) = patch else {
             return Ok(());
         };
-        if patch.value != Patch::Keep {
+        if patch.value != Patch::Keep
+            || matches!(patch.multiline, Patch::Reset)
+            || (input.multiline.is_none() && patch.multiline != Patch::Keep)
+        {
             return Err(Reason::InputMode { id });
         }
         let mut next = input.clone();
+        if let Patch::Set(config) = patch.multiline {
+            next.multiline = Some(config);
+        }
         match &patch.default_value {
             Patch::Set(text) => {
                 let mut validation = next.clone();
@@ -1585,7 +1591,7 @@ impl Tree {
         }
         patch_field(&mut next.change_text, &patch.change_text);
         patch_field(&mut next.submit, &patch.submit);
-        validate_input_text(id, &next.placeholder)?;
+        validate_input_text(id, &next.placeholder, next.multiline.is_some())?;
         // default_value is historical, and live text over a lowered limit is kept: the
         // limit constrains later insertions only (`EditState::set_max_length`).
         if next
@@ -1727,8 +1733,12 @@ impl Tree {
         let edit_state = if let Kind::TextInput(input) = &kind {
             validate_input(id, input)?;
             let initial = input.value.as_deref().unwrap_or(&input.default_value);
-            let state = crate::editing::EditState::new(initial, input.max_length_utf16)
-                .map_err(|_| Reason::InputText { id })?;
+            let state = crate::editing::EditState::new_with_multiline(
+                initial,
+                input.max_length_utf16,
+                input.multiline.is_some(),
+            )
+            .map_err(|_| Reason::InputText { id })?;
             self.text_bytes = self.text_total(0, state.text().len())?;
             self.text_bytes = self.text_total(0, input.placeholder.len())?;
             Some(Box::new(state))
@@ -1873,7 +1883,7 @@ impl Tree {
             return Err(Reason::InputMode { id });
         }
         if let Some(text) = request.text() {
-            validate_input_text(id, text)?;
+            validate_input_text(id, text, input.multiline.is_some())?;
             if input
                 .max_length_utf16
                 .is_some_and(|limit| text.encode_utf16().count() > limit)
@@ -2362,9 +2372,9 @@ fn batch_accessibility_bytes(op: &Op) -> usize {
     }
 }
 
-fn validate_input_text(id: NodeId, text: &str) -> Result<(), Reason> {
+fn validate_input_text(id: NodeId, text: &str, multiline: bool) -> Result<(), Reason> {
     limit(Resource::TextBytes, text.len(), MAX_TEXT_BYTES)?;
-    if text.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+    if text.contains(['\r', '\u{2028}', '\u{2029}']) || (!multiline && text.contains('\n')) {
         return Err(Reason::InputText { id });
     }
     Ok(())
@@ -2380,8 +2390,8 @@ fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Result<(), Reaso
         return Err(Reason::Kind { id });
     }
     let initial = input.value.as_deref().unwrap_or(&input.default_value);
-    validate_input_text(id, initial)?;
-    validate_input_text(id, &input.placeholder)?;
+    validate_input_text(id, initial, input.multiline.is_some())?;
+    validate_input_text(id, &input.placeholder, input.multiline.is_some())?;
     if input
         .max_length_utf16
         .is_some_and(|limit| limit > MAX_TEXT_BYTES || initial.encode_utf16().count() > limit)

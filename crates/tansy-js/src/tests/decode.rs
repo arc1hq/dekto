@@ -1242,3 +1242,49 @@ fn dialog_roles_decode_live() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn multiline_serde_serialization_round_trips_through_live_decoder() -> TestResult {
+    let batch = Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops: vec![
+            Op::Create {
+                id: NodeId::new(tansy_core::FIRST_NODE_ID)?,
+                kind: Kind::TextInput(Box::new(tansy_core::TextInputProps {
+                    value: Some("a\nb".into()),
+                    multiline: Some(tansy_core::Multiline::new(
+                        tansy_core::InputEnter::Submit,
+                        2,
+                        Some(9),
+                    )?),
+                    ..tansy_core::TextInputProps::default()
+                })),
+            },
+            Op::Patch {
+                id: NodeId::new(tansy_core::FIRST_NODE_ID)?,
+                props: PropsPatch {
+                    input: Some(Box::new(TextInputPatch {
+                        multiline: Patch::Set(tansy_core::Multiline::new(
+                            tansy_core::InputEnter::Newline,
+                            1,
+                            None,
+                        )?),
+                        ..TextInputPatch::default()
+                    })),
+                    ..PropsPatch::default()
+                },
+            },
+        ],
+    };
+    let serialized = serde_json::to_string(&batch)?;
+    let outputs = evaluate(&format!(
+        "__tansy.acknowledge({{version:__tansy.startup.version}}); __tansy.commit({serialized});"
+    ))?;
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(actual) if *actual == batch)),
+        "{outputs:?}"
+    );
+    Ok(())
+}

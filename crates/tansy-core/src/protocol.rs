@@ -162,6 +162,8 @@ pub struct TextInputPatch {
     pub change_text: Patch<bool>,
     /// Whether JS subscribes to submit events.
     pub submit: Patch<bool>,
+    /// Replace configuration without changing the creation-fixed multiline mode.
+    pub multiline: Patch<crate::Multiline>,
 }
 
 impl TextInputPatch {
@@ -249,6 +251,8 @@ pub struct TextInputProps {
     pub change_text: bool,
     /// Whether JS subscribes to submit events.
     pub submit: bool,
+    /// Presence selects creation-fixed multiline mode.
+    pub multiline: Option<crate::Multiline>,
 }
 
 impl Default for TextInputProps {
@@ -265,6 +269,7 @@ impl Default for TextInputProps {
             value: None,
             change_text: false,
             submit: false,
+            multiline: None,
         }
     }
 }
@@ -1569,6 +1574,8 @@ mod props_patch {
         #[serde(default)]
         submit: Patch<bool>,
         #[serde(default)]
+        multiline: Patch<crate::Multiline>,
+        #[serde(default)]
         style: Patch<crate::StyleStorage>,
         #[serde(default)]
         hover_style: Patch<Overlay>,
@@ -1639,6 +1646,7 @@ mod props_patch {
                 value,
                 change_text: wire.change_text,
                 submit: wire.submit,
+                multiline: wire.multiline,
             };
             Self {
                 slider: (!slider.is_keep()).then(|| Box::new(slider)),
@@ -1715,6 +1723,7 @@ mod props_patch {
                 },
                 change_text: input.change_text,
                 submit: input.submit,
+                multiline: input.multiline,
                 style: patch.style,
                 hover_style: patch.hover_style,
                 focus_style: patch.focus_style,
@@ -1787,6 +1796,12 @@ mod input_props {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        multiline: Option<crate::Multiline>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
             deserialize_with = "crate::accessibility::decode_declaration"
         )]
         accessibility: Option<Box<crate::Accessibility>>,
@@ -1823,6 +1838,7 @@ mod input_props {
                 value: wire.value,
                 change_text: wire.change_text,
                 submit: wire.submit,
+                multiline: wire.multiline,
             }
         }
     }
@@ -1844,6 +1860,7 @@ mod input_props {
                 value: input.value,
                 change_text: input.change_text,
                 submit: input.submit,
+                multiline: input.multiline,
                 accessibility: input.props.accessibility,
             }
         }

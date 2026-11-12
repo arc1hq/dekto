@@ -10,7 +10,7 @@ use tansy_core::{
 };
 
 /// One presence bit per key of a scan list, in list order. The props patch list has
-/// 33 keys, so the mask is wider than 32 bits.
+/// 34 keys, so the mask is wider than 32 bits.
 type Presence = u64;
 
 #[derive(Debug)]
@@ -46,6 +46,8 @@ impl std::fmt::Display for Budget {
 pub(crate) enum Reason {
     #[error("expected {0}")]
     Type(&'static str),
+    #[error(transparent)]
+    Multiline(#[from] tansy_core::MultilineError),
     #[error("expected nonnegative safe integer")]
     Integer,
     #[error(transparent)]
@@ -196,6 +198,10 @@ pub(crate) struct Keys {
     max_length_utf16: Persistent<Atom<'static>>,
     value: Persistent<Atom<'static>>,
     change_text: Persistent<Atom<'static>>,
+    multiline: Persistent<Atom<'static>>,
+    enter: Persistent<Atom<'static>>,
+    min_lines: Persistent<Atom<'static>>,
+    max_lines: Persistent<Atom<'static>>,
     submit: Persistent<Atom<'static>>,
     raw: Persistent<Atom<'static>>,
     style: Persistent<Atom<'static>>,
@@ -331,6 +337,10 @@ impl Keys {
             max_length_utf16: key("max_length_utf16")?,
             value: key("value")?,
             change_text: key("change_text")?,
+            multiline: key("multiline")?,
+            enter: key("enter")?,
+            min_lines: key("min_lines")?,
+            max_lines: key("max_lines")?,
             submit: key("submit")?,
             raw: key("raw")?,
             style: key("style")?,
@@ -1327,6 +1337,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.change_text,
             &self.keys.submit,
             &self.keys.accessibility,
+            &self.keys.multiline,
         ];
         let (object, present) = self.scan(value, &input_keys)?;
         let mut props = self.common_props(&object, present, Scrollable::No, true)?;
@@ -1385,8 +1396,50 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.submit =
                 boolean(self.get(&object, &self.keys.submit).field("submit")?).field("submit")?;
         }
+        if present & (1 << 15) != 0 {
+            result.multiline = Some(
+                self.multiline(self.get(&object, &self.keys.multiline)?)
+                    .field("multiline")?,
+            );
+        }
         Ok(result)
     }
+
+    fn multiline(&mut self, value: Value<'_>) -> Result<tansy_core::Multiline, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[&self.keys.enter, &self.keys.min_lines, &self.keys.max_lines],
+        )?;
+        let enter = if present & 1 == 0 {
+            tansy_core::InputEnter::Newline
+        } else {
+            match text(self.get(&object, &self.keys.enter).field("enter")?, 16)
+                .field("enter")?
+                .as_str()
+            {
+                "newline" => tansy_core::InputEnter::Newline,
+                "submit" => tansy_core::InputEnter::Submit,
+                _ => return Err(fail(Reason::UnknownVariant)),
+            }
+        };
+        let minimum = if present & 2 == 0 {
+            1
+        } else {
+            integer(self.get(&object, &self.keys.min_lines).field("min_lines")?)
+                .field("min_lines")?
+        };
+        let maximum = if present & 4 == 0 {
+            None
+        } else {
+            Some(
+                integer(self.get(&object, &self.keys.max_lines).field("max_lines")?)
+                    .field("max_lines")?,
+            )
+        };
+        tansy_core::Multiline::new(enter, minimum, maximum)
+            .map_err(|error| fail(Reason::Multiline(error)))
+    }
+
     /// An exact one-key layer variant; `modal` is the only one.
     fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
         let (object, present) = self.scan(value, &[&self.keys.modal])?;
@@ -1535,6 +1588,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.fill_color,
                 &self.keys.thumb_color,
                 &self.keys.layer,
+                &self.keys.multiline,
             ],
         )
     }
@@ -1870,8 +1924,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         object: &Object<'_>,
         present: Presence,
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
-        // Bits 9 to 15 are the input keys in the scan list of `props_patch`.
-        const INPUT_KEYS: Presence = 0x7f << 9;
+        // Bits 9 to 15 and bit 33 are the input keys in the scan list of `props_patch`.
+        const INPUT_KEYS: Presence = (0x7f << 9) | (1 << 33);
         if present & INPUT_KEYS == 0 {
             return Ok(None);
         }
@@ -1935,6 +1989,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |_, value| boolean(value),
                 )
                 .field("submit")?;
+        }
+        if present & (1 << 33) != 0 {
+            result.multiline = self
+                .patch(self.get(object, &self.keys.multiline)?, Decoder::multiline)
+                .field("multiline")?;
         }
         // Explicit "keep" fields mean no change; normalise as the serde wire does.
         Ok((!result.is_keep()).then(|| Box::new(result)))

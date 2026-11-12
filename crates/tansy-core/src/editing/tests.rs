@@ -904,3 +904,22 @@ fn word_commands_preserve_uax_cjk_and_emoji_stops() -> Result<(), EditError> {
     }
     Ok(())
 }
+
+#[test]
+fn multiline_normalizes_initial_typing_paste_and_composition() -> Result<(), EditError> {
+    let raw = "a\r\nb\rc\u{2028}d\u{2029}e\nf";
+    for (multiline, expected) in [(true, "a\nb\nc\nd\ne\nf"), (false, "a b c d e f")] {
+        let mut state = EditState::new_with_multiline(raw, None, multiline)?;
+        assert_eq!(state.text(), expected);
+        state.select_all()?;
+        state.replace_text_in_range(None, raw)?;
+        assert_eq!(state.text(), expected);
+        state.select_all()?;
+        state.apply(EditCommand::Paste { text: raw }, MAX_TEXT_BYTES)?;
+        assert_eq!(state.text(), expected);
+        state.select_all()?;
+        state.replace_and_mark_text_in_range(None, raw, None)?;
+        assert_eq!(state.text(), expected);
+    }
+    Ok(())
+}

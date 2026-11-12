@@ -348,7 +348,7 @@ pub(crate) struct ReplacedState {
     revision: u64,
 }
 
-/// Owned single-line text; all mutations are atomic and revisioned.
+/// Owned mode-normalized text; all mutations are atomic and revisioned.
 /// The UTF-16 limit bounds insertions: after the tree lowers it below the live text,
 /// that text is kept, deletions still apply and any edit that inserts text is refused
 /// unless its result fits the limit.
@@ -356,6 +356,7 @@ pub(crate) struct ReplacedState {
 /// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditState {
+    multiline: bool,
     history: History,
     origin: Origin,
     text: String,
@@ -380,9 +381,22 @@ impl EditState {
     /// # Errors
     /// Returns a length error if normalized text exceeds either limit.
     pub fn new(text: &str, max_length_utf16: Option<usize>) -> Result<Self, EditError> {
-        let text = normalize(text)?;
+        Self::new_with_multiline(text, max_length_utf16, false)
+    }
+
+    /// Initializes text using LF separators in multiline mode and spaces otherwise.
+    ///
+    /// # Errors
+    /// Returns a length error if normalized text exceeds either limit.
+    pub fn new_with_multiline(
+        text: &str,
+        max_length_utf16: Option<usize>,
+        multiline: bool,
+    ) -> Result<Self, EditError> {
+        let text = normalize(text, multiline)?;
         validate_length(&text, max_length_utf16)?;
         Ok(Self {
+            multiline,
             history: History::default(),
             origin: Origin::Typing,
             selection: Selection::caret(text.len()),
@@ -569,7 +583,8 @@ impl EditState {
         debug_assert!(self.marked.is_none());
         debug_assert!(text.as_ref().is_none_or(|text| *text != self.text
             && validate_length(text, self.max_length_utf16).is_ok()
-            && !text.contains(['\r', '\n', '\u{2028}', '\u{2029}'])));
+            && !text.contains(['\r', '\u{2028}', '\u{2029}'])
+            && (self.multiline || !text.contains('\n'))));
         let resulting = text.as_deref().unwrap_or(&self.text);
         debug_assert!(resulting.is_char_boundary(selection.anchor.0));
         debug_assert!(resulting.is_char_boundary(selection.head.0));
@@ -850,7 +865,7 @@ impl EditState {
         debug_assert!(range.start <= range.end);
         debug_assert!(self.text.is_char_boundary(range.start.0));
         debug_assert!(self.text.is_char_boundary(range.end.0));
-        let insertion = normalize(text)?;
+        let insertion = normalize(text, self.multiline)?;
         let resulting_length = self.text.len() - (range.end.0 - range.start.0) + insertion.len();
         if resulting_length > MAX_TEXT_BYTES {
             return Err(EditError::TextTooLong);
@@ -952,11 +967,12 @@ fn validate_length(text: &str, limit: Option<usize>) -> Result<(), EditError> {
     Ok(())
 }
 
-fn normalize(text: &str) -> Result<String, EditError> {
+fn normalize(text: &str, multiline: bool) -> Result<String, EditError> {
     // Refuse oversized native input before allocating a normalized insertion.
     if text.len() > MAX_TEXT_BYTES {
         return Err(EditError::TextTooLong);
     }
+    let separator = if multiline { '\n' } else { ' ' };
     let mut normalized = String::new();
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {
@@ -965,9 +981,9 @@ fn normalize(text: &str) -> Result<String, EditError> {
                 if characters.peek() == Some(&'\n') {
                     characters.next();
                 }
-                ' '
+                separator
             }
-            '\n' | '\u{2028}' | '\u{2029}' => ' ',
+            '\n' | '\u{2028}' | '\u{2029}' => separator,
             character => character,
         };
         if normalized.len() + character.len_utf8() > MAX_TEXT_BYTES {

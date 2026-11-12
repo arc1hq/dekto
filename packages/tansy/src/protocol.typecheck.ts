@@ -565,3 +565,22 @@ export type LayerTypeChecks = [
   Reject<{ layer: Wire.Layer } extends TextNodeProps ? true : false>,
   Reject<{ layer: Wire.Layer } extends Wire.TextInputNodeProps ? true : false>,
 ];
+
+/** Multiline defaults and optional bounds agree with the schema. */
+export type MultilineTypeChecks = [
+  Assert<
+    [Wire.Multiline] extends [Exact<z.infer<typeof Schema.multiline>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.multiline>>] extends [Wire.Multiline]
+      ? true
+      : false
+  >,
+  Reject<{ multiline: true } extends Wire.TextInputNodeProps ? true : false>,
+  Reject<
+    { multiline: undefined } extends Wire.TextInputNodeProps ? true : false
+  >,
+  Reject<{ enter: "other" } extends Wire.Multiline ? true : false>,
+];
