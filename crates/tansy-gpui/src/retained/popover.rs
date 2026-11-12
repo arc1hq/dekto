@@ -61,6 +61,7 @@ impl Renderer {
     /// Posts close only for valid-to-invalid transitions after an applied batch.
     pub(super) fn validate_popovers(&mut self, tree: &Tree) {
         let root = self.nodes.get(self.root).id;
+        let previous = self.topmost_blocking;
         for (id, state) in &mut self.popovers {
             let valid = valid_anchor(tree, root, *id, state.declaration.anchor);
             if state.valid && !valid {
@@ -71,6 +72,24 @@ impl Renderer {
             }
             state.valid = valid;
         }
+        self.topmost_blocking = super::live(tree, root)
+            .children()
+            .rfind(|child| {
+                super::props(*child).is_some_and(|props| {
+                    !props.hidden
+                        && match props.layer.as_deref() {
+                            Some(tansy_core::Layer::Modal(modal)) => modal.open,
+                            Some(tansy_core::Layer::Popover(_)) => self
+                                .popovers
+                                .get(&child.id())
+                                .is_some_and(|state| state.valid),
+                            None => false,
+                        }
+                })
+            })
+            .map(tansy_core::NodeRef::id);
+        self.a11y_dirty |= previous != self.topmost_blocking;
+        self.prepare_modal_focus(tree, previous);
     }
 
     /// Restyles only popovers whose window cap or painted anchor width changed.

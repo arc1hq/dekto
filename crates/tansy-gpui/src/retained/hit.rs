@@ -38,6 +38,19 @@ pub(super) enum RegionKind {
     },
 }
 
+/// A non-interactive popover region consuming a press before normal input handling.
+pub(super) enum PopoverPress {
+    Dismiss(NodeId),
+    Box,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopoverRegion {
+    None,
+    Dismiss,
+    Box,
+}
+
 pub(super) struct Region {
     node: NodeId,
     /// Border box clipped to the content mask, as GPUI's hit test clips hitboxes.
@@ -46,6 +59,7 @@ pub(super) struct Region {
     /// Whether presses can resolve here; hover-only regions take none.
     press: bool,
     occludes: bool,
+    popover: PopoverRegion,
 }
 
 /// Cells of this size cover the viewport; most regions touch only a few of them.
@@ -203,6 +217,7 @@ impl HitIndex {
             kind,
             press,
             occludes: false,
+            popover: PopoverRegion::None,
         });
     }
 
@@ -224,6 +239,35 @@ impl HitIndex {
             unreachable!("push added the occluding region");
         };
         region.occludes = true;
+    }
+
+    /// Blocks the window and wheel input without adding storage to every region.
+    pub(super) fn dismiss_popover(&mut self, node: NodeId) {
+        self.occlude(node, self.viewport, self.viewport);
+        self.regions
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("occlude pushed a region"))
+            .popover = PopoverRegion::Dismiss;
+    }
+
+    /// Prevents menu padding from resolving to the full-window dismiss region.
+    pub(super) fn popover_box(&mut self, node: NodeId, bounds: Bounds<Pixels>) {
+        self.occlude_sticky(node, bounds, self.viewport);
+        self.regions
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("occlude pushed a region"))
+            .popover = PopoverRegion::Box;
+    }
+
+    /// Only the topmost region can consume a popover press; descendants win normally.
+    pub(super) fn popover_press(&mut self, position: Point<Pixels>) -> Option<PopoverPress> {
+        let index = self.under(position).first().copied()?;
+        let region = self.region(index);
+        match region.popover {
+            PopoverRegion::Dismiss => Some(PopoverPress::Dismiss(region.node)),
+            PopoverRegion::Box => Some(PopoverPress::Box),
+            PopoverRegion::None => None,
+        }
     }
 
     /// Records a painted scroll container inside `outer`.
@@ -316,7 +360,7 @@ impl HitIndex {
     /// of a frame (see `under`), then costs O(regions sharing the cell + large regions).
     pub(super) fn hover_target(&mut self, position: Point<Pixels>) -> Option<NodeId> {
         let topmost = self.under(position).first().copied()?;
-        Some(self.hover_node(topmost, position))
+        self.hover_node(topmost, position)
     }
 
     /// `hover_target` by one reverse scan of the frame's regions, O(regions) with no
@@ -329,15 +373,18 @@ impl HitIndex {
             .regions
             .iter()
             .rposition(|region| region.bounds.contains(&position))?;
-        Some(self.hover_node(region_index(topmost), position))
+        self.hover_node(region_index(topmost), position)
     }
 
-    fn hover_node(&self, index: RegionIndex, position: Point<Pixels>) -> NodeId {
+    fn hover_node(&self, index: RegionIndex, position: Point<Pixels>) -> Option<NodeId> {
         let region = self.region(index);
+        if region.popover == PopoverRegion::Dismiss {
+            return None;
+        }
         match &region.kind {
-            RegionKind::View => region.node,
+            RegionKind::View => Some(region.node),
             RegionKind::Paragraph { leaf, text } => {
-                text.hover_target(*leaf, position).unwrap_or(region.node)
+                Some(text.hover_target(*leaf, position).unwrap_or(region.node))
             }
         }
     }
@@ -359,7 +406,9 @@ impl HitIndex {
                 continue;
             };
             match &region.kind {
-                RegionKind::View => return Some(region.node),
+                RegionKind::View => {
+                    return Some(region.node);
+                }
                 RegionKind::Paragraph { leaf, text } => {
                     let target = text.target(*leaf, down);
                     if target.is_some() && target == text.target(*leaf, position) {
@@ -456,4 +505,12 @@ fn region_index(index: usize) -> RegionIndex {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn cell_count(extent: Pixels) -> usize {
     ((extent / CELL).ceil().max(1.0) as usize).max(1)
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn region_stays_56_bytes() {
+        assert_eq!(size_of::<super::Region>(), 56);
+    }
 }

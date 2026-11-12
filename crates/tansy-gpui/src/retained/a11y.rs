@@ -700,10 +700,11 @@ fn realized_semantic(
 fn queue_children(renderer: &Renderer, work: Realized, pending: &mut Vec<Work>) {
     let children = &renderer.nodes.get(work.slot).children;
     let realized = |&slot| Work::Realized(Realized { slot, ..work });
-    if work.slot == renderer.root && renderer.topmost_modal.is_some() {
+    // MENU-S7: placed popover accessibility bounds and implicit roles remain deferred.
+    if work.slot == renderer.root && renderer.topmost_blocking.is_some() {
         let start = children
             .iter()
-            .position(|&child| Some(renderer.nodes.get(child).id) == renderer.topmost_modal)
+            .position(|&child| Some(renderer.nodes.get(child).id) == renderer.topmost_blocking)
             .unwrap_or_else(|| unreachable!("the topmost modal is a realized root child"));
         pending.extend(
             children

@@ -1470,3 +1470,26 @@ A focused pressable node activates on a non-repeat Enter key-down. Holding Enter
 still delivers repeat `key_down` events to JS, but posts no additional `press`;
 releasing and pressing Enter again activates again. TextInput submit behavior is
 unchanged: repeated Enter key-downs can still submit.
+
+## Popover blocking and light dismissal (MENU-S3)
+
+The topmost blocking layer is the last shown open modal or valid popover in root
+layer paint order. Invalid popovers are skipped. The same identity scopes native
+focus eligibility, Escape routing and accessibility background omission. MENU-S4
+adds menu-specific initial focus/navigation; MENU-S7 adds popover roles and placed
+accessibility geometry.
+
+Only the topmost popover records a full-window dismiss occluder and a placed-box
+occluder before its descendants. The full-window region also raises the wheel
+floor, blocking ScrollViews and Lists below. A valid never-painted anchor still
+records this window region, even though its box cannot yet be placed. Outside
+hover clears the background hover chain and uses the arrow cursor. Dismiss and
+box tags fit in existing region padding; `Region` remains 56 bytes.
+
+Any mouse button down on the dismiss region queues one `request_close` before
+composition, focus, caret, slider or pressed-state handling. The press is consumed,
+so its release cannot activate the trigger or background. Padding consumes input
+without closing. Non-left presses elsewhere retain their previous ignored behavior.
+No context-menu events are added here. Escape targets only the topmost blocking
+layer; an active-to-inactive window transition requests close only when that layer
+is a popover. Repeated inactive notifications do not request another close.

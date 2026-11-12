@@ -734,8 +734,22 @@ strings, non-boolean match_width, and unknown keys all fail decode. The existing
 View-only, direct-root-child rules and atomic rollback apply to popovers too.
 An equal declaration leaves `NodeChange::layer` clear; any real change sets it.
 No new op, error code or Startup shape is introduced. Popovers have no animation;
-`show` and `dismiss` remain modal-only. Placement and native popover behaviour ship
-in later stages; the modal behaviour above describes modals only.
+`show` and `dismiss` remain modal-only. Native places the content-sized box against
+its anchor, flipping and snapping inside the window. Invalid anchors paint and
+block nothing and request close once per new/valid-to-invalid transition.
+
+The topmost blocking layer is the last shown open modal or valid popover in layer
+paint order. Only that popover blocks pointer and wheel input across the window,
+including when its valid anchor has never painted and no box can yet be placed.
+Any button press-down outside its placed box posts one `request_close` and is
+consumed before composition, focus or pressed-state handling; release activates
+nothing below, including the trigger. Pressing padding does nothing. Outside hover
+clears background hover and uses the arrow cursor; outside wheel reaches no
+underlying ScrollView or List. Escape follows the modal modifier/repeat rule above
+but targets only the topmost blocking layer. Window deactivation posts one
+`request_close` only if that layer is a popover; modals remain open. JS owns closing:
+a popover remains blocking until removed or made invalid/hidden, and each later
+outside press or Escape may request close again.
 
 #### JS `Menu` and `onContextMenu`
 

@@ -120,6 +120,16 @@ impl Renderer {
             return;
         }
         self.focus.inactive = !active;
+        if !active
+            && let Some(node) = self
+                .topmost_blocking
+                .filter(|node| self.popovers.contains_key(node))
+        {
+            self.focus.post(Event {
+                node,
+                kind: EventKind::RequestClose,
+            });
+        }
         if let Some(id) = self.focus.target.filter(|_| self.focus.visible) {
             let mut pending = Pending::default();
             let mut effect = Effect::default();
@@ -138,7 +148,7 @@ impl Renderer {
     pub(super) fn in_focus_scope(&self, tree: &Tree, id: NodeId) -> bool {
         self.layers.is_empty()
             || self
-                .topmost_modal
+                .topmost_blocking
                 .is_none_or(|modal| tree.get(id).is_some_and(|node| descendant_of(node, modal)))
     }
 
@@ -150,7 +160,11 @@ impl Renderer {
             .returns
             .keys()
             .copied()
-            .filter(|id| self.layers.get(id) != Some(&true) || !self.shown(tree, *id))
+            .filter(|id| {
+                self.layers.get(id) != Some(&true)
+                    || !self.shown(tree, *id)
+                    || self.popovers.get(id).is_some_and(|popover| !popover.valid)
+            })
             .collect();
         let mut closed = HashMap::with_capacity(closing.len());
         for id in closing {
@@ -169,12 +183,12 @@ impl Renderer {
         for returned in self.focus.returns.values_mut() {
             *returned = resolve_return(*returned, &closed, &mut resolved);
         }
-        if previous == self.topmost_modal {
+        if previous == self.topmost_blocking {
             return;
         }
         self.focus.traversal = None;
         self.focus.cancel_reveal();
-        let target = if let Some(modal) = self.topmost_modal {
+        let target = if let Some(modal) = self.topmost_blocking {
             // A newly exposed lower modal inherits the closing scope's return
             // chain, rather than retaining focus inside that closed scope.
             let returned = if previous.is_some_and(|id| !self.focus.returns.contains_key(&id)) {
@@ -201,13 +215,14 @@ impl Renderer {
         self.focus.transition = Some(ModalTransition { returned: target });
     }
 
+    // MENU-S4: popover-specific initial focus and menu navigation remain to be added.
     /// Apply the prepared transition after all derived nodes are ready for restyling.
     pub(super) fn settle_modal_focus(&mut self, tree: &Tree) {
         let Some(ModalTransition { returned }) = self.focus.transition.take() else {
             return;
         };
         let target = returned.filter(|id| self.eligible(tree, *id)).or_else(|| {
-            let root = tree.get(self.topmost_modal?)?;
+            let root = tree.get(self.topmost_blocking?)?;
             let mut cursor = root;
             loop {
                 if can_focus(cursor) {
@@ -311,7 +326,9 @@ impl Renderer {
     }
 
     fn tab_from(&mut self, tree: &Tree, reverse: bool, start: Option<NodeId>) {
-        let root_id = self.topmost_modal.unwrap_or(self.nodes.get(self.root).id);
+        let root_id = self
+            .topmost_blocking
+            .unwrap_or(self.nodes.get(self.root).id);
         let Some(root) = tree.get(root_id) else {
             unreachable!("surface root remains registered");
         };
@@ -555,7 +572,7 @@ impl Renderer {
                 && !modifiers.alt
                 && !modifiers.platform
                 && !modifiers.function
-                && let Some(node) = self.topmost_modal
+                && let Some(node) = self.topmost_blocking
             {
                 self.focus.post(Event {
                     node,

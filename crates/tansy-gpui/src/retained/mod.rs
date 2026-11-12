@@ -311,7 +311,7 @@ pub(crate) struct Renderer {
     /// Root layer count and last committed open state, independent of visibility.
     layers: HashMap<NodeId, bool>,
     /// Last shown open layer in root child order, refreshed only by relevant commits.
-    topmost_modal: Option<NodeId>,
+    topmost_blocking: Option<NodeId>,
     popovers: HashMap<NodeId, popover::State>,
     /// Openings awaiting their first drawn frame, in commit/root order.
     pending_show: Vec<NodeId>,
@@ -385,7 +385,7 @@ impl Renderer {
             layout,
             root: root_slot,
             layers: HashMap::new(),
-            topmost_modal: None,
+            topmost_blocking: None,
             popovers: HashMap::new(),
             pending_show: Vec::new(),
             restyle: Vec::new(),
@@ -436,10 +436,10 @@ impl Renderer {
 
     /// Root-only declarations bound this scan to root children once per relevant commit.
     fn refresh_layers(&mut self, tree: &Tree) {
-        let previous_modal = self.topmost_modal;
+        let previous_modal = self.topmost_blocking;
         let previous = std::mem::take(&mut self.layers);
         let previous_popovers = std::mem::take(&mut self.popovers);
-        self.topmost_modal = None;
+        self.topmost_blocking = None;
         for child in live(tree, self.nodes.get(self.root).id).children() {
             let Some(props) = props(child) else {
                 unreachable!("core root children are styled elements");
@@ -466,15 +466,17 @@ impl Renderer {
                     popover::State::new(*declaration, valid, previous_popovers.get(&child.id())),
                 );
                 self.layers.insert(child.id(), true);
+                if valid && !props.hidden {
+                    self.topmost_blocking = Some(child.id());
+                }
                 continue;
             }
-            // MENU-S3 generalises the blocking layer; popovers do not scope focus yet.
             let Some(tansy_core::Layer::Modal(modal)) = props.layer.as_deref() else {
                 continue;
             };
             self.layers.insert(child.id(), modal.open);
             if modal.open && !props.hidden {
-                self.topmost_modal = Some(child.id());
+                self.topmost_blocking = Some(child.id());
             }
             if modal.open
                 && (previous.get(&child.id()) != Some(&true)
@@ -501,10 +503,28 @@ impl Renderer {
                 .collect();
             self.animation.retain_modals(&modals);
         }
-        self.a11y_dirty |= previous_modal != self.topmost_modal;
+        self.a11y_dirty |= previous_modal != self.topmost_blocking;
         self.prepare_modal_focus(tree, previous_modal);
         self.pending_show
             .retain(|id| self.layers.get(id) == Some(&true) && !self.popovers.contains_key(id));
+    }
+
+    /// Consumes popover padding and outside presses before composition or focus changes.
+    pub(crate) fn consume_popover_press(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
+        if self.popovers.is_empty() {
+            return false;
+        }
+        match self.hits.popover_press(position) {
+            Some(hit::PopoverPress::Dismiss(node)) if self.topmost_blocking == Some(node) => {
+                self.focus.post(tansy_core::Event {
+                    node,
+                    kind: tansy_core::EventKind::RequestClose,
+                });
+                true
+            }
+            Some(hit::PopoverPress::Box) => true,
+            _ => false,
+        }
     }
 
     /// Captures the executor clock and motion preference before applying layer changes.

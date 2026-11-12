@@ -419,6 +419,7 @@ impl Renderer {
             &mut Traversal {
                 nodes,
                 popovers: &self.popovers,
+                topmost_blocking: self.topmost_blocking,
                 layers: &self.layers,
                 animation,
                 list_indices,
@@ -459,6 +460,7 @@ impl Renderer {
 }
 
 struct Traversal<'a> {
+    topmost_blocking: Option<tansy_core::NodeId>,
     popovers: &'a std::collections::HashMap<tansy_core::NodeId, super::popover::State>,
     layers: &'a std::collections::HashMap<tansy_core::NodeId, bool>,
     list_indices: &'a std::collections::HashMap<tansy_core::NodeId, super::list::RowIndex>,
@@ -759,13 +761,22 @@ fn queue_layers(
 // Wire coordinates are finite and bounded to 2^24 points.
 #[allow(clippy::cast_possible_truncation)]
 #[cold]
-fn place_popover(traversal: &Traversal<'_>, slot: Slot, mut context: Context) -> Option<Context> {
+fn place_popover(
+    traversal: &mut Traversal<'_>,
+    slot: Slot,
+    mut context: Context,
+) -> Option<Context> {
     let state = traversal.nodes.get(slot);
     let popover = traversal.popovers.get(&state.id).unwrap_or_else(|| {
         unreachable!("popover visits are queued from the immutable popover map")
     });
     if !popover.valid || state.hidden {
         return None;
+    }
+    let blocks = traversal.topmost_blocking == Some(state.id);
+    if blocks {
+        // Even an anchor that has never painted must block the whole window.
+        traversal.hits.dismiss_popover(state.id);
     }
     let anchor = match popover.declaration.anchor {
         tansy_core::PopoverAnchor::Node(id) => {
@@ -794,6 +805,15 @@ fn place_popover(traversal: &Traversal<'_>, slot: Slot, mut context: Context) ->
         y: context.parent.y
             + (f32::from(placed.origin.y - natural.origin.y) * traversal.scale).round(),
     };
+    if blocks {
+        let snapped = layout::snapped(
+            context.parent.x + placement.x,
+            context.parent.y + placement.y,
+            placement,
+            traversal.scale,
+        );
+        traversal.hits.popover_box(state.id, snapped);
+    }
     // Pinned enters take an absolute origin; descendants inherit the translation.
     context.parent.x += placement.x;
     context.parent.y += placement.y;

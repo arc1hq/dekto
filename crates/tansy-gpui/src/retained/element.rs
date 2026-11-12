@@ -225,8 +225,14 @@ impl Element for SurfaceElement {
         window.on_mouse_event({
             let surface = surface.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                if phase == DispatchPhase::Bubble {
                     let delivery = surface.update(cx, |surface, cx| {
+                        if surface.renderer.consume_popover_press(event.position) {
+                            return (surface.renderer.focus_events(), surface.event.clone());
+                        }
+                        if event.button != MouseButton::Left {
+                            return (Vec::new(), surface.event.clone());
+                        }
                         // A press anywhere ends a composition before it moves focus or
                         // the caret. AppKit offers the click to the input context
                         // first, so the input method may already have committed it.
