@@ -227,3 +227,81 @@ fn placement_is_axis_agnostic_and_preserves_f64_precision() {
         assert!((sticky_origin(start, offset, extent, next) - expected).abs() < f64::EPSILON);
     }
 }
+
+#[test]
+fn occupied_rectangle_clips_cross_margins_in_both_axes() {
+    let clip = OccupiedRect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    for horizontal in [false, true] {
+        let mut placement =
+            StickyPlacement::fixed(LogicalRow(0), None, -10.0, 20.0, clip, 100.0, horizontal);
+        placement.clip_cross(10.0, 20.0, 100.0, clip, horizontal);
+        let expected = if horizontal {
+            OccupiedRect {
+                x: 0.0,
+                y: 10.0,
+                width: 10.0,
+                height: 70.0,
+            }
+        } else {
+            OccupiedRect {
+                x: 10.0,
+                y: 0.0,
+                width: 70.0,
+                height: 10.0,
+            }
+        };
+        assert_eq!(placement.occupied, expected);
+        placement.clip_cross(-10.0, -20.0, 100.0, clip, horizontal);
+        let expected = if horizontal {
+            OccupiedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 100.0,
+            }
+        } else {
+            OccupiedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 10.0,
+            }
+        };
+        assert_eq!(placement.occupied, expected);
+    }
+}
+
+#[test]
+fn pushed_header_clips_at_the_list_border_including_padding() {
+    let clip = OccupiedRect {
+        x: -8.0,
+        y: -8.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    for horizontal in [false, true] {
+        let placement =
+            StickyPlacement::fixed(LogicalRow(0), None, -10.0, 20.0, clip, 80.0, horizontal);
+        let expected = if horizontal {
+            OccupiedRect {
+                x: -8.0,
+                y: 0.0,
+                width: 18.0,
+                height: 80.0,
+            }
+        } else {
+            OccupiedRect {
+                x: 0.0,
+                y: -8.0,
+                width: 80.0,
+                height: 18.0,
+            }
+        };
+        assert_eq!(placement.occupied, expected);
+    }
+}

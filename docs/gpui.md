@@ -922,3 +922,52 @@ represented by positive infinity. S5 must supply geometry, synchronize drawable
 state, realize the active row/placeholder, and invalidate placement on metadata,
 marker or extent changes. This module alone changes no layout, paint, input,
 focus or accessibility behavior.
+
+## Fixed sticky realization and placement (SEC-5)
+
+Fixed lists retain one boxed `StickyState` on `RowIndex`, outside the 200-byte
+`NodeState`. It holds the shared immutable metadata identity, sparse `StickyIndex`,
+and one optional `StickyPlacement`, exposed by `RowIndex::sticky_placement`.
+Metadata replacement builds O(H); mounted-order rebuilds move this state, including
+when the previous index lives in an anchor snapshot. Historical geometry clones
+omit sticky caches, so anchor materialization cannot copy the O(H) table. The
+anchor snapshot variant is boxed to keep its enum compact. Reservoir-only commits and
+quiet frames do not rebuild it. Selection refreshes the governing marker's drawable
+bit from current native collapse/extent state in O(log H), without replaying or
+scanning the table; other markers' cached drawable bits are not read until refreshed.
+Hidden/zero-extent governing markers yield no placement and never fall back.
+
+Each fixed layout selects the logical row at the leading padding edge and seeks
+the governing marker and its strict successor. Fixed prefixes supply natural and
+successor starts even for unmounted rows. The additional sticky work costs
+O(log H + log N) per pass (the logical backend uses its existing chunk seeks).
+`StickyPlacement` stores the logical row, optional mounted node, f64 translated
+origin, clipped occupied rectangle and mounted-and-laid-out readiness. Geometry is
+in logical points relative to the leading padding edge; x/y are physical axes.
+Horizontal lists pin at the left edge. Main-axis subtraction precedes narrowing;
+no successor means no push-up, including while trailing padding scrolls past all
+row ends. The occupied rectangle clips to the list padding box, including the padding
+through which a pushed header can pass before reaching the border; mounted-row
+cross margins constrain its occupied cross extent. Coordinates can be negative
+inside leading padding. An unmounted active row has geometry but is unready;
+no old section's identity is substituted.
+
+The active mounted header is admitted outside its ordinary fixed window and stays
+realized while governing. Focus destination, header, viewport/leading anchor and
+overscan share the existing per-list 512 admissions. Viewport and overscan gathering
+are each bounded to 512 candidates, deduplicated before admission. Fixed row layout
+uses declared extents and consumes no intrinsic computations, preserving the shared
+32-token surface budget for measured lists. Ordinary tree order and natural Taffy
+row placements are retained. Nonmetadata lists keep their previous realization path.
+The fixed placement memo includes metadata identity, active logical marker and extent,
+index revision, geometry, focus and surface placement epoch. Quiet later phases skip;
+metadata, interval, collapse, extent and row readiness changes invalidate reuse.
+
+This stage deliberately publishes state only. Paint, hit testing, focus/reveal and
+accessibility still use existing natural row geometry. The off-window header is not
+yet drawn at its translated origin, and an unmounted pin draws no new placeholder
+quad. S7 must consume this placement once, share its transform/clip with input, and
+avoid ordinary-row duplication. Measured lists retain metadata indices but publish no
+sticky placement yet: S6 must integrate candidate priority, measurement readiness,
+extent corrections and remembered extents under the same budgets. No per-frame JS,
+wire change, GPUI API addition or per-node field is introduced.

@@ -135,3 +135,124 @@ pub(super) fn sticky_origin(
         .max(0.0)
         .min(next_start.unwrap_or(f64::INFINITY) - scroll_offset - extent)
 }
+
+/// One fixed header's presentation geometry in logical points relative to the
+/// leading padding edge. Later paint/input stages must share this transform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StickyPlacement {
+    pub(super) row: LogicalRow,
+    pub(super) node: Option<tansy_core::NodeId>,
+    pub(super) origin: f64,
+    pub(super) occupied: OccupiedRect,
+    pub(super) ready: bool,
+}
+
+/// Clipped logical rectangle, with x/y following the list's physical axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct OccupiedRect {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) width: f64,
+    pub(super) height: f64,
+}
+
+/// Metadata identity is retained, so allocator address reuse cannot mask edits.
+/// Storage belongs to the list index, never to a per-node rendering record.
+pub(super) struct StickyState {
+    metadata: ListMetadata,
+    pub(super) index: StickyIndex,
+    pub(super) placement: Option<StickyPlacement>,
+    #[cfg(test)]
+    pub(super) builds: usize,
+}
+
+impl StickyState {
+    /// Reuses the immutable table identity even when an unrelated commit rebuilds
+    /// mounted rows. Empty metadata requires no sticky allocation.
+    pub(super) fn synchronize(state: &mut Option<Box<Self>>, metadata: &ListMetadata) {
+        if metadata.is_empty() {
+            *state = None;
+        } else if state
+            .as_ref()
+            .is_none_or(|state| !std::ptr::eq(state.metadata.entries(), metadata.entries()))
+        {
+            #[cfg(test)]
+            let builds = state.as_ref().map_or(1, |state| state.builds + 1);
+            *state = Some(Box::new(Self {
+                metadata: metadata.clone(),
+                index: StickyIndex::new(metadata),
+                placement: None,
+                #[cfg(test)]
+                builds,
+            }));
+        }
+    }
+}
+
+impl StickyPlacement {
+    /// Applies the mounted row's cross-axis margins to its clipped occupancy.
+    pub(super) fn clip_cross(
+        &mut self,
+        before: f64,
+        after: f64,
+        cross: f64,
+        clip: OccupiedRect,
+        horizontal: bool,
+    ) {
+        let (lower, upper) = if horizontal {
+            (clip.y, clip.y + clip.height)
+        } else {
+            (clip.x, clip.x + clip.width)
+        };
+        let leading = before.clamp(lower, upper);
+        let extent = (cross - after).clamp(leading, upper) - leading;
+        if horizontal {
+            self.occupied.y = leading;
+            self.occupied.height = extent;
+        } else {
+            self.occupied.x = leading;
+            self.occupied.width = extent;
+        }
+    }
+
+    /// Clips a translated row to the viewport without narrowing large prefixes.
+    pub(super) fn fixed(
+        row: LogicalRow,
+        node: Option<tansy_core::NodeId>,
+        origin: f64,
+        extent: f64,
+        clip: OccupiedRect,
+        cross: f64,
+        horizontal: bool,
+    ) -> Self {
+        let (lower, upper) = if horizontal {
+            (clip.x, clip.x + clip.width)
+        } else {
+            (clip.y, clip.y + clip.height)
+        };
+        let leading = origin.clamp(lower, upper);
+        let occupied = (origin + extent).min(upper).max(leading) - leading;
+        let occupied = if horizontal {
+            OccupiedRect {
+                x: leading,
+                y: 0.0,
+                width: occupied,
+                height: cross,
+            }
+        } else {
+            OccupiedRect {
+                x: 0.0,
+                y: leading,
+                width: cross,
+                height: occupied,
+            }
+        };
+        Self {
+            row,
+            node,
+            origin,
+            occupied,
+            ready: false,
+        }
+    }
+}

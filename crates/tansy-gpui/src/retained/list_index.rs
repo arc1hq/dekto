@@ -157,6 +157,8 @@ pub(super) struct WindowKey {
     /// Whether the list has a positive cross extent; without one no row is a candidate.
     pub(super) measurable: bool,
     pub(super) focus_row: Option<NodeId>,
+    pub(super) metadata_identity: usize,
+    pub(super) sticky_marker: Option<(super::list_logical::LogicalRow, u64)>,
 }
 
 // Per-thread, so that counting keeps `RowIndex` (held inline by restore snapshots)
@@ -190,7 +192,6 @@ struct CachedWindow {
 /// escape this type; changes replace a leaf and recompute, never add float deltas.
 /// Cloning costs O(n); commit anchoring clones only when it must keep a presented
 /// order whose anchor row a visibility edit hides, or after a user scroll.
-#[derive(Clone)]
 pub(super) struct RowIndex {
     rows: Vec<Row>,
     positions: HashMap<NodeId, RowPosition>,
@@ -203,6 +204,7 @@ pub(super) struct RowIndex {
     // through `update`, which drops this; a rebuilt index starts without one.
     // Boxed so that indices held inline (restore snapshots) stay small.
     window: Option<Box<CachedWindow>>,
+    pub(super) sticky: Option<Box<super::list_sticky::StickyState>>,
     // Bumped by every change to what a window placement reads from the index: row
     // visibility, extents and measurement validity. Never reset, so equal revisions
     // of one index mean no such change happened in between.
@@ -218,7 +220,45 @@ pub(super) struct RowIndex {
     retention_probes: std::cell::Cell<usize>,
 }
 
+// Clones are historical geometry snapshots. Sticky state belongs only to the
+// live index: copying O(H) metadata during anchor materialization would add a
+// table walk to otherwise metadata-independent scroll/visibility work.
+impl Clone for RowIndex {
+    fn clone(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            positions: self.positions.clone(),
+            nodes: self.nodes.clone(),
+            capacity: self.capacity,
+            mode: self.mode,
+            diagnostics: self.diagnostics.clone(),
+            window: self.window.clone(),
+            sticky: None,
+            revision: self.revision,
+            constraints: self.constraints.clone(),
+            generation: self.generation,
+            intrinsic_layouts: self.intrinsic_layouts,
+            #[cfg(test)]
+            recomputations: self.recomputations,
+            #[cfg(test)]
+            cursor_visits: self.cursor_visits.clone(),
+            #[cfg(test)]
+            retention_probes: self.retention_probes.clone(),
+        }
+    }
+}
+
 impl RowIndex {
+    /// Logical child identity in O(1), independent of its visibility rank.
+    pub(super) fn logical_node(&self, row: super::list_logical::LogicalRow) -> Option<NodeId> {
+        self.rows.get(row.0 as usize).map(|row| row.id)
+    }
+
+    /// Latest fixed sticky state; geometry is relative to the leading padding edge.
+    pub(super) fn sticky_placement(&self) -> Option<super::list_sticky::StickyPlacement> {
+        self.sticky.as_ref().and_then(|state| state.placement)
+    }
+
     /// Builds counts in O(n) with zero extents, for model tests of visibility.
     #[cfg_attr(
         not(test),
@@ -307,6 +347,7 @@ impl RowIndex {
             mode,
             diagnostics: None,
             window: None,
+            sticky: None,
             revision: 0,
             intrinsic_layouts: 0,
             constraints: Constraints::default(),
