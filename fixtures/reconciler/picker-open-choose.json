@@ -32,8 +32,11 @@
               },
               "focusable": true,
               "accessibility": {
-                "role": "button",
-                "label": "Size, Medium",
+                "role": "combobox",
+                "label": "Size",
+                "value": {
+                  "text": "Medium"
+                },
                 "state": {
                   "expanded": false
                 }
@@ -127,8 +130,11 @@
           "props": {
             "accessibility": {
               "set": {
-                "role": "button",
-                "label": "Size, Medium",
+                "role": "combobox",
+                "label": "Size",
+                "value": {
+                  "text": "Medium"
+                },
                 "state": {
                   "expanded": true
                 }
@@ -164,7 +170,8 @@
                   "align": "start",
                   "offset": 2,
                   "match_width": true,
-                  "navigation": "menu"
+                  "navigation": "menu",
+                  "initial_focus": "checked"
                 }
               }
             }
@@ -473,8 +480,11 @@
           "props": {
             "accessibility": {
               "set": {
-                "role": "button",
-                "label": "Size, Small",
+                "role": "combobox",
+                "label": "Size",
+                "value": {
+                  "text": "Small"
+                },
                 "state": {
                   "expanded": false
                 }

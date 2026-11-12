@@ -72,17 +72,23 @@ function checkChildTypes(child: unknown): void {
   }
 }
 
-// The fallback name combines app data with the label; cap it without splitting UTF-8.
-function boundedName(text: string): string {
+// The wire caps accessibility text at 4096 UTF-8 bytes and fails the whole batch over
+// it. The value is app data, so it is cut on a code-point boundary instead; the
+// visible text is never cut.
+const MAX_VALUE_BYTES = 4096;
+
+function boundedValue(text: string): string {
+  // A UTF-16 unit encodes to at most 3 bytes, so short text never needs a scan.
+  if (text.length * 3 <= MAX_VALUE_BYTES) return text;
   let bytes = 0;
-  let result = "";
+  let end = 0;
   for (const character of text) {
     const code = character.codePointAt(0) ?? 0;
     bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    if (bytes > 4096) break;
-    result += character;
+    if (bytes > MAX_VALUE_BYTES) break;
+    end += character.length;
   }
-  return result;
+  return text.slice(0, end);
 }
 
 const styles = StyleSheet.create({
@@ -138,13 +144,16 @@ export function Picker(props: PickerProps): ReactNode {
   const text = items[selected]?.label ?? props.placeholder ?? "";
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const enabled = props.enabled !== false;
+  // A closed pop-up button: the label names it, the value is the shown text, and its
+  // content is hidden below so the published node is childless.
   const trigger: PressableProps = {
     style: [styles.trigger, props.style, !enabled && styles.disabled],
     focusable: enabled,
-    accessibilityRole: "button",
-    accessibilityLabel: boundedName(label ? `${label}, ${text}` : text),
+    accessibilityRole: "combobox",
+    accessibilityValue: { text: boundedValue(text) },
     accessibilityState: { disabled: !enabled, expanded: open },
   };
+  if (label !== undefined) trigger.accessibilityLabel = label;
   if (props.accessibilityHint !== undefined)
     trigger.accessibilityHint = props.accessibilityHint;
   if (enabled) {
@@ -182,6 +191,8 @@ export function Picker(props: PickerProps): ReactNode {
         placement: "bottom-start",
         offset: 2,
         matchAnchorWidth: true,
+        // Opens on the selected item, as a native pop-up button does.
+        initialFocus: "checked",
         ...(label === undefined ? {} : { accessibilityLabel: label }),
         onRequestClose: () => setOpen(false),
       },

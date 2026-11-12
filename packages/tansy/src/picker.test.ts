@@ -213,7 +213,7 @@ const spec: Spec = {
 };
 
 function triggerOf(runtime: ReturnType<typeof realm>) {
-  const trigger = withRole(runtime.batches, "button")[0];
+  const trigger = withRole(runtime.batches, "combobox")[0];
   if (!trigger) throw new Error("missing trigger");
   return trigger;
 }
@@ -255,9 +255,10 @@ test("opening is one atomic batch anchored directly to the styled trigger", () =
     grow: 1,
   });
   expect(trigger.props.accessibility).toEqual({
-    role: "button",
-    label: "Size, Medium",
+    role: "combobox",
+    label: "Size",
     hint: "Print size",
+    value: { text: "Medium" },
     state: { expanded: false },
   });
   const layer = open(runtime);
@@ -272,6 +273,7 @@ test("opening is one atomic batch anchored directly to the styled trigger", () =
       offset: 2,
       match_width: true,
       navigation: "menu",
+      initial_focus: "checked",
     },
   });
   expect(batch?.ops.at(-1)).toEqual({
@@ -289,9 +291,10 @@ test("opening is one atomic batch anchored directly to the styled trigger", () =
       props: {
         accessibility: {
           set: {
-            role: "button",
-            label: "Size, Medium",
+            role: "combobox",
+            label: "Size",
             hint: "Print size",
+            value: { text: "Medium" },
             state: { expanded: true },
           },
         },
@@ -360,8 +363,9 @@ test("selection remains controlled; only a different enabled choice reports its 
     props: {
       accessibility: {
         set: {
-          role: "button",
-          label: "Size, Small",
+          role: "combobox",
+          label: "Size",
+          value: { text: "Small" },
           state: { expanded: true },
         },
       },
@@ -435,7 +439,12 @@ test.each([undefined, "missing"])(
       ...(selectedValue === undefined ? {} : { selectedValue }),
       placeholder: "Choose",
     });
-    expect(triggerOf(runtime).props.accessibility?.label).toBe("Size, Choose");
+    expect(triggerOf(runtime).props.accessibility).toEqual({
+      role: "combobox",
+      label: "Size",
+      value: { text: "Choose" },
+      state: { expanded: false },
+    });
     expect(rawId(runtime.batches, "Choose")).toBeGreaterThan(0);
     expect(
       created(runtime.batches).some(
@@ -462,24 +471,110 @@ test("empty no-match, aria alias and numeric values", () => {
     accessibilityLabel: "Wrong",
     "aria-label": "Count",
   });
-  expect(triggerOf(runtime).props.accessibility?.label).toBe("Count, Zero");
+  expect(triggerOf(runtime).props.accessibility).toMatchObject({
+    label: "Count",
+    value: { text: "Zero" },
+  });
   open(runtime);
   expect(
     withRole(runtime.batches, "menuitemradio").map(
       (item) => item.props.accessibility?.state?.checked,
     ),
   ).toEqual([true, false]);
+  // No label, no match and no placeholder: only the role and state remain.
   const empty = realm();
-  empty.page({});
-  expect(triggerOf(empty).props.accessibility?.label).toBeUndefined();
+  empty.page({ items: [{ label: "One", value: 1 }], selectedValue: 2 });
+  expect(triggerOf(empty).props.accessibility).toEqual({
+    role: "combobox",
+    state: { expanded: false },
+  });
+  const blank = realm();
+  blank.page({ placeholder: "", "aria-label": "" });
+  expect(triggerOf(blank).props.accessibility).toEqual({
+    role: "combobox",
+    state: { expanded: false },
+  });
 });
 
-test("long labels remain visible with a UTF-8 bounded fallback name", () => {
+test("long labels remain visible with a UTF-8 bounded value", () => {
   const runtime = realm();
   const label = "😀".repeat(2000);
   runtime.page({ selectedValue: 1, items: [{ label, value: 1 }] });
   expect(rawId(runtime.batches, label)).toBeGreaterThan(0);
-  expect(triggerOf(runtime).props.accessibility?.label).toBe("😀".repeat(1024));
+  expect(triggerOf(runtime).props.accessibility?.value).toEqual({
+    text: "😀".repeat(1024),
+  });
+  expect(runtime.errors).toEqual([]);
+});
+
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
+test.each([
+  // The 4-byte emoji would occupy bytes 4095 to 4098.
+  ["a".repeat(4094), "😀b", "a".repeat(4094)],
+  // The 3-byte euro sign would occupy bytes 4096 to 4098.
+  ["a".repeat(4095), "€", "a".repeat(4095)],
+  // The 2-byte e-acute would occupy bytes 4096 and 4097.
+  ["a".repeat(4095), "é", "a".repeat(4095)],
+  // An emoji ending exactly at the cap is kept whole.
+  ["a".repeat(4092), "😀", `${"a".repeat(4092)}😀`],
+  ["a".repeat(4096), "", "a".repeat(4096)],
+])(
+  "value text drops a code point straddling 4096 bytes (%#)",
+  (head, tail, expected) => {
+    const visible = head + tail;
+    for (const spec of [
+      { selectedValue: 1, items: [{ label: visible, value: 1 }] },
+      { placeholder: visible },
+    ]) {
+      const runtime = realm();
+      runtime.page(spec);
+      const value = triggerOf(runtime).props.accessibility?.value?.text ?? "";
+      expect(value).toBe(expected);
+      expect(utf8Bytes(value)).toBeLessThanOrEqual(4096);
+      // Only the published value is cut; the trigger still shows everything.
+      expect(rawId(runtime.batches, visible)).toBeGreaterThan(0);
+      expect(runtime.errors).toEqual([]);
+    }
+  },
+);
+
+test("equal props emit no batch, open or closed, and the open layer is not patched", () => {
+  const runtime = realm();
+  const props = (): Spec => ({
+    ...spec,
+    style: { width: 160 },
+    itemStyle: { fontSize: 13 },
+    accessibilityHint: "Print size",
+    placeholder: "Choose",
+  });
+  runtime.page(props());
+  runtime.page(props());
+  expect(runtime.batches).toHaveLength(1);
+  const layer = open(runtime);
+  runtime.page(props());
+  expect(runtime.batches).toHaveLength(2);
+  // A real value change patches only the trigger declaration and item states.
+  runtime.page({ ...props(), selectedValue: "s" });
+  const patches = runtime.batches.at(-1)?.ops ?? [];
+  expect(
+    patches.filter((op) => op.op === "patch" && op.id === layer.id),
+  ).toEqual([]);
+  expect(patches).toContainEqual({
+    op: "patch",
+    id: triggerOf(runtime).id,
+    props: {
+      accessibility: {
+        set: {
+          role: "combobox",
+          label: "Size",
+          hint: "Print size",
+          value: { text: "Small" },
+          state: { expanded: true },
+        },
+      },
+    },
+  });
   expect(runtime.errors).toEqual([]);
 });
 
@@ -543,7 +638,9 @@ test("large closed Picker validates each item once without mounting menu rows", 
   runtime.page({ items, selectedValue: 9999 });
   expect(reads).toBe(10000);
   expect(withRole(runtime.batches, "menuitemradio")).toEqual([]);
-  expect(triggerOf(runtime).props.accessibility?.label).toBe("9999");
+  expect(triggerOf(runtime).props.accessibility?.value).toEqual({
+    text: "9999",
+  });
   runtime.page({ items, selectedValue: 9999 });
   expect(reads).toBe(20000);
   expect(runtime.batches).toHaveLength(1);

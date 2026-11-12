@@ -827,13 +827,16 @@ focus and declares disabled. `placeholder` is shown in grey when no item matches
 open a bottom-start Menu with a ScrollView of radio items and `matchAnchorWidth`.
 Other closed-trigger keys do nothing. Native Menu handles open-menu navigation,
 dismissal and focus restoration; opening always sets true, never toggles.
-`accessibilityLabel` (or `aria-label`, which wins) names the menu; the v24 trigger
-fallback is role `button` named "Label, Value", with `accessibilityHint`, disabled
-and expanded state, and hidden decorative children. The combined fallback name is
-capped at 4096 UTF-8 bytes without truncating the visible text. Invalid labels,
-values, duplicate values, stray children and Item outside Picker throw TypeError.
-This adds no wire fields; combobox/value semantics and initial focus on the checked
-item are deferred.
+`accessibilityLabel` (or `aria-label`, which wins) names both the trigger and the
+menu. The trigger declares role `combobox`, that plain label, `accessibilityHint`,
+disabled and `expanded` (true while open) state, and `value: {text}` holding the
+selected item's label, else `placeholder`, else no value. The value text is cut to
+4096 UTF-8 bytes on a code-point boundary, so a long label never fails a batch; the
+visible text is not cut. The trigger's label and chevron are hidden from assistive
+technology, so the combobox has no semantic children. The menu's popover carries
+`initial_focus: "checked"` (the public `Menu` sends no `initial_focus`), so native
+opens it on the selected item. Invalid labels, values, duplicate values, stray
+children and Item outside Picker throw TypeError.
 
 ## Focus and keyboard
 

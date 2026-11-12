@@ -64,6 +64,8 @@ export interface MenuProps extends MenuOptions {
 /** Internal: a menu anchored to a token one of the caller's own host elements carries. */
 export interface AnchoredMenuProps extends MenuOptions {
   anchor: AnchorToken | MenuPoint;
+  /** Which item native focuses on open; absent means the wire default, `"first"`. */
+  initialFocus?: NonNullable<PopoverLayer["initial_focus"]>;
 }
 
 export interface MenuItemProps
@@ -179,7 +181,7 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
   const portal = useContext(RootPortalContext);
   if (!portal)
     throw new Error("Menu must be rendered inside a Tansy createRoot tree");
-  const { anchor, onRequestClose } = props;
+  const { anchor, onRequestClose, initialFocus } = props;
   const host: HostProps = {
     layer: {
       popover: {
@@ -195,6 +197,8 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
         offset: bounded("offset", props.offset ?? 0, 0),
         match_width: props.matchAnchorWidth === true,
         navigation: "menu",
+        // Omitted when unset, so a plain Menu's layer keeps its pre-v25 shape.
+        ...(initialFocus === undefined ? {} : { initial_focus: initialFocus }),
       },
     },
     style: [styles.menu, props.style],
