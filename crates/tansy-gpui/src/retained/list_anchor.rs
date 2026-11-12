@@ -290,28 +290,29 @@ impl Position<LogicalRow> {
         })
     }
 
-    /// Applies a commit's new `estimate` and `collapses` to `rows` in place, as
-    /// [`LogicalRows::set_estimate`] and [`LogicalRows::set_collapsed_many`] do, and
-    /// restores this anchor across them under one `geometry`, without a copy of the
-    /// rows before the edits. The offset is bit for bit what
-    /// [`Self::restore_spliced`] gives over a snapshot of them with no splices:
+    /// Applies one commit's `splices`, new `estimate` and `collapses` to `rows` in
+    /// place, as [`LogicalRows::edit`] does, and restores this anchor across them
+    /// under one `geometry`, without a copy of the rows before the edits. The result
+    /// is bit for bit what [`Self::restore_spliced`] gives over a copy of them:
     /// `restore_spliced` reads three things from the old rows (the old offset, the
     /// anchor row's old extent and the fallback row's old start), and each is
     /// computed here by the same call on the same index, before the edits apply.
-    /// Only the fallback row is chosen on the edited rows, and [`PendingEdits`] finds
-    /// that same row on the unedited ones. Everything else reads the edited rows,
-    /// as `restore_spliced` does. Costs O(M log C) for M edits beyond the edits
-    /// themselves.
+    /// Which branch it takes and which row is the fallback, both decided on the
+    /// edited rows, [`PendingEdits`] predicts from the unedited ones through the
+    /// splice map. Everything else reads the edited rows, as `restore_spliced` does.
+    /// Costs O((S + M)(log S + log C + 64)) for S splices and M collapse edits beyond
+    /// the edits themselves.
     ///
     /// [`PendingEdits`]: super::list_logical::PendingEdits
     pub(super) fn restore_edited(
         self,
         rows: &mut LogicalRows,
         geometry: Geometry,
+        splices: &SpliceMap,
         collapses: &[(LogicalRow, bool)],
         estimate: f64,
     ) -> Result<Restored<LogicalRow>, LogicalRowsError> {
-        let pending = rows.pending(collapses, estimate)?;
+        let pending = rows.pending(splices, collapses, estimate)?;
         let old_offset = match self {
             Self::Absolute(offset) => offset,
             Self::Row(anchor) => geometry.start(&*rows, anchor.key) + anchor.within_row_points,
@@ -319,25 +320,27 @@ impl Position<LogicalRow> {
         let plan = match self {
             _ if old_offset == 0.0 => Plan::Start,
             Self::Absolute(offset) => Plan::Absolute(offset),
-            Self::Row(anchor) if pending.visible(anchor.key.0) => Plan::Kept {
-                anchor,
-                old_extent: ListRows::row_info(&*rows, anchor.key.0)
-                    .unwrap_or_else(|| unreachable!("captured anchors name indexed rows"))
-                    .1,
-            },
-            Self::Row(anchor) => Plan::Fallback {
-                anchor: anchor.key,
-                fallback: pending
-                    .positive_neighbor(anchor.key.0, true)
-                    .or_else(|| pending.positive_neighbor(anchor.key.0, false))
-                    .map(|row| OldStart {
-                        row: RowKey(row),
-                        screen_start: geometry.start(&*rows, RowKey(row)) - old_offset,
-                    }),
+            Self::Row(anchor) => match pending.kept(anchor.key.0) {
+                Some(new) => Plan::Kept {
+                    anchor,
+                    new: RowKey(new),
+                    old_extent: ListRows::row_info(&*rows, anchor.key.0)
+                        .unwrap_or_else(|| unreachable!("captured anchors name indexed rows"))
+                        .1,
+                },
+                None => Plan::Fallback {
+                    anchor: anchor.key,
+                    fallback: pending
+                        .positive_survivor(anchor.key.0, true)
+                        .or_else(|| pending.positive_survivor(anchor.key.0, false))
+                        .map(|survivor| OldStart {
+                            row: survivor,
+                            screen_start: geometry.start(&*rows, RowKey(survivor.old)) - old_offset,
+                        }),
+                },
             },
         };
-        rows.set_estimate(estimate)?;
-        rows.set_collapsed_many(collapses.iter().copied())?;
+        rows.edit(splices, collapses, estimate)?;
         let rows = &*rows;
         let requested = match plan {
             Plan::Start => {
@@ -347,31 +350,27 @@ impl Position<LogicalRow> {
                 });
             }
             Plan::Absolute(offset) => offset,
-            Plan::Kept { anchor, old_extent } => {
-                let Some((true, extent)) = ListRows::row_info(rows, anchor.key.0) else {
-                    unreachable!("pending edits predict visibility")
+            Plan::Kept {
+                anchor,
+                new,
+                old_extent,
+            } => {
+                let Some((true, extent)) = ListRows::row_info(rows, new.0) else {
+                    unreachable!("pending edits predict survival and visibility")
                 };
-                let bounded = geometry.within(
-                    rows,
-                    anchor.key,
-                    anchor.within_row_points,
-                    old_extent,
-                    extent,
-                );
-                geometry.start(rows, anchor.key) + bounded
+                let bounded =
+                    geometry.within(rows, new, anchor.within_row_points, old_extent, extent);
+                geometry.start(rows, new) + bounded
             }
             Plan::Fallback { anchor, fallback } => {
-                debug_assert!(!matches!(
-                    ListRows::row_info(rows, anchor.0),
-                    Some((true, _))
-                ));
                 debug_assert_eq!(
-                    fallback.map(|old| old.row.0),
-                    ListRows::positive_neighbor(rows, anchor.0, true)
-                        .or_else(|| ListRows::positive_neighbor(rows, anchor.0, false)),
+                    fallback.map(|old| (old.row.old, old.row.new)),
+                    spliced_fallback(rows, splices, anchor.0),
                     "pending edits predict the fallback row"
                 );
-                fallback.map_or(0.0, |old| geometry.start(rows, old.row) - old.screen_start)
+                fallback.map_or(0.0, |old| {
+                    geometry.start(rows, RowKey(old.row.new)) - old.screen_start
+                })
             }
         };
         let offset = geometry.clamp(rows, requested);
@@ -382,28 +381,49 @@ impl Position<LogicalRow> {
     }
 }
 
+/// The fallback that [`Position::restore_spliced`] chooses on the edited rows for an
+/// anchor they do not keep visible, as (old row, new row): the check of
+/// [`Position::restore_edited`]'s prediction in debug builds.
+fn spliced_fallback(
+    new: &LogicalRows,
+    splices: &SpliceMap,
+    anchor: LogicalRow,
+) -> Option<(LogicalRow, LogicalRow)> {
+    let correspondence = Spliced { new, splices };
+    let survived = correspondence.kept(anchor);
+    debug_assert!(
+        !survived.is_some_and(|row| matches!(ListRows::row_info(new, row), Some((true, _)))),
+        "pending edits predict that the anchor is not kept visible"
+    );
+    correspondence
+        .fallback(anchor, survived)
+        .map(|fallback| (fallback.old, fallback.new))
+}
+
 /// What [`Position::restore_edited`] keeps from the rows before an in-place edit.
 enum Plan {
     /// The old offset was 0: the list stays at its start.
     Start,
     Absolute(f64),
-    /// The anchor row stays visible.
+    /// The anchor row survives as `new` and stays visible.
     Kept {
         anchor: Anchor<LogicalRow>,
+        new: RowKey<LogicalRow>,
         old_extent: f64,
     },
-    /// The anchor row is hidden; the fallback row keeps its old screen start.
+    /// The anchor row is removed, moved or hidden; the fallback row keeps its old
+    /// screen start.
     Fallback {
         anchor: RowKey<LogicalRow>,
         fallback: Option<OldStart>,
     },
 }
 
-/// A fallback row and its start on screen before the edit: its old start less the
-/// old offset.
+/// A fallback row, in both coordinates, and its start on screen before the edit:
+/// its old start less the old offset.
 #[derive(Clone, Copy)]
 struct OldStart {
-    row: RowKey<LogicalRow>,
+    row: Survivor,
     screen_start: f64,
 }
 

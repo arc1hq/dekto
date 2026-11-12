@@ -53,7 +53,7 @@ thread_local! {
     static ROW_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HUNK_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static EXTENT_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Chunk steps and `set_extents` calls on this test thread so far, for renderer tests.
@@ -65,10 +65,11 @@ pub(super) fn work_counters() -> (usize, usize) {
     )
 }
 
-/// Whole-index snapshots taken on this test thread so far, for renderer tests.
+/// Whole-index snapshots (copies) made on this test thread so far, for renderer
+/// tests.
 #[cfg(test)]
 pub(super) fn snapshot_count() -> usize {
-    SNAPSHOTS.with(std::cell::Cell::get)
+    COPIES.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
@@ -123,6 +124,14 @@ pub(super) enum LogicalRowsError {
     SpliceOutOfRange {
         /// Position of the splice in the commit.
         splice: usize,
+    },
+    /// A splice map built for an index of another count.
+    #[error("a splice map of {map} rows does not apply to an index of {count} rows")]
+    SpliceMapCount {
+        /// The map's row count before its splices.
+        map: u32,
+        /// The index's count.
+        count: u32,
     },
     /// A row range that is inverted or ends past the logical count.
     #[error("row range {first}..{end} is not within the list's {count} rows")]
@@ -967,28 +976,36 @@ struct Located {
     before: Summary,
 }
 
-/// A commit's collapse edits and estimate, validated against an index they have not
-/// yet changed: [`LogicalRows::pending`]. Its queries answer for the edited rows
-/// while reading only the unedited index, so a restore can take what it needs from
-/// the rows before the edit without a copy of them.
+/// A commit's splices, collapse edits and estimate, validated against an index they
+/// have not yet changed: [`LogicalRows::pending`]. Its queries answer for the edited
+/// rows while reading only the unedited index, so a restore can take what it needs
+/// from the rows before the edit without a copy of them. Rows passed in are old rows
+/// (before the splices); collapse edits name new rows (after them), as the commit
+/// does.
 pub(super) struct PendingEdits<'edits> {
     rows: &'edits LogicalRows,
-    /// Ascending, distinct rows below the count.
+    splices: &'edits SpliceMap,
+    /// Ascending, distinct rows below the new count.
     collapses: &'edits [(LogicalRow, bool)],
     estimate: f64,
 }
 
 impl PendingEdits<'_> {
-    /// Whether `row`, below the count, will be visible: what its edit says, else what
-    /// it is. O(log M + log C).
-    pub(super) fn visible(&self, row: LogicalRow) -> bool {
-        self.collapsed(row).map_or_else(
+    /// The new row that old `row`, below the old count, becomes if it survives the
+    /// splices and will be visible: what its edit says, else what it is, since
+    /// splices keep every surviving row's state. O(log S + log M + log C).
+    pub(super) fn kept(&self, row: LogicalRow) -> Option<LogicalRow> {
+        let Mapped::Kept(new) = self.splices.map_row(row) else {
+            return None;
+        };
+        let visible = self.collapsed(new).map_or_else(
             || self.rows.located_row(self.rows.locate(row)).0.visible(),
             |collapsed| !collapsed,
-        )
+        );
+        visible.then_some(new)
     }
 
-    /// The collapse edit of `row`, if it has one.
+    /// The collapse edit of new row `row`, if it has one.
     fn collapsed(&self, row: LogicalRow) -> Option<bool> {
         self.collapses
             .binary_search_by_key(&row, |&(edited, _)| edited)
@@ -997,60 +1014,92 @@ impl PendingEdits<'_> {
             .map(|&(_, collapsed)| collapsed)
     }
 
-    /// The nearest row strictly after (or before) `row`, below the count, that will
-    /// be positive, as [`LogicalRows::positive_neighbor`] answers once the edits
-    /// apply. Edits keep every remembered extent, so a row's extent then depends only
-    /// on the new estimate, and only edited rows change visibility. The answer is the
-    /// nearer of the nearest unedited-visibility candidate, found on the unedited
-    /// index under the new estimate while stepping past rows the edits collapse, and
-    /// the nearest row the edits make visible with a positive extent. Each step past
-    /// a collapsed row consumes one edit: O(M (log C + 64)) at worst.
-    pub(super) fn positive_neighbor(&self, row: LogicalRow, after: bool) -> Option<LogicalRow> {
+    /// The nearest old row strictly after (or before) old `row`, below the old
+    /// count, that survives the splices and will be positive, with its new row:
+    /// what a walk of the edited index over surviving rows finds (inserted rows are
+    /// never candidates). Splices and edits keep every surviving row's remembered
+    /// extent and state, so a survivor's extent then depends only on the new
+    /// estimate, and only edited rows change visibility. The answer is the nearer
+    /// of two candidates:
+    /// - the nearest survivor that is positive under its unedited visibility and the
+    ///   new estimate and that no edit collapses, found on the unedited index while
+    ///   jumping over removed ranges (each jump passes at least one splice) and
+    ///   stepping past rows the edits collapse (each step consumes one edit);
+    /// - the nearest edit that makes a survivor visible with a positive extent.
+    ///
+    /// O((S + M)(log S + log C + 64)) at worst.
+    pub(super) fn positive_survivor(&self, row: LogicalRow, after: bool) -> Option<Survivor> {
         let mut cursor = row;
         let unedited = loop {
-            match self
+            let Some(found) = self
                 .rows
                 .positive_neighbor_under(cursor, after, self.estimate)
-            {
-                Some(found) if self.collapsed(found) == Some(true) => cursor = found,
-                found => break found,
+            else {
+                break None;
+            };
+            match self.splices.map_row(found) {
+                Mapped::Kept(new) if self.collapsed(new) == Some(true) => cursor = found,
+                Mapped::Kept(new) => break Some(Survivor { old: found, new }),
+                // Resume next to the survivor beyond the removed range: the row just
+                // before (or after) it is the removed one or a later removed row, so
+                // the next query starts at that survivor.
+                Mapped::Removed { next, previous } => {
+                    let Some(survivor) = (if after { next } else { previous }) else {
+                        break None;
+                    };
+                    cursor = LogicalRow(if after {
+                        survivor.old.0 - 1
+                    } else {
+                        survivor.old.0 + 1
+                    });
+                }
             }
         };
-        // Both partition points are at most the length, so neither split panics.
-        let nearer = |edited: LogicalRow| {
-            unedited.is_none_or(|unedited| {
-                if after {
-                    edited < unedited
-                } else {
-                    edited > unedited
-                }
-            })
-        };
-        let restored =
-            |&(edited, collapsed): &(LogicalRow, bool)| !collapsed && self.extent(edited) > 0.0;
-        let uncollapsed = if after {
-            let (_, later) = self
-                .collapses
-                .split_at(self.collapses.partition_point(|&(edited, _)| edited <= row));
-            later
-                .iter()
-                .take_while(|&&(edited, _)| nearer(edited))
-                .find(|edit| restored(edit))
-        } else {
-            let (earlier, _) = self
-                .collapses
-                .split_at(self.collapses.partition_point(|&(edited, _)| edited < row));
-            earlier
-                .iter()
-                .rev()
-                .take_while(|&&(edited, _)| nearer(edited))
-                .find(|edit| restored(edit))
-        };
-        uncollapsed.map(|&(edited, _)| edited).or(unedited)
+        self.unhidden(row, after, unedited).or(unedited)
     }
 
-    /// Layout extent `row` will have when visible: its remembered extent, else the
-    /// new estimate.
+    /// The nearest edit strictly after (or before) old `row` that makes a surviving
+    /// row visible with a positive extent, if it is nearer than `bound`.
+    fn unhidden(&self, row: LogicalRow, after: bool, bound: Option<Survivor>) -> Option<Survivor> {
+        // New rows of survivors keep their old order, so the edits between `row`'s
+        // place and the bound, in new rows, are those of the survivors between them.
+        let (low, high) = match (self.splices.map_row(row), after) {
+            (Mapped::Kept(new), true) => (new.0 + 1, bound.map_or(u32::MAX, |bound| bound.new.0)),
+            (Mapped::Kept(new), false) => (bound.map_or(0, |bound| bound.new.0 + 1), new.0),
+            (Mapped::Removed { next, .. }, true) => {
+                (next?.new.0, bound.map_or(u32::MAX, |bound| bound.new.0))
+            }
+            (Mapped::Removed { previous, .. }, false) => (
+                bound.map_or(0, |bound| bound.new.0 + 1),
+                previous?.new.0 + 1,
+            ),
+        };
+        let first = self
+            .collapses
+            .partition_point(|&(edited, _)| edited.0 < low);
+        let last = self
+            .collapses
+            .partition_point(|&(edited, _)| edited.0 < high);
+        let between = self
+            .collapses
+            .get(first..last.max(first))
+            .unwrap_or_else(|| unreachable!("partition points are at most the length"));
+        let restored = |&(edited, collapsed): &(LogicalRow, bool)| match self.splices.origin(edited)
+        {
+            Origin::Survived(old) if !collapsed && self.extent(old) > 0.0 => {
+                Some(Survivor { old, new: edited })
+            }
+            _ => None,
+        };
+        if after {
+            between.iter().find_map(restored)
+        } else {
+            between.iter().rev().find_map(restored)
+        }
+    }
+
+    /// Layout extent old `row` will have when visible: its remembered extent, else
+    /// the new estimate.
     fn extent(&self, row: LogicalRow) -> f64 {
         let (state, remembered) = self.rows.located_row(self.rows.locate(row));
         RowState::with(state.measured(), false).extent(remembered, self.estimate)
@@ -1069,10 +1118,23 @@ impl PendingEdits<'_> {
 /// splices are one O(C + S·64) merge pass; an estimate change O(1); a cap enforcement
 /// that forgets e chunks O(e log C) amortized. C stays O(remembered rows / 64 + live
 /// splice points + 1).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct LogicalRows {
     store: ChunkStore,
     estimate: f64,
+}
+
+// Counted, so renderer tests can prove that no commit copies the index: a copy costs
+// O(C) with two allocations per Dense chunk.
+impl Clone for LogicalRows {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        count(&COPIES, 1);
+        Self {
+            store: self.store.clone(),
+            estimate: self.estimate,
+        }
+    }
 }
 
 impl LogicalRows {
@@ -1557,19 +1619,34 @@ impl LogicalRows {
         );
     }
 
-    /// The rows that [`Self::set_estimate`] of `estimate` and then
-    /// [`Self::set_collapsed_many`] of `collapses` would leave, readable while this
-    /// index still holds the rows before them. Validates both as those calls do, in
-    /// O(M) for M edits, so applying them afterwards cannot fail.
+    /// The rows that one commit's `splices`, then [`Self::set_estimate`] of
+    /// `estimate`, then [`Self::set_collapsed_many`] of `collapses` would leave,
+    /// readable while this index still holds the rows before them. Validates all
+    /// three as those calls do, in O(M) for M edits, so [`Self::edit`] of the same
+    /// arguments afterwards cannot fail. `splices` must come from
+    /// [`Self::splice_map`] of an index with this one's count, and `collapses` name
+    /// rows after the splices.
     pub(super) fn pending<'edits>(
         &'edits self,
+        splices: &'edits SpliceMap,
         collapses: &'edits [(LogicalRow, bool)],
         estimate: f64,
     ) -> Result<PendingEdits<'edits>, LogicalRowsError> {
+        if splices.old_count != self.count() {
+            return Err(LogicalRowsError::SpliceMapCount {
+                map: splices.old_count,
+                count: self.count(),
+            });
+        }
         let estimate = valid_extent(estimate)?;
         let mut previous = None;
         for &(row, _) in collapses {
-            self.check_row(row)?;
+            if row.0 >= splices.new_count {
+                return Err(LogicalRowsError::RowOutOfRange {
+                    row: row.0,
+                    count: splices.new_count,
+                });
+            }
             if previous.is_some_and(|previous| previous >= row.0) {
                 return Err(LogicalRowsError::CollapseNotAscending);
             }
@@ -1577,17 +1654,25 @@ impl LogicalRows {
         }
         Ok(PendingEdits {
             rows: self,
+            splices,
             collapses,
             estimate,
         })
     }
 
-    /// A copy of the whole index, for a restore that must read it as it was before
-    /// an edit: O(C), with two allocations per Dense chunk.
-    pub(super) fn snapshot(&self) -> Self {
-        #[cfg(test)]
-        count(&SNAPSHOTS, 1);
-        self.clone()
+    /// Applies one commit's edits atomically: its `splices` as [`Self::splice`]
+    /// does, then its `estimate`, then its `collapses`, after validating all three
+    /// as [`Self::pending`] does. A rejected call leaves the index unchanged.
+    pub(super) fn edit(
+        &mut self,
+        splices: &SpliceMap,
+        collapses: &[(LogicalRow, bool)],
+        estimate: f64,
+    ) -> Result<(), LogicalRowsError> {
+        self.pending(splices, collapses, estimate)?;
+        self.apply(&splices.hunks);
+        self.set_estimate(estimate)?;
+        self.set_collapsed_many(collapses.iter().copied())
     }
 
     /// Applies sorted, distinct collapse edits atomically: validation and discarding
@@ -1805,6 +1890,10 @@ impl LogicalRows {
     /// once: O(C + S·64). Inserted rows are never measured; removed rows' remembered
     /// extents are dropped. Every splice is validated against the running count before
     /// anything changes. Returns the new count.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "commits apply their splice map with `edit`")
+    )]
     pub(super) fn splice(&mut self, splices: &[Splice]) -> Result<u32, LogicalRowsError> {
         self.apply(&self.validate(splices)?);
         Ok(self.count())

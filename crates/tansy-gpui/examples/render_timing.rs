@@ -1867,6 +1867,9 @@ const PREPENDS: usize = 12;
 const PREPEND_ROWS: u32 = 1_000;
 /// Hide-and-unhide pairs of `list_windowed_hide`.
 const HIDE_TOGGLES: usize = 40;
+/// Prepend commits of `list_windowed_splice`, and rows each prepends.
+const SPLICE_COMMITS: usize = 40;
+const SPLICE_ROWS: u32 = 10;
 /// Quiet frames sampled per window after a fling settles.
 const QUIET_FRAMES: usize = 24;
 /// Frames one settle may draw before the harness reports a livelock.
@@ -2397,30 +2400,8 @@ fn windowed_scroll_through(rows: u32) -> Result<WindowedMetrics> {
 fn windowed_hide(rows: u32) -> Result<WindowedMetrics> {
     use tansy_core::{Batch, Op, PROTOCOL_VERSION, Patch, PropsPatch};
     let mut metrics = WindowedMetrics::default();
-    let mut bench = WindowedBench::new(rows, true, 1, &mut metrics)?;
+    let (mut bench, steps, remembered) = scrolled_through(rows, &mut metrics)?;
     let list = bench.list(0)?.list;
-    let limit = usize::try_from(rows)? * 30 / 480;
-    let mut steps = 0;
-    loop {
-        let before = bench.window.frames();
-        bench.window.scroll_node(list, 0.0, -FLING_STEP);
-        if bench.window.frames() == before {
-            break;
-        }
-        bench.settle(&mut metrics)?;
-        steps += 1;
-        if steps > limit {
-            return Err("scroll-through never reached the end".into());
-        }
-    }
-    for _ in 0..10 {
-        bench.wheel(0, -FLING_STEP)?;
-        bench.settle(&mut metrics)?;
-    }
-    let remembered = bench
-        .window
-        .list_remembered_bytes(list)
-        .ok_or("windowed list has no remembered state")?;
     bench.keep = true;
     let mut displacement: f32 = 0.0;
     for toggle in 0..HIDE_TOGGLES {
@@ -2483,6 +2464,92 @@ fn windowed_hide(rows: u32) -> Result<WindowedMetrics> {
     }
     metrics.extra = format!(
         "through_steps={steps} remembered={remembered} max_still_displacement_pt={displacement:.3}"
+    );
+    bench.finish(&mut metrics);
+    Ok(metrics)
+}
+
+/// A measured windowed list scrolled through to its end, so its remembered extents
+/// sit at the list cap, then ten steps back up and settled; with the steps taken and
+/// the remembered bytes. Nothing is recorded.
+fn scrolled_through(
+    rows: u32,
+    metrics: &mut WindowedMetrics,
+) -> Result<(WindowedBench, usize, usize)> {
+    let mut bench = WindowedBench::new(rows, true, 1, metrics)?;
+    let list = bench.list(0)?.list;
+    let limit = usize::try_from(rows)? * 30 / 480;
+    let mut steps = 0;
+    loop {
+        let before = bench.window.frames();
+        bench.window.scroll_node(list, 0.0, -FLING_STEP);
+        if bench.window.frames() == before {
+            break;
+        }
+        bench.settle(metrics)?;
+        steps += 1;
+        if steps > limit {
+            return Err("scroll-through never reached the end".into());
+        }
+    }
+    for _ in 0..10 {
+        bench.wheel(0, -FLING_STEP)?;
+        bench.settle(metrics)?;
+    }
+    let remembered = bench
+        .window
+        .list_remembered_bytes(list)
+        .ok_or("windowed list has no remembered state")?;
+    Ok((bench, steps, remembered))
+}
+
+/// `list_windowed_splice`: a measured list scrolled through to its end first, so its
+/// remembered extents sit at the list cap, then ten steps back up; then
+/// `SPLICE_COMMITS` commits that each prepend `SPLICE_ROWS` rows (`splice_frame`),
+/// so every one splices a store of thousands of chunks. Fails when the first row
+/// painted in the viewport moves.
+fn windowed_splice(rows: u32) -> Result<WindowedMetrics> {
+    let mut metrics = WindowedMetrics::default();
+    let (mut bench, steps, remembered) = scrolled_through(rows, &mut metrics)?;
+    let list = bench.list(0)?.list;
+    bench.keep = true;
+    let mut displacement: f32 = 0.0;
+    for _ in 0..SPLICE_COMMITS {
+        let top = bench
+            .window
+            .painted_bounds(list)
+            .ok_or("windowed list was not painted")?
+            .y;
+        let mounted: Vec<_> = bench.list(0)?.responder.mounted().collect();
+        let (anchor, before) = mounted
+            .into_iter()
+            .filter_map(|row| bench.window.painted_bounds(row).map(|bounds| (row, bounds)))
+            .filter(|(_, bounds)| bounds.y + bounds.height > top)
+            .min_by(|(_, left), (_, right)| left.y.total_cmp(&right.y))
+            .map(|(row, bounds)| (row, bounds.y))
+            .ok_or("no painted row in the viewport")?;
+        let edit = bench
+            .lists
+            .first_mut()
+            .ok_or("no windowed list")?
+            .responder
+            .prepend(SPLICE_ROWS)?;
+        bench.window.handle().submit(edit)?;
+        let sample = frame(&mut bench.window)?;
+        bench.record(&mut metrics, "splice_frame", sample);
+        let after = bench
+            .window
+            .painted_bounds(anchor)
+            .ok_or("the anchor row left the window after a prepend")?
+            .y;
+        displacement = displacement.max((after - before).abs());
+        if (after - before).abs() > 0.5 {
+            return Err(format!("a prepend moved the anchor row by {}pt", after - before).into());
+        }
+        bench.settle(&mut metrics)?;
+    }
+    metrics.extra = format!(
+        "through_steps={steps} remembered={remembered} max_anchor_displacement_pt={displacement:.3}"
     );
     bench.finish(&mut metrics);
     Ok(metrics)
@@ -2568,6 +2635,14 @@ fn report_windowed_lists() -> Result<()> {
                 rows,
                 "list_windowed_hide",
                 &mut windowed_hide(rows)?,
+                &mut p95s,
+            )?;
+        }
+        if wanted("list_windowed_splice") {
+            print_windowed(
+                rows,
+                "list_windowed_splice",
+                &mut windowed_splice(rows)?,
                 &mut p95s,
             )?;
         }

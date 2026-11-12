@@ -623,21 +623,38 @@ floor, one pass would forget a third of the remembered rows. A shrink only lower
 the charge. A 1M-row scroll-through plateaus at 433,856 remembered rows, charged
 4,194,240 bytes, of which 4,004,288 are really allocated.
 
-A commit with no splice edits the index in place: every range answer, every hide
-or unhide of a mounted row, every estimate change. Before the edit, the anchor
-restore reads everything it needs from the old rows: the old offset, the anchor
-row's old extent and the old start of the fallback row. `PendingEdits` finds the
-fallback row from the commit's sorted collapse edits and the new estimate while the
-index is still unedited, in O(M log C) for M edits. It takes the nearer of two
-candidates: the nearest positive row whose visibility no edit changes (stepping
-past rows the edits collapse), and the nearest row that the edits unhide and that
-has a positive extent. Each value comes from the same call on the same index that
-a restore over a copy would make, so the offset is bit-identical to that restore.
-A seeded property test checks this over 10k to 1M rows. Deriving the old start from
-the new one minus the edits' summed deltas would not be: f64 sums depend on the
-summary tree's shape, which the edits change. In that test, 205 of 1,116
-collapse-only fallbacks differed in their low bits. Only splice commits still copy
-the index, in O(C), next to `apply`'s O(C) rebuild of the store.
+Every commit edits the index in place: every range answer, every hide or unhide
+of a mounted row, every estimate change and every splice. Before the edit, the
+anchor restore reads everything it needs from the old rows: the old offset, the
+anchor row's old extent and the old start of the fallback row. While the index is
+still unedited, `PendingEdits` decides whether the anchor survives the commit's
+splices and stays visible, and otherwise which row is the fallback. It reads the
+commit's splice map, its sorted collapse edits (in rows after the splices) and the
+new estimate, in O((S + M)(log S + log C + 64)) for S splices and M edits.
+
+The fallback is the nearest old row after the anchor (else before it) that
+survives the splices and will be positive. Inserted rows never qualify. Splices
+and edits keep every survivor's remembered extent and state, so it is the nearer
+of two candidates:
+
+- the nearest survivor that is positive under its old visibility and the new
+  estimate and that no edit collapses. The search jumps over removed ranges and
+  steps past rows the edits collapse;
+- the nearest edit that unhides a survivor with a positive extent.
+
+Each value comes from the same call on the same index that a restore over a copy
+would make, so the offset is bit-identical to that restore. A seeded property test
+checks this over 200 to 1M rows. Its commits mix inserts, removals and moves
+(including of the anchor row) with collapse edits and estimate changes. Deriving
+the old start from the new one minus the edits' summed deltas would not be
+bit-identical: f64 sums depend on the summary tree's shape, which the edits change.
+In that test, 205 of 1,116 collapse-only fallbacks differed in their low bits.
+
+No commit copies the index. A copy at the 1M-row cap took 0.38 ms, about twice
+`apply`'s O(C) rebuild of the store for a splice. Without it, the release
+`list_windowed_splice` shape's 1M commit frame (a 10-row prepend after a
+scroll-through) fell from 0.58 to 0.25 ms median. A renderer test counts copies
+across mounts, hides, an estimate patch and splices.
 
 ### 14. Windowed-list range requests leave the frame through `App::defer`
 

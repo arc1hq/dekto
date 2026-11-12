@@ -429,7 +429,7 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
 }
 
 #[::core::prelude::v1::test]
-fn only_a_splice_commit_takes_an_index_snapshot() -> TestResult {
+fn no_commit_copies_the_logical_index() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     start(cx, &entity, windowed(1_000, 10, 15.0, 20.0, 0.0)?)?;
@@ -481,18 +481,23 @@ fn only_a_splice_commit_takes_an_index_snapshot() -> TestResult {
     settle(cx);
     assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
     assert_eq!(offset(cx, &entity), at);
-    // A splice renumbers logical rows, so the restore still reads a snapshot.
-    commit(
-        cx,
-        &entity,
-        vec![rows_op(1_001, 2, &[(0, 20)], &[(1_000, 0, 1)])?],
-    )?;
-    settle(cx);
-    assert_eq!(
-        crate::retained::Renderer::logical_snapshots(),
-        snapshots + 1
-    );
-    assert_eq!(offset(cx, &entity), at);
+    // Splices renumber logical rows, and the restore reads what it needs before
+    // they apply too: an append after the end, a prepend of two rows above the
+    // anchor (each at the 35-point estimate), and the removal of both.
+    for (count, revision, mounted, splice, moved) in [
+        (1_001, 2, 0, (1_000, 0, 1), 0.0),
+        (1_003, 3, 2, (0, 0, 2), 70.0),
+        (1_001, 4, 0, (0, 2, 0), 0.0),
+    ] {
+        commit(
+            cx,
+            &entity,
+            vec![rows_op(count, revision, &[(mounted, 20)], &[splice])?],
+        )?;
+        settle(cx);
+        assert_eq!(crate::retained::Renderer::logical_snapshots(), snapshots);
+        assert_eq!(offset(cx, &entity), at + moved);
+    }
     Ok(())
 }
 
