@@ -748,6 +748,17 @@ fn offset(value: f64, scale: f32) -> LengthPercentageAuto {
     LengthPercentageAuto::length(device(style::number(value), scale))
 }
 
+/// One box offset. Points scale to device pixels as margins do.
+fn edge_offset(value: core::SignedLength, scale: f32) -> LengthPercentageAuto {
+    match value {
+        core::SignedLength::Auto => LengthPercentageAuto::auto(),
+        core::SignedLength::Points(value) => offset(value.get(), scale),
+        core::SignedLength::Percent(value) => {
+            LengthPercentageAuto::percent(style::number(value.get() / 100.0))
+        }
+    }
+}
+
 /// Taffy overflow of a container. A scroll axis is `Scroll` with no scrollbar gutter
 /// (`container_style` sets `scrollbar_width` to zero); every other axis of a clipping
 /// container is `Hidden`. Both make the box a CSS scroll container, whose automatic
@@ -794,8 +805,23 @@ pub(super) fn container_style(
             bottom: offset(edges.bottom.get(), scale),
             left: offset(edges.left.get(), scale),
         });
+    let inset = style
+        .inset
+        .map_or_else(taffy::Rect::auto, |edges| taffy::Rect {
+            top: edge_offset(edges.top, scale),
+            right: edge_offset(edges.right, scale),
+            bottom: edge_offset(edges.bottom, scale),
+            left: edge_offset(edges.left, scale),
+        });
     taffy::Style {
         display: Display::Flex,
+        // Every other node stays relative, so each node is the containing block of its
+        // absolute children.
+        position: match style.position {
+            Some(core::Position::Absolute) => taffy::Position::Absolute,
+            None | Some(core::Position::Relative) => taffy::Position::Relative,
+        },
+        inset,
         size: taffy::Size {
             width: dimension(style.width, scale),
             height: dimension(style.height, scale),

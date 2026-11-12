@@ -38,6 +38,43 @@ pub(crate) const DEFAULT_LINE_HEIGHT: f32 = 1.2;
 pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::Style, f64) {
     let mut result = style.clone();
     let mut next_growth = growth;
+    let core::Style {
+        position,
+        inset,
+        width,
+        height,
+        ..
+    } = &mut result;
+    if *position == Some(core::Position::Absolute)
+        && let Some(inset) = inset
+    {
+        // An absolute box with both opposing insets and an auto size is stretched to the
+        // containing block less both insets (Taffy 0.15.0 `compute/oof.rs`), so negative
+        // percentages multiply its size by `1 - (start + end) / 100`.
+        for (start, end, size) in [
+            (&mut inset.left, &mut inset.right, *width),
+            (&mut inset.top, &mut inset.bottom, *height),
+        ] {
+            let auto = matches!(size, None | Some(core::Length::Auto));
+            let set = |edge: &core::SignedLength| !matches!(edge, core::SignedLength::Auto);
+            if !(auto && set(start) && set(end)) {
+                continue;
+            }
+            let factor = 1.0 - (inset_percent(*start) + inset_percent(*end)) / 100.0;
+            if growth * factor > core::MAX_MAGNITUDE {
+                for edge in [start, end] {
+                    if matches!(edge, core::SignedLength::Percent(_)) {
+                        *edge = core::SignedLength::Percent(
+                            core::Finite::new(0.0)
+                                .unwrap_or_else(|_| unreachable!("0 is a valid percentage")),
+                        );
+                    }
+                }
+            } else {
+                next_growth = next_growth.max(growth * factor);
+            }
+        }
+    }
     for length in [
         &mut result.width,
         &mut result.height,
@@ -60,4 +97,12 @@ pub(crate) fn bounded_percentages(style: &core::Style, growth: f64) -> (core::St
         }
     }
     (result, next_growth)
+}
+
+/// An inset's percentage; points add linearly, like margins, so they count as none.
+fn inset_percent(edge: core::SignedLength) -> f64 {
+    match edge {
+        core::SignedLength::Percent(value) => value.get(),
+        core::SignedLength::Points(_) | core::SignedLength::Auto => 0.0,
+    }
 }

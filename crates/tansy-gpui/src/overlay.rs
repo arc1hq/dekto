@@ -169,10 +169,8 @@ pub(crate) fn reach(style: &Style) -> Reach {
         // Timing declarations alone change neither target geometry nor paint.
         transition_duration: _,
         transition_easing: _,
-        // Stored without renderer effect until the Taffy mapping (stage P1b), which
-        // classifies them as layout.
-        position: _,
-        inset: _,
+        position,
+        inset,
     } = style;
     Reach {
         layout: direction.is_some()
@@ -191,7 +189,9 @@ pub(crate) fn reach(style: &Style) -> Reach {
             || shrink.is_some()
             || basis.is_some()
             || border_width.is_some()
-            || overflow.is_some(),
+            || overflow.is_some()
+            || position.is_some()
+            || inset.is_some(),
         // A span's opacity is baked into its runs; a paragraph's is painted.
         text: color.is_some()
             || font_size.is_some()

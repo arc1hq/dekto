@@ -23,8 +23,9 @@
 //! touch the clip is skipped with its whole subtree. For long child lists the visible
 //! range is found by binary search over the children's extents along the container's
 //! main axis, valid when those extents never move backwards. That is checked once per
-//! layout generation per container by one linear pass (negative margins and overflowing
-//! descendants can break it); when it fails, every child is tested in turn.
+//! layout generation per container by one linear pass (negative margins, relative or
+//! absolute children and overflowing descendants can break it); when it fails, every
+//! child is tested in turn. A child's extent includes its absolute descendants.
 //!
 //! Hover. Recording a frame also records its hit regions. Content can move under a
 //! stationary pointer (a scroll, a commit), so before emitting, the frame resolves hover
