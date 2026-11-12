@@ -1659,3 +1659,24 @@ because the walk visits mounted nodes only; the menu then opens by the `"first"`
 with the last item checked, by unhiding the layer; each sample is the commit plus the
 one frame Headless draws for it. A same-run row opens the same menu with `"first"`, and
 a `focused_item` row records which item each open focused.
+
+## Menu gallery and fresh mount probe (MENU-S9)
+
+Gallery card 18, “Menus”, exercises File/Edit/View dropdowns, disabled choices,
+separators, a controlled checkbox/radio group, pointer-anchored View and inline
+Text context targets, 64 scrolling commands, a menu above a dialog, and a companion
+Picker. Each action updates a visible counter and last-action line (also inside
+the dialog). Long-menu rows mount only while open. Triggers accept Up/Down as well
+as native Enter/Space activation. This is a row of independent dropdowns; horizontal
+menu-bar traversal is not implemented. Placement, focus, reveal and dismissal use
+the existing native behavior.
+
+`render_timing --menu-mount-only` creates a fresh headless window per sample and
+submits one batch that creates a visible 20-item menu, its ScrollView and each
+item's Text/Raw label. Setup, batch construction and submission precede the timer;
+`apply_next` includes atomic apply and the first render/layout/paint frame. Each
+sample checks that exactly one frame drew and the menu has placed bounds. It drops
+20 warm-ups and reports median/p95 from 200 samples; the target is at most 1 ms.
+Unlike `--menu-open-only`, it measures creates rather than unhiding retained nodes.
+Headless text metrics exclude real font shaping and GPU presentation. The existing
+popover, key, type-ahead and checked-open benchmark rows are unchanged.

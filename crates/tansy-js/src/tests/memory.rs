@@ -834,6 +834,8 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
         check_gallery_window(&handle, &receiver, &first)?;
         check_heap()?;
         check_gallery_sections(&handle, &receiver, &first)?;
+        check_heap()?;
+        check_gallery_menus(&handle, &receiver, &first, &check_heap)?;
         check_heap()
     })();
     handle.shutdown();
@@ -983,6 +985,185 @@ fn check_gallery_sections(
             Op::Text { text, .. } if text.starts_with("last pressed: Section 150 ")
         )),
         "{pressed:?}"
+    );
+    Ok(())
+}
+
+fn gallery_label(batch: &Batch, label: &str) -> Result<NodeId, Box<dyn StdError>> {
+    batch
+        .ops
+        .iter()
+        .find_map(|operation| match operation {
+            Op::Create {
+                id,
+                kind: Kind::View(props) | Kind::Text(props),
+            } if props.accessibility.as_ref().and_then(|value| {
+                value
+                    .label
+                    .as_ref()
+                    .map(tansy_core::AccessibilityText::as_str)
+            }) == Some(label) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .ok_or_else(|| format!("missing gallery control: {label}").into())
+}
+
+fn gallery_menu_item(batch: &Batch, title: &str) -> Result<NodeId, Box<dyn StdError>> {
+    let raw = batch
+        .ops
+        .iter()
+        .find_map(|operation| match operation {
+            Op::Create {
+                id,
+                kind: Kind::Raw(text),
+            } if text == title => Some(*id),
+            _ => None,
+        })
+        .ok_or("missing menu title")?;
+    let parent = |child| {
+        batch
+            .ops
+            .iter()
+            .find_map(|operation| match operation {
+                Op::Append {
+                    parent,
+                    child: appended,
+                } if *appended == child => Some(*parent),
+                _ => None,
+            })
+            .ok_or("missing menu title parent")
+    };
+    Ok(parent(parent(raw)?)?)
+}
+
+fn gallery_press(
+    handle: &Handle,
+    receiver: &Receiver<Output>,
+    node: NodeId,
+) -> Result<Batch, Box<dyn StdError>> {
+    handle.event(Event {
+        node,
+        kind: EventKind::Press,
+    })?;
+    gallery_next_batch(receiver)
+}
+
+fn gallery_action(batch: &Batch, label: &str) {
+    assert!(
+        batch.ops.iter().any(|operation| matches!(operation,
+            Op::Text { text, .. } if text.starts_with(&format!("last action: {label} ·"))
+        )),
+        "{batch:?}"
+    );
+}
+
+/// Real bundle interactions cover lazy rows, controlled state and both portal levels.
+fn check_gallery_menus(
+    handle: &Handle,
+    receiver: &Receiver<Output>,
+    first: &Batch,
+    check_heap: &impl Fn() -> TestResult,
+) -> TestResult {
+    use tansy_core::{Checked, Finite, Layer, WindowPoint};
+    let opened = gallery_press(handle, receiver, gallery_label(first, "File")?)?;
+    assert!(opened.ops.iter().any(|operation| matches!(operation,
+        Op::Create { kind: Kind::View(props), .. } if !props.focusable && props.accessibility.as_ref().is_some_and(|value| value.state.disabled)
+    )));
+    let selected = gallery_press(handle, receiver, gallery_menu_item(&opened, "Save")?)?;
+    gallery_action(&selected, "Save");
+    assert!(
+        selected
+            .ops
+            .iter()
+            .any(|operation| matches!(operation, Op::Destroy { .. }))
+    );
+    let view = gallery_label(first, "View")?;
+    let opened = gallery_press(handle, receiver, view)?;
+    let changed = gallery_press(
+        handle,
+        receiver,
+        gallery_menu_item(&opened, "Show sidebar")?,
+    )?;
+    gallery_action(&changed, "Sidebar off");
+    let opened = gallery_press(handle, receiver, view)?;
+    let checkbox = gallery_menu_item(&opened, "Show sidebar")?;
+    assert!(opened.ops.iter().any(|operation| matches!(operation,
+        Op::Create { id, kind: Kind::View(props) } if *id == checkbox && props.accessibility.as_ref().is_some_and(|value| value.state.checked == Some(Checked::False))
+    )));
+    gallery_action(
+        &gallery_press(handle, receiver, gallery_menu_item(&opened, "Compact")?)?,
+        "Density Compact",
+    );
+    let opened = gallery_press(handle, receiver, gallery_label(first, "64 commands")?)?;
+    check_heap()?;
+    assert_eq!(
+        opened
+            .ops
+            .iter()
+            .filter(|operation| matches!(operation,
+                Op::Create { kind: Kind::View(props), .. } if props.press
+            ))
+            .count(),
+        64
+    );
+    gallery_action(
+        &gallery_press(handle, receiver, gallery_menu_item(&opened, "Save as")?)?,
+        "Save as",
+    );
+    for (label, action) in [
+        ("Context menu area", "Context area opened"),
+        ("Context menu text span", "Text span opened"),
+    ] {
+        handle.event(Event {
+            node: gallery_label(first, label)?,
+            kind: EventKind::ContextMenu(WindowPoint {
+                x: Finite::new(620.0)?,
+                y: Finite::new(460.0)?,
+            }),
+        })?;
+        let opened = gallery_next_batch(receiver)?;
+        gallery_action(&opened, action);
+        assert!(opened.ops.iter().any(|operation| matches!(operation,
+            Op::Create { kind: Kind::View(props), .. } if matches!(props.layer.as_deref(), Some(Layer::Popover(layer)) if matches!(layer.anchor, tansy_core::PopoverAnchor::Point(_)))
+        )));
+        gallery_action(
+            &gallery_press(
+                handle,
+                receiver,
+                gallery_menu_item(&opened, "Inspect target")?,
+            )?,
+            "Inspect target",
+        );
+    }
+    let opened = gallery_press(
+        handle,
+        receiver,
+        gallery_label(first, "Menu companion colour")?,
+    )?;
+    gallery_action(
+        &gallery_press(handle, receiver, gallery_menu_item(&opened, "Green")?)?,
+        "Colour green",
+    );
+    let dialog = gallery_press(handle, receiver, gallery_label(first, "Open menu dialog")?)?;
+    let opened = gallery_press(handle, receiver, gallery_label(&dialog, "Dialog actions")?)?;
+    gallery_action(
+        &gallery_press(
+            handle,
+            receiver,
+            gallery_menu_item(&opened, "Apply in dialog")?,
+        )?,
+        "Apply in dialog",
+    );
+    gallery_action(
+        &gallery_press(
+            handle,
+            receiver,
+            gallery_label(&dialog, "Close menu dialog")?,
+        )?,
+        "Close menu dialog",
     );
     Ok(())
 }

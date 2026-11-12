@@ -4561,6 +4561,8 @@ fn report_placement_benchmarks() -> Result<()> {
         report_menu_keys(true, false)
     } else if std::env::args().any(|argument| argument == "--menu-typeahead-text-only") {
         report_menu_keys(true, true)
+    } else if std::env::args().any(|argument| argument == "--menu-mount-only") {
+        report_menu_mount()
     } else if std::env::args().any(|argument| argument == "--menu-open-only") {
         report_menu_open()
     } else {
@@ -4892,6 +4894,74 @@ fn placement_benchmark_requested() -> bool {
                 | "--menu-typeahead-only"
                 | "--menu-typeahead-text-only"
                 | "--menu-open-only"
+                | "--menu-mount-only"
         )
     })
+}
+
+/// Fresh creates, one atomic batch and exactly one first frame, rather than an unhide.
+fn report_menu_mount() -> Result<()> {
+    use tansy_core::{Batch, Kind, Op, PROTOCOL_VERSION, PopoverInitialFocus, Props};
+    const ITEMS: usize = 20;
+    let menu = shapes::node(1_000_000)?;
+    let mut samples = Vec::new();
+    for sample in 0..220 {
+        let mut native = Headless::new()?;
+        let mut ops = menu_open_ops(native.root(), PopoverInitialFocus::First, ITEMS)?;
+        for operation in &mut ops {
+            if let Op::Create {
+                id,
+                kind: Kind::View(props),
+            } = operation
+                && *id == menu
+            {
+                props.hidden = false;
+            }
+        }
+        // Disjoint IDs from the shared row builder; text shaping is part of mount.
+        for index in 0..ITEMS {
+            let item = shapes::node(1_000_002 + index)?;
+            let text = shapes::node(2_000_000 + index * 2)?;
+            let raw = shapes::node(2_000_001 + index * 2)?;
+            ops.extend([
+                Op::Create {
+                    id: text,
+                    kind: Kind::Text(Props::default()),
+                },
+                Op::Append {
+                    parent: item,
+                    child: text,
+                },
+                Op::Create {
+                    id: raw,
+                    kind: Kind::Raw(format!("Command {index:02}")),
+                },
+                Op::Append {
+                    parent: text,
+                    child: raw,
+                },
+            ]);
+        }
+        native.handle().submit(Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        })?;
+        let before = native.frames();
+        let start = Instant::now();
+        native.apply_next()?;
+        let elapsed = start.elapsed();
+        if native.frames() != before + 1 || native.painted_bounds(menu).is_none() {
+            return Err("menu mount must paint exactly one frame with a placed menu".into());
+        }
+        if sample >= 20 {
+            samples.push(elapsed);
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!("menu_mount,items,metric,median_ms,p95_ms,samples");
+    println!(
+        "menu_mount,{ITEMS},apply_first_frame,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    Ok(())
 }
