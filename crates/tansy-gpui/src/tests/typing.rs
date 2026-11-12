@@ -1193,7 +1193,19 @@ fn multiline_ime_immediate_native_composition_matches_next_paint() -> Result<(),
     assert_eq!(invalidations(&mut field), Some(initial + 1));
     assert!(before.is_some());
     assert_eq!(before, after);
-    assert!(before.ok_or("before")?.origin.y > range.origin.y + px(30.));
+    // The caret is on the fifth visual row (row 4), which the input scrolls up until
+    // its bottom is flush with the 30-point field's bottom (MTI-5); the field sits at
+    // the window's top-left.
+    let before = before.ok_or("before")?;
+    let offset = field
+        .handler(|surface, _, _| surface.renderer.scroll_offset(id(INPUT)))
+        .ok_or("input scroll")?
+        .y;
+    assert_eq!(before.bottom(), range.origin.y + px(30.));
+    assert_eq!(
+        before.origin.y + offset,
+        range.origin.y + before.size.height * 4.
+    );
     let committed = field.handler(|surface, window, cx| {
         surface.replace_text_in_range(Some(0..1), "new paragraph\n", window, cx);
         surface.bounds_for_range(14..14, range, window, cx)

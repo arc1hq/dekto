@@ -50,6 +50,15 @@ struct ModalTransition {
     returned: Option<NodeId>,
 }
 
+/// A rectangle to reveal, in logical points relative to its node's border box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RevealRect {
+    pub(super) left: f64,
+    pub(super) top: f64,
+    pub(super) width: f64,
+    pub(super) height: f64,
+}
+
 #[derive(Default)]
 pub(super) struct Focus {
     pub(super) target: Option<NodeId>,
@@ -62,6 +71,9 @@ pub(super) struct Focus {
     /// The latest completed reveal target. Estimated lists keep its row at its revealed
     /// screen position while their windows settle, instead of their leading row.
     pub(super) revealed: Option<NodeId>,
+    /// A multiline input whose caret the next layout scrolls into view in its scroll
+    /// ancestors, after a native edit or caret move.
+    pub(super) caret: Option<NodeId>,
     pub(super) space: Option<NodeId>,
     pub(super) pointer_press: Option<NodeId>,
     pub(super) traversal: Option<PendingTraversal>,
@@ -93,6 +105,7 @@ impl Focus {
     pub(super) fn cancel_reveal(&mut self) {
         self.reveal = None;
         self.revealed = None;
+        self.caret = None;
     }
 
     /// True only for the keyboard-visible target in an active window.
@@ -378,14 +391,33 @@ impl Renderer {
     /// to its end. Returns the lists whose offset changed; their windows were computed
     /// for the old offset.
     pub(super) fn reveal(&mut self, tree: &Tree, slot: Slot) -> Vec<Slot> {
+        let scale = f64::from(self.scale.unwrap_or(1.0));
+        let placement = self.placement(slot);
+        self.reveal_rect(
+            tree,
+            slot,
+            RevealRect {
+                left: 0.0,
+                top: 0.0,
+                width: f64::from(placement.width) / scale,
+                height: f64::from(placement.height) / scale,
+            },
+        )
+    }
+
+    /// Scrolls every scroll container around the laid-out node `slot`, innermost
+    /// first and excluding `slot`'s own scroll, so `rect` (logical points relative to
+    /// `slot`'s border box) is in view by the rules of `reveal`. Returns the lists whose
+    /// offset changed.
+    pub(super) fn reveal_rect(&mut self, tree: &Tree, slot: Slot, rect: RevealRect) -> Vec<Slot> {
         let mut moved_lists = Vec::new();
         let scale = self.scale.unwrap_or(1.0);
         let placement = self.placement(slot);
         let logical = |device: f32| f64::from(device) / f64::from(scale);
-        let mut left = logical(placement.x);
-        let mut top = logical(placement.y);
-        let width = logical(placement.width);
-        let height = logical(placement.height);
+        let mut left = logical(placement.x) + rect.left;
+        let mut top = logical(placement.y) + rect.top;
+        let width = rect.width;
+        let height = rect.height;
         let mut child = slot;
         let mut parent = self.nodes.get(slot).parent;
         while let Some(slot) = parent {

@@ -23,6 +23,7 @@ pub(super) fn frame() -> Frame {
         opacity: 1.,
         focused: true,
         scale: 2.,
+        scroll: Pixels::ZERO,
     }
 }
 

@@ -12,6 +12,10 @@
 //! origin). Paint and every coordinate conversion read that placement, so a click maps
 //! to the same glyphs the user sees. GPUI line APIs take UTF-8 byte indices; UTF-16
 //! offsets, which platform text input uses, are converted at this boundary.
+//!
+//! A multiline input scrolls vertically through its node's ordinary scroll state, so
+//! wheel routing and indicators are the containers' own; its extent comes from the
+//! text model, and only rows inside the scrolled viewport are shaped and painted.
 use super::{Counters, Renderer, layout, text::Metrics};
 use crate::{
     overlay::{self, Activity},
@@ -124,6 +128,32 @@ pub(super) struct Frame {
     pub(super) opacity: f32,
     pub(super) focused: bool,
     pub(super) scale: f32,
+    /// Logical vertical offset of a multiline input's rows inside its content box;
+    /// zero for single-line inputs, which keep their own horizontal offset. IME
+    /// geometry never reads a stored frame's copy: see `Frame::at_offset`.
+    pub(super) scroll: Pixels,
+}
+
+impl Frame {
+    /// This frame's boxes with the rows at `scroll`, the node's live offset, which
+    /// an IME query may have moved since this frame was recorded.
+    fn at_offset(&self, scroll: Pixels) -> Self {
+        Self {
+            number: self.number,
+            content: self.content,
+            clip: self.clip,
+            opacity: self.opacity,
+            focused: self.focused,
+            scale: self.scale,
+            scroll,
+        }
+    }
+}
+
+/// A multiline input's vertical offset exactly as paint reads it in `record_input`:
+/// from the node's own scroll state, the one source of truth for the offset.
+fn live_offset(scroll: Option<&super::scroll::ScrollState>) -> Pixels {
+    scroll.map_or(Pixels::ZERO, |scroll| px(scroll.drawing_offset().y))
 }
 
 /// What the last paint drew, for tests.
@@ -154,6 +184,10 @@ struct Coordinates {
     line_height: Pixels,
     scale: f32,
     head: usize,
+    /// A multiline input's painted vertical offset: a wheel moves the composition's
+    /// rows even while the caret, and so `origin`, is scrolled out of view. Zero for
+    /// single-line inputs, whose `origin` already carries their offset.
+    scroll: Pixels,
 }
 
 pub(super) struct InputState {
@@ -251,6 +285,21 @@ impl InputState {
             width: 0.0,
             height: (f32::from(self.look.metrics.snapped_line_height(scale)) * scale).ceil(),
         }
+    }
+
+    /// How far a multiline input's rows reach below a content box `viewport` logical
+    /// points tall, from its own text model at the measured width. Zero for single-line
+    /// inputs, which have no vertical scroll.
+    pub(super) fn scroll_extent(
+        &mut self,
+        viewport: f64,
+        text: &WindowTextSystem,
+        scale: f32,
+    ) -> f32 {
+        let Some(multiline) = &mut self.multiline else {
+            return 0.0;
+        };
+        multiline.scroll_extent(style::number(viewport), &self.look, text, scale)
     }
 
     /// Shapes if needed, updates the scroll offset if its inputs changed, and stores
@@ -553,6 +602,7 @@ impl InputState {
                 line_height: multiline.line_height,
                 scale: frame.scale,
                 head: usize::from(multiline.affinity == super::input_lines::Affinity::Upstream),
+                scroll: frame.scroll,
             };
             if self.coordinates.as_ref() != Some(&coordinates) {
                 self.coordinates = Some(coordinates);
@@ -643,6 +693,7 @@ impl InputState {
                 line_height: placement.line_height,
                 scale: placement.scale,
                 head: *head,
+                scroll: Pixels::ZERO,
             };
             if self.coordinates.as_ref() != Some(&coordinates) {
                 self.coordinates = Some(coordinates);
@@ -786,20 +837,65 @@ impl Renderer {
         Some(state.placement.as_ref()?.content)
     }
 
-    /// Refresh only the queried input from core damage before an immediate OS query.
-    pub(crate) fn sync_input_ime(&mut self, tree: &mut Tree, id: NodeId, text: &WindowTextSystem) {
+    /// Brings only the queried input up to date before an immediate OS query, so the
+    /// answer is the geometry the next paint draws: its wrap index takes core's damage,
+    /// then, for the focused input, its scroll offset takes the clamp and caret reveal
+    /// that the next layout would apply. No layout runs: the viewport is the last
+    /// layout's content box, or for a content-sized field the content height its new
+    /// rows give. Layout then finds the reveal done, unless it lays out another
+    /// viewport height (see `MultilineState::reveal_caret`).
+    pub(crate) fn sync_input_ime(&mut self, tree: &mut Tree, id: NodeId, window: &Window) {
         let Some(slot) = self.nodes.slot(id) else {
             return;
         };
+        let text = window.text_system();
+        let scale = window.scale_factor();
+        let focused = self.focus.target == Some(id);
+        let laid_out = self.input_viewport(slot, self.is_row_root(slot), scale);
         let state = self.nodes.get_mut(slot);
-        if let Some(input) = state.input_mut()
-            && let Some(multiline) = &mut input.multiline
-        {
-            let damage = tree.take_input_damage(id);
-            let edit = tree
-                .edit_state(id)
-                .unwrap_or_else(|| unreachable!("live input"));
-            multiline.sync(edit, damage, &input.look, text);
+        let (super::nodes::Content::Input(input), scroll) =
+            (&mut state.content, state.scroll.as_deref_mut())
+        else {
+            return;
+        };
+        let InputState {
+            multiline: Some(multiline),
+            look,
+            ..
+        } = &mut **input
+        else {
+            return;
+        };
+        let damage = tree.take_input_damage(id);
+        let edit = tree
+            .edit_state(id)
+            .unwrap_or_else(|| unreachable!("live input"));
+        multiline.sync(edit, damage, look, text);
+        // Before its first paint the input has no geometry for a query to answer from.
+        let (true, Some(scroll), Some(_)) = (focused, scroll, &multiline.frame) else {
+            return;
+        };
+        let height = multiline.predicted_viewport(laid_out.height, look, text, scale);
+        scroll.clamp(super::Axes {
+            x: 0.0,
+            y: multiline.scroll_extent(height, look, text, scale),
+        });
+        let reveal = multiline.reveal_caret(
+            edit,
+            look,
+            text,
+            scroll,
+            RevealViewport {
+                height,
+                scale,
+                query: true,
+            },
+        );
+        if let Some(reveal) = reveal {
+            if reveal.revealed {
+                self.counters.input_reveals += 1;
+            }
+            self.a11y_dirty |= reveal.moved;
         }
     }
 
@@ -818,11 +914,13 @@ impl Renderer {
         let Some(edit) = tree.edit_state(id) else {
             return Vec::new();
         };
-        let Some(state) = self.nodes.get_mut(slot).input_mut() else {
+        let node = self.nodes.get_mut(slot);
+        let offset = live_offset(node.scroll.as_deref());
+        let Some(state) = node.input_mut() else {
             return Vec::new();
         };
         if let Some(multiline) = &mut state.multiline {
-            return multiline.ime_bounds(edit, range, &state.look, text, selection);
+            return multiline.ime_bounds(edit, range, &state.look, text, selection, offset);
         }
         if selection && range.is_empty() {
             return Vec::new();
@@ -842,10 +940,12 @@ impl Renderer {
         point: Point<Pixels>,
         text: &WindowTextSystem,
     ) -> Option<Utf16Offset> {
-        let state = self.nodes.get_mut(self.nodes.slot(id)?).input_mut()?;
+        let node = self.nodes.get_mut(self.nodes.slot(id)?);
+        let offset = live_offset(node.scroll.as_deref());
+        let state = node.input_mut()?;
         let edit = tree.edit_state(id)?;
         if let Some(multiline) = &mut state.multiline {
-            return multiline.ime_index(edit, point, &state.look, text);
+            return multiline.ime_index(edit, point, &state.look, text, offset);
         }
         state.index_for_point(edit, self.frame, point)
     }
@@ -866,8 +966,13 @@ impl Renderer {
     /// controlled: a controlled input's JS wrapper needs every revision to compute its
     /// `set_input_state` requests, with or without a user handler. Call after any
     /// native change of its text, selection or mark; the event joins the same queue as
-    /// focus and key events, so post order is preserved.
+    /// focus and key events, so post order is preserved. A multiline input also asks
+    /// the next layout to reveal its caret row in its scroll ancestors.
     pub(crate) fn post_text_change(&mut self, tree: &Tree, id: NodeId) {
+        if self.multiline_inputs.contains(&id) {
+            // The next layout shows the moved caret in the input's scroll ancestors.
+            self.focus.caret = Some(id);
+        }
         let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
             tree.get(id).map(tansy_core::NodeRef::kind)
         else {
@@ -915,13 +1020,25 @@ impl Renderer {
         }
     }
 
-    /// The grapheme boundary of input `id` under window x `x` in the latest frame.
-    fn input_offset(&self, tree: &Tree, id: NodeId, x: Pixels) -> Option<(usize, Selection)> {
+    /// The grapheme boundary of input `id` under window point `position` in the latest
+    /// frame: by x alone on a single line, on the painted row under it when multiline.
+    fn input_offset(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        position: Point<Pixels>,
+    ) -> Option<(usize, Selection)> {
         let edit = tree.edit_state(id)?;
-        let state = self.nodes.get(self.nodes.slot(id)?);
-        let (placement, shaped) = state.input_ref()?.current(edit, self.frame)?;
+        let state = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        if let Some(multiline) = &state.multiline {
+            return Some((
+                multiline.byte_for_point(edit, self.frame, position)?,
+                edit.selection(),
+            ));
+        }
+        let (placement, shaped) = state.current(edit, self.frame)?;
         Some((
-            InputState::byte_for_x(placement, shaped, edit.text(), x),
+            InputState::byte_for_x(placement, shaped, edit.text(), position.x),
             edit.selection(),
         ))
     }
@@ -948,7 +1065,7 @@ impl Renderer {
         if tree.edit_state(id).is_some() {
             let _ = tree.edit_input(id, EditCommand::CloseHistory);
         }
-        let Some((offset, current)) = self.input_offset(tree, id, position.x) else {
+        let Some((offset, current)) = self.input_offset(tree, id, position) else {
             return false;
         };
         self.input_drag = Some(id);
@@ -976,7 +1093,7 @@ impl Renderer {
             self.input_drag = None;
             return false;
         }
-        let Some((offset, current)) = self.input_offset(tree, id, position.x) else {
+        let Some((offset, current)) = self.input_offset(tree, id, position) else {
             return false;
         };
         let changed = select(tree, id, current.anchor, ByteOffset(offset));
@@ -1244,6 +1361,36 @@ struct ImeShape {
     line: ShapedLine,
 }
 
+/// The content box a multiline caret reveal fits the caret row into.
+#[derive(Clone, Copy)]
+struct RevealViewport {
+    /// Content box height in logical points.
+    height: f32,
+    scale: f32,
+    /// Whether an IME query asks. Its reveal is provisional, because the query sees
+    /// the last layout's viewport (or the content height it predicts) and the next
+    /// layout may produce another.
+    query: bool,
+}
+
+/// Where the caret row is and what one `reveal_caret` call did.
+struct CaretReveal {
+    /// The caret row's unscrolled top in content points.
+    top: f32,
+    line_height: f32,
+    /// Whether the reveal ran (the caret row was recomputed, or layout corrected a
+    /// query's provisional reveal), whether or not the offset then moved.
+    revealed: bool,
+    moved: bool,
+}
+
+/// The placeholder's wrap at one content width, kept until the look, scale or width
+/// changes so an idle empty field wraps nothing per frame.
+struct PlaceholderLines {
+    width: u32,
+    lines: super::input_lines::InputLines,
+}
+
 /// Multiline measurement and visible-row shaping; platform geometry remains separate.
 struct MultilineState {
     config: tansy_core::Multiline,
@@ -1263,6 +1410,17 @@ struct MultilineState {
     color: Hsla,
     affinity: super::input_lines::Affinity,
     affinity_revision: Option<u64>,
+    /// Bumped whenever the wrap indices are rebuilt, so caret reveal recomputes.
+    generation: u64,
+    /// What the caret row was last computed from, and its unscrolled top in points.
+    reveal: Option<(ScrollKey, f32)>,
+    /// The viewport height (`f32` bits) an IME query revealed the caret row in since
+    /// the last layout. Layout reveals again only if it laid out a different height.
+    provisional: Option<u32>,
+    placeholder: Option<PlaceholderLines>,
+    /// Placeholder wraps built, for the idle-frame budget test.
+    #[cfg(test)]
+    placeholder_builds: u64,
     ime_shape: Option<ImeShape>,
     #[cfg(test)]
     ime_shapes: usize,
@@ -1288,6 +1446,12 @@ impl MultilineState {
             color: gpui::black(),
             affinity: super::input_lines::Affinity::Downstream,
             affinity_revision: None,
+            generation: 0,
+            reveal: None,
+            provisional: None,
+            placeholder: None,
+            #[cfg(test)]
+            placeholder_builds: 0,
             ime_shape: None,
             #[cfg(test)]
             ime_shapes: 0,
@@ -1301,6 +1465,185 @@ impl MultilineState {
         self.indices.clear();
         self.rows.clear();
         self.placeholder_rows.clear();
+        self.placeholder = None;
+        self.generation += 1;
+    }
+
+    /// Wrap affinity for `revision`: a newer revision starts again at Downstream.
+    fn affinity_for(&mut self, revision: u64) -> super::input_lines::Affinity {
+        if self.affinity_revision != Some(revision) {
+            self.affinity = super::input_lines::Affinity::Downstream;
+            self.affinity_revision = Some(revision);
+        }
+        self.affinity
+    }
+
+    /// Rows at the measured width (unwrapped paragraphs before any width is known)
+    /// times the line height, less a `viewport` points tall: the scrollable extent.
+    fn scroll_extent(
+        &mut self,
+        viewport: f32,
+        look: &Look,
+        text: &WindowTextSystem,
+        scale: f32,
+    ) -> f32 {
+        let rows = match self.last_width {
+            Some(width) => self.index(width, look, text).lines.rows(),
+            None => self.paragraphs,
+        };
+        // The input byte limit bounds rows to 1,048,577, exactly representable in f32.
+        #[allow(clippy::cast_precision_loss)]
+        let content = rows as f32 * f32::from(look.metrics.snapped_line_height(scale));
+        (content - viewport).max(0.0)
+    }
+
+    /// The caret row's unscrolled top in content points at the measured width, and
+    /// whether it was recomputed: only a new revision, measured width or wrap
+    /// generation recomputes it, so a wheel position survives unchanged frames. `None`
+    /// before any width is known.
+    fn caret_row(
+        &mut self,
+        edit: &EditState,
+        look: &Look,
+        text: &WindowTextSystem,
+        scale: f32,
+    ) -> Option<(f32, bool)> {
+        let width = self.last_width?;
+        let key = ScrollKey {
+            revision: edit.revision(),
+            width: width.to_bits(),
+            generation: self.generation,
+        };
+        if let Some((cached, top)) = self.reveal
+            && cached == key
+        {
+            return Some((top, false));
+        }
+        let affinity = self.affinity_for(edit.revision());
+        let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+        let row = self
+            .index(width, look, text)
+            .lines
+            .row_for_byte(
+                super::input_lines::ByteOffset(edit.selection().head.0),
+                affinity,
+                &mut wrapper,
+            )
+            .unwrap_or_else(|error| unreachable!("core selection is scalar-aligned: {error}"));
+        // Row numbers are bounded by the core byte limit, exact in f32.
+        #[allow(clippy::cast_precision_loss)]
+        let top = row.0 as f32 * f32::from(look.metrics.snapped_line_height(scale));
+        self.reveal = Some((key, top));
+        Some((top, true))
+    }
+
+    /// The content box height, in logical points, that an IME query expects the next
+    /// layout to give this input, without laying out. A field whose last content box
+    /// was exactly its measured content height follows its current rows; a fixed
+    /// height, or one Taffy constrained, keeps `laid_out`.
+    fn predicted_viewport(
+        &mut self,
+        laid_out: f64,
+        look: &Look,
+        text: &WindowTextSystem,
+        scale: f32,
+    ) -> f32 {
+        let kept = style::number(laid_out);
+        let Some(measured) = self.measured_height.filter(|_| !self.fixed) else {
+            return kept;
+        };
+        // Device pixels. Taffy rounding is off, so only float error from subtracting
+        // border and padding separates a content-sized box from its measured height.
+        if (f64::from(measured) - laid_out * f64::from(scale)).abs() > 0.5 {
+            return kept;
+        }
+        self.height(self.last_width, look, text, scale) / scale
+    }
+
+    /// Moves `scroll` by the least amount that shows the caret row in `viewport`.
+    /// Layout and IME queries both call this, so a query right after a native edit
+    /// answers with the offset the next paint draws. It moves nothing unless the caret
+    /// row was recomputed (see `caret_row`), which keeps a wheel position across
+    /// unchanged frames and repeated queries. The one exception is layout after a
+    /// query revealed against a viewport height that layout then did not produce:
+    /// layout reveals again against its own. `None` before any width is known.
+    fn reveal_caret(
+        &mut self,
+        edit: &EditState,
+        look: &Look,
+        text: &WindowTextSystem,
+        scroll: &mut super::scroll::ScrollState,
+        viewport: RevealViewport,
+    ) -> Option<CaretReveal> {
+        let (top, recomputed) = self.caret_row(edit, look, text, viewport.scale)?;
+        let height = viewport.height;
+        let stale = !viewport.query
+            && self
+                .provisional
+                .take()
+                .is_some_and(|used| used != height.to_bits());
+        let line_height = f32::from(look.metrics.snapped_line_height(viewport.scale));
+        if !recomputed && !stale {
+            return Some(CaretReveal {
+                top,
+                line_height,
+                revealed: false,
+                moved: false,
+            });
+        }
+        if viewport.query {
+            self.provisional = Some(height.to_bits());
+        }
+        let offset = scroll.drawing_offset().y;
+        let target = if top < offset {
+            top
+        } else if top + line_height > offset + height {
+            top + line_height - height
+        } else {
+            offset
+        };
+        // A positive delta decreases the offset; the state clamps into its extent.
+        let moved = scroll.consume_drawing(super::Axes {
+            x: 0.0,
+            y: offset - target,
+        });
+        Some(CaretReveal {
+            top,
+            line_height,
+            revealed: true,
+            moved,
+        })
+    }
+
+    /// The grapheme boundary nearest window point `position` on the row painted under
+    /// it in frame `frame`, as a byte offset. A point above or below the painted rows
+    /// uses the nearest one. `None` when that frame is not the latest recorded one or
+    /// the row no longer shows the live text.
+    fn byte_for_point(
+        &self,
+        edit: &EditState,
+        frame: u64,
+        position: Point<Pixels>,
+    ) -> Option<usize> {
+        self.frame
+            .as_ref()
+            .filter(|recorded| recorded.number == frame)?;
+        if edit.text().is_empty() {
+            return Some(0);
+        }
+        // Rows are recorded top to bottom, so the last whose top is at or above the
+        // point is the one under it.
+        let row = self
+            .rows
+            .iter()
+            .take_while(|row| row.origin.y <= position.y)
+            .last()
+            .or_else(|| self.rows.first())?;
+        let source = edit
+            .text()
+            .get(row.range.clone())
+            .filter(|source| *source == row.line.text.as_ref())?;
+        Some(row.range.start + nearest_grapheme(&row.line, source, position.x - row.origin.x))
     }
 
     fn font(look: &Look) -> Font {
@@ -1439,10 +1782,7 @@ impl MultilineState {
     ) {
         use super::input_lines::ByteOffset as LineByte;
         self.seed(edit);
-        if self.affinity_revision != Some(edit.revision()) {
-            self.affinity = super::input_lines::Affinity::Downstream;
-            self.affinity_revision = Some(edit.revision());
-        }
+        let affinity = self.affinity_for(edit.revision());
         let width = f32::from(frame.content.size.width);
         // Keep height comparisons at the measured width: snapped paint edges can
         // differ fractionally and must not dirty an unchanged leaf every frame.
@@ -1450,7 +1790,6 @@ impl MultilineState {
         let line_height = look.metrics.snapped_line_height(frame.scale);
         let visible = visible_rows(frame, line_height);
         let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
-        let affinity = self.affinity;
         let index = self.index(width, look, text);
         let head_row = index
             .lines
@@ -1458,7 +1797,7 @@ impl MultilineState {
             .unwrap_or_else(|error| unreachable!("core selection is scalar-aligned: {error}"));
         let row_count = index.lines.rows();
         let ranges: Vec<_> = visible
-            .filter(|row| *row < row_count)
+            .take_while(|row| *row < row_count)
             .map(|row| {
                 let range = index
                     .lines
@@ -1516,9 +1855,12 @@ impl MultilineState {
             opacity: frame.opacity,
             focused: frame.focused,
             scale: frame.scale,
+            scroll: frame.scroll,
         });
     }
 
+    /// Wraps the placeholder once per width and shapes only its rows inside the
+    /// scrolled viewport, reusing last frame's shapes while the opacity is unchanged.
     fn record_placeholder(
         &mut self,
         empty: bool,
@@ -1527,42 +1869,70 @@ impl MultilineState {
         text: &WindowTextSystem,
         counters: &mut Counters,
     ) {
-        let width = f32::from(frame.content.size.width);
+        let old_rows = std::mem::take(&mut self.placeholder_rows);
+        if !empty || look.placeholder.is_empty() {
+            return;
+        }
+        let width = f32::from(frame.content.size.width).max(CARET_WIDTH + 0.01);
         let line_height = look.metrics.snapped_line_height(frame.scale);
         let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
-        self.placeholder_rows.clear();
-        if empty && !look.placeholder.is_empty() {
-            let mut placeholder_look = look.clone();
-            placeholder_look.color = look.color.opacity(PLACEHOLDER_ALPHA);
-            let mut placeholder = super::input_lines::InputLines::new(
-                &look.placeholder,
-                px(width.max(CARET_WIDTH + 0.01)),
-                &mut wrapper,
-            )
-            .unwrap_or_else(|error| unreachable!("validated placeholder: {error}"));
-            for row in visible_rows(frame, line_height).take(placeholder.rows()) {
-                if row >= placeholder.rows() {
-                    break;
-                }
-                let range = placeholder
-                    .row(super::input_lines::RowIndex(row), &mut wrapper)
-                    .unwrap_or_else(|error| unreachable!("bounded placeholder row: {error}"));
-                let range = range.start.0..range.end.0;
-                counters.shapes += 1;
-                self.placeholder_rows.push(InputRow {
-                    line: shape_row(
-                        &look.placeholder,
-                        range.clone(),
-                        &placeholder_look,
-                        frame.opacity,
-                        text,
-                    ),
-                    range,
-                    origin: row_origin(frame, line_height, row),
-                    selection: None,
-                    underline: None,
-                });
+        let wrap_current = self
+            .placeholder
+            .as_ref()
+            .is_some_and(|placeholder| placeholder.width == width.to_bits());
+        let mut shapes: std::collections::HashMap<_, _> =
+            if wrap_current && self.opacity.to_bits() == frame.opacity.to_bits() {
+                old_rows
+                    .into_iter()
+                    .map(|row| (row.range, row.line))
+                    .collect()
+            } else {
+                std::collections::HashMap::new()
+            };
+        if !wrap_current {
+            #[cfg(test)]
+            {
+                self.placeholder_builds += 1;
             }
+            self.placeholder = Some(PlaceholderLines {
+                width: width.to_bits(),
+                lines: super::input_lines::InputLines::new(
+                    &look.placeholder,
+                    px(width),
+                    &mut wrapper,
+                )
+                .unwrap_or_else(|error| unreachable!("validated placeholder: {error}")),
+            });
+        }
+        let Some(placeholder) = &mut self.placeholder else {
+            unreachable!("placeholder wrap stored above");
+        };
+        let mut placeholder_look = look.clone();
+        placeholder_look.color = look.color.opacity(PLACEHOLDER_ALPHA);
+        let rows = placeholder.lines.rows();
+        for row in visible_rows(frame, line_height).take_while(|row| *row < rows) {
+            let range = placeholder
+                .lines
+                .row(super::input_lines::RowIndex(row), &mut wrapper)
+                .unwrap_or_else(|error| unreachable!("bounded placeholder row: {error}"));
+            let range = range.start.0..range.end.0;
+            let line = shapes.remove(&range).unwrap_or_else(|| {
+                counters.shapes += 1;
+                shape_row(
+                    &look.placeholder,
+                    range.clone(),
+                    &placeholder_look,
+                    frame.opacity,
+                    text,
+                )
+            });
+            self.placeholder_rows.push(InputRow {
+                line,
+                range,
+                origin: row_origin(frame, line_height, row),
+                selection: None,
+                underline: None,
+            });
         }
     }
 
@@ -1595,10 +1965,12 @@ impl MultilineState {
 }
 
 impl MultilineState {
-    /// All IME rectangles pass through this content-to-window mapping. MTI-5 can
-    /// apply the input scroll offset here, with the inverse in `ime_index`.
+    /// All IME rectangles pass through this content-to-window mapping, which applies the
+    /// input's own scroll offset exactly as `row_origin` does for paint; `ime_index`
+    /// derives its inverse from it. `frame` carries the live offset (`at_offset`).
     fn ime_to_window(frame: &Frame, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
         bounds.origin += frame.content.origin;
+        bounds.origin.y -= frame.scroll;
         let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
         bounds.origin = gpui::point(snap(bounds.origin.x), snap(bounds.origin.y));
         bounds
@@ -1632,7 +2004,8 @@ impl MultilineState {
         line
     }
 
-    /// First-rect queries never enumerate the rest of the selected rows.
+    /// First-rect queries never enumerate the rest of the selected rows. `scroll` is
+    /// the node's live offset (`live_offset`).
     fn ime_bounds(
         &mut self,
         edit: &EditState,
@@ -1640,18 +2013,11 @@ impl MultilineState {
         look: &Look,
         text: &WindowTextSystem,
         selection: bool,
+        scroll: Pixels,
     ) -> Vec<Bounds<Pixels>> {
         use super::input_lines::{Affinity, RowIndex, Utf16Offset as LineUtf16};
-        let Some(frame) = self.frame.as_ref() else {
+        let Some(frame) = self.frame.as_ref().map(|frame| frame.at_offset(scroll)) else {
             return Vec::new();
-        };
-        let frame = Frame {
-            number: frame.number,
-            content: frame.content,
-            clip: frame.clip,
-            opacity: frame.opacity,
-            focused: frame.focused,
-            scale: frame.scale,
         };
         let height = look.metrics.snapped_line_height(frame.scale);
         let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
@@ -1710,21 +2076,24 @@ impl MultilineState {
         fragments
     }
 
+    /// The UTF-16 offset nearest window point `point`; `scroll` is the node's live
+    /// offset (`live_offset`).
     fn ime_index(
         &mut self,
         edit: &EditState,
         point: Point<Pixels>,
         look: &Look,
         text: &WindowTextSystem,
+        scroll: Pixels,
     ) -> Option<Utf16Offset> {
         use super::input_lines::{ByteOffset as LineByte, RowIndex};
         if !f32::from(point.x).is_finite() || !f32::from(point.y).is_finite() {
             return None;
         }
-        let frame = self.frame.as_ref()?;
+        let frame = self.frame.as_ref()?.at_offset(scroll);
         let height = look.metrics.snapped_line_height(frame.scale);
         let origin = Self::ime_to_window(
-            frame,
+            &frame,
             Bounds {
                 origin: gpui::point(Pixels::ZERO, Pixels::ZERO),
                 size: gpui::size(Pixels::ZERO, Pixels::ZERO),
@@ -1791,22 +2160,23 @@ fn visible_rows(frame: &Frame, height: Pixels) -> Range<usize> {
     if height <= Pixels::ZERO {
         return 0..0;
     }
-    // Layout coordinates are finite and clipped to the content box before conversion.
+    // Row 0's top after the scroll offset; the clip lies within the content box.
+    let top = frame.content.origin.y - frame.scroll;
+    // Layout coordinates and the clamped offset are finite and non-negative here;
+    // `as` saturates anything larger than the row count, which callers bound.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let start = (f32::from((frame.clip.origin.y - frame.content.origin.y).max(Pixels::ZERO))
-        / f32::from(height))
-    .floor() as usize;
+    let start = (f32::from((frame.clip.origin.y - top).max(Pixels::ZERO)) / f32::from(height))
+        .floor() as usize;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let end = (f32::from((frame.clip.bottom() - frame.content.origin.y).max(Pixels::ZERO))
-        / f32::from(height))
-    .ceil() as usize;
+    let end = (f32::from((frame.clip.bottom() - top).max(Pixels::ZERO)) / f32::from(height)).ceil()
+        as usize;
     start..end
 }
 
 fn row_origin(frame: &Frame, height: Pixels, row: usize) -> Point<Pixels> {
     // The model bounds row numbers by the core byte limit.
     #[allow(clippy::cast_precision_loss)]
-    let top = frame.content.origin.y + height * row as f32;
+    let top = frame.content.origin.y - frame.scroll + height * row as f32;
     let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
     gpui::point(snap(frame.content.origin.x), snap(top))
 }
@@ -1846,6 +2216,81 @@ fn fragment(
 }
 
 impl Renderer {
+    /// Keeps the focused multiline input's caret row inside its own viewport, then,
+    /// after a native edit or caret move (`post_text_change`), reveals that row in its
+    /// scroll ancestors rather than the input's whole border box, which for a tall
+    /// auto-grown input would show its top. The inner offset moves only when the caret
+    /// row was recomputed; the outer reveal spans the content box horizontally because
+    /// the caret's x needs a shaped row, which layout does not have. Returns the lists
+    /// whose offset changed.
+    pub(super) fn reveal_input_caret(
+        &mut self,
+        tree: &Tree,
+        text: &WindowTextSystem,
+        scale: f32,
+    ) -> Vec<super::Slot> {
+        let outer = self.focus.caret.take();
+        let Some(id) = self.focus.target else {
+            return Vec::new();
+        };
+        let (Some(slot), Some(edit)) = (self.nodes.slot(id), tree.edit_state(id)) else {
+            return Vec::new();
+        };
+        let viewport = self.input_viewport(slot, self.is_row_root(slot), scale);
+        let state = self.nodes.get_mut(slot);
+        let (super::nodes::Content::Input(input), Some(scroll)) =
+            (&mut state.content, state.scroll.as_deref_mut())
+        else {
+            return Vec::new();
+        };
+        let InputState {
+            multiline: Some(multiline),
+            look,
+            ..
+        } = &mut **input
+        else {
+            return Vec::new();
+        };
+        let Some(CaretReveal {
+            top,
+            line_height,
+            revealed,
+            moved,
+        }) = multiline.reveal_caret(
+            edit,
+            look,
+            text,
+            scroll,
+            RevealViewport {
+                height: style::number(viewport.height),
+                scale,
+                query: false,
+            },
+        )
+        else {
+            return Vec::new();
+        };
+        if revealed {
+            self.counters.input_reveals += 1;
+        }
+        self.a11y_dirty |= moved;
+        if outer != Some(id) {
+            return Vec::new();
+        }
+        let offset = scroll.drawing_offset().y;
+        self.a11y_dirty = true;
+        self.reveal_rect(
+            tree,
+            slot,
+            super::focus::RevealRect {
+                left: viewport.left,
+                top: viewport.top + f64::from(top - offset),
+                width: viewport.width,
+                height: f64::from(line_height),
+            },
+        )
+    }
+
     /// Refresh native edits before Taffy can reuse a multiline leaf's height cache.
     pub(crate) fn consume_input_damage(&mut self, tree: &mut Tree, window: &Window) {
         for id in &self.multiline_inputs {
@@ -1924,3 +2369,7 @@ mod multiline_tests;
 #[cfg(test)]
 #[path = "../tests/multiline_ime.rs"]
 mod multiline_ime_tests;
+
+#[cfg(test)]
+#[path = "../tests/multiline_scroll.rs"]
+mod multiline_scroll_tests;

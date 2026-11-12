@@ -830,12 +830,13 @@ impl Renderer {
             matches!(state.content, Content::View | Content::Image(_))
                 || props.scroll == Scroll::None
         );
+        let axes = node_scroll_axes(node, props);
         match (
             state.scroll.as_mut(),
-            ScrollState::new(scroll_axes(props), props.list.is_some()),
+            ScrollState::new(axes, props.list.is_some()),
         ) {
             (Some(existing), Some(_)) => {
-                existing.configure(scroll_axes(props), props.list.is_some());
+                existing.configure(axes, props.list.is_some());
             }
             (None, Some(fresh)) => {
                 state.scroll = Some(Box::new(fresh));
@@ -1216,7 +1217,7 @@ impl Renderer {
         );
         self.invalidate_resized_images(tree);
         self.layout_lists(tree, scale, window);
-        self.clamp_scrollers(scale);
+        self.clamp_scrollers(scale, window.text_system());
         // Focus overlays can resize the target; reveal its newly laid-out border box.
         if let Some(target) = self.focus.reveal {
             if let Some(slot) = self.nodes.slot(target) {
@@ -1228,7 +1229,7 @@ impl Renderer {
                     // Their windows were computed for the old offsets; rows that the reveal
                     // brought into view must be laid out in this frame, not the next.
                     self.layout_list_set(tree, moved, scale, window);
-                    self.clamp_scrollers(scale);
+                    self.clamp_scrollers(scale, window.text_system());
                 }
             } else if self.focus_unreachable(tree, target) {
                 // A capped or zero-sized viewport (including precision collapse) can
@@ -1242,6 +1243,11 @@ impl Renderer {
                 unreachable!("fixed windows realize a reachable, revealable target");
             }
         }
+        let moved = self.reveal_input_caret(tree, window.text_system(), scale);
+        if !moved.is_empty() {
+            self.layout_list_set(tree, moved, scale, window);
+            self.clamp_scrollers(scale, window.text_system());
+        }
         if self.measurement_pending && self.continuation_frame != Some(self.measurement_frame) {
             self.continuation_frame = Some(self.measurement_frame);
             window.request_animation_frame();
@@ -1253,22 +1259,54 @@ impl Renderer {
     }
 
     /// Content or viewport sizes may have changed; keeps every non-list offset
-    /// reachable. Lists clamp their own offsets from index arithmetic.
-    fn clamp_scrollers(&mut self, scale: f32) {
+    /// reachable. Lists clamp their own offsets from index arithmetic; a multiline
+    /// input's extent comes from its own text model, not from Taffy.
+    fn clamp_scrollers(&mut self, scale: f32, text: &gpui::WindowTextSystem) {
         for &slot in &self.scrollers {
             let row_root = self.is_row_root(slot);
+            let viewport = matches!(self.nodes.get(slot).content, Content::Input(_))
+                .then(|| self.input_viewport(slot, row_root, scale));
             let state = self.nodes.get_mut(slot);
             if self.list_indices.contains_key(&state.id) {
                 continue;
             }
-            let extent = self.layout.scroll_extent(state.layout, row_root);
+            let extent =
+                if let (Content::Input(input), Some(viewport)) = (&mut state.content, viewport) {
+                    Axes {
+                        x: 0.0,
+                        y: input.scroll_extent(viewport.height, text, scale),
+                    }
+                } else {
+                    let extent = self.layout.scroll_extent(state.layout, row_root);
+                    Axes {
+                        x: extent.width / scale,
+                        y: extent.height / scale,
+                    }
+                };
             let Some(scroll) = state.scroll.as_mut() else {
                 unreachable!("registered scrollers hold scroll state");
             };
-            scroll.clamp(Axes {
-                x: extent.width / scale,
-                y: extent.height / scale,
-            });
+            scroll.clamp(extent);
+        }
+    }
+
+    /// The content box (border box minus border and padding) of laid-out node `slot`,
+    /// in logical points relative to its border box.
+    fn input_viewport(&self, slot: Slot, row_root: bool, scale: f32) -> focus::RevealRect {
+        let node = self.nodes.get(slot).layout;
+        let placement = self.layout.placed(node, row_root);
+        let border = self.layout.border(node);
+        let padding = self.layout.padding(node);
+        let logical = |device: f32| f64::from(device.max(0.0)) / f64::from(scale);
+        focus::RevealRect {
+            left: logical(border.left + padding.left),
+            top: logical(border.top + padding.top),
+            width: logical(
+                placement.width - border.left - border.right - padding.left - padding.right,
+            ),
+            height: logical(
+                placement.height - border.top - border.bottom - padding.top - padding.bottom,
+            ),
         }
     }
 
@@ -1342,9 +1380,19 @@ impl Renderer {
     pub(crate) fn scroll(&mut self, position: Point<Pixels>, delta: Point<Pixels>) -> bool {
         // Content moving under the pointer re-resolves hover in the frame this requests.
         self.pointer_at(position);
+        // Platform deltas are finite in practice; a non-finite one would poison every
+        // offset on the chain, so that axis is ignored.
+        let finite = |value: Pixels| {
+            let value = f32::from(value);
+            if value.is_finite() {
+                f64::from(value)
+            } else {
+                0.0
+            }
+        };
         let mut remaining = LogicalAxes {
-            x: f64::from(f32::from(delta.x)),
-            y: f64::from(f32::from(delta.y)),
+            x: finite(delta.x),
+            y: finite(delta.y),
         };
         let mut moved = false;
         for ticket in self.hits.scroll_chain(position) {
@@ -1571,6 +1619,15 @@ fn live(tree: &Tree, id: NodeId) -> NodeRef<'_> {
     match tree.get(id) {
         Some(node) => node,
         None => unreachable!("change sets and derived state name live nodes only"),
+    }
+}
+
+/// Scroll axes of `node`'s native scroll state: a multiline `TextInput` scrolls its
+/// own rows vertically; every other node scrolls as its props declare.
+fn node_scroll_axes(node: NodeRef<'_>, props: &Props) -> Scroll {
+    match node.kind() {
+        NodeKind::Element(Kind::TextInput(input)) if input.multiline.is_some() => Scroll::Vertical,
+        _ => scroll_axes(props),
     }
 }
 

@@ -332,8 +332,10 @@ retain InputLines' existing chunk materialization costs, including potentially l
 single paragraphs. First-fragment queries never enumerate intervening selected rows.
 
 Before every geometry callback, `sync_input_ime` consumes damage for just the routed
-input. Thus AppKit queries immediately following native edits or `setMarkedText`
-see current text/wrapping without waiting for paint or JS. Row shapes are produced
+input and, for the focused input, applies the clamp and inner caret reveal that the
+next layout would (§15). Thus AppKit queries immediately following native edits or
+`setMarkedText` see current text, wrapping and scroll offset without waiting for
+paint or JS (crates/tansy-gpui/src/retained/input.rs:847). Row shapes are produced
 on demand at the last recorded content width; multiline geometry never falls back
 to old glyphs or clamps new rows into the previous viewport. Only inputs without a
 recorded content box, invalid ranges, and unrouted inputs return no geometry.
@@ -341,15 +343,24 @@ Multiline reversed, out-of-range and half-surrogate ranges are rejected; non-fin
 points are rejected. Finite point hits clamp above/below the row span and past row
 ends, using binary row search and the single-line grapheme hit algorithm.
 
-All multiline query rectangles pass through `MultilineState::ime_to_window`.
-MTI-5 must apply the internal content scroll translation there; point queries derive
-their inverse origin from that same mapping. This base has no internal scroll offset.
+All multiline query rectangles pass through `MultilineState::ime_to_window`, which
+subtracts the input's own scroll offset exactly as paint's `row_origin` does; point
+queries derive their inverse origin from that same mapping. The offset is read live
+from the node's scroll state, the value paint draws with, never from a copy stored
+with the last frame (crates/tansy-gpui/src/retained/input.rs:155).
 Single-line stale-shaping/clamp fallback remains unchanged. Focused multiline paints
-invalidate platform coordinates when text/caret, content, clip, scale or line height
-changes; identical geometry does not invalidate again.
+invalidate platform coordinates when text/caret, content, clip, scale, line height
+or the inner scroll offset changes; identical geometry does not invalidate again
+(crates/tansy-gpui/src/retained/input.rs:582). The offset is part of that key
+because a wheel moves the composition's rows even while the caret is scrolled out of
+view. A query cannot foresee ancestor scrolling or a content box that layout then
+moves or resizes (an outer caret reveal, a constrained height). The candidate then
+moves once: the key holds the edit revision and the content box, so the paint after
+the edit invalidates and AppKit queries again.
 
 Catch regressions with `multiline_ime_*` in `tests/multiline_ime.rs` and
-`tests/typing.rs`, alongside the existing single-line geometry tests. MTI-9 must
+`tests/typing.rs`, the IME and coordinate tests in `tests/multiline_scroll.rs`, and
+the existing single-line geometry tests. MTI-9 must
 check actual Japanese/Chinese composition across soft wraps and empty paragraphs,
 candidate placement at the caret-row start immediately after edits, and placement
 after internal/ancestor scrolling, resize and focus changes. Headless tests do not
@@ -599,6 +610,59 @@ through the production callback (crates/tansy-gpui/src/headless.rs:207;
 crates/tansy-gpui/src/tests/list.rs:6149), and the runner's end-to-end windowed tests
 (crates/tansy-runner/src/tests/windowed.rs:591). Upstream ask: a documented
 end-of-frame hook that runs outside entity leases.
+
+### 15. Multiline TextInput scrolling keeps its own offset, not a `ScrollHandle`
+
+GPUI's `ScrollHandle` is state of one `div` (crates/gpui/src/elements/div.rs:4343). The
+div's own wheel listener adds the whole delta to its offset and passes no remainder
+outward (crates/gpui/src/elements/div.rs:3444). The div clamps the offset against its
+laid-out children. `uniform_list` keeps a separate handle with its own item-height
+model (crates/gpui/src/elements/uniform_list.rs:80). Tansy draws one custom element
+with no GPUI divs inside. Neither handle gives innermost-first routing with an
+outward remainder (docs/protocol.md, Events), and neither can take an extent from a
+text model.
+
+A multiline input therefore stores its vertical offset in the same retained
+`OrdinaryScroll` as a ScrollView (crates/tansy-gpui/src/retained/scroll.rs:29). The
+renderer gives it vertical scroll state whatever its props say
+(crates/tansy-gpui/src/retained/mod.rs:1627). Paint records it as a scroll region
+inside its nearest scroll ancestor (crates/tansy-gpui/src/retained/paint.rs:864).
+
+- **Clamp.** The extent is rows at the measured width times the snapped line height,
+  minus the content-box height. Rows come from `InputLines`, not Taffy's scroll size,
+  and the clamp runs in the same pass as the containers' clamp
+  (crates/tansy-gpui/src/retained/mod.rs:1264).
+- **Auto-grow.** An auto-growing input below `max_lines` has extent zero. It passes
+  the whole wheel delta outward.
+- **Caret reveal.** Only the focused input reveals its caret. The caret row is
+  recomputed only when the edit revision, the measured width or the wrap generation
+  changes, so a wheel position survives idle frames. After a native edit or caret
+  move (`post_text_change`), layout reveals the caret row in the input's scroll
+  ancestors through `reveal_rect`, not the input's border box
+  (crates/tansy-gpui/src/retained/input.rs:2226;
+  crates/tansy-gpui/src/retained/focus.rs:412). Horizontally, that rectangle spans
+  the content box, because the caret's x needs a shaped row and layout has none.
+- **IME queries.** The inner reveal is one function, `MultilineState::reveal_caret`
+  (crates/tansy-gpui/src/retained/input.rs:1570), which an IME query (§6) also
+  runs, after clamping, so a query between a native edit and the next paint answers
+  with the offset that paint draws. The query runs no layout. It uses the last
+  layout's content box height, or, for a field whose last box was exactly its
+  measured content height, the height its current rows give
+  (crates/tansy-gpui/src/retained/input.rs:1544). The reveal is keyed like
+  layout's, so layout finds it done and a wheel position survives repeated queries.
+  If layout then produces another viewport height, it reveals again against its
+  own, and §6's invalidation sends AppKit back for the moved caret. The outer
+  (ancestor) reveal stays in layout.
+- **Paint.** Only rows inside the scrolled clip are shaped and painted. The
+  placeholder's wrap is retained per width, so an idle empty field wraps and shapes
+  nothing (crates/tansy-gpui/src/retained/input.rs:1864).
+- **Non-finite deltas.** A NaN or infinite wheel component is ignored for every
+  container before routing (crates/tansy-gpui/src/retained/mod.rs:1385).
+
+Tests: crates/tansy-gpui/src/tests/multiline_scroll.rs. If a later GPUI pin gains a
+remainder-passing nested scroll API, it still could not drive this retained element.
+Recheck only GPUI's `ScrollDelta::pixel_delta` conversion
+(crates/tansy-gpui/src/retained/element.rs:172).
 
 ## Ordered pin-upgrade checklist
 

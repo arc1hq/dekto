@@ -899,9 +899,24 @@ fn record_input(
     viewport: Bounds<Pixels>,
 ) {
     let scale = traversal.scale;
+    let ticket = traversal.nodes.ticket(visited.slot);
     let state = traversal.nodes.get_mut(visited.slot);
     let id = state.id;
     let outer = scratch.clips.bounds(visited.context.clip);
+    // A multiline input scrolls its own rows and takes wheel input like a container.
+    let mut indicators = [None, None];
+    let mut offset = Pixels::ZERO;
+    if let Some(&scroll) = state.scroll.as_deref() {
+        traversal.hits.push_scroller(
+            ticket,
+            visited.bounds,
+            outer.unwrap_or_else(|| traversal.hits.viewport()),
+            visited.context.scroller,
+        );
+        let own = padding_box(visited.bounds, traversal.layout.border(state.layout), scale);
+        indicators = scroll.indicators(own);
+        offset = px(scroll.drawing_offset().y);
+    }
     if state.interest.any() {
         traversal.hits.push(
             id,
@@ -937,11 +952,18 @@ fn record_input(
             opacity: visited.opacity,
             focused: traversal.focused == Some(id),
             scale,
+            scroll: offset,
         },
         traversal.text,
         traversal.counters,
     );
     scratch.ops.push(PaintOp::Input { slot: visited.slot });
+    for bar in indicators.into_iter().flatten() {
+        scratch.quad(ClippedQuad {
+            quad: indicator(bar, visited.opacity),
+            clip: visited.context.clip,
+        });
+    }
 }
 
 /// A container whose box was just painted, with what its children inherit.

@@ -32,6 +32,30 @@ fn setup(
     Ok((app, text, input, edit))
 }
 
+/// These states are never scrolled, so their live offset is zero.
+impl MultilineState {
+    fn unscrolled_bounds(
+        &mut self,
+        edit: &EditState,
+        range: Range<Utf16Offset>,
+        look: &Look,
+        text: &WindowTextSystem,
+        selection: bool,
+    ) -> Vec<Bounds<Pixels>> {
+        self.ime_bounds(edit, range, look, text, selection, Pixels::ZERO)
+    }
+
+    fn unscrolled_index(
+        &mut self,
+        edit: &EditState,
+        point: Point<Pixels>,
+        look: &Look,
+        text: &WindowTextSystem,
+    ) -> Option<Utf16Offset> {
+        self.ime_index(edit, point, look, text, Pixels::ZERO)
+    }
+}
+
 #[test]
 fn multiline_ime_first_fragment_boundaries_empty_rows_and_candidate() -> TestResult {
     let (_app, text, mut input, edit) = setup("one two three four five six seven\n\nlast")?;
@@ -47,14 +71,14 @@ fn multiline_ime_first_fragment_boundaries_empty_rows_and_candidate() -> TestRes
         .utf16_for_byte(LineByte(boundary))?
         .0;
     let look = &input.look;
-    let all = state.ime_bounds(
+    let all = state.unscrolled_bounds(
         &edit,
         Utf16Offset(0)..Utf16Offset(edit.text().encode_utf16().count()),
         look,
         &text,
         true,
     );
-    let first = state.ime_bounds(
+    let first = state.unscrolled_bounds(
         &edit,
         Utf16Offset(0)..Utf16Offset(edit.text().encode_utf16().count()),
         look,
@@ -66,7 +90,7 @@ fn multiline_ime_first_fragment_boundaries_empty_rows_and_candidate() -> TestRes
     assert!(all.len() > 3);
     assert!((first.first().ok_or("first")?.right() - first_right).abs() <= px(0.5));
     let caret = state
-        .ime_bounds(
+        .unscrolled_bounds(
             &edit,
             Utf16Offset(offset)..Utf16Offset(offset),
             look,
@@ -86,7 +110,7 @@ fn multiline_ime_first_fragment_boundaries_empty_rows_and_candidate() -> TestRes
         },
         |range| {
             state
-                .ime_bounds(
+                .unscrolled_bounds(
                     &edit,
                     Utf16Offset(range.start)..Utf16Offset(range.end),
                     look,
@@ -100,7 +124,8 @@ fn multiline_ime_first_fragment_boundaries_empty_rows_and_candidate() -> TestRes
     .ok_or("candidate")?;
     assert_eq!(candidate.origin, caret.origin);
     let empty = edit.text().find("\n\n").ok_or("empty")? + 1;
-    let preceding = state.ime_bounds(&edit, Utf16Offset(0)..Utf16Offset(empty), look, &text, true);
+    let preceding =
+        state.unscrolled_bounds(&edit, Utf16Offset(0)..Utf16Offset(empty), look, &text, true);
     assert!(
         preceding.last().ok_or("preceding")?.origin.y
             < state
@@ -113,7 +138,7 @@ fn multiline_ime_first_fragment_boundaries_empty_rows_and_candidate() -> TestRes
     );
 
     let empty_caret = state
-        .ime_bounds(
+        .unscrolled_bounds(
             &edit,
             Utf16Offset(empty)..Utf16Offset(empty),
             look,
@@ -153,7 +178,7 @@ fn multiline_ime_points_round_trip_and_hostile_queries() -> TestResult {
             .utf16_for_byte(LineByte(range.start))?
             .0;
         assert_eq!(
-            state.ime_index(&edit, origin, &input.look, &text),
+            state.unscrolled_index(&edit, origin, &input.look, &text),
             Some(Utf16Offset(expected))
         );
         let end = state
@@ -164,12 +189,12 @@ fn multiline_ime_points_round_trip_and_hostile_queries() -> TestResult {
             .utf16_for_byte(LineByte(range.end))?
             .0;
         assert_eq!(
-            state.ime_index(&edit, gpui::point(px(1e6), origin.y), &input.look, &text),
+            state.unscrolled_index(&edit, gpui::point(px(1e6), origin.y), &input.look, &text),
             Some(Utf16Offset(end))
         );
     }
     assert_eq!(
-        state.ime_index(&edit, gpui::point(px(-1e6), px(-1e6)), &input.look, &text),
+        state.unscrolled_index(&edit, gpui::point(px(-1e6), px(-1e6)), &input.look, &text),
         Some(Utf16Offset(0))
     );
     for (byte, _) in edit.text().char_indices() {
@@ -188,7 +213,7 @@ fn multiline_ime_points_round_trip_and_hostile_queries() -> TestResult {
             .utf16_for_byte(LineByte(byte))?
             .0;
         let rect = state
-            .ime_bounds(
+            .unscrolled_bounds(
                 &edit,
                 Utf16Offset(units)..Utf16Offset(units),
                 &input.look,
@@ -199,22 +224,22 @@ fn multiline_ime_points_round_trip_and_hostile_queries() -> TestResult {
             .next()
             .ok_or("boundary rect")?;
         assert_eq!(
-            state.ime_index(&edit, rect.origin, &input.look, &text),
+            state.unscrolled_index(&edit, rect.origin, &input.look, &text),
             Some(Utf16Offset(units))
         );
     }
     let total = edit.text().encode_utf16().count();
     assert_eq!(
-        state.ime_index(&edit, gpui::point(px(1e6), px(1e6)), &input.look, &text),
+        state.unscrolled_index(&edit, gpui::point(px(1e6), px(1e6)), &input.look, &text),
         Some(Utf16Offset(total))
     );
     for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert_eq!(
-            state.ime_index(&edit, gpui::point(px(value), px(20.)), &input.look, &text),
+            state.unscrolled_index(&edit, gpui::point(px(value), px(20.)), &input.look, &text),
             None
         );
         assert_eq!(
-            state.ime_index(&edit, gpui::point(px(10.), px(value)), &input.look, &text),
+            state.unscrolled_index(&edit, gpui::point(px(10.), px(value)), &input.look, &text),
             None
         );
     }
@@ -229,7 +254,7 @@ fn multiline_ime_points_round_trip_and_hostile_queries() -> TestResult {
     ] {
         assert!(
             state
-                .ime_bounds(&edit, range, &input.look, &text, false)
+                .unscrolled_bounds(&edit, range, &input.look, &text, false)
                 .is_empty()
         );
     }
@@ -243,7 +268,7 @@ fn multiline_ime_ten_thousand_paragraph_query_budget() -> TestResult {
     let state = input.multiline.as_mut().ok_or("multiline")?;
     // Probe beyond the painted rows; the first query may materialize one chunk.
     for offset in [0, 33 * 5000, 33 * 9999] {
-        state.ime_bounds(
+        state.unscrolled_bounds(
             &edit,
             Utf16Offset(offset)..Utf16Offset(offset),
             &input.look,
@@ -256,7 +281,7 @@ fn multiline_ime_ten_thousand_paragraph_query_budget() -> TestResult {
         lines.lookup_steps.set(0);
         assert_eq!(
             state
-                .ime_bounds(
+                .unscrolled_bounds(
                     &edit,
                     Utf16Offset(offset)..Utf16Offset(offset),
                     &input.look,

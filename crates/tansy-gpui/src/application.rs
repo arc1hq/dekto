@@ -875,8 +875,7 @@ impl gpui::EntityInputHandler for Surface {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let (id, _) = self.routed()?;
-        self.renderer
-            .sync_input_ime(&mut self.tree, id, window.text_system());
+        self.renderer.sync_input_ime(&mut self.tree, id, window);
         self.renderer
             .input_ime_bounds(
                 &self.tree,
@@ -899,8 +898,7 @@ impl gpui::EntityInputHandler for Surface {
         let Some((id, _)) = self.routed() else {
             return Vec::new();
         };
-        self.renderer
-            .sync_input_ime(&mut self.tree, id, window.text_system());
+        self.renderer.sync_input_ime(&mut self.tree, id, window);
         self.renderer.input_ime_bounds(
             &self.tree,
             id,
@@ -917,8 +915,7 @@ impl gpui::EntityInputHandler for Surface {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let (id, _) = self.routed()?;
-        self.renderer
-            .sync_input_ime(&mut self.tree, id, window.text_system());
+        self.renderer.sync_input_ime(&mut self.tree, id, window);
         self.renderer
             .input_ime_index(&self.tree, id, point, window.text_system())
             .map(|offset| offset.0)
