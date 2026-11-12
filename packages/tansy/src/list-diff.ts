@@ -14,6 +14,42 @@ export interface ListWindow {
   readonly focus: number | null;
 }
 
+/** Private row access; cursors support monotonic walks without per-row allocation. */
+export interface RowReader {
+  keyAt(index: number): string;
+  identityAt(index: number): unknown;
+}
+
+/** Internal immutable snapshot, never exported from the package entry point. */
+export interface RowSource<T> extends RowReader {
+  readonly count: number;
+  /** Equal tokens guarantee the same order, allowing range-only renders to skip diffing. */
+  readonly snapshot: unknown;
+  itemAt(index: number): T;
+  /** Array List preserves its legacy use of the current extractor on both snapshots. */
+  withKeyExtractor?(keyOf: (item: T, index: number) => string): RowSource<T>;
+  /** Starts an independent monotonic reader; an empty walk never reads its start. */
+  cursor(start: number): RowReader;
+}
+
+/** Adapts immutable dense arrays without retaining per-item metadata. */
+export function arrayRowSource<T>(
+  items: readonly T[],
+  keyOf: (item: T, index: number) => string,
+): RowSource<T> {
+  return {
+    count: items.length,
+    snapshot: items,
+    itemAt: (index) => indexed(items, index),
+    identityAt: (index) => indexed(items, index),
+    keyAt: (index) => keyOf(indexed(items, index), index),
+    cursor() {
+      return this;
+    },
+    withKeyExtractor: (currentKeyOf) => arrayRowSource(items, currentKeyOf),
+  };
+}
+
 interface Survivor {
   previousIndex: number;
   nextIndex: number;
@@ -25,15 +61,16 @@ function indexed<T>(items: readonly T[], index: number): T {
   return items[index] as T;
 }
 
-function checkKeys<T>(
-  items: readonly T[],
+function checkKeys(
+  source: RowSource<unknown>,
   start: number,
   end: number,
-  keyOf: (item: T, index: number) => string,
 ): void {
   const keys = new Set<string>();
+  if (start === end) return;
+  const reader = source.cursor(start);
   for (let index = start; index < end; index++) {
-    const key = keyOf(indexed(items, index), index);
+    const key = reader.keyAt(index);
     if (keys.has(key))
       throw new Error(`List keyExtractor returned duplicate key: ${key}`);
     keys.add(key);
@@ -55,40 +92,55 @@ export function diff<T>(
   next: readonly T[],
   keyOf: (item: T, index: number) => string,
 ): ListSplice[] {
+  return diffRows(arrayRowSource(previous, keyOf), arrayRowSource(next, keyOf));
+}
+
+/** Diffs indexed snapshots with streaming edges and the same bounded LIS middle. */
+export function diffRows(
+  previous: RowSource<unknown>,
+  next: RowSource<unknown>,
+): ListSplice[] {
   let start = 0;
-  let previousEnd = previous.length;
-  let nextEnd = next.length;
+  let previousEnd = previous.count;
+  let nextEnd = next.count;
+  let previousReader = previous.cursor(start);
+  let nextReader = next.cursor(start);
   while (
     start < previousEnd &&
     start < nextEnd &&
-    previous[start] === next[start]
+    previousReader.identityAt(start) === nextReader.identityAt(start)
   )
     start++;
+  previousReader = previous.cursor(previousEnd - 1);
+  nextReader = next.cursor(nextEnd - 1);
   while (
     previousEnd > start &&
     nextEnd > start &&
-    previous[previousEnd - 1] === next[nextEnd - 1]
+    previousReader.identityAt(previousEnd - 1) ===
+      nextReader.identityAt(nextEnd - 1)
   ) {
     previousEnd--;
     nextEnd--;
   }
 
   if (process.env.NODE_ENV !== "production") {
-    checkKeys(previous, start, previousEnd, keyOf);
-    checkKeys(next, start, nextEnd, keyOf);
+    checkKeys(previous, start, previousEnd);
+    checkKeys(next, start, nextEnd);
   }
+  previousReader = previous.cursor(start);
+  nextReader = next.cursor(start);
   while (
     start < previousEnd &&
     start < nextEnd &&
-    keyOf(indexed(previous, start), start) ===
-      keyOf(indexed(next, start), start)
+    previousReader.keyAt(start) === nextReader.keyAt(start)
   )
     start++;
+  previousReader = previous.cursor(previousEnd - 1);
+  nextReader = next.cursor(nextEnd - 1);
   while (
     previousEnd > start &&
     nextEnd > start &&
-    keyOf(indexed(previous, previousEnd - 1), previousEnd - 1) ===
-      keyOf(indexed(next, nextEnd - 1), nextEnd - 1)
+    previousReader.keyAt(previousEnd - 1) === nextReader.keyAt(nextEnd - 1)
   ) {
     previousEnd--;
     nextEnd--;
@@ -101,14 +153,12 @@ export function diff<T>(
 
   const previousIndices = new Map<string, number>();
   for (let index = start; index < previousEnd; index++)
-    previousIndices.set(keyOf(indexed(previous, index), index), index);
+    previousIndices.set(previous.keyAt(index), index);
 
   // The smallest old-index tail for each length leaves maximum room to extend it.
   const tails: Survivor[] = [];
   for (let nextIndex = start; nextIndex < nextEnd; nextIndex++) {
-    const previousIndex = previousIndices.get(
-      keyOf(indexed(next, nextIndex), nextIndex),
-    );
+    const previousIndex = previousIndices.get(next.keyAt(nextIndex));
     if (previousIndex === undefined) continue;
     let lower = 0;
     let upper = tails.length;

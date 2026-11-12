@@ -6,7 +6,13 @@ import {
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { diff, type ListWindow, mapWindow } from "./list-diff.js";
+import {
+  arrayRowSource,
+  diffRows,
+  type ListWindow,
+  mapWindow,
+  type RowSource,
+} from "./list-diff.js";
 import { type ListConfig, type ListRun, MAX_LIST_COUNT } from "./protocol.js";
 import type { HostProps, ListRangeRequest, ListRows } from "./shadow-tree.js";
 import { MAX_LAYOUT_POINTS, type StyleInput, type ViewStyle } from "./style.js";
@@ -40,11 +46,18 @@ interface ListCommonProps<T> {
 }
 
 /** Declares exactly one fixed size or native measurement hint. */
-export type ListProps<T> = ListCommonProps<T> &
-  (
-    | { itemExtent: number; estimatedItemExtent?: never }
-    | { estimatedItemExtent: number; itemExtent?: never }
-  );
+type ListSizing =
+  | { itemExtent: number; estimatedItemExtent?: never }
+  | { estimatedItemExtent: number; itemExtent?: never };
+
+/** Declares exactly one fixed size or native measurement hint. */
+export type ListProps<T> = ListCommonProps<T> & ListSizing;
+
+type IndexedListProps<T> = Omit<ListCommonProps<T>, "data" | "keyExtractor"> &
+  ListSizing & {
+    source: RowSource<T>;
+    arrayKeyExtractor?: (item: T, index: number) => string;
+  };
 
 function measurement(value: number, name: string, positive: boolean): void {
   if (
@@ -62,6 +75,15 @@ const DEFAULT_INITIAL_NUM_TO_RENDER = 10;
 
 /** Declares rows and native list scrolling, optionally mounting only a reservoir. */
 export function List<T>(props: ListProps<T>): ReactNode {
+  return IndexedList({
+    ...props,
+    source: arrayRowSource(props.data, props.keyExtractor),
+    arrayKeyExtractor: props.keyExtractor,
+  });
+}
+
+/** Internal source-backed List; shares validation, rendering and reservoir state. */
+export function IndexedList<T>(props: IndexedListProps<T>): ReactNode {
   if ("itemExtent" in props === "estimatedItemExtent" in props)
     throw new TypeError(
       "List requires exactly one of itemExtent and estimatedItemExtent",
@@ -78,7 +100,7 @@ export function List<T>(props: ListProps<T>): ReactNode {
   if (!Number.isInteger(initial) || initial < 0)
     throw new TypeError("initialNumToRender must be an integer at least 0");
   if (props.windowed) {
-    if (props.data.length > MAX_LIST_COUNT)
+    if (props.source.count > MAX_LIST_COUNT)
       throw new TypeError(
         `windowed List data must contain at most ${MAX_LIST_COUNT} rows`,
       );
@@ -89,7 +111,7 @@ export function List<T>(props: ListProps<T>): ReactNode {
 }
 
 function renderList<T>(
-  props: ListProps<T>,
+  props: IndexedListProps<T>,
   rowsState?: ListRows,
   onListRange?: HostProps["onListRange"],
 ): ReactNode {
@@ -104,7 +126,7 @@ function renderList<T>(
     process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;
   if (rowsState) list.windowed = true;
   const renderRow = (item: T, index: number): ReactNode => {
-    const key = props.keyExtractor(item, index);
+    const key = props.source.keyAt(index);
     if (process.env.NODE_ENV !== "production" && keys) {
       if (keys.has(key))
         throw new Error(`List keyExtractor returned duplicate key: ${key}`);
@@ -116,13 +138,11 @@ function renderList<T>(
       props.renderItem({ item, index }),
     );
   };
-  const rows = rowsState ? [] : props.data.map(renderRow);
-  if (rowsState)
-    for (const run of rowsState.runs)
-      for (let index = run.start; index < run.start + run.count; index++) {
-        // Runs are constructed within data bounds; T may itself include undefined.
-        rows.push(renderRow(props.data[index] as T, index));
-      }
+  const rows: ReactNode[] = [];
+  const runs = rowsState?.runs ?? [{ start: 0, count: props.source.count }];
+  for (const run of runs)
+    for (let index = run.start; index < run.start + run.count; index++)
+      rows.push(renderRow(props.source.itemAt(index), index));
   return createElement(
     "View",
     {
@@ -180,12 +200,12 @@ export function listWindowRuns(window: ListWindow): ListRun[] {
 }
 
 interface CommittedList<T> {
-  data: readonly T[];
+  source: RowSource<T>;
   revision: number;
   window: ListWindow;
 }
 
-function WindowedList<T>(props: ListProps<T>): ReactNode {
+function WindowedList<T>(props: IndexedListProps<T>): ReactNode {
   const committed = useRef<CommittedList<T> | null>(null);
   const initialNumToRender =
     props.initialNumToRender ?? DEFAULT_INITIAL_NUM_TO_RENDER;
@@ -199,17 +219,22 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
   });
   const [requested, setRequested] = useState(() => ({
     revision: 0,
-    window: initialWindow(props.data.length),
+    window: initialWindow(props.source.count),
   }));
   const previous = committed.current;
   const splices =
     previous === null
-      ? props.data.length === 0
+      ? props.source.count === 0
         ? []
-        : [{ at: 0, remove: 0, insert: props.data.length }]
-      : previous.data === props.data
+        : [{ at: 0, remove: 0, insert: props.source.count }]
+      : previous.source.snapshot === props.source.snapshot
         ? []
-        : diff(previous.data, props.data, props.keyExtractor);
+        : diffRows(
+            props.arrayKeyExtractor && previous.source.withKeyExtractor
+              ? previous.source.withKeyExtractor(props.arrayKeyExtractor)
+              : previous.source,
+            props.source,
+          );
   // Requests name a committed revision. After an order edit, use the mapped
   // committed window until another request replaces it, without a second commit.
   const baseline =
@@ -222,8 +247,8 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
   const window =
     previous === null
       ? baseline
-      : previous.data.length === 0
-        ? initialWindow(props.data.length)
+      : previous.source.count === 0
+        ? initialWindow(props.source.count)
         : mapWindow(baseline, splices);
   const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
   // Not a layout effect: under a hidden Activity, React still commits this List's
@@ -231,12 +256,12 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
   // was sent (a later edit would diff against old data and repeat a revision).
   // Insertion effects run on every commit of a hidden subtree too.
   useInsertionEffect(() => {
-    committed.current = { data: props.data, revision, window };
+    committed.current = { source: props.source, revision, window };
   });
   return renderList(
     props,
     {
-      count: props.data.length,
+      count: props.source.count,
       revision,
       runs: listWindowRuns(window),
       splices,
@@ -251,7 +276,7 @@ function WindowedList<T>(props: ListProps<T>): ReactNode {
           return previousRequest;
         const next = requestedListWindow(request, {
           revision: latest.revision,
-          count: latest.data.length,
+          count: latest.source.count,
           window:
             previousRequest.revision === latest.revision
               ? previousRequest.window
