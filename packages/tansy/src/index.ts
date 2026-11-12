@@ -25,6 +25,7 @@ export {
   type MenuSide,
 } from "./menu.js";
 export { Modal, type ModalProps } from "./modal.js";
+export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export * from "./protocol.js";
 export type {
   MultilineTextInputProps,

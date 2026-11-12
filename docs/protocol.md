@@ -763,6 +763,26 @@ role `none`. `onContextMenu` on View, Text (spans included) and Pressable sets
 `{ nativeEvent: { pageX: x, pageY: y } }`; render a `Menu` at that point for a context
 menu. Any other host kind given `onContextMenu` throws `TypeError` in JS.
 
+#### JS `Picker`
+
+`Picker` is controlled by `selectedValue` (string or finite number); its
+`Picker.Item` children declare `label`, unique `value` and optional `enabled`.
+Choosing a different enabled item calls `onValueChange(value, index)`; choosing the
+checked item only closes. `enabled={false}` removes trigger press, key handling and
+focus and declares disabled. `placeholder` is shown in grey when no item matches.
+`style` lands on the trigger Pressable itself (also the anchor, with no wrapper);
+`itemStyle` styles value and item text. Press, Enter/Space activation and Up/Down
+open a bottom-start Menu with a ScrollView of radio items and `matchAnchorWidth`.
+Other closed-trigger keys do nothing. Native Menu handles open-menu navigation,
+dismissal and focus restoration; opening always sets true, never toggles.
+`accessibilityLabel` (or `aria-label`, which wins) names the menu; the v24 trigger
+fallback is role `button` named "Label, Value", with `accessibilityHint`, disabled
+and expanded state, and hidden decorative children. The combined fallback name is
+capped at 4096 UTF-8 bytes without truncating the visible text. Invalid labels,
+values, duplicate values, stray children and Item outside Picker throw TypeError.
+This adds no wire fields; combobox/value semantics and initial focus on the checked
+item are deferred.
+
 ## Focus and keyboard
 
 Version 7 adds retained `focusable` (boolean, default false) and `focus_style`

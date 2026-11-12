@@ -1,0 +1,615 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { createContext, runInContext, runInNewContext } from "node:vm";
+import { build } from "esbuild";
+import { expect, test } from "vitest";
+import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import type { Host } from "./host.js";
+import type { PickerProps } from "./picker.js";
+import {
+  type Batch,
+  type Event,
+  PROTOCOL_VERSION,
+  type Props,
+} from "./protocol.js";
+import { batchSchema } from "./protocol.schema.js";
+
+// Run the real reconciler with deterministic scheduling and schema-check every batch.
+const source = `import React from 'react';
+import {createRoot, Picker, Text} from './src/index.ts';
+const h = React.createElement;
+const root = createRoot(0);
+function Controlled({spec, changed}) {
+  const [value, setValue] = React.useState(spec.selectedValue);
+  return h(Picker, {...spec, selectedValue: value, onValueChange(value, index) { changed(value, index); setValue(value); }}, spec.items.map((item, index) => h(Picker.Item, {key: index, ...item})));
+}
+globalThis.api = {
+  controlled(spec, changed) { root.render(h(Controlled, {spec, changed})); },
+  page({items = [], ...props}) { root.render(h(Picker, props, [null, false, items.map((item, index) => h(Picker.Item, {key: index, ...item})), undefined, true])); },
+  item() { root.render(h(Picker.Item, {label: 'Lost', value: 'lost'})); },
+  stray(child) { root.render(h(Picker, null, child === 'element' ? h(Text, null, 'stray') : child)); }
+};`;
+async function compile(production: boolean, contents: string) {
+  const compiled = await build({
+    stdin: {
+      contents,
+      resolveDir: new URL("..", import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    platform: "neutral",
+    target: "es2023",
+    minify: production,
+    define: hostDefines(production),
+    plugins: hostPlugins(),
+  });
+  const code = compiled.outputFiles[0]?.text ?? "";
+  if (!code) throw new Error("Missing test bundle");
+  return code;
+}
+const script = await compile(false, source);
+
+interface Spec extends Omit<PickerProps, "children"> {
+  items?: { label: unknown; value: unknown; enabled?: boolean }[];
+}
+interface Api {
+  controlled(
+    spec: Spec,
+    changed: (value: string | number, index: number) => void,
+  ): void;
+  page(spec: Spec): void;
+  item(): void;
+  stray(child: unknown): void;
+}
+function realm(code = script) {
+  const batches: Batch[] = [];
+  const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
+  const tasks = new Map<number, () => void>();
+  let timer = 0;
+  let receivers: Parameters<Host["listen"]>[0] | undefined;
+  const host: Host = {
+    startup: { version: PROTOCOL_VERSION, roots: [0] },
+    acknowledge() {},
+    caught() {},
+    commit(batch) {
+      batchSchema.parse(batch);
+      batches.push(JSON.parse(JSON.stringify(batch)));
+    },
+    listen(handlers) {
+      receivers = handlers;
+    },
+  };
+  const schedule = (callback: () => void) => {
+    tasks.set(++timer, callback);
+    return timer;
+  };
+  const cancel = (id: number) => tasks.delete(id);
+  const globals: Record<string, unknown> = {
+    ...runInNewContext(
+      "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
+    ),
+    __tansy: host,
+    console: {
+      log() {},
+      info() {},
+      warn(...args: unknown[]) {
+        warnings.push(args);
+      },
+      debug() {},
+      error(...args: unknown[]) {
+        errors.push(args);
+      },
+    },
+    performance: { now: () => 0 },
+    setTimeout: schedule,
+    clearTimeout: cancel,
+    setInterval: schedule,
+    clearInterval: cancel,
+    setImmediate: schedule,
+    clearImmediate: cancel,
+    queueMicrotask: schedule,
+  };
+  globals.globalThis = globals;
+  runInContext(code, createContext(globals));
+  const api = globals.api as Api;
+  /** Runs every queued task: one render becomes at most one committed batch. */
+  function drain() {
+    for (let count = 0; tasks.size; count++) {
+      if (count > 1000) throw new Error("Task queue failed to settle");
+      const entry = tasks.entries().next().value;
+      if (!entry) throw new Error("Missing task");
+      tasks.delete(entry[0]);
+      entry[1]();
+    }
+  }
+  const run =
+    <Args extends unknown[]>(call: (...args: Args) => void) =>
+    (...args: Args) => {
+      call(...args);
+      drain();
+    };
+  return {
+    batches,
+    errors,
+    warnings,
+    page: run(api.page),
+    controlled: run(api.controlled),
+    item: run(api.item),
+    stray: run(api.stray),
+    post(event: Event) {
+      receivers?.event(event);
+      drain();
+    },
+    press(node: number) {
+      this.post({ node, kind: "press", priority: "discrete" });
+    },
+    requestClose(node: number) {
+      this.post({ node, kind: "request_close", priority: "discrete" });
+    },
+    contextMenu(node: number, x: number, y: number) {
+      this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
+    },
+  };
+}
+
+type Creation = { id: number; props: Props };
+/** Every created View or Text of `batches`, in creation order, with its props. */
+function created(batches: (Batch | undefined)[]): Creation[] {
+  const found: Creation[] = [];
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op !== "create") continue;
+      const props =
+        "view" in op.kind
+          ? op.kind.view
+          : "text" in op.kind
+            ? op.kind.text
+            : undefined;
+      if (props) found.push({ id: op.id, props });
+    }
+  return found;
+}
+
+function onlyLayer(batch: Batch | undefined): Creation {
+  const layers = created([batch]).filter((node) => node.props.layer);
+  const [layer, ...rest] = layers;
+  if (!layer || rest.length) throw new Error("expected exactly one layer");
+  return layer;
+}
+
+/** The node ID a popover layer declaration anchors to. */
+function anchorNode(props: Props | undefined): number {
+  const layer = props?.layer;
+  if (!layer || !("popover" in layer) || !("node" in layer.popover.anchor))
+    throw new Error("expected a node-anchored popover");
+  return layer.popover.anchor.node;
+}
+
+function withRole(batches: (Batch | undefined)[], role: string) {
+  return created(batches).filter(
+    (node) => node.props.accessibility?.role === role,
+  );
+}
+
+/** IDs of created Raw text nodes holding `text`. */
+function rawId(batches: (Batch | undefined)[], text: string): number {
+  for (const batch of batches)
+    for (const op of batch?.ops ?? [])
+      if (op.op === "create" && "raw" in op.kind && op.kind.raw === text)
+        return op.id;
+  throw new Error(`no raw text ${text}`);
+}
+
+const choices = [
+  { label: "Small", value: "s" },
+  { label: "Medium", value: "m" },
+  { label: "Large", value: "l", enabled: false },
+];
+const spec: Spec = {
+  selectedValue: "m",
+  accessibilityLabel: "Size",
+  items: choices,
+};
+
+function triggerOf(runtime: ReturnType<typeof realm>) {
+  const trigger = withRole(runtime.batches, "button")[0];
+  if (!trigger) throw new Error("missing trigger");
+  return trigger;
+}
+
+function open(runtime: ReturnType<typeof realm>) {
+  runtime.press(triggerOf(runtime).id);
+  return onlyLayer(runtime.batches.at(-1));
+}
+
+function key(runtime: ReturnType<typeof realm>, name: string) {
+  runtime.post({
+    node: triggerOf(runtime).id,
+    kind: "key_down",
+    key: name,
+    repeat: false,
+    modifiers: {
+      control: false,
+      alt: false,
+      shift: false,
+      platform: false,
+      function: false,
+    },
+    priority: "discrete",
+  });
+}
+
+test("opening is one atomic batch anchored directly to the styled trigger", () => {
+  const runtime = realm();
+  runtime.page({
+    ...spec,
+    style: { width: 180, flex: 1 },
+    itemStyle: { fontSize: 17 },
+    accessibilityHint: "Print size",
+  });
+  const trigger = triggerOf(runtime);
+  expect(runtime.batches).toHaveLength(1);
+  expect(trigger.props.style).toMatchObject({
+    width: { points: 180 },
+    grow: 1,
+  });
+  expect(trigger.props.accessibility).toEqual({
+    role: "button",
+    label: "Size, Medium",
+    hint: "Print size",
+    state: { expanded: false },
+  });
+  const layer = open(runtime);
+  expect(runtime.batches).toHaveLength(2);
+  const batch = runtime.batches[1];
+  expect(anchorNode(layer.props)).toBe(trigger.id);
+  expect(layer.props.layer).toEqual({
+    popover: {
+      anchor: { node: trigger.id },
+      side: "bottom",
+      align: "start",
+      offset: 2,
+      match_width: true,
+      navigation: "menu",
+    },
+  });
+  expect(batch?.ops.at(-1)).toEqual({
+    op: "append",
+    parent: 0,
+    child: layer.id,
+  });
+  expect(
+    batch?.ops.filter((op) => op.op === "append" && op.parent === 0),
+  ).toHaveLength(1);
+  expect(batch?.ops.filter((op) => op.op === "patch")).toEqual([
+    {
+      op: "patch",
+      id: trigger.id,
+      props: {
+        accessibility: {
+          set: {
+            role: "button",
+            label: "Size, Medium",
+            hint: "Print size",
+            state: { expanded: true },
+          },
+        },
+      },
+    },
+  ]);
+  expect(
+    created([batch]).some((node) => node.props.scroll === "vertical"),
+  ).toBe(true);
+  expect(
+    created([batch]).filter((node) => node.props.style?.font_size === 17),
+  ).toHaveLength(3);
+  expect(
+    created(runtime.batches).filter((node) => node.props.accessibility?.hidden),
+  ).toHaveLength(4);
+  // Native consumes presses over the trigger while open. A queued pre-open press
+  // still sets true (never toggles), so JS emits no additional batch.
+  runtime.press(trigger.id);
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("selection remains controlled; only a different enabled choice reports its index", () => {
+  const runtime = realm();
+  const calls: unknown[] = [];
+  const props = {
+    ...spec,
+    onValueChange: (value: string | number, index: number) =>
+      calls.push([value, index]),
+  };
+  runtime.page(props);
+  open(runtime);
+  const [small, medium, large] = withRole(runtime.batches, "menuitemradio");
+  if (!small || !medium || !large) throw new Error("missing rows");
+  expect(
+    [small, medium, large].map(
+      (item) => item.props.accessibility?.state?.checked,
+    ),
+  ).toEqual([false, true, false]);
+  expect(large.props).toMatchObject({
+    accessibility: { state: { disabled: true } },
+  });
+  expect(large.props.press).toBeUndefined();
+  expect(large.props.focusable).toBeUndefined();
+  runtime.press(large.id);
+  expect(runtime.batches).toHaveLength(2);
+  runtime.press(medium.id);
+  expect(calls).toEqual([]);
+  expect(runtime.batches).toHaveLength(3);
+  open(runtime);
+  const first = withRole([runtime.batches.at(-1)], "menuitemradio")[0];
+  if (!first) throw new Error("missing choice");
+  runtime.press(first.id);
+  expect(calls).toEqual([["s", 0]]);
+  // No update from the owner: reopening still checks Medium.
+  open(runtime);
+  expect(
+    withRole([runtime.batches.at(-1)], "menuitemradio").map(
+      (item) => item.props.accessibility?.state?.checked,
+    ),
+  ).toEqual([false, true, false]);
+  runtime.page({ ...props, selectedValue: "s" });
+  expect(runtime.batches.at(-1)?.ops).toContainEqual({
+    op: "patch",
+    id: triggerOf(runtime).id,
+    props: {
+      accessibility: {
+        set: {
+          role: "button",
+          label: "Size, Small",
+          state: { expanded: true },
+        },
+      },
+    },
+  });
+  expect(
+    runtime.batches
+      .at(-1)
+      ?.ops.filter(
+        (op) => op.op === "patch" && op.props.accessibility !== undefined,
+      ),
+  ).toHaveLength(3);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("disabled trigger has no activation or focus and declares disabled", () => {
+  const runtime = realm();
+  runtime.page({ ...spec, enabled: false });
+  const trigger = triggerOf(runtime);
+  expect(trigger.props.press).toBeUndefined();
+  expect(trigger.props.focusable).toBeUndefined();
+  expect(trigger.props.focus_style).toBeUndefined();
+  expect(trigger.props.accessibility?.state).toEqual({
+    disabled: true,
+    expanded: false,
+  });
+  expect(trigger.props.style?.opacity).toBe(0.5);
+  runtime.press(trigger.id);
+  key(runtime, "down");
+  expect(runtime.batches).toHaveLength(1);
+});
+
+test.each(["up", "down"])(
+  "%s opens via the focused trigger's key_down",
+  (name) => {
+    const runtime = realm();
+    runtime.page(spec);
+    key(runtime, name);
+    expect(runtime.batches).toHaveLength(2);
+    expect(onlyLayer(runtime.batches[1])).toBeDefined();
+  },
+);
+
+test.each([
+  "a",
+  "left",
+  "right",
+  "home",
+  "end",
+  "escape",
+  "tab",
+  "enter",
+  "space",
+])(
+  "%s key_down does not itself open (Enter/Space use native press)",
+  (name) => {
+    const runtime = realm();
+    runtime.page(spec);
+    key(runtime, name);
+    expect(runtime.batches).toHaveLength(1);
+  },
+);
+
+test.each([undefined, "missing"])(
+  "no matching value %s shows placeholder and checks nothing",
+  (selectedValue) => {
+    const runtime = realm();
+    const { selectedValue: _selected, ...withoutSelection } = spec;
+    runtime.page({
+      ...withoutSelection,
+      ...(selectedValue === undefined ? {} : { selectedValue }),
+      placeholder: "Choose",
+    });
+    expect(triggerOf(runtime).props.accessibility?.label).toBe("Size, Choose");
+    expect(rawId(runtime.batches, "Choose")).toBeGreaterThan(0);
+    expect(
+      created(runtime.batches).some(
+        (node) => node.props.style?.color?.join() === "128,128,128,255",
+      ),
+    ).toBe(true);
+    open(runtime);
+    expect(
+      withRole(runtime.batches, "menuitemradio").every(
+        (item) => item.props.accessibility?.state?.checked === false,
+      ),
+    ).toBe(true);
+  },
+);
+
+test("empty no-match, aria alias and numeric values", () => {
+  const runtime = realm();
+  runtime.page({
+    items: [
+      { label: "Zero", value: 0 },
+      { label: "String zero", value: "0" },
+    ],
+    selectedValue: 0,
+    accessibilityLabel: "Wrong",
+    "aria-label": "Count",
+  });
+  expect(triggerOf(runtime).props.accessibility?.label).toBe("Count, Zero");
+  open(runtime);
+  expect(
+    withRole(runtime.batches, "menuitemradio").map(
+      (item) => item.props.accessibility?.state?.checked,
+    ),
+  ).toEqual([true, false]);
+  const empty = realm();
+  empty.page({});
+  expect(triggerOf(empty).props.accessibility?.label).toBeUndefined();
+});
+
+test("long labels remain visible with a UTF-8 bounded fallback name", () => {
+  const runtime = realm();
+  const label = "😀".repeat(2000);
+  runtime.page({ selectedValue: 1, items: [{ label, value: 1 }] });
+  expect(rawId(runtime.batches, label)).toBeGreaterThan(0);
+  expect(triggerOf(runtime).props.accessibility?.label).toBe("😀".repeat(1024));
+  expect(runtime.errors).toEqual([]);
+});
+
+test.each([
+  [{ label: 1, value: "a" }],
+  [{ label: "A", value: null }],
+  [{ label: "A", value: {} }],
+  [{ label: "A", value: Number.NaN }],
+  [{ label: "A", value: Infinity }],
+  [
+    { label: "A", value: "a" },
+    { label: "B", value: "a" },
+  ],
+  [
+    { label: "A", value: 0 },
+    { label: "B", value: -0 },
+  ],
+])("bad item input throws TypeError before any batch: %j", (...items) => {
+  const runtime = realm();
+  runtime.page({ items });
+  expect(runtime.batches).toEqual([]);
+  expect(String(runtime.errors[0]?.[1])).toContain("TypeError: Picker");
+});
+
+test.each([
+  "stray",
+  7,
+  "element",
+  { bad: true },
+  Symbol("stray"),
+  () => {},
+  [null, [() => {}]],
+])("stray child %j throws TypeError", (child) => {
+  const runtime = realm();
+  runtime.stray(child);
+  expect(runtime.batches).toEqual([]);
+  expect(String(runtime.errors[0]?.[1])).toContain(
+    "TypeError: Picker children",
+  );
+});
+
+test("Item outside Picker throws TypeError", () => {
+  const runtime = realm();
+  runtime.item();
+  expect(runtime.batches).toEqual([]);
+  expect(String(runtime.errors[0]?.[1])).toContain(
+    "TypeError: Picker.Item must be rendered inside a Picker",
+  );
+});
+
+test("large closed Picker validates each item once without mounting menu rows", () => {
+  const runtime = realm();
+  let reads = 0;
+  const items = Array.from({ length: 10000 }, (_, value) => ({
+    label: String(value),
+    get value() {
+      reads++;
+      return value;
+    },
+  }));
+  runtime.page({ items, selectedValue: 9999 });
+  expect(reads).toBe(10000);
+  expect(withRole(runtime.batches, "menuitemradio")).toEqual([]);
+  expect(triggerOf(runtime).props.accessibility?.label).toBe("9999");
+  runtime.page({ items, selectedValue: 9999 });
+  expect(reads).toBe(20000);
+  expect(runtime.batches).toHaveLength(1);
+});
+
+test("golden picker-open-choose", () => {
+  const runtime = realm();
+  const calls: unknown[] = [];
+  runtime.controlled(spec, (value, index) => {
+    calls.push([value, index]);
+  });
+  const layer = open(runtime);
+  const first = withRole(runtime.batches, "menuitemradio")[0];
+  if (!first) throw new Error("missing choice");
+  runtime.press(first.id);
+  expect(calls).toEqual([["s", 0]]);
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops).toContainEqual({
+    op: "remove",
+    parent: 0,
+    child: layer.id,
+  });
+  expect(runtime.errors).toEqual([]);
+  const golden = {
+    scenario: "picker-open-choose",
+    roots: [0],
+    batches: runtime.batches,
+  };
+  const path = new URL(
+    "../../../fixtures/reconciler/picker-open-choose.json",
+    import.meta.url,
+  );
+  if (process.env.TANSY_UPDATE_GOLDENS === "1")
+    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
+  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
+});
+
+test("native request_close closes without changing selection", () => {
+  const runtime = realm();
+  const calls: unknown[] = [];
+  runtime.page({ ...spec, onValueChange: (...args) => calls.push(args) });
+  const layer = open(runtime);
+  runtime.requestClose(layer.id);
+  expect(calls).toEqual([]);
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops).toContainEqual({
+    op: "destroy",
+    id: layer.id,
+  });
+  open(runtime);
+  expect(
+    withRole([runtime.batches.at(-1)], "menuitemradio").map(
+      (item) => item.props.accessibility?.state?.checked,
+    ),
+  ).toEqual([false, true, false]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("invalid selectedValue throws even without any items", () => {
+  for (const selectedValue of [null, NaN, Infinity, {}, true]) {
+    const runtime = realm();
+    // The runtime boundary also receives untyped app bundles.
+    Reflect.apply(runtime.page, undefined, [{ selectedValue }]);
+    expect(runtime.batches).toEqual([]);
+    expect(String(runtime.errors[0]?.[1])).toContain(
+      "TypeError: Picker value must be a string or finite number",
+    );
+  }
+});

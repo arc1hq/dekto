@@ -57,3 +57,9 @@ test("runtime scanner follows validation module into zod", () => {
     runtimeDependencies(new URL("./validate.ts", import.meta.url)),
   ).toEqual(new Set(["zod"]));
 });
+
+test("Picker reaches only React and the reconciler at runtime", () => {
+  expect(runtimeDependencies(new URL("./picker.ts", import.meta.url))).toEqual(
+    new Set(["react", "react-reconciler"]),
+  );
+});
