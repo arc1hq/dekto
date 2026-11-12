@@ -346,7 +346,7 @@ pub(super) struct PlaceholderRow {
 impl Snapshot {
     /// Publishes only arithmetic geometry and busy semantics for an unmounted row.
     pub(super) fn placeholder(&mut self, row: PlaceholderRow, scale: f32) {
-        let mut node = describe(row.semantics.role, None, None);
+        let mut node = describe(row.semantics.role, None, None, Shape::View);
         node.set_busy();
         let (_, bounds) = row.origin.place(row.placement, scale);
         let bounds = row.clip.map_or(bounds, |clip| bounds.intersect(&clip));
@@ -497,14 +497,19 @@ fn unrealized(
             .edit_state(node.id())
             .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
             .text();
-        let mut described = describe(role, Some(NodeText::Value(value)), declared);
+        let mut described = describe(role, Some(NodeText::Value(value)), declared, Shape::Input);
         super::input_semantics(&mut described, node);
         return described;
     }
     let labelled = declared.is_some_and(|declaration| declaration.label.is_some());
     let summary = derived_name(tree, renderer, node, role, declared)
         .or_else(|| (!labelled).then(|| summary(tree, node, Scope::Subtree)));
-    describe(role, summary.as_deref().map(NodeText::Content), declared)
+    describe(
+        role,
+        summary.as_deref().map(NodeText::Content),
+        declared,
+        Shape::of_node(node),
+    )
 }
 
 /// Which descendants a [`summary`] reads.
@@ -605,6 +610,7 @@ fn is_control(node: NodeRef<'_>) -> bool {
             matches!(
                 role,
                 Role::Button
+                    | Role::ComboBox
                     | Role::Link
                     | Role::CheckBox
                     | Role::Switch
@@ -775,6 +781,10 @@ mod tests {
                 role(Some(AccessibilityRole::MenuItemRadio), false, false),
                 "small",
             ),
+            (
+                role(Some(AccessibilityRole::ComboBox), false, false),
+                "choice",
+            ),
             // Content: a declared role that is not a control wins over press and
             // focus, and `none` publishes nothing of its own, so its text is content.
             (role(Some(AccessibilityRole::None), true, true), "Plain"),
@@ -802,7 +812,7 @@ mod tests {
         assert_eq!(summary(&tree, root, Scope::Content), "Plain Caption Tools");
         assert_eq!(
             summary(&tree, root, Scope::Subtree),
-            "pressed focused checked menu wrap small Plain Caption Tools"
+            "pressed focused checked menu wrap small choice Plain Caption Tools"
         );
     }
 

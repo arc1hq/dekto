@@ -1532,3 +1532,32 @@ change still takes the renderer's accessibility-only fast path
 active frame rebuilds it. TIP-T4 changed nothing in `mod.rs`.
 `a_tooltip_only_patch_rebuilds_the_cached_snapshot` covers this through the
 production surface.
+
+## Combobox and declared value publication (PICK-P3a)
+
+`accessibility.value.text` publishes as AccessKit's string value independently of
+its label. Label-role nodes keep their text/label value; TextInput and Slider keep
+their live values even when a declaration changes their role. Realized nodes and
+list nodes without layout share this policy in `describe`. A combobox publishes
+`Role::ComboBox`, its declared label and value, and Click when pressable. Children
+follow the ordinary hidden-subtree rules: hiding the trigger content leaves the
+combobox childless, without hiding content on behalf of the app. Nested comboboxes
+are controls for content-only summaries, so their labels and text do not enter an
+outer heading's name.
+
+Verified against the pinned registry source, accesskit_macos 0.26.3:
+`src/node.rs:102` maps ComboBox to `NSAccessibilityPopUpButtonRole`;
+`src/node.rs:332-333` returns the consumer's string value after toggled/Tab state
+and before numeric value; `src/node.rs:536-553` serves `accessibilityValue`, with
+`Value::String` converted to `NSString` at line 548. Thus an ordinary combobox with
+value "Medium" exposes `AXValue = "Medium"`. The adapter gives toggled state
+precedence if an app also declares it. This is source verification, not a live
+VoiceOver speech or AppKit attribute probe; those remain PICK-P6 work.
+
+Consumer tests cover the combobox's name/value/actions, hidden and visible content,
+absent values, native-value precedence and nested-control heading summaries.
+`a_value_only_patch_rebuilds_only_the_cached_snapshot` applies patches through the
+production surface, checks zero derived work and no dirty layout or generation
+change, and checks a fresh snapshot and subsequent cache reuse. A commit still
+requests a GPUI frame, as label changes do; it does not restyle or invalidate the
+retained layout or paint data.

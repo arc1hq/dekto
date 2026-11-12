@@ -697,7 +697,7 @@ fn realized_semantic(
                         has_content(tree, renderer, core, role, declaration)
                             .then_some(NodeText::Descendants)
                     });
-                Some(describe(role, text, declaration))
+                Some(describe(role, text, declaration, Shape::of_node(core)))
             },
         )
 }
@@ -984,7 +984,12 @@ fn derived_name(
 /// no content (`text` is absent, an empty summary or a field's value). Any other
 /// node gets it as its description unless a hint is declared, which wins. macOS
 /// reads the name as `AXTitle` and the description as `AXHelp`.
-fn describe(role: Role, text: Option<NodeText<'_>>, declaration: Option<&Accessibility>) -> Node {
+fn describe(
+    role: Role,
+    text: Option<NodeText<'_>>,
+    declaration: Option<&Accessibility>,
+    shape: Shape,
+) -> Node {
     let mut node = Node::new(role);
     let label = declaration.and_then(|declaration| declaration.label.as_ref());
     let named = if role == Role::Label {
@@ -1022,6 +1027,13 @@ fn describe(role: Role, text: Option<NodeText<'_>>, declaration: Option<&Accessi
     let Some(declaration) = declaration else {
         return node;
     };
+    // Fields and sliders own live values even when their declared role changes.
+    if role != Role::Label
+        && !matches!(shape, Shape::Input | Shape::Slider)
+        && let Some(value) = &declaration.value
+    {
+        node.set_value(value.text.as_str());
+    }
     let hint = declaration.hint.as_ref().map(AccessibilityText::as_str);
     let tooltip = declaration.tooltip.as_ref().map(AccessibilityText::as_str);
     let description = if named {
@@ -1881,6 +1893,9 @@ mod semantics;
 
 #[cfg(test)]
 mod tooltips;
+
+#[cfg(test)]
+mod values;
 
 /// Headless measurement of the production snapshot and publication pipeline.
 /// GPUI's test platform cannot activate its adapter, so this explicitly models the
@@ -2941,6 +2956,109 @@ pub mod measurement {
                 check(&mut harness, 1);
                 check(&mut harness, 0);
                 assert_eq!(published_node(&harness, 65_536).label(), tooltip);
+            }
+            Ok(())
+        }
+
+        /// A value-only commit uses the production surface's accessibility fast path.
+        #[test]
+        fn a_value_only_patch_rebuilds_only_the_cached_snapshot() -> TestResult {
+            let mut harness = Harness::new()?;
+            harness.apply(native_fixture()?)?;
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for value in [Some("Medium"), Some("Large"), None] {
+                let declaration = tansy_core::Accessibility {
+                    role: Some(tansy_core::AccessibilityRole::ComboBox),
+                    label: tansy_core::AccessibilityText::new("Size".into())?,
+                    value: value
+                        .map(|value| tansy_core::AccessibilityText::new(value.into()))
+                        .transpose()?
+                        .flatten()
+                        .map(|text| tansy_core::AccessibilityValue { text }),
+                    ..Default::default()
+                };
+                let patch = batch(vec![Op::Patch {
+                    id: id(65_536),
+                    props: tansy_core::PropsPatch {
+                        accessibility: Some(Box::new(tansy_core::Patch::Set(declaration))),
+                        ..Default::default()
+                    },
+                }]);
+                harness.context.update(|_, cx| -> TestResult {
+                    harness.view.update(cx, |surface, cx| -> TestResult {
+                        let before = surface.renderer.counters();
+                        let generation = surface.renderer.layout.generation();
+                        assert!(!surface.renderer.layout_dirty());
+                        surface.apply(patch, cx)?;
+                        assert!(surface.renderer.a11y_dirty);
+                        assert!(!surface.renderer.layout_dirty());
+                        assert_eq!(surface.renderer.layout.generation(), generation);
+                        // No style conversion, paint, layout writes or text work.
+                        assert_eq!(
+                            surface.renderer.counters() - before,
+                            super::super::super::Counters::default()
+                        );
+                        Ok(())
+                    })
+                })?;
+                check(&mut harness, 1);
+                assert_eq!(published_node(&harness, 65_536).value(), value);
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                assert_eq!(published_node(&harness, 65_536).value(), value);
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn combobox_rows_without_layout_publish_declared_values() -> TestResult {
+            let mut harness = Harness::new()?;
+            let mut fixture = estimated_slider_fixture(false, false)?;
+            fixture.ops.truncate(2);
+            for row in 0..1_000 {
+                fixture.ops.extend(create(
+                    SLIDER_ROW + row,
+                    Kind::View(Props {
+                        press: true,
+                        focusable: true,
+                        accessibility: Some(Box::new(tansy_core::Accessibility {
+                            role: Some(tansy_core::AccessibilityRole::ComboBox),
+                            label: tansy_core::AccessibilityText::new("Size".into())?,
+                            value: tansy_core::AccessibilityText::new("Medium".into())?
+                                .map(|text| tansy_core::AccessibilityValue { text }),
+                            ..Default::default()
+                        })),
+                        ..Props::default()
+                    }),
+                    SLIDER_LIST,
+                ));
+            }
+            harness.apply(fixture)?;
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW + 900,
+                actions::AccessibilityAction::Focus,
+            );
+            estimated_action(
+                &mut harness,
+                SLIDER_ROW,
+                actions::AccessibilityAction::ScrollIntoView,
+            );
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for row in [0, 5, 900] {
+                if row != 0 {
+                    assert_row_is_estimated(&harness, SLIDER_ROW + row);
+                }
+                let published = published_node(&harness, SLIDER_ROW + row);
+                assert_eq!(published.role(), Role::ComboBox);
+                assert_eq!(published.label(), Some("Size"));
+                assert_eq!(published.value(), Some("Medium"));
+                assert!(published.supports_action(accesskit::Action::Click));
+                assert!(published.children().is_empty());
             }
             Ok(())
         }

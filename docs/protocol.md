@@ -110,7 +110,9 @@ may parent it.
   `alertdialog`, `combobox` (`dialog` and `alertdialog` from v20, the two menu-item
   roles from v24, `combobox` from v25). Unknown values (including other casings) fail
   decode. `combobox` is a closed select control that shows its chosen item as its
-  `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field. `menuitemcheckbox` and
+  `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field.
+  It publishes its label, value and Click action when pressable; accessibility-hidden
+  trigger content leaves it childless. `menuitemcheckbox` and
   `menuitemradio` publish AccessKit `MenuItemCheckBox` and `MenuItemRadio`; their checked
   value is `state.checked`, published like a checkbox's.
   `none` is not the same as absent: it makes a node that would get an implicit role
@@ -140,8 +142,10 @@ may parent it.
   An absent `text` is allowed, but then the object is empty: `{}` and `{"text": ""}`
   both equal an absent `value`, and a declaration with only such a value is empty.
   The text has the same canonical form, budgets and whole-object patch as `label`; a
-  change sets `NodeChange::accessibility` only. v25 natives retain it and report its
-  changes; publishing it follows in a later stage.
+  change sets `NodeChange::accessibility` only. Native snapshots publish `value.text`
+  as the AccessKit string value on every published node except Label-role nodes,
+  TextInput and Slider, which keep their own values. A declared value never overrides
+  their visible text, live input text or live numeric slider value.
 - Canonical form: an empty `label`, `hint`, `tooltip` or `value`, `hidden`, `disabled` or
   `busy` set to false, an empty `state` and an empty object all equal absence, and `Tree::apply`
   stores an empty declaration as none. `selected`, `checked` and `expanded` are
@@ -186,7 +190,7 @@ may parent it.
   its contents, so a `header` without a label is named natively by the same bounded
   summary restricted to content: nested controls (a TextInput or Slider, a declared
   `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `menuitem`,
-  `menuitemcheckbox`, `menuitemradio` or `textbox`,
+  `menuitemcheckbox`, `menuitemradio`, `combobox` or `textbox`,
   or, without a declared role, a `press` or `focusable` node) are skipped with their
   subtrees, as they publish their own names. It is derived at most once per accepted
   batch, the same for a pinned SectionList header and a row without layout; an
