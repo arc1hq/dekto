@@ -1,5 +1,6 @@
 //! Deterministic benchmark trees, shared by `render_timing`, the differential tests and
 //! the memory test so they all measure the same shapes.
+use std::{cell::Cell, rc::Rc};
 use tansy_core::{
     Batch, Color, Edges, Kind, NodeId, NonNegative, Op, Overlay, PROTOCOL_VERSION, Patch, Props,
     PropsPatch, Scroll, Style, ValueError,
@@ -841,6 +842,422 @@ pub fn modal_input(root: NodeId) -> Result<ModalInput, ValueError> {
     })
 }
 
+/// How a windowed benchmark list sizes its logical rows.
+#[derive(Clone, Copy, Debug)]
+pub enum WindowedExtent {
+    /// Every row takes this fixed `item_extent`, so native stores nothing per row.
+    Fixed(f64),
+    /// Rows measure `extent(row)` points; rows never measured take `estimate`.
+    Measured {
+        /// The list's `estimated_item_extent`.
+        estimate: f64,
+        /// Each mounted row's explicit height, by logical row at mount time.
+        extent: RowExtent,
+    },
+}
+
+/// A windowed native list declared with logical rows and none mounted, beside the
+/// scripted responder that mounts the rows native asks for.
+pub struct WindowedList {
+    /// Creates the list, attaches it to the root and declares its rows at revision 1.
+    pub batch: Batch,
+    /// The list view.
+    pub list: NodeId,
+    /// Answers the list's range requests with the mount batches JS would commit.
+    pub responder: WindowedResponder,
+}
+
+/// Builds `lists` vertical windowed lists of `count` logical rows each, none mounted,
+/// that share `root`'s space. List `i` is `node(base + i)`. Their responders share one
+/// row identity allocator starting at `node(base + lists)`, so identities rise across
+/// the surface as core requires, and none is reused. Submit every list's batch before
+/// applying any answer.
+///
+/// # Errors
+/// Returns identity errors, or a value error for an invalid extent or a count above
+/// the protocol's logical row cap.
+pub fn windowed_lists(
+    count: u32,
+    lists: usize,
+    root: NodeId,
+    base: usize,
+    extent: WindowedExtent,
+) -> Result<Vec<WindowedList>, ValueError> {
+    let identities = Rc::new(Cell::new(base.saturating_add(lists)));
+    (0..lists)
+        .map(|list| {
+            windowed_list(
+                count,
+                root,
+                node(base.saturating_add(list))?,
+                extent,
+                &identities,
+            )
+        })
+        .collect()
+}
+
+fn windowed_list(
+    count: u32,
+    root: NodeId,
+    list: NodeId,
+    extent: WindowedExtent,
+    identities: &Rc<Cell<usize>>,
+) -> Result<WindowedList, ValueError> {
+    let (config_extent, row_extent): (tansy_core::ListExtent, RowExtent) = match extent {
+        WindowedExtent::Fixed(item_extent) => (
+            tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(item_extent)?),
+            uniform_extent,
+        ),
+        WindowedExtent::Measured { estimate, extent } => (
+            tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(estimate)?),
+            extent,
+        ),
+    };
+    let fixed = match extent {
+        WindowedExtent::Fixed(item_extent) => Some(item_extent),
+        WindowedExtent::Measured { .. } => None,
+    };
+    let declare = tansy_core::ListRowsRequest::new(
+        list,
+        1,
+        count,
+        Box::new([]),
+        Box::new([tansy_core::ListSplice {
+            at: 0,
+            remove: 0,
+            insert: count,
+        }]),
+    )?;
+    let batch = Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![
+            Op::Create {
+                id: list,
+                kind: Kind::View(Props {
+                    style: Style {
+                        grow: Some(NonNegative::new(1.0)?),
+                        ..Style::default()
+                    }
+                    .into(),
+                    list: Some(Box::new(tansy_core::ListConfig {
+                        windowed: true,
+                        axis: tansy_core::ListAxis::Vertical,
+                        extent: config_extent,
+                        overscan: None,
+                    })),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: root,
+                child: list,
+            },
+            Op::ListRows(Box::new(declare)),
+        ],
+    };
+    Ok(WindowedList {
+        batch,
+        list,
+        responder: WindowedResponder {
+            list,
+            fixed,
+            extent: row_extent,
+            revision: 1,
+            count,
+            mounted: Vec::new(),
+            identities: identities.clone(),
+            pending: None,
+            held: false,
+            stats: ResponderStats::default(),
+        },
+    })
+}
+
+/// Counts kept by a `WindowedResponder`; posts and deliveries are separate because
+/// native may post many requests while JS is busy and JS sees only the latest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResponderStats {
+    /// `list_range` events native posted for this list.
+    pub posts: usize,
+    /// Requests JS took: the latest pending one, each time JS was free to take it.
+    pub deliveries: usize,
+    /// Deliveries answered with a mount batch; the rest were stale, out of range or
+    /// equal to the committed window, and JS commits nothing for them.
+    pub answers: usize,
+    /// Row views created by answers.
+    pub created: usize,
+    /// Row views destroyed by answers.
+    pub destroyed: usize,
+}
+
+/// One mounted row: its logical index and its view.
+#[derive(Clone, Copy, Debug)]
+struct MountedRow {
+    row: u32,
+    id: NodeId,
+}
+
+/// In-process stand-in for the JS windowed `List`: it keeps the latest posted
+/// `list_range` as the `range` latest channel does, and answers it with what JS would
+/// commit, in one batch: row creates and destroys plus one `list_rows` at the same
+/// revision mounting exactly `start..end` and the pin. While held it answers nothing,
+/// as JS does while its thread is busy.
+pub struct WindowedResponder {
+    list: NodeId,
+    /// The fixed item extent, which every row's explicit height then matches.
+    fixed: Option<f64>,
+    extent: RowExtent,
+    revision: u64,
+    count: u32,
+    /// Mounted rows in ascending logical order, which is also their child order.
+    mounted: Vec<MountedRow>,
+    /// Offset of the next row identity, shared by the responders of one surface.
+    identities: Rc<Cell<usize>>,
+    pending: Option<tansy_core::ListRange>,
+    held: bool,
+    stats: ResponderStats,
+}
+
+impl WindowedResponder {
+    /// Records every `list_range` event for this list; a later one replaces an
+    /// undelivered earlier one. Events for other nodes are ignored.
+    pub fn observe(&mut self, events: &[tansy_core::Event]) {
+        for event in events {
+            if let tansy_core::EventKind::ListRange(range) = event.kind
+                && event.node == self.list
+            {
+                self.stats.posts += 1;
+                self.pending = Some(range);
+            }
+        }
+    }
+
+    /// Holds or releases the responder. A held responder delivers nothing and keeps
+    /// only the latest posted request.
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// Whether a posted request waits for delivery.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Takes the pending request, unless held, and returns the batch JS would commit
+    /// for it. Returns `None` when held, when nothing is pending, and for a delivered
+    /// request JS ignores: another revision, a range or pin past the count, or a
+    /// window equal to the committed one.
+    ///
+    /// # Errors
+    /// Returns an identity error when row identities leave the JS identity range.
+    pub fn answer(&mut self) -> Result<Option<Batch>, ValueError> {
+        if self.held {
+            return Ok(None);
+        }
+        let Some(range) = self.pending.take() else {
+            return Ok(None);
+        };
+        self.stats.deliveries += 1;
+        if range.revision() != self.revision
+            || range.end() > self.count
+            || range.focus().is_some_and(|pin| pin >= self.count)
+        {
+            return Ok(None);
+        }
+        let mut desired: Vec<u32> = (range.start()..range.end()).collect();
+        if let Some(pin) = range.focus()
+            && !(range.start()..range.end()).contains(&pin)
+        {
+            desired.insert(desired.partition_point(|&row| row < pin), pin);
+        }
+        if desired.len() == self.mounted.len()
+            && desired
+                .iter()
+                .zip(&self.mounted)
+                .all(|(&row, mounted)| row == mounted.row)
+        {
+            return Ok(None);
+        }
+        self.mount(&desired).map(Some)
+    }
+
+    /// The batch that mounts exactly `desired`, ascending logical rows, committed to
+    /// the responder's state only when the whole batch was built.
+    fn mount(&mut self, desired: &[u32]) -> Result<Batch, ValueError> {
+        let mut ops = Vec::new();
+        let mut destroyed = 0;
+        let mut destroy = |ops: &mut Vec<Op>, id: NodeId| {
+            ops.extend([
+                Op::Remove {
+                    parent: self.list,
+                    child: id,
+                },
+                Op::Destroy { id },
+            ]);
+            destroyed += 1;
+        };
+        // Each desired row with its kept view, or `None` when it must be created.
+        let mut next: Vec<(u32, Option<NodeId>)> = Vec::with_capacity(desired.len());
+        let mut old = self.mounted.iter().peekable();
+        for &row in desired {
+            while let Some(mounted) = old.next_if(|mounted| mounted.row < row) {
+                destroy(&mut ops, mounted.id);
+            }
+            next.push((
+                row,
+                old.next_if(|mounted| mounted.row == row)
+                    .map(|kept| kept.id),
+            ));
+        }
+        for mounted in old {
+            destroy(&mut ops, mounted.id);
+        }
+        // Back to front, each new row goes before its successor, so creation order
+        // never depends on later inserts.
+        let mut successor = None;
+        let mut identity = self.identities.get();
+        let mut created = 0;
+        let mut mounted = Vec::with_capacity(next.len());
+        for &(row, kept) in next.iter().rev() {
+            let id = if let Some(id) = kept {
+                id
+            } else {
+                let id = node(identity)?;
+                identity = identity.saturating_add(1);
+                ops.push(Op::Create {
+                    id,
+                    kind: Kind::View(self.row_props(row)?),
+                });
+                ops.push(match successor {
+                    Some(before) => Op::Insert {
+                        parent: self.list,
+                        child: id,
+                        before,
+                    },
+                    None => Op::Append {
+                        parent: self.list,
+                        child: id,
+                    },
+                });
+                created += 1;
+                id
+            };
+            successor = Some(id);
+            mounted.push(MountedRow { row, id });
+        }
+        mounted.reverse();
+        let request = tansy_core::ListRowsRequest::new(
+            self.list,
+            self.revision,
+            self.count,
+            runs(&mounted),
+            Box::new([]),
+        )?;
+        ops.push(Op::ListRows(Box::new(request)));
+        self.mounted = mounted;
+        self.identities.set(identity);
+        self.stats.created += created;
+        self.stats.destroyed += destroyed;
+        self.stats.answers += 1;
+        Ok(Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        })
+    }
+
+    /// The data edit JS commits when `rows` rows are prepended: the next revision, one
+    /// splice at 0, and the mounted window mapped through it, with no row view changed.
+    ///
+    /// # Errors
+    /// Returns a value error, leaving the responder unchanged, when the new count
+    /// exceeds the protocol's logical row cap.
+    pub fn prepend(&mut self, rows: u32) -> Result<Batch, ValueError> {
+        let shifted = |row: u32| row.saturating_add(rows);
+        let runs: Vec<tansy_core::ListRun> = runs(&self.mounted)
+            .iter()
+            .map(|run| tansy_core::ListRun {
+                start: shifted(run.start),
+                count: run.count,
+            })
+            .collect();
+        let request = tansy_core::ListRowsRequest::new(
+            self.list,
+            self.revision + 1,
+            self.count.saturating_add(rows),
+            runs.into_boxed_slice(),
+            Box::new([tansy_core::ListSplice {
+                at: 0,
+                remove: 0,
+                insert: rows,
+            }]),
+        )?;
+        self.revision = request.revision();
+        self.count = request.count();
+        for mounted in &mut self.mounted {
+            mounted.row = shifted(mounted.row);
+        }
+        Ok(Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![Op::ListRows(Box::new(request))],
+        })
+    }
+
+    /// Mounted row views in logical order, which is their child order.
+    pub fn mounted(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.mounted.iter().map(|mounted| mounted.id)
+    }
+
+    /// Logical index of the first mounted row.
+    #[must_use]
+    pub fn first_mounted(&self) -> Option<u32> {
+        self.mounted.first().map(|mounted| mounted.row)
+    }
+
+    /// The committed logical count.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// Counts so far.
+    #[must_use]
+    pub fn stats(&self) -> ResponderStats {
+        self.stats
+    }
+
+    fn row_props(&self, row: u32) -> Result<Props, ValueError> {
+        let index = usize::try_from(row).unwrap_or(usize::MAX);
+        let height = self.fixed.unwrap_or_else(|| (self.extent)(index));
+        let shade = u8::from(row % 2 == 1) * 16;
+        Ok(Props {
+            style: Style {
+                height: Some(tansy_core::Length::Points(NonNegative::new(height)?)),
+                background: Some(Color::from([240 - shade, 242, 246, 255])),
+                ..Style::default()
+            }
+            .into(),
+            ..Props::default()
+        })
+    }
+}
+
+/// `mounted` rows as ascending runs of consecutive logical indices.
+fn runs(mounted: &[MountedRow]) -> Box<[tansy_core::ListRun]> {
+    let mut runs: Vec<tansy_core::ListRun> = Vec::new();
+    for mounted in mounted {
+        match runs.last_mut() {
+            Some(run) if run.start + run.count == mounted.row => run.count += 1,
+            _ => runs.push(tansy_core::ListRun {
+                start: mounted.row,
+                count: 1,
+            }),
+        }
+    }
+    runs.into_boxed_slice()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{LeanRows, lean_list, uniform_extent, wrapped_list, wrapped_text};
@@ -962,6 +1379,178 @@ mod tests {
             window.apply_next_estimated(list.viewport, 25.0),
             Err(EstimatedApplyError::Apply(_))
         ));
+        Ok(())
+    }
+
+    fn range(
+        list: NodeId,
+        revision: u64,
+        rows: (u32, u32),
+        pin: Option<u32>,
+    ) -> Result<Vec<tansy_core::Event>, Box<dyn Error>> {
+        Ok(vec![tansy_core::Event {
+            node: list,
+            kind: tansy_core::EventKind::ListRange(tansy_core::ListRange::new(
+                revision, rows.0, rows.1, pin,
+            )?),
+        }])
+    }
+
+    /// The list's children and the rows the responder says are mounted, in order.
+    fn list_children(
+        window: &mut Headless,
+        list: &super::WindowedList,
+    ) -> (Vec<NodeId>, Vec<NodeId>) {
+        let children = window.inspect(|tree| {
+            tree.get(list.list)
+                .map(|node| node.children().map(tansy_core::NodeRef::id).collect())
+                .unwrap_or_default()
+        });
+        (children, list.responder.mounted().collect())
+    }
+
+    fn apply(window: &mut Headless, batch: tansy_core::Batch) -> TestResult {
+        window.handle().submit(batch)?;
+        window.apply_next()?;
+        Ok(())
+    }
+
+    #[test]
+    fn windowed_responder_commits_the_requested_window_in_child_order() -> TestResult {
+        let mut window = Headless::new()?;
+        let mut shape = super::windowed_lists(
+            1_000,
+            1,
+            window.root(),
+            0,
+            super::WindowedExtent::Fixed(25.0),
+        )?
+        .pop()
+        .ok_or("a list")?;
+        apply(&mut window, shape.batch.clone())?;
+        let list = shape.list;
+        shape.responder.observe(&range(list, 1, (10, 20), None)?);
+        apply(&mut window, shape.responder.answer()?.ok_or("an answer")?)?;
+        let (children, mounted) = list_children(&mut window, &shape);
+        assert_eq!(children.len(), 10);
+        assert_eq!(children, mounted);
+        let kept = mounted.get(5..).ok_or("kept rows")?.to_vec();
+        // Overlapping window with a pin past its end: rows 15..20 keep their views,
+        // 5..15 are inserted before them and the pin is appended as a second run.
+        shape
+            .responder
+            .observe(&range(list, 1, (5, 20), Some(400))?);
+        apply(&mut window, shape.responder.answer()?.ok_or("an answer")?)?;
+        let (children, mounted) = list_children(&mut window, &shape);
+        assert_eq!(children, mounted);
+        assert_eq!(children.len(), 16);
+        assert_eq!(children.get(10..15).ok_or("kept rows")?, kept.as_slice());
+        let runs = window.inspect(|tree| tree.list_rows(list).map(|rows| rows.mounted().to_vec()));
+        assert_eq!(
+            runs,
+            Some(vec![
+                tansy_core::ListRun {
+                    start: 5,
+                    count: 15
+                },
+                tansy_core::ListRun {
+                    start: 400,
+                    count: 1
+                },
+            ])
+        );
+        let stats = shape.responder.stats();
+        assert_eq!((stats.created, stats.destroyed), (16, 0));
+        // Moving on destroys rows 5..18 and the pin, keeps 18..20 and appends 20..30.
+        let kept = children.get(13..15).ok_or("kept rows")?.to_vec();
+        shape.responder.observe(&range(list, 1, (18, 30), None)?);
+        apply(&mut window, shape.responder.answer()?.ok_or("an answer")?)?;
+        let (children, mounted) = list_children(&mut window, &shape);
+        assert_eq!(children, mounted);
+        assert_eq!(children.get(..2).ok_or("kept rows")?, kept.as_slice());
+        assert_eq!(children.len(), 12);
+        let stats = shape.responder.stats();
+        assert_eq!((stats.created, stats.destroyed, stats.answers), (26, 14, 3));
+        assert_eq!(window.inspect(|tree| tree.nodes().count()), 1 + 1 + 12);
+        Ok(())
+    }
+
+    #[test]
+    fn windowed_responder_ignores_what_js_ignores_and_keeps_only_the_latest_post() -> TestResult {
+        let mut window = Headless::new()?;
+        let mut shape = super::windowed_lists(
+            1_000,
+            1,
+            window.root(),
+            0,
+            super::WindowedExtent::Fixed(25.0),
+        )?
+        .pop()
+        .ok_or("a list")?;
+        apply(&mut window, shape.batch.clone())?;
+        let list = shape.list;
+        let responder = &mut shape.responder;
+        responder.hold(true);
+        responder.observe(&range(list, 1, (0, 10), None)?);
+        responder.observe(&range(list, 1, (30, 40), None)?);
+        assert!(responder.answer()?.is_none(), "held");
+        assert!(responder.pending());
+        responder.hold(false);
+        apply(&mut window, responder.answer()?.ok_or("the latest post")?)?;
+        assert!(
+            !responder.pending(),
+            "one delivery takes the only pending post"
+        );
+        assert_eq!(responder.first_mounted(), Some(30));
+        for ignored in [
+            range(list, 1, (30, 40), None)?,
+            range(list, 2, (0, 10), None)?,
+            range(list, 1, (995, 1_000), Some(1_000))?,
+        ] {
+            responder.observe(&ignored);
+            assert!(responder.answer()?.is_none());
+        }
+        let other = NodeId::new(9)?;
+        responder.observe(&range(other, 1, (0, 10), None)?);
+        assert!(
+            !responder.pending(),
+            "another node's request is not this list's"
+        );
+        let stats = responder.stats();
+        assert_eq!((stats.posts, stats.deliveries, stats.answers), (5, 4, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn windowed_responder_prepend_maps_the_window_and_bumps_the_revision() -> TestResult {
+        let mut window = Headless::new()?;
+        let mut shape =
+            super::windowed_lists(100, 1, window.root(), 0, super::WindowedExtent::Fixed(25.0))?
+                .pop()
+                .ok_or("a list")?;
+        apply(&mut window, shape.batch.clone())?;
+        let list = shape.list;
+        shape.responder.observe(&range(list, 1, (40, 50), None)?);
+        apply(&mut window, shape.responder.answer()?.ok_or("an answer")?)?;
+        apply(&mut window, shape.responder.prepend(1_000)?)?;
+        assert_eq!(shape.responder.count(), 1_100);
+        assert_eq!(shape.responder.first_mounted(), Some(1_040));
+        let revision = window.inspect(|tree| {
+            tree.list_rows(list)
+                .map(tansy_core::ListRowsState::revision)
+        });
+        assert_eq!(revision, Some(2));
+        shape.responder.observe(&range(list, 1, (0, 10), None)?);
+        assert!(shape.responder.answer()?.is_none(), "stale after the edit");
+        assert!(
+            shape.responder.prepend(tansy_core::MAX_LIST_COUNT).is_err(),
+            "count past the cap"
+        );
+        assert_eq!(
+            shape.responder.count(),
+            1_100,
+            "a failed edit changes nothing"
+        );
         Ok(())
     }
 }
