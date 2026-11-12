@@ -2137,3 +2137,53 @@ do not assume it seals the latest native text. The gallery's Alert card demonstr
 Info, Warning with Cancel, three buttons, and last-result state. Native sheet
 presentation and macOS keyboard/focus/accessibility acceptance are separate from
 facade tests; those tests submit to a native test double.
+
+## Native alert presentation (AL-2, protocol v28)
+
+`Handle::alert_blocking` puts an `AlertRequest` on the same bounded queue as commits.
+The queue carries `Command::Commit(Batch) | Command::Alert(AlertRequest)`, so a commit
+submitted before an alert is applied before the sheet is requested, and one submitted
+after it applies after the request. There is no second queue. An alert changes no
+node and no tree revision. Like `submit_blocking`, the call is for the JS thread only.
+`close_submissions` wakes a blocked call, which gets its request back and receives no
+completion.
+
+`prompt::Controller` holds at most one pending alert per window. When the command loop
+dequeues an alert, the controller calls `Window::prompt` from an ordinary
+`WindowHandle::update`. Render, layout and paint never touch the controller. Levels
+map one to one. Buttons keep their order: `default` becomes `PromptButton::Other` and
+`cancel` becomes `PromptButton::Cancel`, which the macOS backend binds to Escape. A
+second alert while one is pending, or an alert for a root other than the window's,
+completes with `submission` and never reaches `Window::prompt`. This also avoids
+GPUI's reentrant-prompt `unreachable!`.
+
+Native answers, receiver cancellation and window closure all go through
+`Controller::finish`. It accepts only the pending token and calls `Callbacks::alert`
+exactly once, with no controller borrow or surface lease held:
+
+- index `i < buttons` gives `Button { index: i }`; any other index gives
+  `invalid_button`.
+- a canceled receiver gives `native_cancelled` while the window is live and
+  `window_closed` once it is gone.
+- `on_window_closed` resolves the pending alert as `window_closed` and drops the
+  answer wait without waiting for AppKit. Later alerts resolve the same way.
+- after the window goes, the command loop keeps draining, so an alert queued behind
+  a failed commit still resolves `window_closed`.
+
+Late or duplicate answers do nothing. The runner forwards `Output::AlertRequest` with
+`alert_blocking` and forwards completions to `tansy_js::Handle::alert_result`, whose
+reliable slot does not depend on event-queue room. A failed session submits no
+alerts.
+
+Before presenting, the controller hides the tooltip the same way window deactivation
+does. A held press is not cancelled: no renderer hook exists for that outside
+`retained/interaction.rs`, so it is left for a follow-up. GPUI's test platform keeps
+only labels, so tests check the level, cancel mapping, cancellation and out-of-range
+indices through a presenter seam inside the crate. Title, detail, single invocation
+and label answers are checked against the real `Window::prompt` on the test platform.
+
+Open for macOS acceptance (AL-4): the sheet and its AX tree, Return/Escape/Space,
+whether the parent window deactivates (it would then also close popovers through the
+existing path), and close after presentation. The pinned backend runs
+`answer.try_into().unwrap()` on the `NSInteger` response. A negative response there
+would panic in GPUI, which is a release gate.

@@ -56,6 +56,7 @@ fn pair_with(
             retired: Box::new(|_| {}),
             error: Box::new(|error| unreachable!("valid composition fixture: {error}")),
             diagnostic: Box::new(|diagnostic| unreachable!("fixed fixture: {diagnostic}")),
+            alert: Box::new(|_, _| unreachable!("fixture submits no alerts")),
         };
         let mut surface = surface(Rc::from(callbacks.event), window, cx);
         surface

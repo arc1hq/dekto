@@ -75,7 +75,10 @@ Success resolves `{ kind: "button", index }` (zero-based) or
 `{ kind: "dismissed", reason: "window_closed" | "native_cancelled" }`.
 Failures reject an Error with stable `code: "invalid_button" | "submission"`.
 Native indices outside the request's button count become `invalid_button`.
-Native window presentation and the public Alert facade are separate integration stages.
+The runner presents each accepted request as a native window-modal sheet through
+GPUI's `Window::prompt`; commits and alerts share one ordered command queue, so an
+alert never overtakes an earlier commit (`docs/gpui.md`, AL-2). The public facade is
+`Alert.alert` / `Alert.show` (`docs/gpui.md`, AL-3).
 
 ### Heap exhaustion
 

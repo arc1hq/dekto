@@ -404,6 +404,8 @@ fn native_applies_and_paints_while_js_sink_is_blocked() -> TestResult {
     Ok(())
 }
 
+mod alert;
+
 mod counter;
 
 mod stall;

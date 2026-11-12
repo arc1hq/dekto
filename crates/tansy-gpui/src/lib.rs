@@ -5,6 +5,7 @@ mod input_method;
 mod motion;
 mod overlay;
 mod paragraph;
+mod prompt;
 mod retained;
 mod style;
 mod transport;

@@ -1,5 +1,5 @@
 //! Optional deterministic harness for measuring protocol-driven render passes.
-use super::{Handle, application::Surface};
+use super::{Command, Handle, application::Surface};
 use gpui::{TestAppContext, TestDispatcher, VisualTestContext};
 use std::{
     rc::Rc,
@@ -157,12 +157,20 @@ impl PaintedBounds {
 #[error("headless display scale must be finite and positive")]
 pub struct InvalidScale;
 
+/// One alert completion as the production callback received it.
+pub type AlertCompletion = (
+    tansy_core::AlertRequestId,
+    Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+);
+
 /// A headless native window using the same renderer and submission handle as production.
 pub struct Headless {
     context: VisualTestContext,
     view: gpui::Entity<Surface>,
-    receiver: async_channel::Receiver<tansy_core::Batch>,
+    receiver: async_channel::Receiver<Command>,
     handle: Handle,
+    alerts: crate::prompt::Controller,
+    alert_results: Rc<std::cell::RefCell<Vec<AlertCompletion>>>,
     root: NodeId,
     hooks: super::RunHooks,
     error: Box<dyn Fn(tansy_core::ApplyError)>,
@@ -217,7 +225,27 @@ impl Headless {
         error: impl Fn(tansy_core::ApplyError) + 'static,
         hooks: super::RunHooks,
     ) -> Result<Self, super::RunError> {
-        Self::build(TestAppContext::single(), event, error, hooks)
+        Self::build(TestAppContext::single(), event, error, hooks, |_, _| {})
+    }
+
+    /// Creates a window whose alert completions also reach `alert`, through the
+    /// production controller and GPUI's test-platform prompt.
+    ///
+    /// # Errors
+    /// Returns root identity or registration errors.
+    pub fn with_alerts(
+        alert: impl Fn(
+            tansy_core::AlertRequestId,
+            Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+        ) + 'static,
+    ) -> Result<Self, super::RunError> {
+        Self::build(
+            TestAppContext::single(),
+            |_| {},
+            |_| {},
+            super::RunHooks::default(),
+            alert,
+        )
     }
 
     /// Creates a headless window that shapes text with the platform's real font system
@@ -232,7 +260,13 @@ impl Headless {
             None,
             platform.text_system(),
         );
-        Self::build(context, |_| {}, |_| {}, super::RunHooks::default())
+        Self::build(
+            context,
+            |_| {},
+            |_| {},
+            super::RunHooks::default(),
+            |_, _| {},
+        )
     }
 
     fn build(
@@ -240,6 +274,10 @@ impl Headless {
         event: impl Fn(tansy_core::Event) + 'static,
         error: impl Fn(tansy_core::ApplyError) + 'static,
         hooks: super::RunHooks,
+        alert: impl Fn(
+            tansy_core::AlertRequestId,
+            Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+        ) + 'static,
     ) -> Result<Self, super::RunError> {
         let root = NodeId::new(0)?;
         let mut tree = Tree::default();
@@ -271,14 +309,30 @@ impl Headless {
         let view = window
             .root(&mut context)
             .unwrap_or_else(|_| unreachable!("new test window has a root"));
+        let alert_results = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let recorded_alerts = alert_results.clone();
+        let alerts = context.update(|cx| {
+            crate::prompt::Controller::install(
+                cx,
+                window,
+                root,
+                crate::prompt::native(),
+                Rc::new(move |id, result| {
+                    recorded_alerts.borrow_mut().push((id, result));
+                    alert(id, result);
+                }),
+            )
+        });
         let context = VisualTestContext::from_window(window.into(), &context);
-        let (batches, receiver) = async_channel::bounded(64);
+        let (commands, receiver) = async_channel::bounded(64);
         let (quit, _) = async_channel::bounded(1);
         Ok(Self {
             context,
             view,
             receiver,
-            handle: Handle { batches, quit },
+            handle: Handle { commands, quit },
+            alerts,
+            alert_results,
             root,
             hooks,
             error: Box::new(error),
@@ -297,6 +351,46 @@ impl Headless {
     /// order. They arrive through the production deferred path after each frame.
     pub fn take_render_diagnostics(&mut self) -> Vec<super::RenderDiagnostic> {
         std::mem::take(&mut *self.diagnostics.borrow_mut())
+    }
+
+    /// Takes the alert completions delivered since the previous call, in order.
+    pub fn take_alert_results(&mut self) -> Vec<AlertCompletion> {
+        std::mem::take(&mut *self.alert_results.borrow_mut())
+    }
+
+    /// Title and detail (empty when absent) of the oldest unanswered test-platform
+    /// prompt this window's controller presented.
+    #[must_use]
+    pub fn pending_alert(&self) -> Option<(String, String)> {
+        self.context.pending_prompt()
+    }
+
+    /// Answers the oldest unanswered prompt with the button labelled `label`, then
+    /// settles the resulting completion.
+    ///
+    /// # Panics
+    /// GPUI's test platform panics when no prompt is pending or no button has `label`.
+    pub fn answer_alert(&mut self, label: &str) {
+        self.context.simulate_prompt_answer(label);
+        self.context.run_until_parked();
+    }
+
+    /// Opens queued alerts, in order, until a commit is found and returns that commit.
+    fn next_commit(&mut self) -> Result<tansy_core::Batch, ApplyNextError> {
+        loop {
+            match self.receiver.try_recv() {
+                Ok(Command::Commit(batch)) => return Ok(batch),
+                Ok(Command::Alert(request)) => self.open_alert(request),
+                Err(async_channel::TryRecvError::Empty) => return Err(ApplyNextError::Empty),
+                Err(async_channel::TryRecvError::Closed) => return Err(ApplyNextError::Closed),
+            }
+        }
+    }
+
+    fn open_alert(&mut self, request: tansy_core::AlertRequest) {
+        let alerts = self.alerts.clone();
+        self.context.cx.update(|cx| alerts.open(request, cx));
+        self.context.run_until_parked();
     }
 
     /// Selects native estimated extents for `list` until the protocol exposes them.
@@ -327,10 +421,7 @@ impl Headless {
         if !(estimate.is_finite() && estimate > 0.0 && estimate <= tansy_core::MAX_MAGNITUDE) {
             return Err(EstimatedApplyError::Estimate(estimate));
         }
-        let batch = self.receiver.try_recv().map_err(|error| match error {
-            async_channel::TryRecvError::Empty => ApplyNextError::Empty,
-            async_channel::TryRecvError::Closed => ApplyNextError::Closed,
-        })?;
+        let batch = self.next_commit()?;
         let (result, listed, selection) = self.context.update(|_, cx| {
             self.view.update(cx, |surface, cx| {
                 let result = surface.apply_observed(batch, cx);
@@ -427,13 +518,17 @@ impl Headless {
         self.handle.clone()
     }
 
-    /// Applies all currently queued commits in order, without drawing.
+    /// Applies all currently queued commits and opens queued alerts, in submission
+    /// order, without drawing.
     ///
     /// # Errors
     /// Returns the first rejected atomic commit and freezes the session.
     pub fn apply_pending(&mut self) -> Result<(), tansy_core::ApplyError> {
-        while let Ok(batch) = self.receiver.try_recv() {
-            self.apply(batch)?;
+        while let Ok(command) = self.receiver.try_recv() {
+            match command {
+                Command::Commit(batch) => self.apply(batch)?,
+                Command::Alert(request) => self.open_alert(request),
+            }
         }
         Ok(())
     }
@@ -452,15 +547,13 @@ impl Headless {
     }
 
     /// Applies one queued commit, failing promptly when the producer has not submitted.
+    /// Alerts queued before it are opened first, in order.
     /// Synchronize with the producer before calling; this method never blocks.
     ///
     /// # Errors
     /// Returns an empty/closed transport or rejected commit.
     pub fn apply_next(&mut self) -> Result<(), ApplyNextError> {
-        let batch = self.receiver.try_recv().map_err(|error| match error {
-            async_channel::TryRecvError::Empty => ApplyNextError::Empty,
-            async_channel::TryRecvError::Closed => ApplyNextError::Closed,
-        })?;
+        let batch = self.next_commit()?;
         self.apply(batch)?;
         Ok(())
     }

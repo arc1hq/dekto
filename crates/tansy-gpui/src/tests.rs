@@ -86,6 +86,8 @@ mod rendering;
 
 mod transport;
 
+mod alert;
+
 mod styles;
 
 mod depth;

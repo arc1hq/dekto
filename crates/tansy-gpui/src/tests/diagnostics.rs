@@ -240,7 +240,7 @@ fn a_reentrant_callback_submits_through_the_handle() -> TestResult {
     let (sender, receiver) = async_channel::bounded(64);
     let (quit, quit_receiver) = async_channel::bounded(1);
     let handle = Handle {
-        batches: sender,
+        commands: sender,
         quit,
     };
     let (log, sink) = recorder();
@@ -261,7 +261,9 @@ fn a_reentrant_callback_submits_through_the_handle() -> TestResult {
     })?;
     assert_eq!(*log.borrow(), [invalid()]);
     assert!(quit_receiver.try_recv().is_ok());
-    let reply = receiver.try_recv()?;
+    let crate::Command::Commit(reply) = receiver.try_recv()? else {
+        return Err("the callback submitted a commit".into());
+    };
     cx.update(|_, cx| entity.update(cx, |surface, cx| surface.apply(reply, cx)))?;
     cx.run_until_parked();
     assert_extent(&mut cx, &entity, GOOD, 45.0);

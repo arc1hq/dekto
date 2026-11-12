@@ -5,7 +5,7 @@ fn bounded_transport_preserves_cross_thread_order() -> TestResult {
     let (sender, receiver) = async_channel::bounded(64);
     let (quit, _) = async_channel::bounded(1);
     let handle = Handle {
-        batches: sender,
+        commands: sender,
         quit,
     };
     let worker = std::thread::spawn(move || -> Result<(), SubmitError> {
@@ -23,7 +23,9 @@ fn bounded_transport_preserves_cross_thread_order() -> TestResult {
     });
     worker.join().map_err(|_| "worker panicked")??;
     for version in 0..64 {
-        assert_eq!(receiver.try_recv()?.version, version);
+        assert!(
+            matches!(receiver.try_recv()?, crate::Command::Commit(batch) if batch.version == version)
+        );
     }
     Ok(())
 }
@@ -37,7 +39,7 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     let (sender, receiver) = async_channel::bounded(64);
     let (quit, _) = async_channel::bounded(1);
     let handle = Handle {
-        batches: sender,
+        commands: sender,
         quit,
     };
     let failures = Rc::new(RefCell::new(Vec::new()));
@@ -47,10 +49,18 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     let reentrant = view.clone();
     let callback_context = cx.clone();
     cx.update(|cx| {
-        crate::application::receive_batches_observed(
+        let alerts = crate::prompt::Controller::install(
+            cx,
+            window,
+            id(0),
+            crate::prompt::native(),
+            Rc::new(|_, _| unreachable!("no alert is submitted")),
+        );
+        crate::application::receive_commands_observed(
             cx,
             window,
             receiver,
+            alerts,
             Box::new(move |error| {
                 // This read would panic if the receiver called back with an entity lease held.
                 callback_context.read(|cx| assert!(reentrant.read(cx).failed));
@@ -102,7 +112,7 @@ fn blocking_submission_wakes_on_space_and_close() -> TestResult {
         let (sender, receiver) = async_channel::bounded(1);
         let (quit, _) = async_channel::bounded(1);
         let handle = Handle {
-            batches: sender,
+            commands: sender,
             quit,
         };
         handle.submit(batch(vec![]))?;
@@ -131,7 +141,7 @@ fn quit_before_receiver_starts_and_closed_submission() {
     let (sender, receiver) = async_channel::bounded(1);
     let (quit, quit_receiver) = async_channel::bounded(1);
     let handle = Handle {
-        batches: sender,
+        commands: sender,
         quit,
     };
     handle.quit();
@@ -155,7 +165,7 @@ fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
     let (sender, receiver) = async_channel::bounded(1);
     let (quit, _) = async_channel::bounded(1);
     let handle = Handle {
-        batches: sender,
+        commands: sender,
         quit,
     };
     assert!(handle.submit(batch(vec![])).is_ok());
@@ -182,7 +192,7 @@ fn queued_quit_closes_transport_when_receiver_starts(cx: &mut TestAppContext) {
     let (sender, batches) = async_channel::bounded(64);
     let (quit, receiver) = async_channel::bounded(1);
     let handle = Handle {
-        batches: sender,
+        commands: sender,
         quit,
     };
     handle.quit();

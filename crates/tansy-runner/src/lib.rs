@@ -172,6 +172,23 @@ impl Session {
         }
     }
 
+    /// Forwards one native alert completion to the reliable JS completion slot.
+    /// A stopped or failed runtime has discarded its resolvers, so there is nothing to
+    /// settle and the completion is dropped.
+    fn alert_result(
+        &mut self,
+        id: tansy_core::AlertRequestId,
+        result: Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
+    ) {
+        self.refresh_failure();
+        if let Phase::Running(live) = &self.phase {
+            match live.runtime.alert_result(id, result) {
+                Ok(()) | Err(tansy_js::Error::Stopped) => {}
+                Err(error) => eprintln!("[warn] alert completion: {error}"),
+            }
+        }
+    }
+
     fn apply_error(&mut self, error: tansy_core::ApplyError) {
         self.failed.store(true, Ordering::Release);
         eprintln!("[fatal] {error}");
@@ -321,6 +338,7 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
     let errors = session.clone();
     let retired = session.clone();
     let ready = session.clone();
+    let alerts = session.clone();
     let shutdown = session.clone();
     let applied = session
         .borrow()
@@ -342,6 +360,7 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
             diagnostic: Box::new(|diagnostic| {
                 render_diagnostic(diagnostic, |line| eprintln!("{line}"));
             }),
+            alert: Box::new(move |id, result| alerts.borrow_mut().alert_result(id, result)),
         },
         move |root, renderer| {
             let mut session = ready.borrow_mut();
@@ -416,7 +435,17 @@ fn output_received(
                 timings.mark("bundle evaluated");
             }
         }
-        Output::Acknowledged(_) | Output::Stopped(_) | Output::AlertRequest(_) => {}
+        Output::AlertRequest(request) => {
+            // A failed session shows a frozen frame and its runtime discards resolvers.
+            if !failure.load(Ordering::Acquire) {
+                // Same queue as commits: the sheet opens only after earlier commits apply.
+                // Closure means teardown, whose runtime shutdown discards the resolver.
+                if let Err(error) = handle.alert_blocking(request) {
+                    eprintln!("[warn] alert discarded: {error}");
+                }
+            }
+        }
+        Output::Acknowledged(_) | Output::Stopped(_) => {}
     }
 }
 

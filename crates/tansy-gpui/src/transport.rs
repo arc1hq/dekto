@@ -1,4 +1,6 @@
-use tansy_core::{ApplyError, Batch, Event};
+use tansy_core::{
+    AlertRequest, AlertRequestId, AlertResult, AlertServiceError, ApplyError, Batch, Event,
+};
 
 /// Initial logical-point window geometry and title.
 #[derive(Clone, Debug)]
@@ -39,7 +41,14 @@ pub struct Callbacks {
     /// Receives nonfatal rendering diagnostics after the frame that found them, never
     /// from inside layout or paint. The session keeps running and accepting commits.
     pub diagnostic: Box<dyn Fn(RenderDiagnostic)>,
+    /// Receives exactly one completion for every alert submitted through [`Handle`],
+    /// never from inside render, layout or paint, and never while the window's surface
+    /// is leased. Must return without waiting on the JS thread.
+    pub alert: Alert,
 }
+
+/// Exactly-once alert completion callback; see [`Callbacks::alert`].
+pub type Alert = Box<dyn Fn(AlertRequestId, Result<AlertResult, AlertServiceError>)>;
 
 /// A nonfatal rendering problem found natively while drawing accepted content.
 ///
@@ -76,6 +85,24 @@ pub enum SubmitError {
     Closed(Batch),
 }
 
+/// Alert submission failure. The rejected request is returned and no completion for it
+/// will be delivered.
+#[derive(Debug, thiserror::Error)]
+pub enum AlertSubmitError {
+    /// The application has stopped receiving work.
+    #[error("renderer is closed")]
+    Closed(AlertRequest),
+}
+
+/// One unit of renderer work. Commits and alerts share one bounded FIFO, so an alert is
+/// presented only after every commit submitted before it has been applied.
+pub(crate) enum Command {
+    /// One atomic commit.
+    Commit(Batch),
+    /// One native alert; never changes the tree or its revision.
+    Alert(AlertRequest),
+}
+
 /// Startup failures reported without leaking native UI types.
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -99,10 +126,11 @@ pub enum RunError {
     Identity(#[from] tansy_core::ValueError),
 }
 
-/// Cheap, cloneable Send handle for ordered commits and independent exit requests.
+/// Cheap, cloneable Send handle for ordered commits and alerts and independent exit
+/// requests.
 #[derive(Clone)]
 pub struct Handle {
-    pub(crate) batches: async_channel::Sender<Batch>,
+    pub(crate) commands: async_channel::Sender<Command>,
     pub(crate) quit: async_channel::Sender<()>,
 }
 
@@ -112,10 +140,14 @@ impl Handle {
     /// # Errors
     /// Returns the batch when the bounded queue is full or closed.
     pub fn submit(&self, batch: Batch) -> Result<(), SubmitError> {
-        self.batches.try_send(batch).map_err(|error| match error {
-            async_channel::TrySendError::Full(batch) => SubmitError::Full(batch),
-            async_channel::TrySendError::Closed(batch) => SubmitError::Closed(batch),
-        })
+        self.commands
+            .try_send(Command::Commit(batch))
+            .map_err(|error| match error {
+                async_channel::TrySendError::Full(command) => SubmitError::Full(commit(command)),
+                async_channel::TrySendError::Closed(command) => {
+                    SubmitError::Closed(commit(command))
+                }
+            })
     }
 
     /// Waits for queue space and enqueues one atomic commit without losing it.
@@ -126,20 +158,47 @@ impl Handle {
     /// # Errors
     /// Returns `SubmitError::Closed` if the renderer stops receiving.
     pub fn submit_blocking(&self, batch: Batch) -> Result<(), SubmitError> {
-        self.batches
-            .send_blocking(batch)
-            .map_err(|error| SubmitError::Closed(error.0))
+        self.commands
+            .send_blocking(Command::Commit(batch))
+            .map_err(|error| SubmitError::Closed(commit(error.0)))
     }
 
-    /// Closes commit transport and wakes blocked submitters without waiting for them.
+    /// Waits for queue space and enqueues one alert behind every earlier commit.
+    ///
+    /// Once queued, the renderer delivers exactly one completion for `request.id`
+    /// through [`Callbacks::alert`]: the chosen button, a dismissal, or a service
+    /// error. The alert never changes the tree. Call only from a worker (normally the
+    /// JS thread), never the main/UI thread; closing the renderer wakes a blocked call.
+    ///
+    /// # Errors
+    /// Returns `AlertSubmitError::Closed`, with no completion to follow, if the
+    /// renderer stops receiving.
+    pub fn alert_blocking(&self, request: AlertRequest) -> Result<(), AlertSubmitError> {
+        self.commands
+            .send_blocking(Command::Alert(request))
+            .map_err(|error| match error.0 {
+                Command::Alert(request) => AlertSubmitError::Closed(request),
+                Command::Commit(_) => unreachable!("the alert path sends only alerts"),
+            })
+    }
+
+    /// Closes command transport and wakes blocked submitters without waiting for them.
     /// The last published frame is preserved until the window closes.
     pub fn close_submissions(&self) {
-        self.batches.close();
+        self.commands.close();
     }
 
     /// Requests exit independently of commit queue capacity. Repeated requests coalesce.
     pub fn quit(&self) {
         let _ = self.quit.try_send(());
+    }
+}
+
+/// Recovers the batch a commit path sent and the channel handed back.
+fn commit(command: Command) -> Batch {
+    match command {
+        Command::Commit(batch) => batch,
+        Command::Alert(_) => unreachable!("the commit path sends only commits"),
     }
 }
 

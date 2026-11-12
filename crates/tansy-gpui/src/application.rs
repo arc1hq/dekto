@@ -1,4 +1,4 @@
-use crate::{Callbacks, Handle, Options, RunError, retained::Renderer};
+use crate::{Callbacks, Command, Handle, Options, RunError, retained::Renderer};
 use gpui::{
     App, AppContext, Bounds, Context, InteractiveElement, IntoElement, Keystroke, ParentElement,
     Pixels, Point, Render, StatefulInteractiveElement, Styled, TitlebarOptions, WeakEntity, Window,
@@ -1105,7 +1105,7 @@ pub fn run(
     let root = NodeId::new(0)?;
     let mut tree = Tree::default();
     tree.add_root(root)?;
-    let (batches, receiver) = async_channel::bounded(64);
+    let (commands, receiver) = async_channel::bounded(64);
     let (quit, quit_receiver) = async_channel::bounded(1);
     let result = Rc::new(std::cell::RefCell::new(Err(RunError::Startup)));
     let result_out = result.clone();
@@ -1114,6 +1114,7 @@ pub fn run(
             install_shutdown(cx, receiver.clone(), result.clone(), shutdown);
         }
         let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
+        let completion: crate::prompt::Completion = Rc::from(callbacks.alert);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
         let window = cx.open_window(
             WindowOptions {
@@ -1146,11 +1147,19 @@ pub fn run(
         };
         *result.borrow_mut() = Ok(());
         close_on_window_exit(cx, receiver.clone());
+        let alerts = crate::prompt::Controller::install(
+            cx,
+            window,
+            root,
+            crate::prompt::native(),
+            completion,
+        );
         let failure_result = result.clone();
-        receive_batches_observed(
+        receive_commands_observed(
             cx,
             window,
             receiver.clone(),
+            alerts,
             Box::new(move |failure| {
                 if failure_result.borrow().is_ok() {
                     *failure_result.borrow_mut() = Err(RunError::Apply(failure.clone()));
@@ -1160,7 +1169,7 @@ pub fn run(
             hooks.applied,
         );
         receive_quit(cx, quit_receiver, receiver.clone());
-        ready(root, Handle { batches, quit });
+        ready(root, Handle { commands, quit });
         cx.activate(true);
         if let Some(mark) = hooks.startup {
             cx.spawn(async move |_| mark("foreground task entered"))
@@ -1170,22 +1179,31 @@ pub fn run(
     result_out.replace(Ok(()))
 }
 
-pub(crate) fn receive_batches_observed(
+/// Applies commits and opens alerts in submission order, so an alert is presented only
+/// after every earlier commit applied. Alerts never touch the tree. After the window
+/// goes, the remaining queue still drains so each queued alert resolves `window_closed`.
+pub(crate) fn receive_commands_observed(
     cx: &gpui::App,
     window: gpui::WindowHandle<Surface>,
-    receiver: async_channel::Receiver<Batch>,
+    receiver: async_channel::Receiver<Command>,
+    alerts: crate::prompt::Controller,
     error: Box<dyn Fn(ApplyError)>,
     applied: Option<Box<dyn Fn(u64)>>,
 ) {
     cx.spawn(async move |cx| {
-        while let Ok(batch) = receiver.recv().await {
-            let result = window.update(cx, |surface, _, cx| surface.apply_observed(batch, cx));
-            if let Ok(result) = result {
-                observe_result(result, &*error, applied.as_deref());
-            } else {
-                // The window was removed; wake any backpressured JS sender.
-                receiver.close();
-                break;
+        while let Ok(command) = receiver.recv().await {
+            match command {
+                Command::Commit(batch) => {
+                    let result =
+                        window.update(cx, |surface, _, cx| surface.apply_observed(batch, cx));
+                    if let Ok(result) = result {
+                        observe_result(result, &*error, applied.as_deref());
+                    } else {
+                        // The window was removed; wake any backpressured JS sender.
+                        receiver.close();
+                    }
+                }
+                Command::Alert(request) => cx.update(|cx| alerts.open(request, cx)),
             }
         }
     })
@@ -1208,7 +1226,7 @@ pub(crate) fn observe_result(
     }
 }
 
-pub(crate) fn close_on_window_exit(cx: &mut gpui::App, receiver: async_channel::Receiver<Batch>) {
+pub(crate) fn close_on_window_exit(cx: &mut gpui::App, receiver: async_channel::Receiver<Command>) {
     cx.on_window_closed(move |cx, _| {
         receiver.close();
         cx.quit();
@@ -1219,7 +1237,7 @@ pub(crate) fn close_on_window_exit(cx: &mut gpui::App, receiver: async_channel::
 pub(crate) fn receive_quit(
     cx: &gpui::App,
     quit: async_channel::Receiver<()>,
-    batches: async_channel::Receiver<Batch>,
+    batches: async_channel::Receiver<Command>,
 ) {
     cx.spawn(async move |cx| {
         if quit.recv().await.is_ok() {
@@ -1232,7 +1250,7 @@ pub(crate) fn receive_quit(
 
 pub(crate) fn install_shutdown(
     cx: &gpui::App,
-    receiver: async_channel::Receiver<Batch>,
+    receiver: async_channel::Receiver<Command>,
     result: Rc<std::cell::RefCell<Result<(), RunError>>>,
     shutdown: crate::Shutdown,
 ) {
