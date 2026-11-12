@@ -574,6 +574,25 @@ impl Headless {
         })
     }
 
+    /// Times a validated native accessibility Focus request through its drawn frame.
+    /// Uses the production action listener; snapshot publication and adapter delivery
+    /// are excluded. A rejected target may draw no frame; callers check `frames()`.
+    #[cfg(feature = "test-support")]
+    pub fn timed_focus_reveal(&mut self, node: NodeId) -> Duration {
+        let start = Instant::now();
+        self.context.update(|window, cx| {
+            super::application::accessibility_action(
+                &self.view.downgrade(),
+                node,
+                crate::retained::a11y::AccessibilityAction::Focus,
+                window,
+                cx,
+            );
+        });
+        self.context.run_until_parked();
+        start.elapsed()
+    }
+
     /// Moves the pointer to window point `(x, y)` with the primary button held (one
     /// drag step) through GPUI's input dispatch, and draws the frame it causes before
     /// returning. Returns the dispatch alone, without the frame. For benchmarks.

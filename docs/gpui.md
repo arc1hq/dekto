@@ -1365,4 +1365,16 @@ Across the matrix, maxima were 60 comparisons per selection, 81 realized/admitte
 rows, 32 intrinsic computations and two mounted runs. These are headless CPU
 frames with test-support counters, excluding GPU presentation and real glyph
 rasterization; accessibility measures modeled publication, excluding the adapter.
-Focus/Tab acceptance awaits SEC-8; live desktop/VoiceOver acceptance awaits SEC-14.
+SEC-13e adds `--sticky-focus-only`: four alternating metadata-free/sticky rounds
+at the same row/section sizes, fixed/measured and horizontal at 10k (scale 1).
+Production key dispatch covers adjacent Tab, both gap directions, three consumed
+repeat Tabs per wait and a separate mounting/landing frame; each wait posts once.
+Native accessibility Focus requests cover a row under the header, a section
+boundary and a pinned-header descendant without scrolling. At 1M, round 3,
+adjacent key median/p95 was 0.015250/0.015542 ms fixed versus
+0.012062/0.012375 ms control, and 0.039896/0.040250 ms measured versus
+0.025875/0.042500 ms control. Thirty of 32 adjacent-key median pairs exceed 1.10×.
+Whole reveal-frame selection maxima are 5 fixed and 23 measured, including layout
+and ordinary sticky updates; they do not isolate the three-evaluations-per-reveal
+bound. The AT placeholder probe and that isolated deterministic gate remain gaps.
+Live desktop/VoiceOver acceptance awaits SEC-14.

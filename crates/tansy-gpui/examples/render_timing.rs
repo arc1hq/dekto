@@ -1,3 +1,8 @@
+//! `-- --sticky-focus-only` adds four alternating control/sticky rounds for
+//! production key dispatch, adjacent Tab, forward/reverse gap waits and separate
+//! mounting/landing frames, plus native accessibility Focus reveals. CSV counters
+//! distinguish whole-frame selections from per-decision work (not isolated here).
+//!
 //! `-- --sticky-only` runs fixed/measured sectioned List C scripts at 10k/100k/1M
 //! rows, 100/1k/10k headers, both backing scales and horizontal 10k controls.
 //! Three rounds alternate metadata-free and sticky runs with identical scripted
@@ -1012,6 +1017,9 @@ fn report_multiline_navigation(navigation: Navigation) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--sticky-focus-only") {
+        return report_sticky_focus();
+    }
     if std::env::args().any(|argument| argument == "--sticky-only") {
         return report_sticky_lists();
     }
@@ -3559,6 +3567,606 @@ mod sticky_benchmark_tests {
                 bench.max_comparisons
                     <= 2 * (bench.headers.len() + 1).next_power_of_two().ilog2() as usize + 32
             );
+        }
+        Ok(())
+    }
+}
+
+/// Focus fixtures keep a distant header and a six-row reservoir in logical order.
+/// Monotonic identities let mounting batches preserve every existing focus target.
+struct FocusIdentity {
+    row: tansy_core::NodeId,
+    target: tansy_core::NodeId,
+}
+
+struct StickyFocusBench {
+    window: Headless,
+    shape: StickyShape,
+    sticky: bool,
+    header: u32,
+    mounted: std::collections::BTreeSet<u32>,
+    max_frame_selections: usize,
+    max_key_frames: u64,
+    identities: std::collections::BTreeMap<u32, FocusIdentity>,
+    next_id: u64,
+}
+
+impl StickyFocusBench {
+    fn list() -> Result<tansy_core::NodeId> {
+        Ok(tansy_core::NodeId::new(65_536)?)
+    }
+
+    fn target(&self, row: u32) -> Result<tansy_core::NodeId> {
+        Ok(self
+            .identities
+            .get(&row)
+            .ok_or("missing focus fixture row")?
+            .target)
+    }
+
+    fn allocate(&mut self) -> Result<tansy_core::NodeId> {
+        self.next_id += 1;
+        Ok(tansy_core::NodeId::new(self.next_id)?)
+    }
+
+    fn size(&self, main: f64, cross: f64) -> Result<tansy_core::Style> {
+        use tansy_core::{Length, NonNegative, Style};
+        let main = Length::Points(NonNegative::new(main)?);
+        let cross = Length::Points(NonNegative::new(cross)?);
+        Ok(Style {
+            width: Some(if self.shape.horizontal { main } else { cross }),
+            height: Some(if self.shape.horizontal { cross } else { main }),
+            ..Style::default()
+        })
+    }
+
+    fn new(shape: StickyShape, sticky: bool, boundary: bool) -> Result<Self> {
+        use tansy_core::{Kind, Op, Props};
+        let mut bench = Self {
+            window: Headless::new()?,
+            shape,
+            sticky,
+            header: (shape.rows / 2 / 100) * 100,
+            mounted: std::collections::BTreeSet::new(),
+            max_frame_selections: 0,
+            max_key_frames: 0,
+            identities: std::collections::BTreeMap::new(),
+            next_id: 100_000,
+        };
+        let mut config = shape.config(sticky, &shape.headers())?;
+        config.overscan = Some(tansy_core::Overscan::new(0.0)?);
+        // Equal actual and estimated extents isolate focus from convergence; the
+        // estimated backend still measures each newly admitted row through layout.
+        config.extent = if shape.measured {
+            tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(20.0)?)
+        } else {
+            tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?)
+        };
+        let mut ops = vec![
+            Op::Create {
+                id: Self::list()?,
+                kind: Kind::View(Props {
+                    list: Some(Box::new(config)),
+                    style: bench.size(100.0, 200.0)?.into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: bench.window.root(),
+                child: Self::list()?,
+            },
+        ];
+        let rows: Vec<_> = std::iter::once(bench.header)
+            .chain(bench.header + 30..bench.header + 36)
+            .chain((bench.header + 100..bench.header + 102).filter(|_| boundary))
+            .collect();
+        bench.add_rows(&rows, &mut ops)?;
+        ops.push(bench.declaration(true)?);
+        bench.commit(ops)?;
+        bench.settle()?;
+        bench.scroll_to(f64::from(bench.header + 30) * 20.0)?;
+        bench.window.take_events();
+        Ok(bench)
+    }
+
+    fn declaration(&self, initial: bool) -> Result<tansy_core::Op> {
+        use tansy_core::{ListRowsRequest, ListRun, ListSplice, Op};
+        let mut runs: Vec<ListRun> = Vec::new();
+        for &row in &self.mounted {
+            if let Some(last) = runs.last_mut()
+                && last.start + last.count == row
+            {
+                last.count += 1;
+            } else {
+                runs.push(ListRun {
+                    start: row,
+                    count: 1,
+                });
+            }
+        }
+        if runs.len() > 3 || self.mounted.len() > 512 {
+            return Err("focus fixture exceeded reservoir bounds".into());
+        }
+        Ok(Op::ListRows(Box::new(ListRowsRequest::new(
+            Self::list()?,
+            1,
+            self.shape.rows,
+            runs.into(),
+            if initial {
+                vec![ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: self.shape.rows,
+                }]
+                .into()
+            } else {
+                Box::default()
+            },
+        )?)))
+    }
+
+    fn add_rows(&mut self, rows: &[u32], ops: &mut Vec<tansy_core::Op>) -> Result<()> {
+        use tansy_core::{Kind, Op, Props};
+        for &row in rows {
+            if !self.mounted.insert(row) {
+                continue;
+            }
+            let id = self.allocate()?;
+            let target = if row.is_multiple_of(100) {
+                self.allocate()?
+            } else {
+                id
+            };
+            self.identities
+                .insert(row, FocusIdentity { row: id, target });
+            let header = row.is_multiple_of(100);
+            ops.push(Op::Create {
+                id,
+                kind: Kind::View(Props {
+                    focusable: !header,
+                    style: self.size(20.0, 200.0)?.into(),
+                    ..Props::default()
+                }),
+            });
+            if header {
+                let button = target;
+                ops.extend([
+                    Op::Create {
+                        id: button,
+                        kind: Kind::View(Props {
+                            focusable: true,
+                            style: self.size(10.0, 10.0)?.into(),
+                            ..Props::default()
+                        }),
+                    },
+                    Op::Append {
+                        parent: id,
+                        child: button,
+                    },
+                ]);
+            }
+            ops.push(match self.mounted.range(row + 1..).next() {
+                Some(&next) => Op::Insert {
+                    parent: Self::list()?,
+                    child: id,
+                    before: self
+                        .identities
+                        .get(&next)
+                        .ok_or("missing next fixture row")?
+                        .row,
+                },
+                None => Op::Append {
+                    parent: Self::list()?,
+                    child: id,
+                },
+            });
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, ops: Vec<tansy_core::Op>) -> Result<Duration> {
+        self.window.handle().submit(tansy_core::Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops,
+        })?;
+        frame(&mut self.window)
+    }
+
+    fn settle(&mut self) -> Result<()> {
+        for _ in 0..MAX_SETTLE_FRAMES {
+            if self.window.next_frame() == 0 {
+                return Ok(());
+            }
+        }
+        Err("focus fixture did not settle".into())
+    }
+
+    fn offset(&mut self) -> Result<f64> {
+        let offset = self
+            .window
+            .precise_scroll_offset(Self::list()?)
+            .ok_or("no focus list offset")?;
+        Ok(if self.shape.horizontal {
+            offset.x
+        } else {
+            offset.y
+        })
+    }
+
+    fn scroll_to(&mut self, offset: f64) -> Result<()> {
+        let delta = offset - self.offset()?;
+        // Fixture offsets are exact integer points inside the f32 exact range.
+        #[allow(clippy::cast_possible_truncation)] // Exact integer deltas below 2^24.
+        let delta = delta as f32;
+        let horizontal = self.shape.horizontal;
+        let list = Self::list()?;
+        input_frame(&mut self.window, |window| {
+            window.scroll_node(
+                list,
+                if horizontal { -delta } else { 0.0 },
+                if horizontal { 0.0 } else { -delta },
+            );
+        })?;
+        self.settle()
+    }
+
+    fn focus(&mut self, row: u32) -> Result<Duration> {
+        let target = self.target(row)?;
+        let before = self.window.frames();
+        let selections = self.window.sticky_work().selections;
+        let elapsed = self.window.timed_focus_reveal(target);
+        if self.window.frames() <= before {
+            return Err(
+                format!("focus reveal drew {} frames", self.window.frames() - before).into(),
+            );
+        }
+        let work = self.window.sticky_work();
+        self.max_frame_selections = self.max_frame_selections.max(work.selections - selections);
+        let events = self.window.take_events();
+        if !events
+            .iter()
+            .any(|event| event.node == target && event.kind == tansy_core::EventKind::Focus)
+        {
+            return Err(format!("focus request did not land on row {row}: {events:?}").into());
+        }
+        Ok(elapsed)
+    }
+
+    fn key(&mut self, reverse: bool) -> Result<FocusKeySample> {
+        let modifiers = tansy_core::Modifiers {
+            shift: reverse,
+            ..Default::default()
+        };
+        let before = self.window.frames();
+        let start = Instant::now();
+        let dispatch = self.window.timed_key_down("tab", modifiers);
+        let whole = start.elapsed();
+        if self.window.frames() <= before {
+            return Err(format!("Tab drew {} frames", self.window.frames() - before).into());
+        }
+        self.max_key_frames = self.max_key_frames.max(self.window.frames() - before);
+        Ok(FocusKeySample { dispatch, whole })
+    }
+}
+
+struct FocusKeySample {
+    dispatch: Duration,
+    whole: Duration,
+}
+
+fn sticky_focus_adjacent(
+    bench: &mut StickyFocusBench,
+    metrics: &mut WindowedMetrics,
+) -> Result<()> {
+    use tansy_core::EventKind;
+    bench.focus(bench.header + 31)?;
+    let sample = bench.key(false)?;
+    metrics.push("adjacent_key", sample.whole);
+    metrics.push("adjacent_dispatch", sample.dispatch);
+    let target = bench.target(bench.header + 32)?;
+    let events = bench.window.take_events();
+    if !events
+        .iter()
+        .any(|event| event.node == target && event.kind == EventKind::Focus)
+        || events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::ListRange(_)))
+    {
+        return Err(format!("adjacent Tab did not land without a request: {events:?}").into());
+    }
+    Ok(())
+}
+
+fn sticky_focus_gap(
+    bench: &mut StickyFocusBench,
+    reverse: bool,
+    metrics: &mut WindowedMetrics,
+) -> Result<()> {
+    use tansy_core::EventKind;
+    let source = if reverse {
+        bench.header + 30
+    } else {
+        bench.header
+    };
+    let destination = if reverse { source - 1 } else { source + 1 };
+    bench.focus(source)?;
+    // Metadata-free focus naturally reveals the far pin. Restore the same scroll
+    // geometry as sticky without changing focus before timing its gap traversal.
+    if !reverse && !bench.sticky {
+        bench.scroll_to(f64::from(bench.header + 30) * 20.0)?;
+        bench.window.take_events();
+    }
+    let sample = bench.key(reverse)?;
+    let label = if reverse {
+        "reverse_gap_key"
+    } else {
+        "forward_gap_key"
+    };
+    metrics.push(label, sample.whole);
+    metrics.push(
+        if reverse {
+            "reverse_gap_dispatch"
+        } else {
+            "forward_gap_dispatch"
+        },
+        sample.dispatch,
+    );
+    let events = bench.window.take_events();
+    let ranges: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event.kind {
+            EventKind::ListRange(range) => Some(range),
+            _ => None,
+        })
+        .collect();
+    let [range] = ranges.as_slice() else {
+        return Err(format!("gap must post exactly one request: {events:?}").into());
+    };
+    if range.start() > destination
+        || range.end() <= destination
+        || events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Focus | EventKind::Blur))
+    {
+        return Err(format!("gap failed to wait for row {destination}: {events:?}").into());
+    }
+    sticky_focus_repeats(bench, source, reverse)?;
+    let rows: Vec<_> = (range.start()..range.end()).collect();
+    let mut ops = Vec::new();
+    bench.add_rows(&rows, &mut ops)?;
+    ops.push(bench.declaration(false)?);
+    metrics.push(
+        if reverse {
+            "reverse_gap_landing"
+        } else {
+            "forward_gap_landing"
+        },
+        bench.commit(ops)?,
+    );
+    let landed = bench.window.take_events();
+    let target = bench.target(destination)?;
+    if !landed
+        .iter()
+        .any(|event| event.node == target && event.kind == EventKind::Focus)
+        || landed
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::ListRange(_)))
+    {
+        return Err(format!("mount did not land once without another range: {landed:?}").into());
+    }
+    bench.window.key(
+        "tab",
+        tansy_core::Modifiers {
+            shift: reverse,
+            ..Default::default()
+        },
+        false,
+        false,
+    );
+    let source_id = bench.target(source)?;
+    if !bench
+        .window
+        .take_events()
+        .iter()
+        .any(|event| event.node == source_id && matches!(event.kind, EventKind::KeyUp { .. }))
+    {
+        return Err("gap key-up lost original target".into());
+    }
+    metrics.stats.posts += 1;
+    metrics.stats.answers += 1;
+    Ok(())
+}
+
+fn sticky_focus_repeats(bench: &mut StickyFocusBench, source: u32, reverse: bool) -> Result<()> {
+    use tansy_core::{EventKind, Modifiers};
+    let modifiers = Modifiers {
+        shift: reverse,
+        ..Default::default()
+    };
+    for _ in 0..3 {
+        let before = bench.window.frames();
+        bench.window.key("tab", modifiers, true, true);
+        let repeated = bench.window.take_events();
+        let source_id = bench.target(source)?;
+        if bench.window.frames() <= before
+            || !repeated.iter().any(|event| {
+                event.node == source_id && matches!(event.kind, EventKind::KeyDown { .. })
+            })
+            || repeated.iter().any(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::ListRange(_) | EventKind::Focus | EventKind::Blur
+                )
+            })
+        {
+            return Err(format!("repeat Tab did not stay consumed: {repeated:?}").into());
+        }
+    }
+    Ok(())
+}
+
+fn sticky_focus_reveals(bench: &mut StickyFocusBench, metrics: &mut WindowedMetrics) -> Result<()> {
+    bench.scroll_to(f64::from(bench.header + 31) * 20.0 + 10.0)?;
+    bench.window.take_events();
+    let elapsed = bench.focus(bench.header + 31)?;
+    metrics.push("reveal_covered", elapsed);
+    let expected = f64::from(bench.header + 31) * 20.0 - if bench.sticky { 20.0 } else { 0.0 };
+    if (bench.offset()? - expected).abs() > 0.01 {
+        return Err(format!(
+            "covered reveal offset {}, expected {expected}",
+            bench.offset()?
+        )
+        .into());
+    }
+    let elapsed = bench.focus(bench.header + 101)?;
+    metrics.push("reveal_boundary", elapsed);
+    let bounds = bench
+        .window
+        .painted_bounds(bench.target(bench.header + 101)?)
+        .ok_or("boundary target was not painted")?;
+    let start = if bench.shape.horizontal {
+        bounds.x
+    } else {
+        bounds.y
+    };
+    let length = if bench.shape.horizontal {
+        bounds.width
+    } else {
+        bounds.height
+    };
+    if start < 20.0 || start + length > 100.0 {
+        return Err(format!("boundary reveal is outside usable viewport: {bounds:?}").into());
+    }
+    bench.scroll_to(f64::from(bench.header + 130) * 20.0)?;
+    bench.window.take_events();
+    let before = bench.offset()?;
+    let elapsed = bench.focus(bench.header + 100)?;
+    metrics.push("reveal_header", elapsed);
+    if bench.sticky && (bench.offset()? - before).abs() > 0.01 {
+        return Err("focus inside pinned header changed offset".into());
+    }
+    Ok(())
+}
+
+fn sticky_focus_samples(shape: StickyShape, sticky: bool) -> Result<WindowedMetrics> {
+    let mut kept = WindowedMetrics::default();
+    let mut max_selections = 0;
+    let mut max_key_frames = 0;
+    for sample in 0..16 {
+        let mut metrics = WindowedMetrics::default();
+        let mut bench = StickyFocusBench::new(shape, sticky, false)?;
+        sticky_focus_adjacent(&mut bench, &mut metrics)?;
+        max_key_frames = max_key_frames.max(bench.max_key_frames);
+        // Independent surfaces prevent a previous gap answer from filling this gap.
+        for reverse in [false, true] {
+            let mut bench = StickyFocusBench::new(shape, sticky, false)?;
+            sticky_focus_gap(&mut bench, reverse, &mut metrics)?;
+            max_key_frames = max_key_frames.max(bench.max_key_frames);
+        }
+        let mut bench = StickyFocusBench::new(shape, sticky, true)?;
+        sticky_focus_reveals(&mut bench, &mut metrics)?;
+        max_selections = max_selections.max(bench.max_frame_selections);
+        if sample >= 4 {
+            for (metric, values) in metrics.times {
+                for value in values {
+                    kept.push(metric, value);
+                }
+            }
+            kept.stats.posts += metrics.stats.posts;
+            kept.stats.answers += metrics.stats.answers;
+        }
+    }
+    kept.extra = format!(
+        "requests={} answers={} consumed_repeats={} max_reveal_frame_selections={max_selections} max_key_frames={max_key_frames}",
+        kept.stats.posts,
+        kept.stats.answers,
+        kept.stats.answers * 3
+    );
+    Ok(kept)
+}
+
+fn report_sticky_focus() -> Result<()> {
+    println!("focus,round,rows,measured,horizontal,sticky,metric,median_ms,p95_ms,samples");
+    for rows in WINDOWED_ROWS {
+        for measured in [false, true] {
+            for horizontal in [false, true] {
+                if horizontal && rows != 10_000 {
+                    continue;
+                }
+                let shape = StickyShape {
+                    rows,
+                    measured,
+                    horizontal,
+                    variant: "ordinary",
+                    scale: 1,
+                };
+                for round in 0..4 {
+                    let load = std::process::Command::new("sysctl")
+                        .args(["-n", "vm.loadavg"])
+                        .output()?;
+                    if !load.status.success() {
+                        return Err("sysctl vm.loadavg failed".into());
+                    }
+                    println!(
+                        "focus_load,{round},{rows},{measured},{horizontal},{}",
+                        String::from_utf8(load.stdout)?.trim()
+                    );
+                    for sticky in if round % 2 == 0 {
+                        [false, true]
+                    } else {
+                        [true, false]
+                    } {
+                        let mut metrics = sticky_focus_samples(shape, sticky)?;
+                        for (metric, samples) in &mut metrics.times {
+                            let (median, p95) = quantiles(samples)?;
+                            println!(
+                                "focus,{round},{rows},{measured},{horizontal},{sticky},{metric},{median:.6},{p95:.6},{}",
+                                samples.len()
+                            );
+                        }
+                        println!(
+                            "focus_counters,{round},{rows},{measured},{horizontal},{sticky},{}",
+                            metrics.extra
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod sticky_focus_benchmark_tests {
+    use super::*;
+
+    #[test]
+    fn rejected_focus_probe_does_not_force_a_frame() -> Result<()> {
+        let mut window = Headless::new()?;
+        let before = window.frames();
+        window.timed_focus_reveal(tansy_core::NodeId::new(999_999)?);
+        assert_eq!(window.frames(), before);
+        assert!(window.take_events().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn production_tab_waits_for_each_gap_and_reveals_under_headers() -> Result<()> {
+        for measured in [false, true] {
+            for horizontal in [false, true] {
+                for sticky in [false, true] {
+                    let shape = StickyShape {
+                        rows: 10_000,
+                        measured,
+                        horizontal,
+                        variant: "ordinary",
+                        scale: 1,
+                    };
+                    let metrics = sticky_focus_samples(shape, sticky)?;
+                    assert_eq!(metrics.stats.posts, 24);
+                    assert_eq!(metrics.stats.answers, 24);
+                }
+            }
         }
         Ok(())
     }
