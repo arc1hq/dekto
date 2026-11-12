@@ -2242,11 +2242,28 @@ impl Renderer {
                 .is_some_and(|placed| placed.inputs == inputs)
         {
             #[cfg(test)]
-            {
-                self.placements.skipped += 1;
-            }
+            self.verify_skipped_placement(tree, slot, geometry, window);
             return;
         }
+        self.place_fixed_rows(tree, slot, geometry, scale, window);
+    }
+
+    /// Executes fixed placement without consulting the memo, so test builds can
+    /// replay a skipped placement through exactly the same path.
+    fn place_fixed_rows(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        scale: f32,
+        window: &Window,
+    ) {
+        let id = self.nodes.get(slot).id;
+        let offset = main_axis(self.list_offset(id), geometry.axis);
+        let sticky = self
+            .list_indices
+            .get(&id)
+            .is_some_and(|index| index.sticky.is_some());
         let desired = if sticky {
             let mut visible_geometry = geometry;
             visible_geometry.overscan = 0.0;
@@ -3186,14 +3203,22 @@ impl Renderer {
                     .collect::<Vec<_>>(),
                 renderer.row_work.admitted.get(&id).map(HashSet::len),
                 renderer.measurement_pending,
+                renderer
+                    .list_indices
+                    .get(&id)
+                    .and_then(RowIndex::sticky_placement),
             )
         };
         let before = snapshot(self);
         // Release builds run nothing here, so the memo they keep is the one restored
         // below once the run is shown to have changed nothing.
         let memo = self.placements.placed.clone();
+        let enclosing = self.placements.enclosing.clone();
+        let counters = self.counters;
         let offset = main_axis(self.list_offset(id), geometry.axis);
-        if self.windowed_lists.contains_key(&id) {
+        if !geometry.estimated {
+            self.place_fixed_rows(tree, slot, geometry, window.scale_factor(), window);
+        } else if self.windowed_lists.contains_key(&id) {
             self.place_windowed_rows(tree, slot, geometry, offset, window);
         } else {
             self.place_window_rows(tree, slot, geometry, offset, window);
@@ -3203,6 +3228,8 @@ impl Renderer {
             "a skipped placement must be a no-op"
         );
         self.placements.placed = memo;
+        self.placements.enclosing = enclosing;
+        self.counters = counters;
         self.placements.skipped += 1;
     }
 
@@ -6661,6 +6688,128 @@ mod placement_memo_tests {
             cx.update(|_, cx| assert!(!entity.read(cx).renderer.measurement_pending));
             Ok(())
         })
+    }
+
+    fn fixed_sticky_list(windowed: bool) -> Vec<Op> {
+        let mut ops = measured_list(FIRST_LIST, container(), windowed, None);
+        for operation in &mut ops {
+            if let Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } = operation
+                && *node == id(FIRST_LIST)
+            {
+                let config = props
+                    .list
+                    .as_mut()
+                    .unwrap_or_else(|| unreachable!("test list"));
+                config.extent = ListExtent::Fixed(
+                    tansy_core::ItemExtent::new(20.0)
+                        .unwrap_or_else(|_| unreachable!("test extent")),
+                );
+                config.row_metadata = ListMetadata::new(&[tansy_core::ListRowMetadata::new(
+                    0,
+                    tansy_core::ListRowKind::Header,
+                    true,
+                )
+                .unwrap_or_else(|_| unreachable!("test header"))])
+                .unwrap_or_else(|_| unreachable!("test metadata"));
+            }
+        }
+        ops
+    }
+
+    #[test]
+    fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
+        for windowed in [false, true] {
+            with_surface(fixed_sticky_list(windowed), |cx, entity| {
+                cx.update(|window, cx| {
+                    entity.update(cx, |surface, _| {
+                        let renderer = &mut surface.renderer;
+                        let slot = renderer
+                            .nodes
+                            .slot(id(FIRST_LIST))
+                            .unwrap_or_else(|| unreachable!("test list"));
+                        let geometry =
+                            renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                        let counters = renderer.counters;
+                        let skipped = renderer.placements.skipped;
+                        renderer.layout_fixed_list(
+                            &surface.tree,
+                            slot,
+                            geometry,
+                            window.scale_factor(),
+                            window,
+                        );
+                        assert_eq!(renderer.placements.skipped, skipped + 1);
+                        assert_eq!(
+                            renderer.counters, counters,
+                            "verification restores work counters"
+                        );
+                        let row = *renderer
+                            .nodes
+                            .get(slot)
+                            .children
+                            .first()
+                            .unwrap_or_else(|| unreachable!("test list has rows"));
+                        let before = renderer
+                            .layout
+                            .forced_row_bounds(renderer.nodes.get(row).layout);
+                        let mut resized = geometry;
+                        resized.placement.width += 10.0;
+                        renderer.layout_fixed_list(
+                            &surface.tree,
+                            slot,
+                            resized,
+                            window.scale_factor(),
+                            window,
+                        );
+                        assert_eq!(
+                            renderer.placements.skipped,
+                            skipped + 1,
+                            "cross size is part of the key"
+                        );
+                        assert_ne!(
+                            before,
+                            renderer
+                                .layout
+                                .forced_row_bounds(renderer.nodes.get(row).layout)
+                        );
+                    });
+                });
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[should_panic(expected = "a skipped placement must be a no-op")]
+    fn fixed_skip_is_verified_in_tests() {
+        let result = with_surface(fixed_sticky_list(false), |cx, entity| {
+            cx.update(|window, cx| {
+                entity.update(cx, |surface, _| {
+                    let renderer = &mut surface.renderer;
+                    let slot = renderer
+                        .nodes
+                        .slot(id(FIRST_LIST))
+                        .unwrap_or_else(|| unreachable!("test list"));
+                    let geometry =
+                        renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                    // A stale entry must not silently leave the list without its rows.
+                    renderer.nodes.get_mut(slot).children.clear();
+                    renderer.layout_fixed_list(
+                        &surface.tree,
+                        slot,
+                        geometry,
+                        window.scale_factor(),
+                        window,
+                    );
+                });
+            });
+            Ok(())
+        });
+        assert!(result.is_ok());
     }
 
     #[test]

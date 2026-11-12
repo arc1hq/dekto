@@ -1164,10 +1164,13 @@ pass, so inside a pass that state changes only through these events:
   may run after a moved row's former parent is retired, so no parent chain is read
   there. Entries stay readable after a pass ends and the next pass clears them.
 
-Sibling lists therefore skip each other's later phases. The windowed skip path now
-runs the same test-build check as the mounted path: it places anyway, asserts that
-nothing changed, and restores the memo so that test builds skip exactly as release
-builds do. The fixed sticky skip in `layout_fixed_list` still has no such check.
+Sibling lists therefore skip each other's later phases. All three placement-memo
+skip paths (mounted measured, windowed measured and fixed sticky) replay placement
+in test builds and assert that children, forced row bounds, admission, pending
+measurement and sticky placement remain unchanged. The replay restores the memo,
+its enclosing-list cache and work counters, so verification does not change later
+skips or reported work. This verification is compiled only under `cfg(test)`; release
+builds return immediately on a memo hit.
 
 **Release A/B (base d316eac, 4 alternating rounds, high machine load).**
 `two_windowed_lists` at 10k rows went from 0.100 to 0.072 ms for `mount_frame`
