@@ -1,0 +1,114 @@
+{
+  "scenario": "modal-open",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "page"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 21,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255]
+              },
+              "accessibility": {
+                "role": "dialog",
+                "label": "A"
+              },
+              "layer": {
+                "modal": {
+                  "animation": "fade",
+                  "open": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "a"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65539
+        }
+      ]
+    }
+  ]
+}

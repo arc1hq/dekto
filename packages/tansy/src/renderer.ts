@@ -8,6 +8,7 @@ import { fatalMessage } from "./fatal.js";
 import type { FocusProps } from "./focus-props.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
+import { type RootPortal, RootPortalContext } from "./modal.js";
 import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import { type ChangeTextEvent, PROTOCOL_VERSION } from "./protocol.js";
 import type { ChildNode, Node, RootNode } from "./shadow-tree.js";
@@ -275,6 +276,9 @@ function session(host: Host) {
         event.kind !== "change_text" &&
         event.kind !== "value_change" &&
         event.kind !== "list_range" &&
+        // A closing layer must still be removed when it is hidden, or it would stay
+        // mounted with nothing left to dismiss it.
+        event.kind !== "dismiss" &&
         hiddenTarget(instance)
       )
         return;
@@ -383,6 +387,15 @@ function session(host: Host) {
         case "submit":
           if (instance.type === "TextInput") handler = props.onSubmit;
           break;
+        case "request_close":
+          handler = props.onRequestClose;
+          break;
+        case "show":
+          handler = props.onShow;
+          break;
+        case "dismiss":
+          handler = props.onDismiss;
+          break;
         case "focus":
           handler = props.onFocus;
           break;
@@ -423,6 +436,8 @@ function session(host: Host) {
       first: null,
       last: null,
     };
+    const portal: RootPortal = (children) =>
+      reconciler.createPortal(children, container, null);
     const report = (error: unknown, info: unknown) => {
       // Before logging: under heap exhaustion the log itself may fail to allocate.
       host.caught(error);
@@ -443,7 +458,12 @@ function session(host: Host) {
     return {
       render(element: ReactNode): void {
         if (stopped) throw new Error("Tansy session stopped; restart runtime");
-        reconciler.updateContainer(element, root, null, null);
+        reconciler.updateContainer(
+          createElement(RootPortalContext.Provider, { value: portal }, element),
+          root,
+          null,
+          null,
+        );
       },
       unmount(): void {
         this.render(null);

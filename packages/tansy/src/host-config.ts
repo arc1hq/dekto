@@ -33,7 +33,9 @@ export function createHostConfig(
     warnsIfNotActing: false,
     supportsMicrotasks: true,
     getRootHostContext: () => "Root",
-    getChildHostContext: (_context: string, type: string) => type,
+    // Children of a layer report the public component name in their errors.
+    getChildHostContext: (_context: string, type: string) =>
+      type === "Layer" ? "Modal" : type,
     getPublicInstance: () => null,
     createInstance: (
       type: string,
@@ -41,6 +43,21 @@ export function createHostConfig(
       _root: RootNode,
       context: string,
     ) => {
+      if (type === "Layer") {
+        // Only a portal into the root container (Modal's) has the root context;
+        // native would reject the batch with `child_kind` anyway.
+        if (context !== "Root")
+          throw new TypeError(
+            "Layer must be a direct child of a root; render a Modal instead",
+          );
+        if (props.layer === undefined)
+          throw new TypeError("Layer needs a layer declaration");
+        return makeElement("View", props);
+      }
+      if (props.layer !== undefined)
+        throw new TypeError(
+          `${type} cannot carry layer; render a Modal instead`,
+        );
       if (
         type !== "View" &&
         type !== "Text" &&

@@ -61,7 +61,7 @@ Audited the installed development and production bundles. Both read the same 165
 | `findFiberRoot`                                  | Disabled: undefined; guarded family or unused compatibility property                           |
 | `flushHydrationEvents`                           | Disabled: undefined; guarded family or unused compatibility property                           |
 | `getBoundingRect`                                | Disabled: undefined; guarded family or unused compatibility property                           |
-| `getChildHostContext`                            | Implemented: getChildHostContext: (_context: string, type: string) => type,                    |
+| `getChildHostContext`                            | Implemented: getChildHostContext: (_context: string, type: string) =>                          |
 | `getCurrentGestureOffset`                        | Disabled: undefined; guarded family or unused compatibility property                           |
 | `getCurrentUpdatePriority`                       | Implemented: getCurrentUpdatePriority: () => priority.current,                                 |
 | `getFirstHydratableChild`                        | Disabled: undefined; guarded family or unused compatibility property                           |

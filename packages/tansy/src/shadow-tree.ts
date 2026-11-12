@@ -8,6 +8,7 @@ import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
   Accessibility,
   ChangeTextEvent,
+  Layer,
   ListConfig,
   ListRun,
   Scroll,
@@ -60,6 +61,21 @@ export interface HostProps
    * continuous priority, including while the View or an ancestor is hidden.
    */
   onListRange?: (request: ListRangeRequest) => void;
+  /**
+   * Set only by Modal on its internal `Layer` host element, which must be a direct
+   * child of a root; any other host element carrying it is rejected.
+   */
+  layer?: Layer;
+  /** Set by Modal on its layer: called on a native `request_close`. */
+  onRequestClose?: () => void;
+  /** Set by Modal on its layer: called on a native `show`. */
+  onShow?: () => void;
+  /**
+   * Set by Modal on its layer: called on a native `dismiss`, even while the layer is
+   * hidden. It removes a closing layer, and Modal's own `onDismiss` runs after that
+   * removal commits; a modal that is visible again keeps its layer.
+   */
+  onDismiss?: () => void;
   defaultValue?: string;
   /** Controlled text; its presence on mount fixes the input's mode. */
   value?: string;

@@ -25,6 +25,12 @@ declare module "react-reconciler" {
       callback: null,
     ): void;
     flushSyncFromReconciler<T>(callback: () => T): T;
+    createPortal(
+      children: ReactNode,
+      container: unknown,
+      implementation: null,
+      key?: string | null,
+    ): ReactNode;
     flushPassiveEffects(): boolean;
   }
   export default function reconciler(

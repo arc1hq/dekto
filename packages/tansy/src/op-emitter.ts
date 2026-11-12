@@ -313,6 +313,16 @@ export function createEmitter(
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
           props.list = current.props.list;
+        if (current.type === "View" && current.props.layer) {
+          props.layer = current.props.layer;
+          if (
+            process.env.NODE_ENV !== "production" &&
+            !current.accessibility?.label
+          )
+            console.warn(
+              "Modal: set accessibilityLabel so assistive technology can name the dialog",
+            );
+        }
         const scroll = current.props.scroll ?? "none";
         if (current.type === "View" && scroll !== "none") props.scroll = scroll;
       }
@@ -467,6 +477,15 @@ export function createEmitter(
     if (instance.type === "Text" && props.scroll !== undefined)
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
+    // Only the internal Layer host type carries a layer, and React never changes a
+    // fiber's host type in place.
+    if ((props.layer === undefined) !== (instance.props.layer === undefined))
+      throw new TypeError(
+        `${instance.type} cannot carry layer; render a Modal instead`,
+      );
+    const layerChanged =
+      props.layer?.modal.animation !== instance.props.layer?.modal.animation ||
+      props.layer?.modal.open !== instance.props.layer?.modal.open;
     const baseChanged = instance.props.style !== props.style;
     const style = baseChanged
       ? normalizeStyle(props.style, instance.type)
@@ -652,6 +671,7 @@ export function createEmitter(
         hiddenChanged ||
         scrollChanged ||
         listChanged ||
+        layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
     ) {
@@ -675,6 +695,7 @@ export function createEmitter(
       if (hiddenChanged)
         patch.hidden = { set: instance.hidden || Boolean(props.hidden) };
       if (listChanged) patch.list = list ? { set: list } : "reset";
+      if (layerChanged && props.layer) patch.layer = { set: props.layer };
       if (scrollChanged)
         patch.scroll = scroll === "none" ? "reset" : { set: scroll };
       if (accessibilityChanged)
