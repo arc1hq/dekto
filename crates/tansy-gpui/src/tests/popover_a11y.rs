@@ -1,0 +1,586 @@
+//! Popover publication through the production surface: implicit roles, placed bounds,
+//! background omission and snapshot invalidation (MENU-S7).
+use super::{fixtures::*, *};
+use crate::retained::a11y::{AccessibilityAction, ActionTarget, SharedSnapshot};
+use gpui::accesskit::{self, Action, Role, TreeId};
+use std::time::Duration;
+use tansy_core::{
+    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, Checked, Edges,
+    Finite, Layer, LayerAnimation, ModalLayer, NodeId, PopoverAlign, PopoverAnchor,
+    PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide,
+};
+
+// Creation order: core requires every new ID to exceed the last one.
+const DIALOG: u64 = 65_536;
+const TRIGGER: u64 = 65_537;
+const MENU: u64 = 65_538;
+const ITEM: u64 = 65_539;
+const CHECKBOX: u64 = 65_540;
+const RADIO: u64 = 65_541;
+
+fn declaration(navigation: PopoverNavigation, anchor: NodeId) -> PopoverLayer {
+    PopoverLayer {
+        anchor: PopoverAnchor::Node(anchor),
+        side: PopoverSide::Bottom,
+        align: PopoverAlign::Start,
+        offset: NonNegative::ZERO,
+        match_width: false,
+        navigation,
+        initial_focus: PopoverInitialFocus::First,
+    }
+}
+
+fn popover(
+    navigation: PopoverNavigation,
+    anchor: u64,
+    accessibility: Option<Accessibility>,
+) -> Props {
+    Props {
+        layer: Some(Box::new(Layer::Popover(declaration(
+            navigation,
+            id(anchor),
+        )))),
+        style: sized(100.0, 80.0).into(),
+        accessibility: accessibility.map(Box::new),
+        ..Props::default()
+    }
+}
+
+fn labelled(label: &str) -> Result<Accessibility, Box<dyn Error>> {
+    Ok(Accessibility {
+        label: AccessibilityText::new(label.into())?,
+        ..Accessibility::default()
+    })
+}
+
+fn item(
+    role: AccessibilityRole,
+    label: &str,
+    state: AccessibilityState,
+) -> Result<Props, Box<dyn Error>> {
+    Ok(Props {
+        focusable: true,
+        press: true,
+        style: sized(100.0, 20.0).into(),
+        accessibility: Some(Box::new(Accessibility {
+            role: Some(role),
+            state,
+            ..labelled(label)?
+        })),
+        ..Props::default()
+    })
+}
+
+fn control(margin: [f64; 4]) -> Result<Props, Box<dyn Error>> {
+    let [top, right, bottom, left] = margin;
+    Ok(Props {
+        focusable: true,
+        press: true,
+        style: Style {
+            margin: Some(Edges::from([
+                Finite::new(top)?,
+                Finite::new(right)?,
+                Finite::new(bottom)?,
+                Finite::new(left)?,
+            ])),
+            ..sized(40.0, 30.0)
+        }
+        .into(),
+        ..Props::default()
+    })
+}
+
+fn modal(animation: LayerAnimation) -> Props {
+    Props {
+        layer: Some(Box::new(Layer::Modal(ModalLayer {
+            animation,
+            open: true,
+        }))),
+        ..Props::default()
+    }
+}
+
+/// A trigger at the top-left and a `"menu"` popover anchored to it holding a menu
+/// item, a checked menu checkbox and an unchecked, disabled menu radio.
+fn menu_ops() -> Result<Vec<Op>, Box<dyn Error>> {
+    Ok(vec![
+        view(TRIGGER, control([0.0; 4])?),
+        append(0, TRIGGER),
+        view(
+            MENU,
+            popover(PopoverNavigation::Menu, TRIGGER, Some(labelled("File")?)),
+        ),
+        append(0, MENU),
+        view(
+            ITEM,
+            item(
+                AccessibilityRole::MenuItem,
+                "Open",
+                AccessibilityState::default(),
+            )?,
+        ),
+        append(MENU, ITEM),
+        view(
+            CHECKBOX,
+            item(
+                AccessibilityRole::MenuItemCheckBox,
+                "Word wrap",
+                AccessibilityState {
+                    checked: Some(Checked::True),
+                    ..AccessibilityState::default()
+                },
+            )?,
+        ),
+        append(MENU, CHECKBOX),
+        view(
+            RADIO,
+            item(
+                AccessibilityRole::MenuItemRadio,
+                "Tabs",
+                AccessibilityState {
+                    checked: Some(Checked::False),
+                    disabled: true,
+                    ..AccessibilityState::default()
+                },
+            )?,
+        ),
+        append(MENU, RADIO),
+    ])
+}
+
+fn close(node: u64) -> Vec<Op> {
+    vec![
+        Op::Remove {
+            parent: id(0),
+            child: id(node),
+        },
+        Op::Destroy { id: id(node) },
+    ]
+}
+
+fn viewport(cx: &mut gpui::VisualTestContext) -> Bounds<gpui::Pixels> {
+    cx.update(|window, _| Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()))
+}
+
+fn consumer(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+) -> accesskit_consumer::Tree {
+    let viewport = viewport(cx);
+    let update = cx.update(|window, cx| {
+        let surface = entity.read(cx);
+        surface
+            .renderer
+            .accessibility_update(&surface.tree, viewport, window.scale_factor())
+    });
+    accesskit_consumer::Tree::new(update, true)
+}
+
+fn published(
+    consumer: &accesskit_consumer::Tree,
+    node: u64,
+) -> Option<accesskit_consumer::Node<'_>> {
+    consumer
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(node), TreeId::ROOT)
+}
+
+fn window(cx: &mut gpui::VisualTestContext) -> (f64, f64, f32) {
+    cx.update(|window, _| {
+        let size = window.viewport_size();
+        (
+            f64::from(f32::from(size.width)),
+            f64::from(f32::from(size.height)),
+            window.scale_factor(),
+        )
+    })
+}
+
+/// The physical box paint drew `node` at, as the snapshot publishes boxes.
+fn painted_rect(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    node: u64,
+    scale: f32,
+) -> Result<accesskit::Rect, Box<dyn Error>> {
+    let painted = painted(cx, entity, id(node)).ok_or("painted")?;
+    let edge = |value: gpui::Pixels| f64::from(f32::from(value) * scale);
+    Ok(accesskit::Rect {
+        x0: edge(painted.left()),
+        y0: edge(painted.top()),
+        x1: edge(painted.right()),
+        y1: edge(painted.bottom()),
+    })
+}
+
+#[test]
+fn open_menu_publishes_only_itself_with_item_roles_and_checked_then_closing_restores_trigger()
+-> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(cx, &entity, menu_ops()?)?;
+    let tree = consumer(cx, &entity);
+    assert!(
+        published(&tree, TRIGGER).is_none(),
+        "the trigger is behind its menu"
+    );
+    let menu = published(&tree, MENU).ok_or("menu")?;
+    assert_eq!(menu.role(), Role::Menu);
+    assert!(!menu.data().is_modal(), "a menu is not a modal dialog");
+    assert_eq!(menu.label().as_deref(), Some("File"));
+    for (node, role, toggled, disabled) in [
+        (ITEM, Role::MenuItem, None, false),
+        (
+            CHECKBOX,
+            Role::MenuItemCheckBox,
+            Some(accesskit::Toggled::True),
+            false,
+        ),
+        (
+            RADIO,
+            Role::MenuItemRadio,
+            Some(accesskit::Toggled::False),
+            true,
+        ),
+    ] {
+        let published = published(&tree, node).ok_or("menu item")?;
+        assert_eq!(published.role(), role);
+        assert_eq!(published.toggled(), toggled);
+        assert_eq!(published.is_disabled(), disabled);
+        assert_eq!(
+            published.parent().map(|parent| parent.locate().0.0),
+            Some(MENU)
+        );
+    }
+    commit(cx, &entity, close(MENU))?;
+    let tree = consumer(cx, &entity);
+    assert!(published(&tree, MENU).is_none());
+    assert!(published(&tree, ITEM).is_none());
+    assert_eq!(
+        published(&tree, TRIGGER).ok_or("trigger is back")?.role(),
+        Role::Button
+    );
+    Ok(())
+}
+
+#[test]
+fn declared_role_wins_and_a_tab_popover_is_a_non_modal_dialog() -> TestResult {
+    for (navigation, declared, expected) in [
+        (PopoverNavigation::Tab, None, Role::Dialog),
+        (
+            PopoverNavigation::Menu,
+            Some(AccessibilityRole::List),
+            Role::List,
+        ),
+        (
+            PopoverNavigation::Tab,
+            Some(AccessibilityRole::Menu),
+            Role::Menu,
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let accessibility = Accessibility {
+            role: declared,
+            ..labelled("Options")?
+        };
+        commit(
+            cx,
+            &entity,
+            vec![
+                view(TRIGGER, control([0.0; 4])?),
+                append(0, TRIGGER),
+                view(MENU, popover(navigation, TRIGGER, Some(accessibility))),
+                append(0, MENU),
+            ],
+        )?;
+        let tree = consumer(cx, &entity);
+        let layer = published(&tree, MENU).ok_or("popover")?;
+        assert_eq!(layer.role(), expected);
+        assert!(!layer.data().is_modal());
+        assert_eq!(layer.label().as_deref(), Some("Options"));
+        assert!(published(&tree, TRIGGER).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn bounds_equal_the_placed_box_after_a_flip_and_after_a_snap() -> TestResult {
+    // Near the bottom edge the menu flips above its anchor; near the right edge it
+    // keeps its side and snaps left.
+    for flipped in [true, false] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let (width, height, scale) = window(cx);
+        let margin = if flipped {
+            [height - 40.0, 0.0, 0.0, 10.0]
+        } else {
+            [10.0, 0.0, 0.0, width - 50.0]
+        };
+        let mut ops = vec![view(TRIGGER, control(margin)?), append(0, TRIGGER)];
+        ops.extend(menu_ops()?.into_iter().skip(2));
+        commit(cx, &entity, ops)?;
+        let anchor = painted(cx, &entity, id(TRIGGER)).ok_or("anchor")?;
+        let menu = painted(cx, &entity, id(MENU)).ok_or("menu")?;
+        if flipped {
+            assert_eq!(menu.bottom(), anchor.top(), "flipped above the anchor");
+        } else {
+            assert_eq!(menu.top(), anchor.bottom(), "kept the bottom side");
+            assert_eq!(menu.right(), viewport(cx).right(), "snapped left");
+        }
+        let tree = consumer(cx, &entity);
+        for node in [MENU, CHECKBOX] {
+            assert_eq!(
+                published(&tree, node).ok_or("placed node")?.data().bounds(),
+                Some(painted_rect(cx, &entity, node, scale)?),
+                "{node} publishes where paint drew it"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_popover_over_a_modal_publishes_only_the_popover() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut ops = vec![view(DIALOG, modal(LayerAnimation::None)), append(0, DIALOG)];
+    ops.extend(menu_ops()?);
+    commit(cx, &entity, ops)?;
+    let tree = consumer(cx, &entity);
+    assert!(published(&tree, DIALOG).is_none());
+    assert!(published(&tree, TRIGGER).is_none());
+    assert_eq!(published(&tree, MENU).ok_or("menu")?.role(), Role::Menu);
+    assert_eq!(
+        tree.state()
+            .root()
+            .children()
+            .map(|node| node.locate().0.0)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_menu_opened_from_a_dialog_hides_the_dialog_until_it_closes() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    // The trigger lives in the dialog; the menu paints above the dialog.
+    let mut ops = vec![
+        view(DIALOG, modal(LayerAnimation::None)),
+        append(0, DIALOG),
+        view(TRIGGER, control([0.0; 4])?),
+        append(DIALOG, TRIGGER),
+    ];
+    ops.extend(menu_ops()?.into_iter().skip(2));
+    commit(cx, &entity, ops)?;
+    let tree = consumer(cx, &entity);
+    assert!(published(&tree, DIALOG).is_none());
+    assert!(published(&tree, TRIGGER).is_none());
+    assert!(published(&tree, MENU).is_some());
+    commit(cx, &entity, close(MENU))?;
+    let tree = consumer(cx, &entity);
+    let dialog = published(&tree, DIALOG).ok_or("dialog is back")?;
+    assert!(dialog.data().is_modal());
+    assert_eq!(
+        published(&tree, TRIGGER)
+            .and_then(|node| node.parent())
+            .map(|parent| parent.locate().0.0),
+        Some(DIALOG)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_never_painted_anchor_publishes_no_popover_while_it_still_blocks() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let clip = Props {
+        style: Style {
+            overflow: Some(tansy_core::Overflow::Hidden),
+            ..sized(100.0, 100.0)
+        }
+        .into(),
+        ..Props::default()
+    };
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(DIALOG, clip),
+            append(0, DIALOG),
+            // Clipped out of view on its first frame, so it has never painted.
+            view(TRIGGER, control([1000.0, 0.0, 0.0, 1000.0])?),
+            append(DIALOG, TRIGGER),
+            view(
+                MENU,
+                popover(PopoverNavigation::Menu, TRIGGER, Some(labelled("File")?)),
+            ),
+            append(0, MENU),
+        ],
+    )?;
+    assert!(
+        painted(cx, &entity, id(MENU)).is_none(),
+        "paint draws no menu"
+    );
+    let tree = consumer(cx, &entity);
+    assert!(published(&tree, MENU).is_none());
+    assert!(
+        published(&tree, TRIGGER).is_none(),
+        "the popover still blocks"
+    );
+    Ok(())
+}
+
+fn cache_frame(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> u64 {
+    let (_, _, scale) = window(cx);
+    let viewport = viewport(cx);
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, _| {
+            let before = surface.renderer.counters().a11y_builds;
+            SharedSnapshot::default().build(&surface.tree, &mut surface.renderer, viewport, scale);
+            surface.renderer.counters().a11y_builds - before
+        })
+    })
+}
+
+fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
+    cx.background_executor
+        .advance_clock(Duration::from_millis(milliseconds));
+    while cx.background_executor.tick() {}
+    cx.update(|window, _| window.refresh());
+}
+
+#[test]
+fn quiet_frames_reuse_the_snapshot_and_a_moved_anchor_rebuilds_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    // The anchor rides a sliding dialog: its painted box moves on frames that change
+    // neither the tree nor the layout, and the menu follows it.
+    let mut ops = vec![
+        view(DIALOG, modal(LayerAnimation::Slide)),
+        append(0, DIALOG),
+        view(TRIGGER, control([0.0; 4])?),
+        append(DIALOG, TRIGGER),
+    ];
+    ops.extend(menu_ops()?.into_iter().skip(2));
+    commit(cx, &entity, ops)?;
+    assert_eq!(cache_frame(cx, &entity), 1);
+    assert_eq!(cache_frame(cx, &entity), 1, "the first quiet frame caches");
+    assert_eq!(cache_frame(cx, &entity), 0, "a quiet frame reuses it");
+    let before = painted(cx, &entity, id(MENU)).ok_or("menu")?;
+    advance(cx, 100);
+    let after = painted(cx, &entity, id(MENU)).ok_or("menu")?;
+    assert_ne!(
+        before.top(),
+        after.top(),
+        "the menu followed its sliding anchor"
+    );
+    assert_eq!(cache_frame(cx, &entity), 1, "the placed box moved");
+    let (_, _, scale) = window(cx);
+    let tree = consumer(cx, &entity);
+    assert_eq!(
+        published(&tree, MENU).ok_or("menu")?.data().bounds(),
+        Some(painted_rect(cx, &entity, MENU, scale)?)
+    );
+    advance(cx, 1_000);
+    cache_frame(cx, &entity);
+    cache_frame(cx, &entity);
+    advance(cx, 16);
+    assert_eq!(
+        cache_frame(cx, &entity),
+        0,
+        "a settled anchor does not rebuild"
+    );
+    Ok(())
+}
+
+#[test]
+fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestResult {
+    use tansy_core::{ItemExtent, ListAxis, ListConfig, ListExtent, ListRowsRequest, ListRun};
+    const LIST: u64 = 65_600;
+    const ROW: u64 = 70_000;
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(
+                LIST,
+                Props {
+                    list: Some(Box::new(ListConfig {
+                        row_metadata: tansy_core::ListMetadata::default(),
+                        windowed: true,
+                        axis: ListAxis::Vertical,
+                        extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
+                        overscan: None,
+                    })),
+                    style: Style {
+                        shrink: Some(NonNegative::new(0.0)?),
+                        ..sized(200.0, 100.0)
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, LIST),
+            view(
+                ROW,
+                Props {
+                    focusable: true,
+                    press: true,
+                    context_menu: true,
+                    ..Props::default()
+                },
+            ),
+            append(LIST, ROW),
+            Op::ListRows(Box::new(ListRowsRequest::new(
+                id(LIST),
+                1,
+                1_000_000,
+                vec![ListRun { start: 0, count: 1 }].into(),
+                vec![tansy_core::ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: 1_000_000,
+                }]
+                .into(),
+            )?)),
+        ],
+    )?;
+    let supports = |tree: &accesskit_consumer::Tree| {
+        published(tree, ROW).map(|row| row.data().supports_action(Action::ShowContextMenu))
+    };
+    assert_eq!(
+        supports(&consumer(cx, &entity)),
+        Some(true),
+        "a painted row"
+    );
+    let weak = entity.downgrade();
+    cx.update(|window, cx| {
+        crate::application::accessibility_action(
+            &weak,
+            ActionTarget::Node(id(ROW)),
+            AccessibilityAction::Focus,
+            window,
+            cx,
+        );
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(50.0), px(50.0)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-20_000_000.0))),
+        ..Default::default()
+    });
+    assert!(
+        painted(cx, &entity, id(ROW)).is_none(),
+        "the row left the window"
+    );
+    assert_eq!(
+        supports(&consumer(cx, &entity)),
+        Some(false),
+        "the focused row is published without layout"
+    );
+    Ok(())
+}

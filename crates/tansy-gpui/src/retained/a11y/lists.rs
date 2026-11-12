@@ -471,14 +471,16 @@ fn declaration(node: NodeRef<'_>) -> Option<&Accessibility> {
     props(node).and_then(|props| props.accessibility.as_deref())
 }
 
-/// What a request can serve on a node in a list row, whether realized or not.
+/// What a request can serve on a node in a list row that has no layout: everything
+/// a realized node serves except what needs a painted box.
 fn unrealized_actions(published: &mut gpui::accesskit::Node, node: NodeRef<'_>) -> (Actions, bool) {
     let actions = Actions::of(
         Shape::of_node(node) == Shape::Input,
         props(node),
         can_focus(node),
         true,
-    );
+    )
+    .unpainted();
     on_slider(published, node, actions)
 }
 

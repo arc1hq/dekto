@@ -153,6 +153,8 @@ mod modal_motion;
 
 mod modal_a11y;
 
+mod popover_a11y;
+
 mod context_menu;
 
 mod position;

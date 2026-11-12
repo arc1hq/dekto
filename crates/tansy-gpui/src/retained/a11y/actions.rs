@@ -156,6 +156,17 @@ impl Actions {
         }
     }
 
+    /// These actions on a node without layout (in a list row outside the realized
+    /// window): no `ShowContextMenu`, which posts at a box painted in the latest frame
+    /// and so would be advertised yet always refused. A constant-time flag change, so
+    /// `of` stays free of any walk.
+    pub(super) fn unpainted(self) -> Self {
+        Self {
+            context_menu: false,
+            ..self
+        }
+    }
+
     /// Adds the advertised actions to `node`. `AccessKit` treats a node as clickable or
     /// focusable only when it advertises the action, macOS offers
     /// `AXScrollToVisible` only where `ScrollIntoView` is supported, and

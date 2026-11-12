@@ -231,7 +231,18 @@ may parent it.
   in lists). ScrollIntoView reveals by the same rule without moving focus. Blur clears
   focus when sent to the focus target or the surface host, and never takes window
   focus from the surface. Events are queued natively and reach JS through the normal
-  ordered queue; no action waits on JS.
+  ordered queue; no action waits on JS. ShowContextMenu is not advertised on a node in
+  a List row outside the realized window, which has no painted box to post at.
+- Popover layers (native only, no wire change): a `navigation: "menu"` popover has the
+  implicit role Menu and a `"tab"` popover Dialog, neither with the modal flag; declared
+  roles win and the declared label is the name. Its bounds, and every descendant's, are
+  the placed box paint draws (flip, snap and device-pixel translation; see Layers). A
+  popover paint does not draw (invalid anchor, or a node anchor that has never
+  painted) publishes nothing. The modal rule in Layers applies to the topmost blocking
+  layer: while a popover is topmost the accessibility root publishes only it and the
+  shown layers after it, so neither the trigger nor a dialog under the menu is
+  published until it closes. A change of the topmost layer or of a popover's placed box
+  invalidates the accessibility cache.
 - JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
   TextInput, Image and the ScrollView container (not its inner content View):
   `accessibilityRole`, `accessibilityLabel` or `aria-label`,
@@ -738,7 +749,8 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   AccessKit adapter publishes both as AXWindow/AXDialog, so assistive tech cannot tell
   them apart there; checked on screen at c56e36d). Its declared label
   is its name, and its bounds are the layer's window-filling box. While a topmost
-  modal exists, the accessibility root publishes only that layer and shown layers
+  blocking layer exists (an open modal or a valid popover, see Popover layers under
+  Accessibility), the accessibility root publishes only that layer and shown layers
   after it in paint order. Nothing below it is published. Closing (`open: false`)
   removes the layer immediately; scope changes invalidate the accessibility cache.
   AccessKit focus remains the Tansy focus target (the macOS adapter caveat in

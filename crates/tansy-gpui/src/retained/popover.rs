@@ -119,6 +119,61 @@ impl Renderer {
     }
 }
 
+/// Where paint draws a popover layer whose parent origin is `parent`.
+#[derive(Clone, Copy)]
+pub(super) struct Placed {
+    /// `parent` moved by the placement translation in whole device pixels; the layer
+    /// and every descendant place themselves relative to it.
+    pub(super) origin: super::layout::Origin,
+    /// The placed box in logical points, before device-pixel snapping.
+    pub(super) bounds: Bounds<Pixels>,
+}
+
+impl Renderer {
+    /// The placement paint gives popover layer `slot` in `viewport` (§5.2): the same
+    /// anchor rect, `placed` and whole-device-pixel translation as `paint::place_popover`,
+    /// read-only. `None` exactly where paint draws nothing: an invalid or hidden
+    /// popover, or a node anchor that has never painted. The anchor rect is the
+    /// anchor's latest painted box, so a caller before this frame's paint sees the
+    /// previous frame's anchor.
+    // Wire coordinates are finite and bounded to 2^24 points.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(super) fn popover_placement(
+        &self,
+        slot: super::nodes::Slot,
+        parent: super::layout::Origin,
+        viewport: Bounds<Pixels>,
+        scale: f32,
+    ) -> Option<Placed> {
+        let state = self.nodes.get(slot);
+        let popover = self.popovers.get(&state.id)?;
+        if !popover.valid || state.hidden {
+            return None;
+        }
+        let anchor = match popover.declaration.anchor {
+            PopoverAnchor::Node(id) => {
+                self.nodes
+                    .slot(id)
+                    .and_then(|slot| self.nodes.get(slot).painted)?
+                    .bounds
+            }
+            PopoverAnchor::Point([x, y]) => Bounds {
+                origin: point(px(x.get() as f32), px(y.get() as f32)),
+                size: size(px(0.0), px(0.0)),
+            },
+        };
+        let (_, natural) = parent.place(self.layout.placed(state.layout, false), scale);
+        let bounds = placed(popover.declaration, anchor, natural.size, viewport);
+        Some(Placed {
+            origin: super::layout::Origin {
+                x: parent.x + (f32::from(bounds.origin.x - natural.origin.x) * scale).round(),
+                y: parent.y + (f32::from(bounds.origin.y - natural.origin.y) * scale).round(),
+            },
+            bounds,
+        })
+    }
+}
+
 /// Last painted width in logical points, or zero when width matching does not apply.
 pub(super) fn anchor_width(declaration: PopoverLayer, nodes: &super::nodes::Nodes) -> f32 {
     if !declaration.match_width

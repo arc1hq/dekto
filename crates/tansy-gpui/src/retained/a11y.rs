@@ -48,6 +48,8 @@ pub(super) struct Cache {
     /// tooltip, reused by every build until a batch lands. Interior so a build, which
     /// reads the renderer, can fill it.
     contents: Cell<ContentNames>,
+    /// The popover layers the cached snapshot placed, rechecked on every quiet frame.
+    popovers: Vec<popovers::PlacedPopover>,
 }
 
 /// Content-only summaries (`lists::Scope::Content`) for one tree revision: a heading's
@@ -134,13 +136,25 @@ impl SharedSnapshot {
                 .snapshot
                 .as_ref()
                 .is_none_or(|snapshot| snapshot.sliders_live(tree));
-        let changed = renderer.a11y_dirty || renderer.a11y_cache.key != Some(key) || !refreshable;
+        // A popover's placed box follows its anchor's painted box, which no key covers.
+        let placed = || {
+            renderer
+                .a11y_cache
+                .popovers
+                .iter()
+                .all(|popover| popover.current(renderer, bounds, scale))
+        };
+        let changed = renderer.a11y_dirty
+            || renderer.a11y_cache.key != Some(key)
+            || !refreshable
+            || !placed();
         let snapshot = if changed {
             // Continuous scrolling/typing must pay only build + move, as before
             // caching. Discard stale data rather than cloning fresh nodes to keep it.
             renderer.a11y_cache.snapshot = None;
             renderer.counters.a11y_builds += 1;
-            let snapshot = Snapshot::build(tree, renderer, bounds, scale);
+            let mut snapshot = Snapshot::build(tree, renderer, bounds, scale);
+            renderer.a11y_cache.popovers = std::mem::take(&mut snapshot.popovers);
             renderer.a11y_cache.key = Some(key);
             renderer.a11y_dirty = false;
             FrameSnapshot::Fresh(snapshot)
@@ -155,7 +169,9 @@ impl SharedSnapshot {
                 Rc::clone(snapshot)
             } else {
                 renderer.counters.a11y_builds += 1;
-                let snapshot = Rc::new(Snapshot::build(tree, renderer, bounds, scale));
+                let mut snapshot = Snapshot::build(tree, renderer, bounds, scale);
+                renderer.a11y_cache.popovers = std::mem::take(&mut snapshot.popovers);
+                let snapshot = Rc::new(snapshot);
                 renderer.a11y_cache.snapshot = Some(Rc::clone(&snapshot));
                 snapshot
             };
@@ -298,6 +314,11 @@ struct Snapshot {
     /// Entries that publish a Slider's numeric value, refreshed in place after a
     /// native value change.
     sliders: Vec<Index>,
+    /// The surface bounds, in logical points, that popover layers are placed in, as
+    /// paint places them in the window.
+    viewport: Bounds<Pixels>,
+    /// The popover layers this walk placed, moved into the cache after the build.
+    popovers: Vec<popovers::PlacedPopover>,
     // Debug-only: backs the uniqueness assertion without a per-node insert in release.
     #[cfg(debug_assertions)]
     identities: HashSet<actions::ActionTarget>,
@@ -369,7 +390,10 @@ impl Snapshot {
     }
 
     fn build(tree: &Tree, renderer: &Renderer, bounds: Bounds<Pixels>, scale: f32) -> Self {
-        let mut snapshot = Self::default();
+        let mut snapshot = Self {
+            viewport: bounds,
+            ..Self::default()
+        };
         let origin = Origin {
             x: f32::from(bounds.origin.x) * scale,
             y: f32::from(bounds.origin.y) * scale,
@@ -473,7 +497,11 @@ impl Snapshot {
                 .is_some_and(|rows| lists::publishes_focus(rows, focused_row));
         let semantic = realized_semantic(tree, renderer, state, core, list, row);
         let parent = if let Some(mut node) = semantic {
-            if properties.is_some_and(|props| props.layer.is_some()) {
+            // A popover blocks like a modal but is not one: a menu is not a dialog, and
+            // a `"tab"` popover is a non-modal dialog (design §5.8).
+            if properties.is_some_and(|props| {
+                matches!(props.layer.as_deref(), Some(tansy_core::Layer::Modal(_)))
+            }) {
                 node.set_modal();
             }
             input_semantics(&mut node, core);
@@ -514,7 +542,7 @@ impl Snapshot {
                 pending,
             );
         } else {
-            queue_children(
+            self.queue_children(
                 renderer,
                 Realized {
                     parent,
@@ -525,6 +553,7 @@ impl Snapshot {
                     ancestor_clip,
                     ..work
                 },
+                scale,
                 pending,
             );
         }
@@ -702,28 +731,50 @@ fn realized_semantic(
         )
 }
 
-/// Queue only root layers at or above the modal; all other child lists keep their
-/// existing walk. Core order among layers is their paint order.
-fn queue_children(renderer: &Renderer, work: Realized, pending: &mut Vec<Work>) {
-    let children = &renderer.nodes.get(work.slot).children;
-    let realized = |&slot| Work::Realized(Realized { slot, ..work });
-    // MENU-S7: placed popover accessibility bounds and implicit roles remain deferred.
-    if work.slot == renderer.root && renderer.topmost_blocking.is_some() {
-        let start = children
-            .iter()
-            .position(|&child| Some(renderer.nodes.get(child).id) == renderer.topmost_blocking)
-            .unwrap_or_else(|| unreachable!("the topmost modal is a realized root child"));
-        pending.extend(
+impl Snapshot {
+    /// Queues `work`'s realized children. Under the root, while a layer blocks, only
+    /// the topmost blocking layer and the layers after it are queued (core order among
+    /// layers is their paint order), so neither the page nor a dialog under an open
+    /// menu is published. Root popover layers go through `queue_layer`, which places
+    /// them. Every other child list keeps the plain walk.
+    fn queue_children(
+        &mut self,
+        renderer: &Renderer,
+        work: Realized,
+        scale: f32,
+        pending: &mut Vec<Work>,
+    ) {
+        let children = &renderer.nodes.get(work.slot).children;
+        let root = work.slot == renderer.root;
+        if !root || (renderer.topmost_blocking.is_none() && renderer.popovers.is_empty()) {
+            // These links contain only realized nodes, including when there are no layers.
+            pending.extend(
+                children
+                    .iter()
+                    .rev()
+                    .map(|&slot| Work::Realized(Realized { slot, ..work })),
+            );
+            return;
+        }
+        let start = renderer.topmost_blocking.map_or(0, |topmost| {
             children
                 .iter()
-                .skip(start)
-                .rev()
-                .filter(|&&child| renderer.layers.contains_key(&renderer.nodes.get(child).id))
-                .map(realized),
-        );
-    } else {
-        // These links contain only realized nodes, including when there are no layers.
-        pending.extend(children.iter().rev().map(realized));
+                .position(|&child| renderer.nodes.get(child).id == topmost)
+                .unwrap_or_else(|| {
+                    unreachable!("the topmost blocking layer is a realized root child")
+                })
+        });
+        for &child in children.iter().skip(start).rev() {
+            let layer = renderer.layers.contains_key(&renderer.nodes.get(child).id);
+            if layer {
+                self.queue_layer(renderer, child, work, scale, pending);
+            } else if renderer.topmost_blocking.is_none() {
+                pending.push(Work::Realized(Realized {
+                    slot: child,
+                    ..work
+                }));
+            }
+        }
     }
 }
 
@@ -781,8 +832,9 @@ fn slider_semantics(node: &mut Node, slider: &tansy_core::SliderProps) {
 
 /// The role a realized node publishes, before a declared `none` drops it: a declared
 /// role wins (a declared `textbox` on a multiline input publishes as one); otherwise a
-/// modal layer is a `Dialog`, a list a `List`, a list row a `ListItem`, a multiline input
-/// its own role, and anything else takes its implicit role.
+/// modal layer is a `Dialog`, a `"menu"` popover a `Menu`, a `"tab"` popover a
+/// `Dialog` (published without the modal flag), a list a `List`, a list row a
+/// `ListItem`, a multiline input its own role, and anything else takes its implicit role.
 fn semantic_role(
     core: tansy_core::NodeRef<'_>,
     properties: Option<&Props>,
@@ -791,13 +843,21 @@ fn semantic_role(
     clips: bool,
 ) -> Option<Role> {
     let declaration = properties.and_then(|props| props.accessibility.as_deref());
-    let modal = properties.is_some_and(|props| props.layer.is_some());
+    let layer = properties
+        .and_then(|props| props.layer.as_deref())
+        .map(|layer| match layer {
+            tansy_core::Layer::Modal(_) => Role::Dialog,
+            tansy_core::Layer::Popover(popover) => match popover.navigation {
+                tansy_core::PopoverNavigation::Menu => Role::Menu,
+                tansy_core::PopoverNavigation::Tab => Role::Dialog,
+            },
+        });
     match declaration.and_then(|declaration| declaration.role) {
         Some(AccessibilityRole::TextBox) if is_multiline_input(core) => {
             Some(Role::MultilineTextInput)
         }
         Some(declared) => declared_role(declared),
-        None if modal => Some(Role::Dialog),
+        None if layer.is_some() => layer,
         None if list => Some(Role::List),
         None if row => Some(Role::ListItem),
         None if is_multiline_input(core) => Some(Role::MultilineTextInput),
@@ -1107,6 +1167,7 @@ impl Publication {
 
 mod actions;
 pub(super) mod lists;
+mod popovers;
 
 #[cfg(test)]
 #[path = "../tests/sticky_a11y.rs"]

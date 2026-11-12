@@ -1865,3 +1865,70 @@ bottom-left corner of the node's box from the latest painted frame. A culled or
 never-painted node has no box, so the request is a no-op. The macOS adapter does not
 route this action (Menu design §1), so on macOS it is reachable only through
 AccessKit directly.
+
+## Popover accessibility (MENU-S7)
+
+A popover layer publishes implicit `Menu` for `navigation: "menu"` and `Dialog` for
+`"tab"` (`semantic_role` in `retained/a11y.rs`). Neither carries the modal flag, which
+stays modal-only: a menu is not a dialog, and a `"tab"` popover does not make the
+window modal. A declared role wins and the declared label is the name, as on every node.
+
+**Bounds.** `Snapshot::queue_layer` (`retained/a11y/popovers.rs`) queues a root popover
+at the origin `Renderer::popover_placement` (`retained/popover.rs`) gives it: the same
+anchor rect, `popover::placed` call and whole-device-pixel translation that
+`paint::place_popover` uses. Like SEC-12's pinned header, the translation is applied
+once to the layer's walk input and nowhere else. Every descendant places itself
+relative to its parent, so all of them move by the same translation, just as paint's
+pinned enter moves them. Tests compare the published box with the painted box for the
+layer and one item after a flip at the bottom edge and after a snap at the right edge.
+`popover_placement` copies paint's twelve lines of anchor resolution instead of being
+called by paint, because this stage may not edit `paint.rs`. If either copy changes,
+those tests fail.
+
+**Not drawn, not published.** `popover_placement` returns `None` exactly where paint
+draws nothing: an invalid or hidden popover, or a node anchor that has never painted.
+Such a popover publishes no node and no subtree. An invalid popover is not the topmost
+blocking layer, so the page publishes as usual. A valid popover whose anchor never
+painted is still topmost, and paint and hit testing still block the window, so the page
+stays unpublished. This matches what a sighted pointer user sees: nothing is drawn, and
+the page does not respond. Publishing the items without bounds would put controls in
+front of VoiceOver that are not on screen.
+
+**Background.** Under the root, while any layer blocks, `queue_children` queues only the
+topmost blocking layer and the layers after it. This is the modal rule generalised by
+MENU-S3's `topmost_blocking`. The trigger is not published while its menu is open, and a
+dialog under a menu comes back when the menu closes.
+
+**Invalidation.** A change of topmost layer already sets `a11y_dirty` (MENU-S3). A
+popover's placed box depends on its anchor's latest painted box, and that can move with
+no commit, no layout change and no scroll: for example, an anchor inside a sliding
+modal. So the cache keeps one `PlacedPopover` (ID, parent origin, placed box) for each
+popover the last build visited. A quiet frame recomputes each one in O(1) and rebuilds
+only when one differs. With no popovers this costs nothing.
+
+**Known lag.** The snapshot is built in prepaint, before the frame's paint, so it places
+against the anchor's box from the previous paint. Paint places against the box it has
+just drawn. In a frame that moves the anchor (a commit that moves it, or the last frame
+of a scroll), the published box is one frame behind. The next frame corrects it through
+the check above, but nothing requests that frame. Closing the gap needs paint to record
+the placed box and request a frame when it differs from what the snapshot used. That
+change touches `paint.rs` and is outside this stage.
+
+**Items.** `menuitem`, `menuitemcheckbox` and `menuitemradio` publish their roles with
+`state.checked` as `Toggled` and `state.disabled` as `disabled`, through the ordinary
+declaration path (no new code). In the pinned `accesskit_macos` 0.26.3 all three map to
+`NSAccessibilityMenuItemRole` (`src/node.rs:52`, `:139`, `:140`). The checked state
+reaches macOS only as `accessibilityValue`: `NodeWrapper::value` returns
+`Value::Bool(toggled != False)` for any node with `toggled` (`src/node.rs:323-326`), and
+it is boxed as an `NSNumber` (`src/node.rs:536-552`). The adapter has no
+`AXMenuItemMarkChar` anywhere in its sources, so VoiceOver may not announce "checked"
+on a menu item. MENU-S10 should listen for it on screen.
+
+**ShowContextMenu without layout.** A node in a List row outside the realized window
+(an estimated row, or the focused node published under one) does not advertise
+`ShowContextMenu`. The action posts at a box painted in the latest frame, which such a
+node never has, so advertising it would offer an action that always does nothing.
+`Actions::unpainted` clears the one flag where `unrealized_actions` builds the set, so
+`Actions::of` stays free of any walk. A realized node culled by an ancestor clip still
+advertises it and gets a no-op; telling those apart would need the paint frame, which
+the snapshot does not have yet.
