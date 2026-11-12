@@ -246,7 +246,8 @@ impl Renderer {
     /// accessibility-hidden ancestor (itself included), is in the active modal scope,
     /// and is not in a list row the
     /// list cannot lay out (beyond the content cap or in an empty viewport). Click
-    /// additionally needs `press` or a `TextInput` and no Slider; Focus needs a
+    /// additionally needs `press` or a `TextInput` and no Slider, and focuses a
+    /// focusable target before its press (see `accessibility_click`); Focus needs a
     /// focusable node; Increment, Decrement and `SetValue` need a Slider, which core
     /// refuses to change while disabled, and post only `value_change`.
     /// `ShowContextMenu` needs `context_menu` and a box painted in the latest frame,
@@ -381,10 +382,12 @@ impl Renderer {
         blurred
     }
 
-    /// Click on an actionable `target`: a `TextInput` takes focus first, as a pointer
-    /// press focuses before its release delivers press; a pressable node then gets
-    /// exactly one press, behind every event already queued. Focus otherwise stays
-    /// where it is, as for Enter and the `AppKit` `performPress`.
+    /// Click on an actionable `target`: a focusable `TextInput` takes keyboard-visible
+    /// focus first; any other focusable pressable node takes focus exactly as a
+    /// pointer press on it would (one blur/focus pair, no focus-visible, no reveal).
+    /// A pressable node then gets exactly one press, behind every event already
+    /// queued, so JS sees the focus move before the press. A non-focusable pressable
+    /// node leaves focus where it is.
     fn accessibility_click(&mut self, tree: &Tree, target: NodeId) -> bool {
         let Some(node) = tree.get(target) else {
             unreachable!("an actionable target is live");
@@ -392,9 +395,16 @@ impl Renderer {
         let input = matches!(node.kind(), NodeKind::Element(Kind::TextInput(_)));
         let slider = matches!(node.kind(), NodeKind::Element(Kind::Slider(_)));
         let press = !slider && props(node).is_some_and(|props| props.press);
-        let focus = input && can_focus(node);
+        // `actionable` established shown and in scope, so this is pointer eligibility.
+        let focusable = can_focus(node);
+        debug_assert!(!focusable || self.eligible(tree, target));
+        let focus = input && focusable;
         if focus {
             self.focus_and_reveal(tree, target);
+        } else if press && focusable {
+            // A popover this press opens records the focus target as the node its
+            // close returns to, so focus must already be here, as after press-down.
+            self.pointer_focus(tree, Some(target));
         }
         if press {
             self.focus.post(Event {

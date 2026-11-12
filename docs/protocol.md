@@ -225,8 +225,11 @@ may parent it.
   accessibility-hidden target, a target outside the active modal scope, inline text,
   or a list row the list cannot lay out (empty viewport) is a
   no-op. Click posts one ordered `press`
-  for a `press` node (focus stays put, as for Enter); on a TextInput it first focuses
-  the field as keyboard focus would. Focus moves focus exactly as Tab does (blur and
+  for a `press` node. If that node can take focus (focusable, shown, in the active
+  scope), Click first focuses it exactly as a pointer press does: one blur/focus
+  pair, no focus-visible, no reveal. A popover the press opens therefore returns
+  focus to it. A `press` node that cannot take focus keeps focus where it is. On a
+  TextInput, Click first focuses the field as keyboard focus would. Focus moves focus exactly as Tab does (blur and
   focus events, focus-visible, reveal in every scroll ancestor and by index arithmetic
   in lists). ScrollIntoView reveals by the same rule without moving focus. Blur clears
   focus when sent to the focus target or the surface host, and never takes window

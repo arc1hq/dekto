@@ -1932,3 +1932,23 @@ node never has, so advertising it would offer an action that always does nothing
 `Actions::of` stays free of any walk. A realized node culled by an ancestor clip still
 advertises it and gets a no-op; telling those apart would need the paint frame, which
 the snapshot does not have yet.
+
+## Assistive press focuses its target (AX-PRESS-FOCUS)
+
+An AccessKit Click on a `press` node that can take focus (focusable, shown, in the
+current focus scope) now moves focus to it before the press is queued.
+`accessibility_click` (`retained/a11y/actions.rs`) calls the pointer path itself,
+`Renderer::pointer_focus` (`retained/focus.rs`), with the target as the hit. Because the
+target is eligible, that walk stops at the target. Eligibility, the single blur/focus
+pair and the pointer rule that leaves focus-visible off are therefore the pointer's
+own, not a copy. The blur and focus events queue before `press`, in the same ordered
+queue. So when JS opens a popover from that press, `prepare_modal_focus` records the
+pressed node as the return target, and closing returns focus there. Before this
+change, focus stayed on the previous node, which MENU-S10 found with AXPress on a
+Picker. A `press` node that cannot take focus keeps focus where it is. A TextInput
+keeps its keyboard-visible focus with reveal. Revalidation (`actionable`) is unchanged.
+
+The Click does not set the surface's last input to Pointer, so the modality that
+chooses a newly opened menu's initial focus is still whatever the user last did. Real
+VoiceOver AXPress has not been exercised for this stage. The tests drive the listener
+body through `application::accessibility_action`.

@@ -177,7 +177,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
 }
 
 #[test]
-fn click_posts_exactly_one_ordered_press_and_focuses_only_text_inputs() -> TestResult {
+fn click_posts_exactly_one_ordered_press_and_keeps_focus_on_a_non_focusable_target() -> TestResult {
     let mut app = TestAppContext::single();
     let mut ops = list(20.0)?;
     ops.extend([
@@ -206,7 +206,7 @@ fn click_posts_exactly_one_ordered_press_and_focuses_only_text_inputs() -> TestR
             (d, EventKind::Press),
         ] if *a == id(100_000) && *b == id(100_000) && *c == id(100_000) && *d == id(100_001)
     ));
-    // A pressable node keeps focus where it was, as Enter does.
+    // A pressable node that cannot take focus keeps focus where it was.
     assert_eq!(focus_target(cx, &entity), Some(id(100_000)));
     act(cx, &entity, 100_002, Click);
     assert_eq!(
@@ -228,7 +228,179 @@ fn click_posts_exactly_one_ordered_press_and_focuses_only_text_inputs() -> TestR
     );
     // A node inside a realized list row is an ordinary target.
     act(cx, &entity, ROW_CHILD, Click);
-    assert_eq!(taken(&events), vec![(id(ROW_CHILD), EventKind::Press)]);
+    assert_eq!(
+        taken(&events),
+        vec![
+            (id(100_003), EventKind::Blur),
+            (id(ROW_CHILD), EventKind::Focus),
+            (id(ROW_CHILD), EventKind::Press),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn click_focuses_a_focusable_target_as_a_pointer_press_would_before_its_press() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx, events) = mounted(
+        &mut app,
+        vec![
+            view(100_000, focusable_pressable()),
+            append(0, 100_000),
+            view(100_001, focusable_pressable()),
+            append(0, 100_001),
+        ],
+    )?;
+    act(cx, &entity, 100_000, Focus);
+    assert!(cx.update(|_, cx| entity.read(cx).renderer.focus_ring_on(id(100_000))));
+    taken(&events);
+    act(cx, &entity, 100_001, Click);
+    // One blur/focus pair, queued before the press so JS sees focus move first.
+    assert_eq!(
+        taken(&events),
+        vec![
+            (id(100_000), EventKind::Blur),
+            (id(100_001), EventKind::Focus),
+            (id(100_001), EventKind::Press),
+        ]
+    );
+    assert_eq!(focus_target(cx, &entity), Some(id(100_001)));
+    // Pointer focus is not focus-visible.
+    assert!(!cx.update(|_, cx| entity.read(cx).renderer.focus_ring_on(id(100_001))));
+    // Clicking the focus target again changes no focus.
+    act(cx, &entity, 100_001, Click);
+    assert_eq!(taken(&events), vec![(id(100_001), EventKind::Press)]);
+    // As a pointer press on a keyboard-focused node does, Click ends focus-visible.
+    act(cx, &entity, 100_000, Focus);
+    taken(&events);
+    act(cx, &entity, 100_000, Click);
+    assert_eq!(taken(&events), vec![(id(100_000), EventKind::Press)]);
+    assert!(!cx.update(|_, cx| entity.read(cx).renderer.focus_ring_on(id(100_000))));
+    Ok(())
+}
+
+/// The MENU-S10 defect: with focus on trigger A, an assistive press on trigger B
+/// opens B's menu, and choosing an item and closing must return focus to B, not A.
+#[test]
+fn click_opening_a_menu_makes_its_trigger_the_return_focus_target() -> TestResult {
+    use tansy_core::{
+        Layer, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation,
+        PopoverSide,
+    };
+    const A: u64 = 100_000;
+    const B: u64 = 100_001;
+    const MENU: u64 = 100_002;
+    const SMALL: u64 = 100_003;
+    const MEDIUM: u64 = 100_004;
+    let mut app = TestAppContext::single();
+    let (entity, cx, events) = mounted(
+        &mut app,
+        vec![
+            view(A, focusable_pressable()),
+            append(0, A),
+            view(B, focusable_pressable()),
+            append(0, B),
+        ],
+    )?;
+    key(cx, "tab");
+    assert_eq!(focus_target(cx, &entity), Some(id(A)));
+    taken(&events);
+    act(cx, &entity, B, Click);
+    let recorded = taken(&events);
+    assert_eq!(recorded.last(), Some(&(id(B), EventKind::Press)));
+    // What a Picker's JS commits on press: a menu popover anchored to the trigger.
+    let menu = Props {
+        layer: Some(Box::new(Layer::Popover(PopoverLayer {
+            anchor: PopoverAnchor::Node(id(B)),
+            side: PopoverSide::Bottom,
+            align: PopoverAlign::Start,
+            offset: NonNegative::ZERO,
+            match_width: false,
+            navigation: PopoverNavigation::Menu,
+            initial_focus: PopoverInitialFocus::First,
+        }))),
+        style: sized(100.0, 80.0).into(),
+        ..Props::default()
+    };
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(MENU, menu),
+            append(0, MENU),
+            view(SMALL, focusable_pressable()),
+            append(MENU, SMALL),
+            view(MEDIUM, focusable_pressable()),
+            append(MENU, MEDIUM),
+        ],
+    )?;
+    // The background trigger is out of scope while its menu is open.
+    act(cx, &entity, A, Click);
+    taken(&events);
+    act(cx, &entity, SMALL, Click);
+    assert_eq!(taken(&events).last(), Some(&(id(SMALL), EventKind::Press)));
+    // The item's press handler closes the menu.
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Remove {
+                parent: id(0),
+                child: id(MENU),
+            },
+            Op::Destroy { id: id(MENU) },
+        ],
+    )?;
+    assert_eq!(focus_target(cx, &entity), Some(id(B)));
+    assert!(taken(&events).contains(&(id(B), EventKind::Focus)));
+    Ok(())
+}
+
+#[test]
+fn click_inside_an_open_modal_focuses_its_target_and_background_click_stays_inert() -> TestResult {
+    use tansy_core::{Layer, ModalLayer};
+    const PAGE: u64 = 100_000;
+    const MODAL: u64 = 100_001;
+    const FIRST: u64 = 100_002;
+    const SECOND: u64 = 100_003;
+    let mut app = TestAppContext::single();
+    let (entity, cx, events) = mounted(
+        &mut app,
+        vec![
+            view(PAGE, focusable_pressable()),
+            append(0, PAGE),
+            view(
+                MODAL,
+                Props {
+                    layer: Some(Box::new(Layer::Modal(ModalLayer {
+                        open: true,
+                        ..ModalLayer::default()
+                    }))),
+                    ..Props::default()
+                },
+            ),
+            append(0, MODAL),
+            view(FIRST, focusable_pressable()),
+            append(MODAL, FIRST),
+            view(SECOND, focusable_pressable()),
+            append(MODAL, SECOND),
+        ],
+    )?;
+    assert_eq!(focus_target(cx, &entity), Some(id(FIRST)));
+    taken(&events);
+    act(cx, &entity, PAGE, Click);
+    assert!(taken(&events).is_empty());
+    assert_eq!(focus_target(cx, &entity), Some(id(FIRST)));
+    act(cx, &entity, SECOND, Click);
+    assert_eq!(
+        taken(&events),
+        vec![
+            (id(FIRST), EventKind::Blur),
+            (id(SECOND), EventKind::Focus),
+            (id(SECOND), EventKind::Press),
+        ]
+    );
+    assert_eq!(focus_target(cx, &entity), Some(id(SECOND)));
     Ok(())
 }
 
@@ -514,9 +686,22 @@ fn rows_beyond_the_old_content_cap_can_be_revealed_and_activated() -> TestResult
     act(cx, &entity, ROW_CHILD + 1, ScrollIntoView);
     assert!(offset_y(cx, &entity, LIST) >= 16_777_216.0);
     act(cx, &entity, ROW_CHILD + 1, Click);
-    assert_eq!(taken(&events), vec![(id(ROW_CHILD + 1), EventKind::Press)]);
+    assert_eq!(
+        taken(&events),
+        vec![
+            (id(ROW_CHILD + 1), EventKind::Focus),
+            (id(ROW_CHILD + 1), EventKind::Press),
+        ]
+    );
     act(cx, &entity, ROW_CHILD, Click);
-    assert_eq!(taken(&events), vec![(id(ROW_CHILD), EventKind::Press)]);
+    assert_eq!(
+        taken(&events),
+        vec![
+            (id(ROW_CHILD + 1), EventKind::Blur),
+            (id(ROW_CHILD), EventKind::Focus),
+            (id(ROW_CHILD), EventKind::Press),
+        ]
+    );
     Ok(())
 }
 
