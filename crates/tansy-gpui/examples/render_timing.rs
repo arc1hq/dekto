@@ -753,20 +753,7 @@ fn main() -> Result<()> {
         return report_lists();
     }
     if std::env::args().any(|argument| argument == "--focus-only") {
-        for rows in [5_000, 20_000] {
-            let (mut tab, mut visible) = measure_focus(rows)?;
-            for (metric, values) in [
-                ("tab_frame", &mut tab),
-                ("focus_visible_frame", &mut visible),
-            ] {
-                let (median, p95) = quantiles(values)?;
-                println!(
-                    "test,{rows},focus_siblings,repeated,{metric},{median:.3},{p95:.3},{}",
-                    values.len()
-                );
-            }
-        }
-        return Ok(());
+        return report_focus();
     }
     let platform_text = std::env::args().any(|argument| argument == "--platform-text");
     println!("text,nodes,shape,labels,metric,median_ms,p95_ms,samples");
@@ -818,18 +805,24 @@ fn main() -> Result<()> {
         }
     }
     if !platform_text {
-        for rows in [5_000, 20_000] {
-            let (mut tab, mut visible) = measure_focus(rows)?;
-            for (metric, values) in [
-                ("tab_frame", &mut tab),
-                ("focus_visible_frame", &mut visible),
-            ] {
-                let (median, p95) = quantiles(values)?;
-                println!(
-                    "test,{rows},focus_siblings,repeated,{metric},{median:.3},{p95:.3},{}",
-                    values.len()
-                );
-            }
+        report_focus()?;
+    }
+    Ok(())
+}
+
+/// Tab and focus-visible frame costs over 5k and 20k focusable siblings.
+fn report_focus() -> Result<()> {
+    for rows in [5_000, 20_000] {
+        let (mut tab, mut visible) = measure_focus(rows)?;
+        for (metric, values) in [
+            ("tab_frame", &mut tab),
+            ("focus_visible_frame", &mut visible),
+        ] {
+            let (median, p95) = quantiles(values)?;
+            println!(
+                "test,{rows},focus_siblings,repeated,{metric},{median:.3},{p95:.3},{}",
+                values.len()
+            );
         }
     }
     Ok(())
