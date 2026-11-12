@@ -771,8 +771,9 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 
 #[test]
 fn production_gallery_retained_heap_stays_below_32_mib() -> TestResult {
-    // GAL-W measured 24,940,208 allocator bytes after one press; 32 MiB allows
-    // 8,614,224 bytes (34.5%) of headroom while rejecting the eager 77 MB mount.
+    // With the SectionList card (SEC-14a) the peak was 25,962,520 allocator bytes,
+    // after its far-section window; 32 MiB allows 7,591,912 bytes (22.6%) of
+    // headroom while rejecting the eager 77 MB mount.
     gallery_presses("gallery.js", Limits::default(), Some(32 * 1024 * 1024))
 }
 
@@ -831,6 +832,8 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
         }
         check_heap()?;
         check_gallery_window(&handle, &receiver, &first)?;
+        check_heap()?;
+        check_gallery_sections(&handle, &receiver, &first)?;
         check_heap()
     })();
     handle.shutdown();
@@ -901,6 +904,83 @@ fn check_gallery_window(handle: &Handle, receiver: &Receiver<Output>, first: &Ba
     assert!(
         pressed.ops.iter().any(|op| matches!(op,
             Op::Text { text, .. } if text == "Last pressed row: 99991"
+        )),
+        "{pressed:?}"
+    );
+    Ok(())
+}
+
+/// Rows of the gallery `SectionList`: 200 sections of a header, 50 items and a footer.
+const GALLERY_SECTION_ROWS: u32 = 200 * 52;
+
+/// Logical row of section 150's header, the first row of that section.
+const GALLERY_SECTION_150_HEADER: u32 = 149 * 52;
+
+/// Mounts a far window of the `SectionList` card and presses a row under its pinned header.
+fn check_gallery_sections(
+    handle: &Handle,
+    receiver: &Receiver<Output>,
+    first: &Batch,
+) -> TestResult {
+    let rows = first
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::ListRows(rows) if rows.count() == GALLERY_SECTION_ROWS => Some(rows),
+            _ => None,
+        })
+        .ok_or("missing 10,400-row windowed gallery SectionList")?;
+    assert_eq!(
+        rows.mounted(),
+        &[tansy_core::ListRun {
+            start: 0,
+            count: 10
+        }]
+    );
+    let start = GALLERY_SECTION_150_HEADER + 12;
+    handle.event(Event {
+        node: rows.id(),
+        kind: EventKind::ListRange(tansy_core::ListRange::new(
+            rows.revision(),
+            start,
+            start + 20,
+            None,
+        )?),
+    })?;
+    let batch = gallery_next_batch(receiver)?;
+    // The governing header mounts as its own one-row run ahead of the range.
+    assert!(
+        batch.ops.iter().any(|op| matches!(op,
+            Op::ListRows(rows) if rows.count() == GALLERY_SECTION_ROWS
+                && rows.mounted() == [
+                    tansy_core::ListRun { start: GALLERY_SECTION_150_HEADER, count: 1 },
+                    tansy_core::ListRun { start, count: 20 },
+                ]
+        )),
+        "{batch:?}"
+    );
+    assert!(batch.ops.iter().any(|op| matches!(op,
+        Op::Create { kind: Kind::Raw(text), .. } if text == "Section 150"
+    )));
+    let target = batch
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::Create {
+                id,
+                kind: Kind::View(props),
+            } if props.press => Some(*id),
+            _ => None,
+        })
+        .ok_or("missing SectionList press target")?;
+    handle.event(Event {
+        node: target,
+        kind: EventKind::Press,
+    })?;
+    let pressed = gallery_next_batch(receiver)?;
+    assert!(
+        pressed.ops.iter().any(|op| matches!(op,
+            Op::Text { text, .. } if text.starts_with("last pressed: Section 150 ")
         )),
         "{pressed:?}"
     );

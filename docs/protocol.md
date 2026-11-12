@@ -247,8 +247,9 @@ run/child mismatch validation takes precedence. Validation visits only affected
 lists and uses the maximum sorted index and maintained child counts, with no
 metadata or sibling scan per operation.
 Metadata always uses full logical coordinates, independent of `list_rows.mounted`.
-It is not automatically splice-remapped. The renderer currently ignores metadata:
-it adds no sticky placement or accessibility behavior.
+It is not automatically splice-remapped. The renderer uses it for sticky header
+placement, painting, hit testing, focus reveal and accessibility (header role, item
+ranks); see the SectionList paragraphs below.
 
 A list View is itself the scroll container along `axis`. Combining it with
 `scroll` other than `"none"` is an apply `conflict` error with payload `{id}`.
@@ -352,6 +353,20 @@ removals and stickiness changes re-derive it; it never adds a batch or wire fiel
 a request whose runs equal the committed ones sends nothing. Native still decides
 which mounted row draws as the sticky header.
 
+Usage: `SectionList` takes `sections` (each `{key, data}`, optionally with its own
+`renderItem`, `keyExtractor` and `ItemSeparatorComponent`), `renderItem({item, index,
+section})` with `index` local to the section, `keyExtractor`, and optional
+`renderSectionHeader`, `renderSectionFooter`, `ItemSeparatorComponent` and
+`SectionSeparatorComponent`; a header, footer or section separator row exists only when
+its prop is given. Headers stick unless `stickySectionHeadersEnabled={false}`, which
+keeps them as boundaries and header roles. It takes List's other props unchanged:
+exactly one of `itemExtent` (every row, headers and decorations included, has that
+extent) or `estimatedItemExtent` (rows are measured; the natural choice when headers
+and items differ in size), `windowed`, `initialNumToRender`, `horizontal` (headers hold
+the left edge), `overscan`, `style`, `hidden`, and `getItemAccessibility` receiving the
+section item info. There is no imperative scrolling or jump to a section. The gallery's
+card 17 is a windowed 200-section example.
+
 In measured mode, `estimated_item_extent` is a provisional border-box main-axis
 hint, excluding gap, for never-measured rows. Native Taffy layout uses definite
 cross space and intrinsic main space, respecting the row's main size/min/max;
@@ -416,7 +431,8 @@ the declared extent emits one `list` patch and an unchanged render emits nothing
 It does not guarantee, and the native side does not provide: per-item estimates,
 string keys on the wire (row identity is the wrapper's native node, so a remount
 is a new row), measurement or scroll callbacks, imperative scrolling, follow-tail
-or sticky rows, a frame-time bound for a single expensive row, or that all rows
+(sticky headers exist only through `stickyHeaderIndices` and `SectionList`), a
+frame-time bound for a single expensive row, or that all rows
 of a window are ready in the first frame.
 
 ### Windowed lists
