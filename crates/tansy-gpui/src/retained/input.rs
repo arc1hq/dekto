@@ -1140,13 +1140,14 @@ impl InputRow {
 struct MultilineState {
     config: tansy_core::Multiline,
     fixed: bool,
-    source: String,
+    seed: Option<String>,
     paragraphs: usize,
     revision: Option<u64>,
     indices: Vec<WidthIndex>,
     last_width: Option<f32>,
     measured_height: Option<f32>,
     rows: Vec<InputRow>,
+    placeholder_rows: Vec<InputRow>,
     frame: Option<Frame>,
     caret: Option<Bounds<Pixels>>,
     opacity: f32,
@@ -1161,13 +1162,14 @@ impl MultilineState {
         Self {
             config,
             fixed: false,
-            source: String::new(),
+            seed: Some(String::new()),
             paragraphs: 1,
             revision: None,
             indices: Vec::new(),
             last_width: None,
             measured_height: None,
             rows: Vec::new(),
+            placeholder_rows: Vec::new(),
             frame: None,
             caret: None,
             opacity: 1.0,
@@ -1179,8 +1181,12 @@ impl MultilineState {
     }
 
     fn invalidate(&mut self) {
+        if let Some(index) = self.indices.first() {
+            self.seed = Some(index.lines.text());
+        }
         self.indices.clear();
         self.rows.clear();
+        self.placeholder_rows.clear();
     }
 
     fn font(look: &Look) -> Font {
@@ -1190,32 +1196,39 @@ impl MultilineState {
         }
     }
 
-    /// Preserve unchanged row shapes while translating their byte coordinates.
-    fn sync(&mut self, edit: &EditState, look: &Look, text: &WindowTextSystem) {
-        if self.revision == Some(edit.revision()) {
+    /// A cold realization reads live core text before its first measurement.
+    fn seed(&mut self, edit: &EditState) {
+        if self.revision.is_none() {
+            self.seed = Some(edit.text().to_owned());
+            self.paragraphs = edit.text().bytes().filter(|byte| *byte == b'\n').count() + 1;
+            self.revision = Some(edit.revision());
+        }
+    }
+
+    /// Core damage is in new coordinates; its unchanged suffix locates the old end.
+    fn sync(
+        &mut self,
+        edit: &EditState,
+        damage: Option<Range<usize>>,
+        look: &Look,
+        text: &WindowTextSystem,
+    ) {
+        if self.revision.is_none() {
+            self.seed(edit);
             return;
         }
         self.revision = Some(edit.revision());
-        if self.source == edit.text() {
+        let Some(damage) = damage else {
             return;
-        }
-        let (old, inserted) = changed_range(&self.source, edit.text());
-        let removed_lines = self
-            .source
-            .get(old.clone())
-            .unwrap_or_else(|| unreachable!("scalar diff"))
-            .bytes()
-            .filter(|byte| *byte == b'\n')
-            .count();
-        let inserted_lines = edit
-            .text()
-            .get(old.start..old.start + inserted)
-            .unwrap_or_else(|| unreachable!("scalar diff"))
-            .bytes()
-            .filter(|byte| *byte == b'\n')
-            .count();
-        self.paragraphs = self.paragraphs - removed_lines + inserted_lines;
-        let shift = |offset: usize| offset - old.end + old.start + inserted;
+        };
+        let Some(first) = self.indices.first() else {
+            self.seed = Some(edit.text().to_owned());
+            self.paragraphs = edit.text().bytes().filter(|byte| *byte == b'\n').count() + 1;
+            return;
+        };
+        let old = damage.start..first.lines.bytes() - (edit.text().len() - damage.end);
+        let inserted = damage.len();
+        let shift = |offset: usize| offset - old.end + damage.end;
         self.rows.retain_mut(|row| {
             if row.range.end <= old.start {
                 true
@@ -1237,12 +1250,14 @@ impl MultilineState {
                     inserted,
                     &mut wrapper,
                 )
-                .unwrap_or_else(|error| {
-                    unreachable!("validated core text and scalar diff: {error}")
-                });
+                .unwrap_or_else(|error| unreachable!("validated core damage: {error}"));
         }
-        self.source.clear();
-        self.source.push_str(edit.text());
+        self.paragraphs = self
+            .indices
+            .first()
+            .unwrap_or_else(|| unreachable!("index retained"))
+            .lines
+            .paragraphs();
     }
 
     fn index(&mut self, width: f32, look: &Look, text: &WindowTextSystem) -> &mut WidthIndex {
@@ -1257,7 +1272,14 @@ impl MultilineState {
             self.indices.push(index);
         } else {
             let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
-            let lines = super::input_lines::InputLines::new(&self.source, px(width), &mut wrapper)
+            let source = self.seed.take().unwrap_or_else(|| {
+                self.indices
+                    .first()
+                    .unwrap_or_else(|| unreachable!("seed or retained index"))
+                    .lines
+                    .text()
+            });
+            let lines = super::input_lines::InputLines::new(&source, px(width), &mut wrapper)
                 .unwrap_or_else(|error| {
                     unreachable!("bounded core text and finite layout width: {error}")
                 });
@@ -1301,8 +1323,8 @@ impl MultilineState {
         text: &WindowTextSystem,
         counters: &mut Counters,
     ) {
-        use super::input_lines::{ByteOffset as LineByte, RowIndex};
-        self.sync(edit, look, text);
+        use super::input_lines::ByteOffset as LineByte;
+        self.seed(edit);
         if self.affinity_revision != Some(edit.revision()) {
             self.affinity = super::input_lines::Affinity::Downstream;
             self.affinity_revision = Some(edit.revision());
@@ -1326,7 +1348,7 @@ impl MultilineState {
             .map(|row| {
                 let range = index
                     .lines
-                    .row(RowIndex(row), &mut wrapper)
+                    .row(super::input_lines::RowIndex(row), &mut wrapper)
                     .unwrap_or_else(|error| unreachable!("bounded visual row: {error}"));
                 (row, range.start.0..range.end.0)
             })
@@ -1346,7 +1368,7 @@ impl MultilineState {
             }
             .unwrap_or_else(|| {
                 counters.shapes += 1;
-                shape_row(&self.source, range.clone(), look, frame.opacity, text)
+                shape_row(edit.text(), range.clone(), look, frame.opacity, text)
             });
             if frame.focused && row == head_row.0 {
                 let x = origin.x
@@ -1366,9 +1388,10 @@ impl MultilineState {
                 edit,
                 frame,
                 line_height,
-                &self.source,
+                edit.text(),
             ));
         }
+        self.record_placeholder(edit.text().is_empty(), frame, look, text, counters);
         self.opacity = frame.opacity;
         self.line_height = line_height;
         self.color = look.color;
@@ -1382,12 +1405,59 @@ impl MultilineState {
         });
     }
 
+    fn record_placeholder(
+        &mut self,
+        empty: bool,
+        frame: &Frame,
+        look: &Look,
+        text: &WindowTextSystem,
+        counters: &mut Counters,
+    ) {
+        let width = f32::from(frame.content.size.width);
+        let line_height = look.metrics.snapped_line_height(frame.scale);
+        let mut wrapper = text.line_wrapper(Self::font(look), look.metrics.font_size);
+        self.placeholder_rows.clear();
+        if empty && !look.placeholder.is_empty() {
+            let mut placeholder_look = look.clone();
+            placeholder_look.color = look.color.opacity(PLACEHOLDER_ALPHA);
+            let mut placeholder = super::input_lines::InputLines::new(
+                &look.placeholder,
+                px(width.max(CARET_WIDTH + 0.01)),
+                &mut wrapper,
+            )
+            .unwrap_or_else(|error| unreachable!("validated placeholder: {error}"));
+            for row in visible_rows(frame, line_height).take(placeholder.rows()) {
+                if row >= placeholder.rows() {
+                    break;
+                }
+                let range = placeholder
+                    .row(super::input_lines::RowIndex(row), &mut wrapper)
+                    .unwrap_or_else(|error| unreachable!("bounded placeholder row: {error}"));
+                let range = range.start.0..range.end.0;
+                counters.shapes += 1;
+                self.placeholder_rows.push(InputRow {
+                    line: shape_row(
+                        &look.placeholder,
+                        range.clone(),
+                        &placeholder_look,
+                        frame.opacity,
+                        text,
+                    ),
+                    range,
+                    origin: row_origin(frame, line_height, row),
+                    selection: None,
+                    underline: None,
+                });
+            }
+        }
+    }
+
     fn paint(&self, window: &mut Window, cx: &mut App) {
         let Some(frame) = &self.frame else {
             unreachable!("record before paint")
         };
         window.with_content_mask(Some(ContentMask { bounds: frame.clip }), |window| {
-            for row in &self.rows {
+            for row in self.rows.iter().chain(&self.placeholder_rows) {
                 if let Some(bounds) = row.selection {
                     window.paint_quad(fill(bounds, selection_color()));
                 }
@@ -1491,29 +1561,40 @@ fn fragment(
     })
 }
 
-/// Derive scalar-aligned damage while layout has read-only access to the core tree.
-fn changed_range(old: &str, new: &str) -> (Range<usize>, usize) {
-    let prefix = old
-        .bytes()
-        .zip(new.bytes())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let prefix = old.floor_char_boundary(prefix);
-    let suffix = old
-        .get(prefix..)
-        .unwrap_or_else(|| unreachable!("diff prefix is bounded and scalar-aligned"))
-        .bytes()
-        .rev()
-        .zip(new.get(prefix..).unwrap_or_default().bytes().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let old_end = old.ceil_char_boundary(old.len() - suffix);
-    let new_end = new.ceil_char_boundary(new.len() - suffix);
-    (prefix..old_end, new_end - prefix)
-}
-
 impl Renderer {
     /// Refresh native edits before Taffy can reuse a multiline leaf's height cache.
+    pub(crate) fn consume_input_damage(&mut self, tree: &mut Tree, window: &Window) {
+        for id in &self.multiline_inputs {
+            let Some(slot) = self.nodes.slot(*id) else {
+                continue;
+            };
+            let damage = tree.take_input_damage(*id);
+            let state = self.nodes.get_mut(slot);
+            if let Some(input) = state.input_mut()
+                && let Some(multiline) = &mut input.multiline
+            {
+                let edit = tree
+                    .edit_state(*id)
+                    .unwrap_or_else(|| unreachable!("live input"));
+                multiline.sync(edit, damage, &input.look, window.text_system());
+            }
+        }
+    }
+
+    /// Seeds a newly realized leaf from live text before list island measurement.
+    pub(super) fn seed_input(&mut self, tree: &Tree, slot: super::Slot) {
+        let state = self.nodes.get_mut(slot);
+        let id = state.id;
+        if let Some(input) = state.input_mut()
+            && let Some(multiline) = &mut input.multiline
+        {
+            multiline.seed(
+                tree.edit_state(id)
+                    .unwrap_or_else(|| unreachable!("live input")),
+            );
+        }
+    }
+
     pub(super) fn sync_multiline(&mut self, tree: &Tree, window: &Window) {
         self.multiline_inputs
             .retain(|id| self.nodes.slot(*id).is_some());
@@ -1534,7 +1615,7 @@ impl Renderer {
             let edit = tree
                 .edit_state(id)
                 .unwrap_or_else(|| unreachable!("input has edit state"));
-            multiline.sync(edit, &input.look, window.text_system());
+            multiline.seed(edit);
             let height = multiline.height(
                 multiline.last_width,
                 &input.look,

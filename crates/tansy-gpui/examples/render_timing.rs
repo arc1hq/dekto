@@ -607,12 +607,15 @@ fn report_modal_input() -> Result<()> {
     Ok(())
 }
 
-/// Controlled keystrokes in a 10k-paragraph field with a fixed 40-row viewport.
-fn report_multiline_typing() -> Result<()> {
+/// Controlled and native keystrokes in a 10k-paragraph field with a 40-row viewport.
+fn report_multiline_typing(native: bool) -> Result<()> {
+    use tansy_core::editing::{ByteOffset, EditCommand};
     use tansy_core::{
         Batch, InputEnter, Kind, Length, Multiline, NodeId, NonNegative, Op, TextInputProps,
     };
     let mut samples = Vec::new();
+    let mut edit_samples = Vec::new();
+    let mut frame_samples = Vec::new();
     for _ in 0..WINDOWS {
         let mut window = Headless::new()?;
         let input = NodeId::new(65_536)?;
@@ -640,32 +643,74 @@ fn report_multiline_typing() -> Result<()> {
             ],
         })?;
         window.apply_next()?;
+        if native {
+            window.native_edit_frame(
+                input,
+                EditCommand::MoveTo {
+                    offset: ByteOffset(1),
+                    extend: false,
+                },
+            )?;
+        }
         for update in 0..2 * UPDATES {
-            let revision = window
-                .inspect(|tree| {
-                    tree.edit_state(input)
-                        .map(tansy_core::editing::EditState::revision)
-                })
-                .ok_or("multiline edit state")?;
-            content.insert(1, 'x');
-            window.handle().submit(Batch {
-                version: tansy_core::PROTOCOL_VERSION,
-                ops: vec![Op::SetInputState(tansy_core::InputStateRequest::new(
+            let before = window.frames();
+            let elapsed = if native {
+                let start = Instant::now();
+                let editing = window.native_edit_frame(
                     input,
-                    revision,
-                    Some(content.clone()),
-                    None,
-                )?)],
-            })?;
-            let elapsed = frame(&mut window)?;
+                    EditCommand::Replace {
+                        range: None,
+                        text: "x",
+                    },
+                )?;
+                let elapsed = start.elapsed();
+                if update >= UPDATE_WARMUP {
+                    edit_samples.push(editing);
+                    frame_samples.push(elapsed.saturating_sub(editing));
+                }
+                elapsed
+            } else {
+                let revision = window
+                    .inspect(|tree| {
+                        tree.edit_state(input)
+                            .map(tansy_core::editing::EditState::revision)
+                    })
+                    .ok_or("multiline edit state")?;
+                content.insert(1, 'x');
+                window.handle().submit(Batch {
+                    version: tansy_core::PROTOCOL_VERSION,
+                    ops: vec![Op::SetInputState(tansy_core::InputStateRequest::new(
+                        input,
+                        revision,
+                        Some(content.clone()),
+                        None,
+                    )?)],
+                })?;
+                frame(&mut window)?
+            };
+            assert_eq!(window.frames(), before + 1, "one frame per edit");
             if update >= UPDATE_WARMUP {
                 samples.push(elapsed);
             }
         }
     }
-    let (median, p95) = quantiles(&mut samples)?;
+    let metric = if native {
+        "multiline_native_typing"
+    } else {
+        "multiline_typing"
+    };
+    print_multiline_metric(metric, "typing_frame", &mut samples)?;
+    if native {
+        print_multiline_metric(metric, "core_edit", &mut edit_samples)?;
+        print_multiline_metric(metric, "render_frame", &mut frame_samples)?;
+    }
+    Ok(())
+}
+
+fn print_multiline_metric(metric: &str, phase: &str, samples: &mut [Duration]) -> Result<()> {
+    let (median, p95) = quantiles(samples)?;
     println!(
-        "test,10000,multiline_typing,distinct,typing_frame,{median:.3},{p95:.3},{}",
+        "test,10000,{metric},distinct,{phase},{median:.3},{p95:.3},{}",
         samples.len()
     );
     Ok(())
@@ -673,7 +718,8 @@ fn report_multiline_typing() -> Result<()> {
 
 fn main() -> Result<()> {
     if std::env::args().any(|argument| argument == "--multiline-only") {
-        return report_multiline_typing();
+        report_multiline_typing(false)?;
+        return report_multiline_typing(true);
     }
     if std::env::args().any(|argument| argument == "--modal-only") {
         return report_modal_input();

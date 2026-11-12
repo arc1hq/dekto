@@ -36,15 +36,23 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
         EditState::new_with_multiline("one two three four five six seven\n\nlast", None, true)?;
     let mut state = MultilineState::new(config());
     let mut counters = Counters::default();
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, text);
     state.record(&edit, &frame(), &look, text, &mut counters);
     let boundary = state.rows.first().ok_or("first row")?.range.end;
     select(&mut edit, boundary, boundary)?;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, text);
     state.record(&edit, &frame(), &look, text, &mut counters);
     let downstream = state.caret.ok_or("caret")?;
     state.affinity = super::super::input_lines::Affinity::Upstream;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, text);
     state.record(&edit, &frame(), &look, text, &mut counters);
     let upstream = state.caret.ok_or("caret")?;
     select(&mut edit, boundary, boundary + 1)?;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, text);
     state.record(&edit, &frame(), &look, text, &mut counters);
     assert!(state.rows.first().ok_or("first row")?.selection.is_none());
     assert_eq!(upstream.origin.y, frame().content.origin.y);
@@ -52,6 +60,8 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
     assert!(upstream.origin.x > downstream.origin.x);
     let end = edit.text().len() - 2;
     select(&mut edit, 2, end)?;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, text);
     state.record(&edit, &frame(), &look, text, &mut counters);
     let first = state.rows.first().ok_or("first")?;
     assert!(first.selection.ok_or("first selection")?.origin.x > frame().content.origin.x);
@@ -80,6 +90,8 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
     assert!(last.right() < frame().content.right());
     edit.select_all()?;
     edit.replace_and_mark_text_in_range(None, "marked first row content\nnext", None)?;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, text);
     state.record(&edit, &frame(), &look, text, &mut counters);
     assert!(
         state
@@ -108,11 +120,13 @@ fn height_clamps_and_two_widths_reuse_the_wrap_index() -> TestResult {
     let look = Look::of(&Props::default(), Activity::IDLE, "");
     let mut state = MultilineState::new(config());
     let mut edit = EditState::new_with_multiline("a", None, true)?;
-    state.sync(&edit, &look, &text_system);
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, &text_system);
     let line = f32::from(look.metrics.snapped_line_height(2.)) * 2.;
     assert!((state.height(Some(100.), &look, &text_system, 2.) - 2. * line).abs() < f32::EPSILON);
     edit.replace_text_in_range(None, "\nb\nc\nd\ne")?;
-    state.sync(&edit, &look, &text_system);
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, &text_system);
     assert!((state.height(Some(100.), &look, &text_system, 2.) - 4. * line).abs() < f32::EPSILON);
     state.height(Some(50.), &look, &text_system, 2.);
     for index in &mut state.indices {
@@ -143,15 +157,21 @@ fn typing_ten_thousand_paragraphs_rewraps_locally_and_retains_shapes() -> TestRe
     viewport.content.size.height = look.metrics.snapped_line_height(viewport.scale) * 40.;
     viewport.clip = viewport.content;
     let mut counters = Counters::default();
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, &text_system);
     state.record(&edit, &viewport, &look, &text_system, &mut counters);
     for index in &mut state.indices {
         index.lines.take_work();
     }
     let shapes = counters.shapes;
     edit.replace_text_in_range(None, "x")?;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, &text_system);
     state.record(&edit, &viewport, &look, &text_system, &mut counters);
     let work = state.indices.last_mut().ok_or("index")?.lines.take_work();
     assert!(work.paragraphs_wrapped <= 2, "{work:?}");
+    assert!(work.bytes_copied < 64 * 1024, "{work:?}");
+    assert!(state.seed.is_none(), "no second whole-text source");
     assert!(
         counters.shapes - shapes <= 3,
         "{} shapes",
@@ -159,13 +179,6 @@ fn typing_ten_thousand_paragraphs_rewraps_locally_and_retains_shapes() -> TestRe
     );
     eprintln!("10k typing: {work:?}; shapes={}", counters.shapes - shapes);
     Ok(())
-}
-
-#[test]
-fn scalar_damage_handles_shared_utf8_prefix_bytes() {
-    assert_eq!(changed_range("éabc", "êabc"), (0..2, 2));
-    assert_eq!(changed_range("a🙂b", "ab"), (1..5, 0));
-    assert_eq!(changed_range("ab", "a🙂b"), (1..1, 4));
 }
 
 #[test]
@@ -281,7 +294,7 @@ fn select(edit: &mut EditState, anchor: usize, head: usize) -> TestResult {
 fn fractional_paint_width_does_not_replace_measurement_width() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
-    let edit = EditState::new_with_multiline("abcdefghijklmnopqrstuvwxyz", None, true)?;
+    let mut edit = EditState::new_with_multiline("abcdefghijklmnopqrstuvwxyz", None, true)?;
     let mut input = InputState::new();
     input.multiline = Some(MultilineState::new(tansy_core::Multiline::new(
         tansy_core::InputEnter::Newline,
@@ -289,7 +302,8 @@ fn fractional_paint_width_does_not_replace_measurement_width() -> TestResult {
         None,
     )?));
     let multiline = input.multiline.as_mut().ok_or("multiline")?;
-    multiline.sync(&edit, &input.look, &text);
+    let damage = edit.take_damage();
+    multiline.sync(&edit, damage, &input.look, &text);
     let mut widths = None;
     for tenths in 11_u16..2000 {
         let width = f32::from(tenths) / 10.;
@@ -325,6 +339,203 @@ fn fractional_paint_width_does_not_replace_measurement_width() -> TestResult {
     assert!(
         (next_height - measured.height).abs() < f32::EPSILON,
         "an unchanged leaf must retain its measured height"
+    );
+    Ok(())
+}
+
+#[test]
+fn placeholder_wraps_at_the_top_and_disappears_on_typing() -> TestResult {
+    let app = TestAppContext::single();
+    let text = WindowTextSystem::new(app.text_system().clone());
+    let look = Look::of(
+        &Props::default(),
+        Activity::IDLE,
+        "one two three four five\nlast",
+    );
+    let mut edit = EditState::new_with_multiline("", None, true)?;
+    let mut state = MultilineState::new(config());
+    let mut counters = Counters::default();
+    state.record(&edit, &frame(), &look, &text, &mut counters);
+    assert!(state.placeholder_rows.len() >= 3);
+    for (number, row) in state.placeholder_rows.iter().enumerate() {
+        assert_eq!(row.origin, row_origin(&frame(), state.line_height, number));
+        assert!(row.selection.is_none());
+        assert!(row.underline.is_none());
+    }
+    assert_eq!(state.caret.ok_or("caret")?.origin, frame().content.origin);
+    edit.replace_text_in_range(None, "x")?;
+    let damage = edit.take_damage();
+    state.sync(&edit, damage, &look, &text);
+    state.record(&edit, &frame(), &look, &text, &mut counters);
+    assert!(state.placeholder_rows.is_empty());
+    Ok(())
+}
+
+#[test]
+fn incremental_damage_matches_full_rebuild_after_native_ime_and_undo() -> TestResult {
+    use super::super::input_lines::{InputLines, RowIndex};
+    let app = TestAppContext::single();
+    let text = WindowTextSystem::new(app.text_system().clone());
+    let look = Look::of(&Props::default(), Activity::IDLE, "");
+    let mut tree = Tree::new();
+    let root = NodeId::new(0)?;
+    let id = NodeId::new(65_536)?;
+    tree.add_root(root)?;
+    tree.apply(tansy_core::Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops: vec![
+            tansy_core::Op::Create {
+                id,
+                kind: tansy_core::Kind::TextInput(Box::new(tansy_core::TextInputProps {
+                    value: Some("one\ntwo\nthree🙂".into()),
+                    multiline: Some(config()),
+                    ..Default::default()
+                })),
+            },
+            tansy_core::Op::Append {
+                parent: root,
+                child: id,
+            },
+        ],
+    })?;
+    let mut state = MultilineState::new(config());
+    let mut random = 42_u32;
+    for step in 0..160 {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let edit = tree.edit_state(id).ok_or("edit")?;
+        let offset = usize::try_from(random)? % (edit.text().encode_utf16().count() + 1);
+        let command = match step % 8 {
+            0 => EditCommand::ReplaceAndMark {
+                range: None,
+                text: "é\n🙂",
+                selected: None,
+            },
+            1 if step % 3 == 0 => EditCommand::CancelComposition,
+            1 => EditCommand::Unmark,
+            2 => EditCommand::Undo,
+            3 => EditCommand::Redo,
+            _ => EditCommand::Replace {
+                range: Some(Utf16Offset(offset)..Utf16Offset(offset + 1)),
+                text: if step % 3 == 0 { "" } else { "x\n" },
+            },
+        };
+        tree.edit_input(id, command)?;
+        if step % 16 == 4 {
+            let edit = tree.edit_state(id).ok_or("edit")?;
+            let request = tansy_core::InputStateRequest::new(
+                id,
+                edit.revision(),
+                Some(format!("ack\n{}", edit.text())),
+                None,
+            )?;
+            let rollback = step % 32 == 4;
+            let mut ops = vec![tansy_core::Op::SetInputState(request)];
+            if rollback {
+                ops.push(tansy_core::Op::Create {
+                    id,
+                    kind: tansy_core::Kind::View(Props::default()),
+                });
+            }
+            let result = tree.apply(tansy_core::Batch {
+                version: tansy_core::PROTOCOL_VERSION,
+                ops,
+            });
+            assert_eq!(result.is_err(), rollback);
+        }
+        let damage = tree.take_input_damage(id);
+        let edit = tree.edit_state(id).ok_or("edit")?;
+        if step % 32 == 4 {
+            assert_eq!(damage, Some(0..edit.text().len()), "rollback widens damage");
+        }
+        state.sync(edit, damage, &look, &text);
+        let incremental = &mut state.index(100., &look, &text).lines;
+        let mut wrapper = text.line_wrapper(MultilineState::font(&look), look.metrics.font_size);
+        let mut full = InputLines::new(edit.text(), px(100.), &mut wrapper)?;
+        assert_eq!(incremental.text(), edit.text());
+        assert_eq!(incremental.rows(), full.rows(), "step {step}");
+        for row in 0..full.rows() {
+            assert_eq!(
+                incremental.row(RowIndex(row), &mut wrapper)?,
+                full.row(RowIndex(row), &mut wrapper)?,
+                "step {step}, row {row}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn first_list_realization_measures_live_multiline_text() -> TestResult {
+    use tansy_core::{
+        Batch, EstimatedItemExtent, InputEnter, Kind, Length, ListAxis, ListConfig, ListExtent,
+        Multiline, NonNegative, Op, Overscan, TextInputProps,
+    };
+    let mut window = crate::headless::Headless::new()?;
+    let list = NodeId::new(65_536)?;
+    let row = NodeId::new(65_537)?;
+    let input = NodeId::new(65_538)?;
+    let mut list_props = Props {
+        list: Some(Box::new(ListConfig {
+            windowed: true,
+            axis: ListAxis::Vertical,
+            extent: ListExtent::Estimated(EstimatedItemExtent::new(20.)?),
+            overscan: Some(Overscan::new(0.)?),
+        })),
+        ..Default::default()
+    };
+    list_props.style.width = Some(Length::Points(NonNegative::new(200.)?));
+    list_props.style.height = Some(Length::Points(NonNegative::new(200.)?));
+    let mut input_props = TextInputProps {
+        multiline: Some(Multiline::new(InputEnter::Newline, 1, None)?),
+        default_value: "first\nsecond\nthird".into(),
+        ..Default::default()
+    };
+    input_props.props.style.width = Some(Length::Points(NonNegative::new(200.)?));
+    input_props.props.style.line_height = Some(NonNegative::new(20.)?);
+    window.handle().submit(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops: vec![
+            Op::Create {
+                id: list,
+                kind: Kind::View(list_props),
+            },
+            Op::Append {
+                parent: window.root(),
+                child: list,
+            },
+            Op::Create {
+                id: row,
+                kind: Kind::View(Props::default()),
+            },
+            Op::Append {
+                parent: list,
+                child: row,
+            },
+            Op::Create {
+                id: input,
+                kind: Kind::TextInput(Box::new(input_props)),
+            },
+            Op::Append {
+                parent: row,
+                child: input,
+            },
+            Op::ListRows(Box::new(tansy_core::ListRowsRequest::new(
+                list,
+                1,
+                1,
+                vec![tansy_core::ListRun { start: 0, count: 1 }].into(),
+                vec![tansy_core::ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: 1,
+                }]
+                .into(),
+            )?)),
+        ],
+    })?;
+    window.apply_next()?;
+    assert!(
+        (window.painted_bounds(input).ok_or("input bounds")?.height - 60.).abs() < f32::EPSILON
     );
     Ok(())
 }

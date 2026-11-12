@@ -272,6 +272,7 @@ pub(super) struct Work {
     pub paragraphs_wrapped: usize,
     pub rows_wrapped: usize,
     pub window_bytes: usize,
+    pub bytes_copied: usize,
 }
 
 /// Owns chunk text, exact cumulative totals and at most 64 chunks of row detail.
@@ -316,6 +317,25 @@ impl InputLines {
         }
         index.prefixes(0);
         Ok(index)
+    }
+
+    /// Reassembles text only for a cold width/font rebuild, never for a native edit.
+    pub fn text(&self) -> String {
+        let mut text = String::with_capacity(self.totals.bytes);
+        for chunk in &self.chunks {
+            text.push_str(&chunk.text);
+        }
+        text
+    }
+
+    /// Byte length of the retained text.
+    pub fn bytes(&self) -> usize {
+        self.totals.bytes
+    }
+
+    /// Exact paragraph count, including a trailing empty paragraph.
+    pub fn paragraphs(&self) -> usize {
+        self.chunks.iter().map(|chunk| chunk.paragraphs).sum()
     }
 
     /// Number of visual rows, including the empty row after a trailing LF.
@@ -507,6 +527,7 @@ impl InputLines {
                     .copied()
                     .map(|row| shift(row, offset)),
             );
+            self.work.bytes_copied += self.chunks.at(chunk).text.len();
             text.push_str(&self.chunks.at(chunk).text);
         }
         (text, rows)
@@ -520,6 +541,7 @@ impl InputLines {
         last: usize,
         rows: &[Row],
     ) {
+        self.work.bytes_copied += new_text.len();
         let mut replacement = Self::partition(new_text, final_chunk);
         let mut offset = 0;
         let mut cached = Vec::new();

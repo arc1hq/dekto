@@ -451,6 +451,28 @@ impl Headless {
         }
     }
 
+    /// Edits through core's native editing path and draws exactly one notified frame.
+    /// Returns core edit time; the call also completes layout and paint before returning.
+    /// Excludes platform dispatch and JS event delivery.
+    ///
+    /// # Errors
+    /// Returns core's typed error if the node or edit is invalid.
+    pub fn native_edit_frame(
+        &mut self,
+        id: NodeId,
+        command: tansy_core::editing::EditCommand<'_>,
+    ) -> Result<Duration, tansy_core::editing::InputEditError> {
+        self.context.update(|_, cx| {
+            self.view.update(cx, |surface, cx| {
+                let start = Instant::now();
+                surface.tree.edit_input(id, command)?;
+                let editing = start.elapsed();
+                cx.notify();
+                Ok(editing)
+            })
+        })
+    }
+
     /// Dispatches a native key event through GPUI's test platform.
     pub fn key(&mut self, name: &str, modifiers: tansy_core::Modifiers, down: bool, repeat: bool) {
         let keystroke = gpui::Keystroke {

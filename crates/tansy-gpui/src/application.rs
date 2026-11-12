@@ -686,6 +686,7 @@ impl Surface {
 
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renderer.consume_input_damage(&mut self.tree, window);
         let key_down_surface = cx.entity().downgrade();
         let key_up_surface = key_down_surface.clone();
         let snapshot = window

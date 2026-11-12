@@ -1590,6 +1590,7 @@ impl Renderer {
         while let Some(&slot) = pending.fresh.get(cursor) {
             let node = live(tree, self.nodes.get(slot).id);
             self.refresh_props(slot, node, true, pending);
+            self.seed_input(tree, slot);
             self.queue_growth(slot, pending);
             match self.nodes.get(slot).content {
                 Content::Paragraph(_) => self.queue_paragraph(slot, pending),
