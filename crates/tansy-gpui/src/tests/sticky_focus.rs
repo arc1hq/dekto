@@ -79,6 +79,9 @@ struct Shape {
     header_rows: Vec<u32>,
     /// Main-axis length of each header row in a measured list.
     header_extent: f64,
+    /// List padding in core's edge order (top, right, bottom, left) plus a 2-point
+    /// border; `None` keeps the unpadded fixture.
+    padding: Option<[f64; 4]>,
 }
 
 impl Shape {
@@ -91,7 +94,28 @@ impl Shape {
             measured: false,
             header_rows: header_rows.to_vec(),
             header_extent: 20.0,
+            padding: None,
         }
+    }
+
+    fn list_style(&self) -> Result<Style, Box<dyn Error>> {
+        let mut style = self.size(self.viewport, 200.0);
+        if let Some(padding) = self.padding {
+            // Keep the inner border viewport unchanged; use unequal axis padding
+            // so accidentally reading the cross-axis inset cannot pass.
+            style = self.size(self.viewport + 4.0, 204.0);
+            style.border_width = Some(tansy_core::NonNegative::new(2.0)?);
+            style.padding = Some(
+                padding
+                    .map(|value| {
+                        tansy_core::NonNegative::new(value)
+                            .unwrap_or_else(|_| unreachable!("nonnegative fixture padding"))
+                    })
+                    .into(),
+            );
+            style.shrink = Some(tansy_core::NonNegative::new(0.0)?);
+        }
+        Ok(style)
     }
 
     fn config(&self) -> Result<ListConfig, Box<dyn Error>> {
@@ -174,7 +198,7 @@ impl Shape {
                 LIST,
                 Props {
                     list: Some(Box::new(self.config()?)),
-                    style: self.size(self.viewport, 200.0).into(),
+                    style: self.list_style()?.into(),
                     ..Props::default()
                 },
             ),
@@ -703,6 +727,314 @@ fn a_list_without_metadata_reveals_exactly_as_before() -> TestResult {
         assert_eq!(reveal(list, 300.0, Target::Row(12))?.0, 240.0);
         let list = shape(20, &[], false, windowed);
         assert_eq!(reveal(list, 0.0, Target::Row(9))?.0, 100.0);
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+struct PaintedMain {
+    start: f64,
+    length: f64,
+}
+
+/// Physical main-axis paint bounds, in the scale-one test window.
+fn painted_main(harness: &mut Harness<'_>, node: NodeId) -> Result<PaintedMain, Box<dyn Error>> {
+    let bounds = harness
+        .cx
+        .update(|_, cx| harness.entity.read(cx).renderer.painted_bounds(node))
+        .ok_or("expected node to be painted")?;
+    let (start, length) = if harness.shape.horizontal {
+        (bounds.left(), bounds.size.width)
+    } else {
+        (bounds.top(), bounds.size.height)
+    };
+    Ok(PaintedMain {
+        start: f64::from(start),
+        length: f64::from(length),
+    })
+}
+
+fn padded_shape(horizontal: bool, windowed: bool, measured: bool) -> Shape {
+    let mut list = shape(30, &[0, 10, 20], horizontal, windowed);
+    list.padding = Some(if horizontal {
+        [11.0, 13.0, 17.0, 7.0]
+    } else {
+        [7.0, 17.0, 13.0, 11.0]
+    });
+    list.measured = measured;
+    if measured {
+        list.header_extent = 40.0;
+    }
+    list
+}
+
+/// Measure all prefixes before making exact paint assertions.
+fn prepare(harness: &mut Harness<'_>) {
+    settle(harness.cx);
+    if harness.shape.measured {
+        for _ in 0..harness.shape.count * 2 {
+            wheel(harness.cx, 50.0, harness.shape.horizontal);
+            settle(harness.cx);
+        }
+        wheel(harness.cx, -100_000.0, harness.shape.horizontal);
+        settle(harness.cx);
+    }
+}
+
+#[::core::prelude::v1::test]
+fn padded_reveal_matches_the_painted_header_edge_in_every_mode_and_axis() -> TestResult {
+    for horizontal in [false, true] {
+        for windowed in [false, true] {
+            for measured in [false, true] {
+                let mut app = TestAppContext::single();
+                let mut harness = open(
+                    &mut app,
+                    padded_shape(horizontal, windowed, measured),
+                    (0..30).collect(),
+                )?;
+                prepare(&mut harness);
+                // Row 15 starts at prefix 300 (340 with two corrected headers).
+                // At offset prefix-15 its top paints at border+padding+15=24,
+                // five points inside even the fixed header's painted [9,29).
+                let prefix = if measured { 340.0 } else { 300.0 };
+                let scroll = if measured { 325.0 } else { 285.0 };
+                wheel(harness.cx, scroll, horizontal);
+                settle(harness.cx);
+                let header = harness.ids.row(10);
+                let PaintedMain {
+                    start: header_start,
+                    length: header_length,
+                } = painted_main(&mut harness, header)?;
+                assert_eq!(header_start, 9.0);
+                assert_eq!(header_length, if measured { 40.0 } else { 20.0 });
+                let row = harness.ids.row(15);
+                assert_eq!(painted_main(&mut harness, row)?.start, 24.0);
+                harness.focus(row);
+                settle(harness.cx);
+                // Natural row paint is border+padding+prefix-offset. Solve for
+                // its equality with the independently painted header trailing edge.
+                assert_eq!(
+                    harness.offset(),
+                    9.0 + prefix - (header_start + header_length)
+                );
+                assert_eq!(
+                    painted_main(&mut harness, row)?.start,
+                    header_start + header_length
+                );
+                let stable = harness.offset();
+                harness.focus(row);
+                settle(harness.cx);
+                assert_eq!(
+                    harness.offset(),
+                    stable,
+                    "an edge-aligned row is already visible"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn padded_section_crossing_and_marker_reveals_match_paint() -> TestResult {
+    for horizontal in [false, true] {
+        for windowed in [false, true] {
+            for measured in [false, true] {
+                let mut list = padded_shape(horizontal, windowed, measured);
+                list.header_rows = vec![5, 20];
+                list.viewport = if measured { 60.0 } else { 40.0 };
+                let mut app = TestAppContext::single();
+                let mut harness = open(&mut app, list, (0..30).collect())?;
+                prepare(&mut harness);
+                // Row 12 is beyond the viewport in section 5. End alignment
+                // would cover it; its leading edge must meet header 5's paint.
+                harness.focus(harness.ids.row(12));
+                settle(harness.cx);
+                let header = harness.ids.row(5);
+                let PaintedMain { start, length } = painted_main(&mut harness, header)?;
+                assert_eq!(start, 9.0);
+                assert_eq!(harness.offset(), 220.0);
+                let row = harness.ids.row(12);
+                assert_eq!(painted_main(&mut harness, row)?.start, start + length);
+                // Cross back from section 20 to section 5, then reveal the
+                // marker itself. Its natural and pinned paint meet at offset 100.
+                wheel(harness.cx, 250.0, horizontal);
+                settle(harness.cx);
+                harness.focus(harness.ids.row(7));
+                settle(harness.cx);
+                assert_eq!(harness.offset(), 120.0);
+                let row = harness.ids.row(7);
+                let PaintedMain { start, length } = painted_main(&mut harness, header)?;
+                assert_eq!(painted_main(&mut harness, row)?.start, start + length);
+                wheel(harness.cx, 400.0, horizontal);
+                settle(harness.cx);
+                harness.focus(harness.ids.button(5));
+                settle(harness.cx);
+                assert_eq!(harness.offset(), 100.0);
+                assert_eq!(painted_main(&mut harness, header)?.start, 9.0);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn padded_end_alignment_uses_the_inner_viewport_and_preserves_trailing_padding() -> TestResult {
+    for horizontal in [false, true] {
+        for windowed in [false, true] {
+            for measured in [false, true] {
+                let mut app = TestAppContext::single();
+                let mut harness = open(
+                    &mut app,
+                    padded_shape(horizontal, windowed, measured),
+                    (0..30).collect(),
+                )?;
+                prepare(&mut harness);
+                let last = harness.ids.row(29);
+                harness.focus(last);
+                settle(harness.cx);
+                // The row's painted end is the inner trailing border at 102,
+                // not the trailing content edge (which is inset by 13).
+                let PaintedMain { start, length } = painted_main(&mut harness, last)?;
+                assert_eq!(start + length, 102.0);
+                assert_eq!(harness.offset(), if measured { 567.0 } else { 507.0 });
+                wheel(harness.cx, 100_000.0, horizontal);
+                settle(harness.cx);
+                assert_eq!(harness.offset(), if measured { 580.0 } else { 520.0 });
+                let PaintedMain { start, length } = painted_main(&mut harness, last)?;
+                assert_eq!(start + length, 89.0);
+                let end = harness.offset();
+                harness.focus(last);
+                settle(harness.cx);
+                assert_eq!(harness.offset(), end);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn padded_tab_from_a_distant_pin_reveals_the_placeholder_below_paint() -> TestResult {
+    for horizontal in [false, true] {
+        for measured in [false, true] {
+            let mut list = padded_shape(horizontal, true, measured);
+            list.count = 100;
+            list.header_rows = vec![0, 50];
+            let mut app = TestAppContext::single();
+            let mut harness = open(&mut app, list, std::iter::once(50).chain(80..85).collect())?;
+            wheel(harness.cx, 1_600.0, horizontal);
+            settle(harness.cx);
+            let button = harness.ids.button(50);
+            let header = harness.ids.row(50);
+            let PaintedMain { start, length } = painted_main(&mut harness, header)?;
+            assert_eq!(start, 9.0);
+            assert_eq!(length, if measured { 40.0 } else { 20.0 });
+            let before = harness.offset();
+            harness.focus(button);
+            settle(harness.cx);
+            assert_eq!(harness.offset(), before);
+            harness.events.borrow_mut().clear();
+            harness.tab(false, true, false);
+            settle(harness.cx);
+            assert_eq!(harness.target(), Some(button));
+            let (first, end) = requested(&harness.events).ok_or("Tab requests the gap")?;
+            assert!(first <= 51 && end > 51);
+            // Header 50 starts at 1007; row 51 starts at 1007+length.
+            // Its placeholder must paint at the same trailing edge as the header.
+            assert_eq!(harness.offset(), 2.0 + 1007.0 + length - (start + length));
+            harness.mount([51])?;
+            settle(harness.cx);
+            let row = harness.ids.row(51);
+            assert_eq!(harness.target(), Some(row));
+            assert_eq!(painted_main(&mut harness, row)?.start, start + length);
+            let up = harness.tab(false, false, false);
+            assert!(key_event(&up, button, true));
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn padded_pinned_descendant_reveals_its_painted_position_to_an_outer_scroller() -> TestResult {
+    for horizontal in [false, true] {
+        for windowed in [false, true] {
+            for measured in [false, true] {
+                let mut app = TestAppContext::single();
+                let mut harness = open(
+                    &mut app,
+                    padded_shape(horizontal, windowed, measured),
+                    (0..30).collect(),
+                )?;
+                prepare(&mut harness);
+                wheel(harness.cx, 300.0, horizontal);
+                settle(harness.cx);
+                let mut outer = styled(harness.shape.size(50.0, 204.0));
+                outer.scroll = if horizontal {
+                    tansy_core::Scroll::Horizontal
+                } else {
+                    tansy_core::Scroll::Vertical
+                };
+                if horizontal {
+                    outer.style.direction = Some(tansy_core::Direction::Row);
+                }
+                let mut spacer = harness.shape.size(40.0, 204.0);
+                spacer.shrink = Some(tansy_core::NonNegative::new(0.0)?);
+                commit(
+                    harness.cx,
+                    &harness.entity,
+                    vec![
+                        view(200_000, outer),
+                        view(200_001, styled(spacer)),
+                        Op::Remove {
+                            parent: id(0),
+                            child: id(LIST),
+                        },
+                        Op::Remove {
+                            parent: id(0),
+                            child: id(AFTER),
+                        },
+                        append(0, 200_000),
+                        append(200_000, 200_001),
+                        append(200_000, LIST),
+                    ],
+                )?;
+                settle(harness.cx);
+                let button = harness.ids.button(10);
+                let PaintedMain { start, length } = painted_main(&mut harness, button)?;
+                // The 40-point spacer plus the list's 2-point border and 7-point
+                // padding put the button at 49, extending nine past the viewport.
+                assert_eq!(start, 49.0);
+                assert_eq!(length, 10.0);
+                let list_offset = harness.offset();
+                harness.focus(button);
+                settle(harness.cx);
+                assert_eq!(harness.target(), Some(button));
+                assert_eq!(
+                    harness.offset(),
+                    list_offset,
+                    "the pinned header stays pinned"
+                );
+                let outer_offset = harness
+                    .cx
+                    .update(|_, cx| {
+                        harness
+                            .entity
+                            .read(cx)
+                            .renderer
+                            .logical_scroll_offset(id(200_000))
+                    })
+                    .ok_or("outer scroll state")?;
+                assert_eq!(
+                    if horizontal {
+                        outer_offset.x
+                    } else {
+                        outer_offset.y
+                    },
+                    start + length - 50.0
+                );
+                assert_eq!(painted_main(&mut harness, button)?.start + length, 50.0);
+            }
+        }
     }
     Ok(())
 }
