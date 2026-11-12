@@ -70,6 +70,48 @@ pub struct StickyWork {
     pub admitted: usize,
 }
 
+/// Per-decision placement work, separate from ordinary layout selections.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Default)]
+pub struct RevealCounts {
+    /// Reveal decisions completed on this thread, including metadata-free decisions.
+    pub decisions: usize,
+    /// Most placements in any single reveal since the previous read; excludes layout.
+    pub maximum: usize,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static REVEAL_COUNTS: std::cell::Cell<RevealCounts> = const {
+        std::cell::Cell::new(RevealCounts { decisions: 0, maximum: 0 })
+    };
+}
+
+/// Counts actual placement calls inside one reveal, including early-return paths.
+#[cfg(feature = "test-support")]
+#[derive(Default)]
+pub(crate) struct RevealWork(std::cell::Cell<usize>);
+
+#[cfg(feature = "test-support")]
+impl RevealWork {
+    pub(crate) fn placement(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for RevealWork {
+    fn drop(&mut self) {
+        REVEAL_COUNTS.with(|work| {
+            let counts = work.get();
+            work.set(RevealCounts {
+                decisions: counts.decisions + 1,
+                maximum: counts.maximum.max(self.0.get()),
+            });
+        });
+    }
+}
+
 /// Scroll position of a container, in logical points from the top-left of its content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollOffset {
@@ -340,6 +382,20 @@ impl Headless {
             .update(|_, cx| self.view.read(cx).renderer.sticky_benchmark_work())
     }
 
+    /// Reads per-decision reveal work and resets only its placement high-water mark.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn sticky_reveal_work(&self) -> RevealCounts {
+        REVEAL_COUNTS.with(|counts| {
+            let current = counts.get();
+            counts.set(RevealCounts {
+                maximum: 0,
+                ..current
+            });
+            current
+        })
+    }
+
     /// Returns the already registered native root.
     #[must_use]
     pub fn root(&self) -> NodeId {
@@ -593,6 +649,24 @@ impl Headless {
         start.elapsed()
     }
 
+    /// Times production `ScrollIntoView` for an arithmetic placeholder through its frame.
+    /// Target validation uses the live binding; publication and adapter delivery are excluded.
+    #[cfg(feature = "test-support")]
+    pub fn timed_placeholder_reveal(&mut self, list: NodeId, row: u32) -> Duration {
+        let start = Instant::now();
+        self.context.update(|window, cx| {
+            super::application::accessibility_action(
+                &self.view.downgrade(),
+                crate::retained::a11y::ActionTarget::placeholder(list, row),
+                crate::retained::a11y::AccessibilityAction::ScrollIntoView,
+                window,
+                cx,
+            );
+        });
+        self.context.run_until_parked();
+        start.elapsed()
+    }
+
     /// Moves the pointer to window point `(x, y)` with the primary button held (one
     /// drag step) through GPUI's input dispatch, and draws the frame it causes before
     /// returning. Returns the dispatch alone, without the frame. For benchmarks.
@@ -771,6 +845,28 @@ impl Headless {
 
 #[cfg(all(test, feature = "test-support"))]
 mod scale_tests {
+    #[test]
+    fn reveal_work_counts_each_scope_and_resets_only_the_maximum()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let window = super::Headless::new()?;
+        let before = window.sticky_reveal_work().decisions;
+        {
+            let work = super::RevealWork::default();
+            for _ in 0..3 {
+                work.placement();
+            }
+        }
+        // A later early-return decision must not erase the preceding maximum.
+        drop(super::RevealWork::default());
+        let counts = window.sticky_reveal_work();
+        assert_eq!(counts.decisions - before, 2);
+        assert_eq!(counts.maximum, 3);
+        let reset = window.sticky_reveal_work();
+        assert_eq!(reset.decisions, counts.decisions);
+        assert_eq!(reset.maximum, 0);
+        Ok(())
+    }
+
     #[test]
     fn headless_reports_requested_display_scale() -> Result<(), Box<dyn std::error::Error>> {
         let mut window = super::Headless::new()?;

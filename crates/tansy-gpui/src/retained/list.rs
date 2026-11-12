@@ -2375,6 +2375,8 @@ impl Renderer {
         end: f64,
         current: f64,
     ) -> ListReveal {
+        #[cfg(feature = "test-support")]
+        let reveal_work = crate::headless::RevealWork::default();
         let viewport = f64::from(geometry.viewport);
         let natural = natural_reveal(start, end, current, viewport);
         let metadata = &props(live(tree, id))
@@ -2400,6 +2402,8 @@ impl Renderer {
         let padding_start = f64::from(geometry.start);
         let marker = sticky.index.active(row);
         let mut at = |offset: f64| {
+            #[cfg(feature = "test-support")]
+            reveal_work.placement();
             sticky_placement(&mut sticky.index, index, windowed, geometry, offset, scale)
         };
         // First point at or after which a target is not under another row's header.

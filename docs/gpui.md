@@ -1391,8 +1391,20 @@ adjacent key median/p95 was 0.015250/0.015542 ms fixed versus
 0.012062/0.012375 ms control, and 0.039896/0.040250 ms measured versus
 0.025875/0.042500 ms control. Thirty of 32 adjacent-key median pairs exceed 1.10×.
 Whole reveal-frame selection maxima are 5 fixed and 23 measured, including layout
-and ordinary sticky updates; they do not isolate the three-evaluations-per-reveal
-bound. The AT placeholder probe and that isolated deterministic gate remain gaps.
+and ordinary sticky updates. SEC-13f separately scopes placement counts to each
+`sticky_reveal` decision and gates every decision at three evaluations, including
+covered, boundary, pinned-header, measured and both Tab-gap paths. It also times
+production accessibility ScrollIntoView for an unmounted item, paired with a
+metadata-free control: a drawn frame, one nonrepeated range request containing the
+target, unchanged focus and placement below the painted pinned header are gated.
+All four rounds reached a per-decision maximum of three for sticky focus/Tab
+and two for AT placeholders (zero for metadata-free controls). At 1M, round 3,
+placeholder median/p95 was 0.006729/0.007500 ms fixed versus
+0.005625/0.007166 ms control, and 0.015500/0.015792 ms measured versus
+0.011584/0.011833 ms control. Thirty-one of 32 placeholder median pairs exceed
+1.10×. Accepted (17th manager): the absolute cost is at most about 4 µs on a rare,
+user-initiated accessibility action, not a per-frame or per-key path.
+Publication and platform delivery remain outside the timed listener/frame interval.
 Live desktop/VoiceOver acceptance awaits SEC-14.
 
 SEC-13d removes the duplicate viewport gather and full-row deduplication/sort for

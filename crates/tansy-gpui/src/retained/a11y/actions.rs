@@ -46,7 +46,7 @@ impl From<NodeId> for ActionTarget {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ActionTarget {
     /// The placeholder target for logical row `row` of `list`, for tests outside the
     /// renderer, which cannot name the logical-row index.
@@ -58,6 +58,7 @@ impl ActionTarget {
     }
 
     /// Identity mapping used only by headless snapshots without GPUI's namespace.
+    #[cfg(test)]
     pub(super) fn get(self) -> u64 {
         use std::hash::{Hash, Hasher};
         match self {

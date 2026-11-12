@@ -4145,24 +4145,116 @@ fn sticky_focus_reveals(bench: &mut StickyFocusBench, metrics: &mut WindowedMetr
     Ok(())
 }
 
+fn sticky_placeholder_reveal(bench: &mut StickyFocusBench) -> Result<Duration> {
+    use tansy_core::EventKind;
+    let row = bench.header + 10;
+    if bench.mounted.contains(&row) {
+        return Err("placeholder fixture unexpectedly mounted".into());
+    }
+    bench.window.take_events();
+    let before = bench.window.frames();
+    let elapsed = bench
+        .window
+        .timed_placeholder_reveal(StickyFocusBench::list()?, row);
+    if bench.window.frames() <= before {
+        return Err("placeholder ScrollIntoView drew no frame".into());
+    }
+    let expected = f64::from(row) * 20.0 - if bench.sticky { 20.0 } else { 0.0 };
+    // The unmounted row has arithmetic geometry: this places its entire 20pt span
+    // below the pinned 20pt header (at the viewport start for the plain control).
+    if (bench.offset()? - expected).abs() > 0.01 {
+        return Err(format!(
+            "placeholder offset {}, expected {expected}",
+            bench.offset()?
+        )
+        .into());
+    }
+    if bench.sticky {
+        let bounds = bench
+            .window
+            .painted_bounds(bench.target(bench.header)?)
+            .ok_or("placeholder reveal did not paint the pinned header descendant")?;
+        let leading = if bench.shape.horizontal {
+            bounds.x
+        } else {
+            bounds.y
+        };
+        if leading.abs() > 0.01 {
+            return Err(format!("placeholder header was not pinned: {bounds:?}").into());
+        }
+    }
+    let events = bench.window.take_events();
+    let ranges: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event.kind {
+            EventKind::ListRange(range) => Some(range),
+            _ => None,
+        })
+        .collect();
+    let [range] = ranges.as_slice() else {
+        return Err(format!("placeholder must post once: {events:?}").into());
+    };
+    if range.start() > row
+        || range.end() <= row
+        || events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Focus | EventKind::Blur))
+    {
+        return Err(format!("placeholder request missed row or changed focus: {events:?}").into());
+    }
+    bench.settle()?;
+    if bench
+        .window
+        .take_events()
+        .iter()
+        .any(|event| matches!(event.kind, EventKind::ListRange(_)))
+    {
+        return Err("placeholder repeated its request while unanswered".into());
+    }
+    Ok(elapsed)
+}
+
+fn sticky_reveal_gate(window: &Headless) -> Result<usize> {
+    let work = window.sticky_reveal_work();
+    if work.decisions == 0 || work.maximum > 3 {
+        return Err(format!(
+            "reveal decisions={} max placements={}",
+            work.decisions, work.maximum
+        )
+        .into());
+    }
+    Ok(work.maximum)
+}
+
 fn sticky_focus_samples(shape: StickyShape, sticky: bool) -> Result<WindowedMetrics> {
     let mut kept = WindowedMetrics::default();
     let mut max_selections = 0;
     let mut max_key_frames = 0;
+    let mut max_reveal_placements = 0;
+    let mut max_placeholder_placements = 0;
     for sample in 0..16 {
         let mut metrics = WindowedMetrics::default();
         let mut bench = StickyFocusBench::new(shape, sticky, false)?;
         sticky_focus_adjacent(&mut bench, &mut metrics)?;
         max_key_frames = max_key_frames.max(bench.max_key_frames);
+        max_reveal_placements = max_reveal_placements.max(sticky_reveal_gate(&bench.window)?);
         // Independent surfaces prevent a previous gap answer from filling this gap.
         for reverse in [false, true] {
             let mut bench = StickyFocusBench::new(shape, sticky, false)?;
             sticky_focus_gap(&mut bench, reverse, &mut metrics)?;
             max_key_frames = max_key_frames.max(bench.max_key_frames);
+            max_reveal_placements = max_reveal_placements.max(sticky_reveal_gate(&bench.window)?);
         }
         let mut bench = StickyFocusBench::new(shape, sticky, true)?;
         sticky_focus_reveals(&mut bench, &mut metrics)?;
         max_selections = max_selections.max(bench.max_frame_selections);
+        max_reveal_placements = max_reveal_placements.max(sticky_reveal_gate(&bench.window)?);
+        let mut bench = StickyFocusBench::new(shape, sticky, false)?;
+        // Reset setup's high-water mark to isolate the placeholder decision.
+        let _ = bench.window.sticky_reveal_work();
+        metrics.push("reveal_placeholder", sticky_placeholder_reveal(&mut bench)?);
+        max_placeholder_placements =
+            max_placeholder_placements.max(sticky_reveal_gate(&bench.window)?);
         if sample >= 4 {
             for (metric, values) in metrics.times {
                 for value in values {
@@ -4173,8 +4265,11 @@ fn sticky_focus_samples(shape: StickyShape, sticky: bool) -> Result<WindowedMetr
             kept.stats.answers += metrics.stats.answers;
         }
     }
+    if sticky && (max_reveal_placements == 0 || max_placeholder_placements == 0) {
+        return Err("sticky probes did not evaluate a placement".into());
+    }
     kept.extra = format!(
-        "requests={} answers={} consumed_repeats={} max_reveal_frame_selections={max_selections} max_key_frames={max_key_frames}",
+        "requests={} answers={} consumed_repeats={} max_reveal_frame_selections={max_selections} max_key_frames={max_key_frames} max_reveal_decision_placements={max_reveal_placements} max_placeholder_decision_placements={max_placeholder_placements} placeholder_requests=12",
         kept.stats.posts,
         kept.stats.answers,
         kept.stats.answers * 3
@@ -4244,6 +4339,28 @@ mod sticky_focus_benchmark_tests {
         window.timed_focus_reveal(tansy_core::NodeId::new(999_999)?);
         assert_eq!(window.frames(), before);
         assert!(window.take_events().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_placeholder_probe_does_not_force_a_frame() -> Result<()> {
+        let shape = StickyShape {
+            rows: 10_000,
+            measured: false,
+            horizontal: false,
+            variant: "ordinary",
+            scale: 1,
+        };
+        let mut bench = StickyFocusBench::new(shape, true, false)?;
+        for row in [bench.header + 30, shape.rows] {
+            bench.window.take_events();
+            let before = bench.window.frames();
+            bench
+                .window
+                .timed_placeholder_reveal(StickyFocusBench::list()?, row);
+            assert_eq!(bench.window.frames(), before);
+            assert!(bench.window.take_events().is_empty());
+        }
         Ok(())
     }
 
