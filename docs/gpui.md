@@ -298,6 +298,14 @@ crates/tansy-gpui/src/retained/a11y/semantics.rs:785), plus VoiceOver navigation
 nested views, clipped content and virtual lists. Upstream ask: nested synthetic-subtree
 builder with explicit coordinate space and active-descendant contract.
 
+TextInputs publish `read_only` when `editable` is false, including multiline fields.
+The pinned macOS adapter enables `setAccessibilityValue:` when text ranges are
+supported and the node is not read-only, or when SetValue is advertised
+(accesskit_macos-0.26.3/src/node.rs:1238). TextInputs advertise Click, Focus and
+optionally ScrollIntoView, with no text-editing actions. An `editable` patch dirties
+the full accessibility snapshot in `Renderer::apply`; the in-place refresh is only
+for slider values. Consumer tests cover both field kinds and patches in both directions.
+
 ### 5. Accessibility action lifecycle and Blur fallback
 
 GPUI clears listeners only at an active frame start
@@ -725,8 +733,8 @@ platform text input sees them. A handled key stops propagation, as on a single l
   AppKit only scrolls.
 - **Cmd+Backspace** deletes the selection, else from the head's visual row start to
   the head as one ranged `Replace` (`line_start_deletion`,
-  crates/tansy-gpui/src/retained/input.rs:1982). At a row start it deletes one
-  grapheme backward.
+  crates/tansy-gpui/src/retained/input.rs:1982). At any row start, including a
+  paragraph start immediately after LF, it does nothing, matching TextEdit.
 - **Enter.** In `newline` mode, Enter, Shift+Enter and Option+Enter insert LF. In
   `submit` mode, Enter posts `submit` and inserts nothing, and Shift+Enter or
   Option+Enter insert LF. Cmd+Enter submits in both modes. LF goes through core's
@@ -736,8 +744,9 @@ platform text input sees them. A handled key stops propagation, as on a single l
   (`MultilineState::hit`, crates/tansy-gpui/src/retained/input.rs:2487). The row
   need not be painted. A drag past the viewport's top or bottom edge therefore
   selects into the scrolled-away rows at that distance, clamped to the first and
-  last rows. The hit shapes only that row. There is no autoscroll, because it needs
-  timed frames (§7).
+  last rows. The hit shapes only that row. Each pointer move reveals the selection
+  end by moving the input's viewport. There is no timed autoscroll while the pointer
+  stays still; that would need timed frames (§7).
 
 Tests: crates/tansy-gpui/src/tests/multiline_keys.rs.
 

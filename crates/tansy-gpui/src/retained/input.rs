@@ -1210,8 +1210,8 @@ impl Renderer {
     /// A pointer move with the primary button held: a drag that began on the focused
     /// input moves the head to the closest boundary, keeping the anchor. Positions
     /// beyond either end clamp to it; a multiline drag above or below the viewport
-    /// selects into the scrolled-away rows there (no autoscroll). Returns whether the
-    /// selection changed, in which case a snapshot was queued.
+    /// selects into the scrolled-away rows there, revealed on the next frame.
+    /// Returns whether the selection changed, in which case a snapshot was queued.
     pub(crate) fn drag_input(
         &mut self,
         tree: &mut Tree,
@@ -1976,9 +1976,9 @@ impl MultilineState {
     }
 
     /// The edit Cmd+Backspace makes: the selection when there is one, else the text
-    /// from the head's visual row start to the head. At a row start it deletes one
-    /// grapheme backward, joining the row to the one above. `None` before the first
-    /// paint.
+    /// from the head's visual row start to the head. At any row start it does
+    /// nothing, matching native editing without joining paragraphs. `None` also
+    /// before the first paint.
     fn line_start_deletion(
         &mut self,
         edit: &EditState,
@@ -1996,7 +1996,7 @@ impl MultilineState {
             .offset;
         let head = selection.head.0;
         if start == head {
-            return Some(EditCommand::Backspace);
+            return None;
         }
         let width = f32::from(self.frame.as_ref()?.content.size.width);
         let lines = &self.index(width, look, text).lines;

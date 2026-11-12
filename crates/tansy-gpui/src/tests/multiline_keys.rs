@@ -430,14 +430,38 @@ fn cmd_backspace_on_a_wrapped_row_deletes_only_that_rows_prefix() -> TestResult 
     assert_eq!(field.text()?, "ij klmno");
     field.keys("cmd-z cmd-z");
     assert_eq!(field.text()?, "abcde fghij klmno");
-    // At a row start it deletes one grapheme backward.
+    // Like TextEdit, a soft-wrap row start refuses deletion without a snapshot.
     field.keys("cmd-down cmd-left");
     assert_eq!(field.head()?, 12);
+    field.take_events();
+    let revision = field.revision()?;
     field.keys("cmd-backspace");
-    assert_eq!(field.text()?, "abcde fghijklmno");
+    assert_eq!(field.text()?, "abcde fghij klmno");
+    assert_eq!(field.head()?, 12);
+    assert_eq!(field.revision()?, revision);
+    assert_eq!(field.take_events(), (0, false));
     // A selection is deleted whole.
     field.keys("cmd-up shift-right shift-right cmd-backspace");
-    assert_eq!(field.text()?, "cde fghijklmno");
+    assert_eq!(field.text()?, "cde fghij klmno");
+    Ok(())
+}
+
+#[test]
+fn cmd_backspace_at_a_paragraph_start_preserves_the_lf_and_posts_nothing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut field = harness(
+        &mut app,
+        input("first\nsecond", 200.0, InputEnter::Newline, None)?,
+    )?;
+    field.keys("cmd-left");
+    assert_eq!(field.head()?, 6);
+    field.take_events();
+    let revision = field.revision()?;
+    field.keys("cmd-backspace");
+    assert_eq!(field.text()?, "first\nsecond");
+    assert_eq!(field.selection()?, (6, 6));
+    assert_eq!(field.revision()?, revision);
+    assert_eq!(field.take_events(), (0, false));
     Ok(())
 }
 
@@ -514,6 +538,16 @@ fn a_drag_selects_into_rows_scrolled_out_of_view() -> TestResult {
         .cx
         .simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::default());
     assert_eq!(field.selection()?, (3, 19));
+    field.redraw();
+    assert!(field.offset()? > px(0.0), "drag move reveals its head row");
+    let caret = field.caret()?;
+    let content = field.content()?;
+    assert!(caret.origin.y >= content.origin.y);
+    assert!(caret.bottom() <= content.bottom());
+    // Quiet redraws do not advance the viewport while the pointer stays still.
+    let offset = field.offset()?;
+    field.redraw();
+    assert_eq!(field.offset()?, offset);
     field
         .cx
         .simulate_mouse_up(below, MouseButton::Left, Modifiers::default());

@@ -446,7 +446,7 @@ impl Snapshot {
             if properties.is_some_and(|props| props.layer.is_some()) {
                 node.set_modal();
             }
-            input_placeholder(&mut node, core);
+            input_semantics(&mut node, core);
             node.set_bounds(physical_bounds(bounds, scale));
             if clips {
                 node.set_clips_children();
@@ -586,12 +586,15 @@ impl Snapshot {
     }
 }
 
-/// Placeholder is a separate semantic property, never a field's live value or name.
-fn input_placeholder(node: &mut Node, core: tansy_core::NodeRef<'_>) {
-    if let tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) = core.kind()
-        && !input.placeholder.is_empty()
-    {
-        node.set_placeholder(input.placeholder.clone());
+/// Input editability and placeholder are independent of its live value and name.
+fn input_semantics(node: &mut Node, core: tansy_core::NodeRef<'_>) {
+    if let tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input)) = core.kind() {
+        if !input.editable {
+            node.set_read_only();
+        }
+        if !input.placeholder.is_empty() {
+            node.set_placeholder(input.placeholder.clone());
+        }
     }
 }
 
@@ -2219,6 +2222,57 @@ pub mod measurement {
             harness.redraw();
             check(harness, 1);
             check(harness, 0);
+            Ok(())
+        }
+
+        #[test]
+        fn editable_patches_rebuild_cached_input_semantics() -> TestResult {
+            for multiline in [false, true] {
+                let input = id(65_536);
+                let mut harness = Harness::new()?;
+                let props = tansy_core::TextInputProps {
+                    multiline: multiline
+                        .then(|| {
+                            tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 1, None)
+                        })
+                        .transpose()?,
+                    ..tansy_core::TextInputProps::default()
+                };
+                harness.apply(batch(create(
+                    input.get(),
+                    Kind::TextInput(Box::new(props)),
+                    0,
+                )))?;
+                harness.redraw();
+                check(&mut harness, 1);
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                for editable in [false, true] {
+                    harness.apply(batch(vec![Op::Patch {
+                        id: input,
+                        props: tansy_core::PropsPatch {
+                            input: Some(Box::new(tansy_core::TextInputPatch {
+                                editable: tansy_core::Patch::Set(editable),
+                                ..tansy_core::TextInputPatch::default()
+                            })),
+                            ..tansy_core::PropsPatch::default()
+                        },
+                    }]))?;
+                    harness.redraw();
+                    check(&mut harness, 1);
+                    check(&mut harness, 1);
+                    check(&mut harness, 0);
+                    let node = harness
+                        .publication
+                        .as_ref()
+                        .ok_or("publication")?
+                        .nodes
+                        .iter()
+                        .find(|(node, _)| *node == platform_id(input))
+                        .ok_or("published input")?;
+                    assert_eq!(node.1.is_read_only(), !editable);
+                }
+            }
             Ok(())
         }
 

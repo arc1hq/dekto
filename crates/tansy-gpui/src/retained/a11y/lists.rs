@@ -266,7 +266,7 @@ fn unrealized(
             .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
             .text();
         let mut described = describe(role, Some(NodeText::Value(value)), declared);
-        super::input_placeholder(&mut described, node);
+        super::input_semantics(&mut described, node);
         return described;
     }
     let labelled = declared.is_some_and(|declaration| declaration.label.is_some());

@@ -1476,6 +1476,71 @@ fn off_screen_scroll_subtrees_keep_focus_through_the_platform_filter() -> TestRe
 }
 
 #[test]
+fn input_read_only_semantics_follow_editable_patches_for_both_field_kinds() -> TestResult {
+    const INPUT: u64 = 73_000;
+    let mut app = TestAppContext::single();
+    for multiline in [false, true] {
+        for initially_editable in [false, true] {
+            let input = TextInputProps {
+                default_value: "draft".into(),
+                editable: initially_editable,
+                multiline: multiline
+                    .then(|| tansy_core::Multiline::new(tansy_core::InputEnter::Newline, 1, None))
+                    .transpose()?,
+                ..TextInputProps::default()
+            };
+            let (entity, cx, _) = mounted(
+                &mut app,
+                vec![
+                    Op::Create {
+                        id: id(INPUT),
+                        kind: Kind::TextInput(Box::new(input)),
+                    },
+                    append(0, INPUT),
+                ],
+            )?;
+            for editable in [initially_editable, !initially_editable, initially_editable] {
+                commit(
+                    cx,
+                    &entity,
+                    vec![patch(
+                        INPUT,
+                        PropsPatch {
+                            input: Some(Box::new(tansy_core::TextInputPatch {
+                                editable: Patch::Set(editable),
+                                ..tansy_core::TextInputPatch::default()
+                            })),
+                            ..PropsPatch::default()
+                        },
+                    )],
+                )?;
+                let tree = consumer(cx, &entity);
+                let field = ak(&tree, INPUT);
+                assert_eq!(
+                    field.role(),
+                    if multiline {
+                        Role::MultilineTextInput
+                    } else {
+                        Role::TextInput
+                    }
+                );
+                assert_eq!(field.data().is_read_only(), !editable);
+                assert_eq!(field.is_read_only(), !editable);
+                assert_eq!(field.value().as_deref(), Some("draft"));
+                // Exactly the advertised non-editing actions: no SetValue or
+                // ReplaceSelectedText can bypass the macOS read-only predicate.
+                let mut expected = field.data().clone();
+                expected.clear_actions();
+                expected.add_action(Action::Click);
+                expected.add_action(Action::Focus);
+                assert_eq!(field.data(), &expected);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn input_placeholders_are_separate_from_values_and_update_and_reset() -> TestResult {
     const INPUT: u64 = 73_000;
     let mut app = TestAppContext::single();
@@ -1535,6 +1600,7 @@ fn an_unrealized_focused_input_keeps_its_placeholder() -> TestResult {
                 props: focusable_pressable(),
                 default_value: "draft".into(),
                 placeholder: "Off-screen field".into(),
+                editable: false,
                 ..TextInputProps::default()
             }));
         }
@@ -1546,6 +1612,7 @@ fn an_unrealized_focused_input_keeps_its_placeholder() -> TestResult {
     assert_eq!(child_ids(&tree, ROW + 150), [target]);
     let input = ak(&tree, target);
     assert_eq!(input.placeholder(), Some("Off-screen field"));
+    assert!(input.is_read_only());
     assert_eq!(input.value().as_deref(), Some("draft"));
     assert_focus_survives_the_filter(cx, &entity, &[ROW + 150, target]);
     Ok(())
