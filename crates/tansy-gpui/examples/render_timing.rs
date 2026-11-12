@@ -1028,8 +1028,10 @@ fn main() -> Result<()> {
     {
         return report_sticky_lists();
     }
-    if std::env::args().any(|argument| argument == "--position-only") {
-        return report_position();
+    if std::env::args()
+        .any(|argument| matches!(argument.as_str(), "--position-only" | "--popover-only"))
+    {
+        return report_placement_benchmarks();
     }
     if std::env::args().any(|argument| argument == "--multiline-only") {
         report_multiline_typing(false)?;
@@ -4383,5 +4385,177 @@ mod sticky_focus_benchmark_tests {
             }
         }
         Ok(())
+    }
+}
+
+/// Quiet popover frames and a conservative whole structural-frame validation probe.
+// One sequential benchmark script keeps setup outside the timed samples.
+#[allow(clippy::too_many_lines)]
+fn report_popovers() -> Result<()> {
+    use tansy_core::{
+        Batch, Finite, Kind, Layer, Length, NonNegative, Op, PROTOCOL_VERSION, PopoverAlign,
+        PopoverAnchor, PopoverLayer, PopoverNavigation, PopoverSide, Props, Style,
+    };
+    let control = std::env::var_os("TANSY_POPOVER_CONTROL").is_some();
+    let sized = |width, height| -> Result<Style> {
+        Ok(Style {
+            width: Some(Length::Points(NonNegative::new(width)?)),
+            height: Some(Length::Points(NonNegative::new(height)?)),
+            ..Style::default()
+        })
+    };
+    let declaration = PopoverLayer {
+        anchor: PopoverAnchor::Point([Finite::new(50.0)?, Finite::new(50.0)?]),
+        side: PopoverSide::Bottom,
+        align: PopoverAlign::Start,
+        offset: NonNegative::ZERO,
+        match_width: false,
+        navigation: PopoverNavigation::Tab,
+    };
+    let batch = |ops| Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    };
+    println!("popover,shape,metric,median_ms,p95_ms,samples");
+    for count in [5000, 20000] {
+        let mut native = Headless::new()?;
+        native.handle().submit(
+            shapes::mount_labelled(Shape::Siblings, count, native.root(), Labels::Repeated)?.batch,
+        )?;
+        native.apply_next()?;
+        let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+        let (median, p95) = quantiles(&mut samples)?;
+        println!(
+            "popover,siblings_{count},quiet,{median:.6},{p95:.6},{}",
+            samples.len()
+        );
+    }
+    let mut native = Headless::new()?;
+    let mut list = shapes::windowed_lists(
+        10_000,
+        1,
+        native.root(),
+        0,
+        shapes::WindowedExtent::Fixed(25.0),
+    )?
+    .pop()
+    .ok_or("list missing")?;
+    native.handle().submit(list.batch.clone())?;
+    native.apply_next()?;
+    list.responder.observe(&native.take_events());
+    if let Some(answer) = list.responder.answer()? {
+        native.handle().submit(answer)?;
+        native.apply_next()?;
+    }
+    let menu = shapes::node(1_000_000)?;
+    if !control {
+        let mut ops = vec![
+            Op::Create {
+                id: menu,
+                kind: Kind::View(Props {
+                    layer: Some(Box::new(Layer::Popover(declaration))),
+                    style: sized(150.0, 400.0)?.into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: native.root(),
+                child: menu,
+            },
+        ];
+        for index in 1..=20 {
+            let item = shapes::node(1_000_000 + index)?;
+            ops.extend([
+                Op::Create {
+                    id: item,
+                    kind: Kind::View(Props {
+                        press: true,
+                        style: sized(150.0, 20.0)?.into(),
+                        ..Props::default()
+                    }),
+                },
+                Op::Append {
+                    parent: menu,
+                    child: item,
+                },
+            ]);
+        }
+        native.handle().submit(batch(ops))?;
+        native.apply_next()?;
+    }
+    let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "popover,windowed_10000_menu20,quiet,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    let mut native = Headless::new()?;
+    let anchor = shapes::node(0)?;
+    let mut ops = vec![
+        Op::Create {
+            id: anchor,
+            kind: Kind::View(Props {
+                style: sized(20.0, 20.0)?.into(),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: native.root(),
+            child: anchor,
+        },
+    ];
+    for index in 1..=1000 {
+        let menu = shapes::node(index)?;
+        ops.extend([
+            Op::Create {
+                id: menu,
+                kind: Kind::View(Props {
+                    layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                        anchor: PopoverAnchor::Node(anchor),
+                        ..declaration
+                    }))),
+                    style: sized(10.0, 10.0)?.into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: native.root(),
+                child: menu,
+            },
+        ]);
+    }
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    let mut samples = Vec::new();
+    for index in 0..120 {
+        native.handle().submit(batch(vec![
+            Op::Remove {
+                parent: native.root(),
+                child: anchor,
+            },
+            Op::Append {
+                parent: native.root(),
+                child: anchor,
+            },
+        ]))?;
+        let start = Instant::now();
+        native.apply_next()?;
+        if index >= 20 {
+            samples.push(start.elapsed());
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "popover,anchors_1000,structural_whole_frame,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    Ok(())
+}
+
+fn report_placement_benchmarks() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--popover-only") {
+        report_popovers()
+    } else {
+        report_position()
     }
 }

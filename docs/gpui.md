@@ -1425,3 +1425,41 @@ metadata-free control still performs, so those ratios describe net frame cost.
 Four steady rounds met the 10% target for every ordinary extra-row pair; a disturbed
 round and its misses remain in the report. These remain CPU frame probes, not GPU
 or desktop acceptance measurements.
+
+## Popover layout and placement (MENU-S2)
+
+Popover Views remain direct root children and paint among the root's layers in
+mount order. They use content-sized absolute Taffy layout with auto insets, zero
+margins and neutral flex-item fields. Their declared size and min/max apply;
+maximum dimensions are capped to the window. Top/bottom `match_width` raises the
+minimum width from the anchor's latest painted width. A width change schedules
+one native continuation frame to update layout, including changes painted after
+layout in the current frame.
+
+Anchor validity is refreshed after structural, hidden or layer changes, once per
+popover with at most 256 parent steps. Missing, detached, foreign-root, root,
+hidden and self/subtree anchors are invalid. Each new/valid-to-invalid transition
+posts one `request_close`; invalid popovers and their descendants do not paint or
+record hits. A valid node that has never painted supplies no placement and skips
+that frame. Point anchors are always valid.
+
+Placement mirrors the arithmetic in GPUI at the pin's
+`elements/anchored.rs:186-285`: compare overflow on the preferred side's axis,
+flip only for strict improvement, then snap right/bottom followed by left/top.
+Oversize boxes align to the window's top/left. Translation rounds to device
+pixels. A dedicated layer visit enters the existing pinned-subtree path, so
+painted bounds, input geometry and descendant hits share the translation.
+Node anchors read their latest `Painted` border box, including earlier content
+in the current frame; anchors in later layers can lag one frame.
+
+Popover-only state is held in a surface map. Root layer queue partitioning and
+placement are cold helpers used only when popovers exist. The per-node record
+body has one call site; `Context`, `Visit` and `NodeState` remain 28, 40 and 200
+bytes. `render_timing --popover-only` reports quiet 5k/20k sibling frames, a
+20-item popover over a 10k logical-row windowed List, and a 1,000-anchor structural
+whole-frame probe (including apply/layout/paint, not isolated validation).
+`TANSY_POPOVER_CONTROL=1` omits the menu for the windowed baseline.
+
+This stage leaves modal blocking, focus scope and accessibility publication
+unchanged. MENU-S3 will generalise blocking and dismissal; MENU-S4 owns focus
+and keyboard, and MENU-S7 owns accessible popover geometry/publication.

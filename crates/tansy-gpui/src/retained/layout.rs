@@ -952,6 +952,39 @@ fn text_leaf_style() -> taffy::Style {
     }
 }
 
+/// Content-sized layer, independent of root flex placement and capped to the window.
+pub(super) fn popover_style(style: &mut taffy::Style, window: gpui::Size<f32>, anchor_width: f32) {
+    style.position = taffy::Position::Absolute;
+    style.inset = taffy::Rect::auto();
+    style.margin = taffy::Rect::zero();
+    style.flex_grow = 0.0;
+    style.flex_shrink = 0.0;
+    style.flex_basis = Dimension::auto();
+    style.align_self = None;
+    let resolve = |dimension: LengthPercentageAuto, context| {
+        dimension.resolve_to_option(context, |_, _| {
+            unreachable!("Tansy never creates calc dimensions")
+        })
+    };
+    style.max_size.width = LengthPercentageAuto::length(
+        resolve(style.max_size.width, window.width)
+            .unwrap_or(window.width)
+            .min(window.width),
+    );
+    style.max_size.height = LengthPercentageAuto::length(
+        resolve(style.max_size.height, window.height)
+            .unwrap_or(window.height)
+            .min(window.height),
+    );
+    if anchor_width > 0.0 {
+        style.min_size.width = LengthPercentageAuto::length(
+            resolve(style.min_size.width, window.width)
+                .unwrap_or(0.0)
+                .max(anchor_width),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Intrinsic, Limits, natural_within};

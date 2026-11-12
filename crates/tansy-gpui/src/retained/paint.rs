@@ -221,6 +221,10 @@ struct Context {
 }
 
 enum Visit {
+    Popover {
+        slot: Slot,
+        context: Context,
+    },
     Enter {
         slot: Slot,
         context: Context,
@@ -353,6 +357,14 @@ impl Renderer {
             }
         }
         self.animation.request_frame(window, cx);
+        let retry_width = self.popovers.values().any(|state| {
+            state.valid
+                && state.width.to_bits()
+                    != super::popover::anchor_width(state.declaration, &self.nodes).to_bits()
+        });
+        if retry_width {
+            window.request_animation_frame();
+        }
     }
 
     /// Tests recorded order before GPUI splits disjoint border strips into scene quads.
@@ -406,6 +418,8 @@ impl Renderer {
         record(
             &mut Traversal {
                 nodes,
+                popovers: &self.popovers,
+                layers: &self.layers,
                 animation,
                 list_indices,
                 layout,
@@ -445,6 +459,8 @@ impl Renderer {
 }
 
 struct Traversal<'a> {
+    popovers: &'a std::collections::HashMap<tansy_core::NodeId, super::popover::State>,
+    layers: &'a std::collections::HashMap<tansy_core::NodeId, bool>,
     list_indices: &'a std::collections::HashMap<tansy_core::NodeId, super::list::RowIndex>,
     animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
@@ -660,6 +676,11 @@ struct Pass {
 
 fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
     let mut stack = begin_stack(scratch, root, origin);
+    let saved_children = if traversal.popovers.is_empty() {
+        None
+    } else {
+        Some(queue_layers(traversal, &mut stack, root, origin))
+    };
     let pass = Pass {
         root,
         scale: traversal.scale,
@@ -668,6 +689,12 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
     };
     while let Some(visit) = stack.pop() {
         let (slot, context, pinned) = match visit {
+            Visit::Popover { slot, context } => {
+                let Some(context) = place_popover(traversal, slot, context) else {
+                    continue;
+                };
+                (slot, context, true)
+            }
             Visit::Quad(deferred) => {
                 scratch.replay(deferred);
                 continue;
@@ -681,7 +708,96 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         };
         record_node(traversal, scratch, &mut stack, pass, slot, context, pinned);
     }
+    if let Some(children) = saved_children {
+        traversal.nodes.get_mut(root).children = children;
+    }
     scratch.stack = stack;
+}
+
+// Only a surface with popovers takes this path; the ordinary node loop is unchanged.
+#[cold]
+fn queue_layers(
+    traversal: &mut Traversal<'_>,
+    stack: &mut Vec<Visit>,
+    root: Slot,
+    origin: Origin,
+) -> Vec<Slot> {
+    let Some(root_visit) = stack.pop() else {
+        unreachable!("begin_stack queued the root before partitioning its layers");
+    };
+    let children = std::mem::take(&mut traversal.nodes.get_mut(root).children);
+    let context = Context {
+        parent: origin,
+        row_root: false,
+        opacity: 1.0,
+        clip: None,
+        scroller: None,
+    };
+    for &slot in children.iter().rev() {
+        let id = traversal.nodes.get(slot).id;
+        if traversal.layers.contains_key(&id) {
+            stack.push(if traversal.popovers.contains_key(&id) {
+                Visit::Popover { slot, context }
+            } else {
+                Visit::Enter { slot, context }
+            });
+        }
+    }
+    traversal.nodes.get_mut(root).children = children
+        .iter()
+        .copied()
+        .filter(|slot| {
+            !traversal
+                .layers
+                .contains_key(&traversal.nodes.get(*slot).id)
+        })
+        .collect();
+    stack.push(root_visit);
+    children
+}
+
+// Wire coordinates are finite and bounded to 2^24 points.
+#[allow(clippy::cast_possible_truncation)]
+#[cold]
+fn place_popover(traversal: &Traversal<'_>, slot: Slot, mut context: Context) -> Option<Context> {
+    let state = traversal.nodes.get(slot);
+    let popover = traversal.popovers.get(&state.id).unwrap_or_else(|| {
+        unreachable!("popover visits are queued from the immutable popover map")
+    });
+    if !popover.valid || state.hidden {
+        return None;
+    }
+    let anchor = match popover.declaration.anchor {
+        tansy_core::PopoverAnchor::Node(id) => {
+            traversal
+                .nodes
+                .slot(id)
+                .and_then(|slot| traversal.nodes.get(slot).painted)?
+                .bounds
+        }
+        tansy_core::PopoverAnchor::Point([x, y]) => Bounds {
+            origin: gpui::point(px(x.get() as f32), px(y.get() as f32)),
+            size: gpui::size(px(0.0), px(0.0)),
+        },
+    };
+    let placement = traversal.layout.placed(state.layout, false);
+    let (_, natural) = context.parent.place(placement, traversal.scale);
+    let placed = super::popover::placed(
+        popover.declaration,
+        anchor,
+        natural.size,
+        traversal.hits.viewport(),
+    );
+    context.parent = Origin {
+        x: context.parent.x
+            + (f32::from(placed.origin.x - natural.origin.x) * traversal.scale).round(),
+        y: context.parent.y
+            + (f32::from(placed.origin.y - natural.origin.y) * traversal.scale).round(),
+    };
+    // Pinned enters take an absolute origin; descendants inherit the translation.
+    context.parent.x += placement.x;
+    context.parent.y += placement.y;
+    Some(context)
 }
 
 /// Records one node and queues its descendants. A `pinned` header takes
@@ -1457,3 +1573,7 @@ fn sticky_optimization_preserves_hot_record_sizes() {
     assert_eq!(size_of::<tansy_core::NodeChange>(), 32);
     assert_eq!(size_of::<tansy_core::ListRowMetadata>(), 8);
 }
+
+#[cfg(test)]
+#[path = "../tests/popover.rs"]
+mod popover_tests;
