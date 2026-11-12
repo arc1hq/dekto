@@ -408,6 +408,8 @@ mod counter;
 
 mod stall;
 
+mod windowed;
+
 #[test]
 fn session_apply_failure_freezes_input_and_retains_live_resources_until_finish() -> TestResult {
     let native = Headless::new()?;
