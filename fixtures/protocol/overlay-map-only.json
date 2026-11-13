@@ -1,0 +1,2050 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hover_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "hover_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "hover_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "hover_style": [],
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "hover_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "hover_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hover_style": {
+                "set": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hover_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "hover_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "hover_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "hover_style": [{}],
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "hover_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "hover_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hover_style": {
+                "set": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hover_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "hover_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "hover_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "hover_style": "bad",
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "hover_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "hover_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hover_style": {
+                "set": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hover_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "hover_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "hover_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "hover_style": null,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "hover_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "hover_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hover_style": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "hover_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "hover_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "hover_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "hover_style": 1,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "hover_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "hover_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "hover_style": {
+                "set": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "pressed_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "pressed_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "pressed_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "pressed_style": [],
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "pressed_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "pressed_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "pressed_style": {
+                "set": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "pressed_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "pressed_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "pressed_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "pressed_style": [{}],
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "pressed_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "pressed_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "pressed_style": {
+                "set": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "pressed_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "pressed_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "pressed_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "pressed_style": "bad",
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "pressed_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "pressed_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "pressed_style": {
+                "set": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "pressed_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "pressed_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "pressed_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "pressed_style": null,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "pressed_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "pressed_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "pressed_style": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "pressed_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "pressed_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "pressed_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "pressed_style": 1,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "pressed_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "pressed_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "pressed_style": {
+                "set": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "focus_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "focus_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "focus_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "focus_style": [],
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "focus_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "focus_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focus_style": {
+                "set": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "focus_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "focus_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "focus_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "focus_style": [{}],
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "focus_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "focus_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focus_style": {
+                "set": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "focus_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "focus_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "focus_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "focus_style": "bad",
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "focus_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "focus_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focus_style": {
+                "set": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "focus_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "focus_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "focus_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "focus_style": null,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "focus_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "focus_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focus_style": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "focus_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "focus_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "focus_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "focus_style": 1,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "a.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "focus_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "focus_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focus_style": {
+                "set": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": [{}]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": "bad"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    }
+  ]
+}

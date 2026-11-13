@@ -392,33 +392,9 @@ pub struct ViewDeclarations {
     /// Overlay on the resolved drop target, after all other overlays.
     #[cfg_attr(
         feature = "serde",
-        serde(
-            default,
-            skip_serializing_if = "Overlay::is_empty",
-            deserialize_with = "decode_drop_style"
-        )
+        serde(default, skip_serializing_if = "Overlay::is_empty")
     )]
     pub drop_style: Overlay,
-}
-
-#[cfg(feature = "serde")]
-fn decode_drop_style<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Overlay, D::Error> {
-    let MapOnly(style) = serde::Deserialize::deserialize(deserializer)?;
-    Ok(Overlay::new(style))
-}
-
-#[cfg(feature = "serde")]
-fn decode_drop_style_patch<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Patch<Overlay>, D::Error> {
-    let wire: Patch<MapOnly<crate::Style>> = serde::Deserialize::deserialize(deserializer)?;
-    Ok(match wire {
-        Patch::Keep => Patch::Keep,
-        Patch::Reset => Patch::Reset,
-        Patch::Set(MapOnly(style)) => Patch::Set(Overlay::new(style)),
-    })
 }
 
 #[cfg(feature = "serde")]
@@ -2565,7 +2541,7 @@ mod props_patch {
         focus_group: Patch<FocusGroup>,
         #[serde(default)]
         drop: Patch<super::Drop>,
-        #[serde(default, deserialize_with = "super::decode_drop_style_patch")]
+        #[serde(default)]
         drop_style: Patch<Overlay>,
     }
 

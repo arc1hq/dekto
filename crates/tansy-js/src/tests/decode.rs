@@ -2121,3 +2121,37 @@ fn drag_drop_events_encode_like_the_shared_wire_fixture() -> TestResult {
         Ok(())
     })
 }
+
+#[test]
+fn overlay_values_and_set_patches_require_maps() -> TestResult {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/protocol/overlay-map-only.json"
+    ))?;
+    for step in fixture
+        .get("steps")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("missing fixture steps")?
+    {
+        let batch = step.get("batch").ok_or("missing fixture batch")?;
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});\
+             try{{__tansy.commit({batch})}}\
+             catch(error){{console.log(error instanceof TypeError, error.message)}}"
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_))),
+            "{batch}: {outputs:?}"
+        );
+        let reported = outputs.iter().any(|output| {
+            matches!(
+                output,
+                Output::Console { text, .. }
+                    if text.starts_with("true ") && text.contains("expected object")
+            )
+        });
+        assert!(reported, "{batch}: {outputs:?}");
+    }
+    Ok(())
+}

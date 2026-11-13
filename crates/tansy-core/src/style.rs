@@ -429,7 +429,10 @@ impl Style {
 /// representation, so equality compares contents.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "Style", into = "Style"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::MapOnly<Style>", into = "Style")
+)]
 pub struct Overlay(Option<Box<Style>>);
 
 impl Overlay {
@@ -464,6 +467,13 @@ impl Overlay {
             (Some(left), Some(right)) => left.same_layout(right),
             (Some(set), None) | (None, Some(set)) => set.same_layout(&Style::default()),
         }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<crate::protocol::MapOnly<Style>> for Overlay {
+    fn from(crate::protocol::MapOnly(style): crate::protocol::MapOnly<Style>) -> Self {
+        Self::new(style)
     }
 }
 
@@ -551,6 +561,47 @@ impl std::ops::DerefMut for StyleStorage {
 #[cfg(test)]
 mod storage_tests {
     use super::{Style, StyleStorage};
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn overlay_values_and_set_patches_require_maps() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/protocol/overlay-map-only.json"
+        ))?;
+        for step in fixture
+            .get("steps")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("missing fixture steps")?
+        {
+            let batch = step.get("batch").ok_or("missing fixture batch")?;
+            assert!(
+                serde_json::from_value::<crate::Batch>(batch.clone()).is_err(),
+                "accepted malformed overlay: {batch}"
+            );
+        }
+        let overlay: super::Overlay = serde_json::from_str("{}")?;
+        assert!(overlay.is_empty());
+        assert_eq!(serde_json::to_value(overlay)?, serde_json::json!({}));
+        for (wire, expected) in [
+            (serde_json::json!({}), crate::Patch::Keep),
+            (
+                serde_json::json!({"hover_style":"keep"}),
+                crate::Patch::Keep,
+            ),
+            (
+                serde_json::json!({"hover_style":"reset"}),
+                crate::Patch::Reset,
+            ),
+            (
+                serde_json::json!({"hover_style":{"set":{}}}),
+                crate::Patch::Set(super::Overlay::default()),
+            ),
+        ] {
+            let patch: crate::PropsPatch = serde_json::from_value(wire)?;
+            assert_eq!(patch.hover_style, expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn defaults_share_storage_and_writes_preserve_value_semantics() {

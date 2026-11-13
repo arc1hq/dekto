@@ -2238,7 +2238,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .map_err(fail)
     }
 
-    /// A hover or pressed overlay: the `Style` shape, stored boxed only when non-empty.
+    /// A state or drop overlay: `style` enforces map-only decoding.
     fn overlay(&self, value: Value<'_>) -> Result<Overlay, DecodeError> {
         self.style(value).map(Overlay::new)
     }
