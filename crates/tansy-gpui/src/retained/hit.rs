@@ -427,6 +427,12 @@ impl HitIndex {
         }
     }
 
+    /// Clears every mark without resolving a target, so no later release completes a
+    /// press made before this call.
+    pub(super) fn cancel_presses(&mut self) {
+        self.pending.clear();
+    }
+
     /// Any release clears every mark. A primary release returns the winning target.
     pub(super) fn release(&mut self, position: Point<Pixels>, primary: bool) -> Option<NodeId> {
         let pending = std::mem::take(&mut self.pending);

@@ -219,6 +219,29 @@ impl Renderer {
         }
     }
 
+    /// Ends a held press without completing it, for a release this surface will not
+    /// see: an alert sheet or another window takes the input. Clears every press mark,
+    /// so no later release completes it, the pressed chain of a pointer or Space press,
+    /// and an input drag, keeping its selection; ends a slider drag as `release` does,
+    /// queueing its `slide_end`. Posts no `press`. Returns whether a frame must be
+    /// drawn; with nothing held it changes nothing and returns false.
+    pub(crate) fn cancel_press(&mut self, tree: &Tree) -> bool {
+        self.hits.cancel_presses();
+        self.interaction.button_held = false;
+        // The consumed press's release will not arrive, so it must not swallow the next.
+        self.pointer_consumed = false;
+        self.focus.pointer_press = None;
+        // The Space key-up goes elsewhere too; a later one finds no press to complete.
+        self.focus.space = None;
+        self.input_drag = None;
+        self.end_slider_drag(tree);
+        let mut pending = Pending::default();
+        let mut effect = Effect::default();
+        self.set_pressed(tree, None, &mut pending, &mut effect);
+        self.settle(tree, &pending, &mut effect);
+        effect.repaint
+    }
+
     /// The cursor the latest state resolves to.
     pub(crate) fn cursor(&self) -> Cursor {
         self.interaction.cursor.unwrap_or(Cursor::Default)

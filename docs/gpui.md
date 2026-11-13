@@ -2176,11 +2176,11 @@ reliable slot does not depend on event-queue room. A failed session submits no
 alerts.
 
 Before presenting, the controller hides the tooltip the same way window deactivation
-does. A held press is not cancelled: no renderer hook exists for that outside
-`retained/interaction.rs`, so it is left for a follow-up. GPUI's test platform keeps
-only labels, so tests check the level, cancel mapping, cancellation and out-of-range
-indices through a presenter seam inside the crate. Title, detail, single invocation
-and label answers are checked against the real `Window::prompt` on the test platform.
+does, and ends a held press without completing it (see the AL-2b section). GPUI's
+test platform keeps only labels, so tests check the level, cancel mapping,
+cancellation and out-of-range indices through a presenter seam inside the crate.
+Title, detail, single invocation and label answers are checked against the real
+`Window::prompt` on the test platform.
 
 Open for macOS acceptance (AL-4): the sheet and its AX tree, Return/Escape/Space,
 whether the parent window deactivates (it would then also close popovers through the
@@ -2210,3 +2210,18 @@ The forced-inclusion production bundle grows by 323 bytes gzip (1,008 minified
 bytes) over an otherwise identical bundle already retaining Pressable and Text.
 Reconciler tests exercise native-event delivery and the gallery's Button card;
 live pointer/keyboard visuals and VoiceOver acceptance were not exercised here.
+
+## Cancelled presses (AL-2b)
+
+A held press ends without completing when its release will go elsewhere: when the
+alert controller presents a sheet (next to the tooltip dismissal) and when the window
+becomes inactive.
+`Renderer::cancel_press` clears the hit layer's press marks, so no later release
+completes the press, and clears the pressed chain of a pointer or Space press, the
+held-button flag that suppresses tooltips, the consumed-press marker of a press made
+before a new modal's first frame, and a TextInput drag, which keeps its selection. It
+ends a slider drag as a release does: the drag posted `slide_start`, so JS receives
+exactly one `slide_end`, after the last `value_change`, and a held-button move no
+longer drags. No `press` is posted. The surface delivers the queued events after its
+entity lease, as other surface events. A call with nothing held changes nothing and
+asks for no frame, so the alert and deactivation paths may both run.

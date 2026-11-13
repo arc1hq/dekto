@@ -69,6 +69,8 @@ impl Surface {
                 }
                 if !window.is_window_active() {
                     surface.renderer.hide_tooltip(false);
+                    // The release of a held button goes to the window now active.
+                    surface.cancel_press(cx);
                     surface.arm_tooltip_timer(cx);
                 }
                 surface
@@ -419,6 +421,16 @@ impl Surface {
                 });
             }));
         }
+    }
+
+    /// Ends a held press without completing it when its release will go elsewhere (an
+    /// alert sheet or another window takes the input). The `slide_end` it may queue is
+    /// delivered after the current entity lease, like other surface events.
+    pub(crate) fn cancel_press(&mut self, cx: &mut Context<Self>) {
+        if self.renderer.cancel_press(&self.tree) {
+            cx.notify();
+        }
+        self.deliver_deferred(cx);
     }
 
     /// Completes a pointer release. Returns the press to deliver and its callback, so
