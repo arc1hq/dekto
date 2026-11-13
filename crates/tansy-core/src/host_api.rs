@@ -79,7 +79,10 @@ impl std::fmt::Debug for ClipboardOperation {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "ClipboardWire", into = "ClipboardWire")
+    serde(
+        from = "crate::protocol::MapOnly<ClipboardWire>",
+        into = "ClipboardWire"
+    )
 )]
 pub struct ClipboardRequest {
     /// Explicit sole-window owner.
@@ -405,8 +408,8 @@ enum ClipboardWire {
 }
 
 #[cfg(feature = "serde")]
-impl From<ClipboardWire> for ClipboardRequest {
-    fn from(value: ClipboardWire) -> Self {
+impl From<crate::protocol::MapOnly<ClipboardWire>> for ClipboardRequest {
+    fn from(crate::protocol::MapOnly(value): crate::protocol::MapOnly<ClipboardWire>) -> Self {
         match value {
             ClipboardWire::GetString { root } => Self {
                 root,

@@ -517,7 +517,10 @@ impl<Error: std::fmt::Display> std::fmt::Display for FieldDiagnostic<Error> {
 /// Cloning preserves value semantics: later writes cannot change another owner.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "Style", into = "Style"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::MapOnly<Style>", into = "Style")
+)]
 pub struct StyleStorage(std::sync::Arc<Style>);
 
 impl Default for StyleStorage {
@@ -535,6 +538,13 @@ impl From<Style> for StyleStorage {
         } else {
             Self(std::sync::Arc::new(style))
         }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<crate::protocol::MapOnly<Style>> for StyleStorage {
+    fn from(crate::protocol::MapOnly(style): crate::protocol::MapOnly<Style>) -> Self {
+        style.into()
     }
 }
 

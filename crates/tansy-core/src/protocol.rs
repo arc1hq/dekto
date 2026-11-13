@@ -597,7 +597,7 @@ impl TextInputPatch {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "props_patch::Wire", into = "props_patch::Wire")
+    serde(from = "MapOnly<props_patch::Wire>", into = "props_patch::Wire")
 )]
 pub struct PropsPatch {
     /// Slider-only declarations, stored out of line.
@@ -651,7 +651,7 @@ pub struct PropsPatch {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "input_props::Wire", into = "input_props::Wire")
+    serde(from = "MapOnly<input_props::Wire>", into = "input_props::Wire")
 )]
 pub struct TextInputProps {
     /// Common style, visibility and focus properties; scroll and list are invalid.
@@ -962,7 +962,7 @@ fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
 /// nothing sends no batch; an empty batch is legal and still advances the revision.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "BatchWire"))]
+#[cfg_attr(feature = "serde", serde(from = "MapOnly<BatchWire>"))]
 pub struct Batch {
     /// Must equal `PROTOCOL_VERSION`.
     pub version: u32,
@@ -1072,7 +1072,7 @@ mod text_props {
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Props, D::Error> {
-        let TextProps {
+        let super::MapOnly(TextProps {
             style,
             hover_style,
             focus_style,
@@ -1083,7 +1083,7 @@ mod text_props {
             focusable,
             hidden,
             accessibility,
-        } = serde::Deserialize::deserialize(deserializer)?;
+        }) = serde::Deserialize::deserialize(deserializer)?;
         Ok(Props {
             style,
             hover_style,
@@ -1124,9 +1124,10 @@ impl<'de> serde::Deserialize<'de> for Startup {
         struct Wire {
             version: u32,
             roots: Vec<NodeId>,
+            #[serde(deserialize_with = "map_only")]
             environment: crate::EnvironmentSnapshot,
         }
-        let wire = Wire::deserialize(deserializer)?;
+        let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
         if wire.version != crate::PROTOCOL_VERSION {
             return Err(serde::de::Error::custom("unsupported startup version"));
         }
@@ -1830,6 +1831,32 @@ impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for MapOnly<T> {
     }
 }
 
+/// [`MapOnly`] as a `deserialize_with` function, for a field whose type derives its
+/// struct decoding.
+#[cfg(feature = "serde")]
+pub(crate) fn map_only<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    let MapOnly(value) = serde::Deserialize::deserialize(deserializer)?;
+    Ok(value)
+}
+
+/// [`map_only`] for the value of a keep/reset/set patch.
+#[cfg(feature = "serde")]
+pub(crate) fn map_only_patch<'de, D, T>(deserializer: D) -> Result<Patch<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(match serde::Deserialize::deserialize(deserializer)? {
+        Patch::Keep => Patch::Keep,
+        Patch::Reset => Patch::Reset,
+        Patch::Set(MapOnly(value)) => Patch::Set(value),
+    })
+}
+
 /// Decodes a field that must be present but may be `null`; a derived `Option` field
 /// would otherwise treat absence as `null`.
 #[cfg(feature = "serde")]
@@ -2005,11 +2032,13 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Blur {},
             KeyDown {
                 key: crate::Key,
+                #[serde(deserialize_with = "map_only")]
                 modifiers: Modifiers,
                 repeat: bool,
             },
             KeyUp {
                 key: crate::Key,
+                #[serde(deserialize_with = "map_only")]
                 modifiers: Modifiers,
             },
             ChangeText(TextChange),
@@ -2484,7 +2513,7 @@ mod props_patch {
 
         #[serde(default)]
         animating: Patch<bool>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::map_only_patch")]
         source: super::Patch<super::ImageRequest>,
         #[serde(default)]
         resize_mode: super::Patch<super::ResizeMode>,
@@ -2545,8 +2574,8 @@ mod props_patch {
         drop_style: Patch<Overlay>,
     }
 
-    impl From<Wire> for PropsPatch {
-        fn from(wire: Wire) -> Self {
+    impl From<super::MapOnly<Wire>> for PropsPatch {
+        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
             let image = super::ImagePatch {
                 source: wire.source,
                 resize_mode: wire.resize_mode,
@@ -2781,8 +2810,8 @@ mod input_props {
         T::deserialize(deserializer).map(Some)
     }
 
-    impl From<Wire> for TextInputProps {
-        fn from(wire: Wire) -> Self {
+    impl From<super::MapOnly<Wire>> for TextInputProps {
+        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
             Self {
                 props: Props {
                     style: wire.style,
@@ -2912,7 +2941,7 @@ pub enum ResizeMode {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "image_props::Wire", into = "image_props::Wire")
+    serde(from = "MapOnly<image_props::Wire>", into = "image_props::Wire")
 )]
 pub struct ImageProps {
     /// Common style, input and visibility properties; padding is rejected.
@@ -2964,6 +2993,7 @@ mod image_props {
     // Independent native event interests and common state flags.
     #[allow(clippy::struct_excessive_bools)]
     pub(super) struct Wire {
+        #[serde(deserialize_with = "super::map_only")]
         source: ImageRequest,
         #[serde(default)]
         resize_mode: ResizeMode,
@@ -2995,8 +3025,8 @@ mod image_props {
         accessibility: Option<Box<crate::Accessibility>>,
     }
 
-    impl From<Wire> for ImageProps {
-        fn from(wire: Wire) -> Self {
+    impl From<super::MapOnly<Wire>> for ImageProps {
+        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
             Self {
                 source: std::sync::Arc::new(wire.source),
                 resize_mode: wire.resize_mode,
@@ -3161,7 +3191,10 @@ impl From<ImageRequestId> for u64 {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(from = "indicator_props::Wire", into = "indicator_props::Wire")
+    serde(
+        from = "MapOnly<indicator_props::Wire>",
+        into = "indicator_props::Wire"
+    )
 )]
 pub struct ActivityIndicatorProps {
     /// Common properties; scroll and list are invalid for this leaf.
@@ -3231,8 +3264,8 @@ mod indicator_props {
         accessibility: Option<Box<crate::Accessibility>>,
     }
 
-    impl From<Wire> for ActivityIndicatorProps {
-        fn from(wire: Wire) -> Self {
+    impl From<super::MapOnly<Wire>> for ActivityIndicatorProps {
+        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
             Self {
                 animating: wire.animating,
                 props: Props {
@@ -3353,8 +3386,8 @@ struct BatchWire {
 }
 
 #[cfg(feature = "serde")]
-impl From<BatchWire> for Batch {
-    fn from(wire: BatchWire) -> Self {
+impl From<MapOnly<BatchWire>> for Batch {
+    fn from(MapOnly(wire): MapOnly<BatchWire>) -> Self {
         Self {
             version: wire.version,
             ops: wire.ops,
@@ -3393,7 +3426,8 @@ fn decode_batch_ops<'de, D: serde::Deserializer<'de>>(
         ) -> Result<Self::Value, A::Error> {
             let mut ops = Vec::new();
             let mut entries = 0usize;
-            while let Some(op) = sequence.next_element::<Op>()? {
+            // Internally tagged enums also decode a sequence led by the tag.
+            while let Some(MapOnly(op)) = sequence.next_element::<MapOnly<Op>>()? {
                 entries = entries.saturating_add(submitted_metadata_entries(&op));
                 if entries > crate::MAX_BATCH_LIST_METADATA_ENTRIES {
                     return Err(serde::de::Error::custom(crate::ValueError::ListMetadata));
@@ -3410,7 +3444,8 @@ fn decode_batch_ops<'de, D: serde::Deserializer<'de>>(
 fn decode_menu<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<Box<crate::MenuBar>>, D::Error> {
-    serde::Deserialize::deserialize(decoder)
+    let menu: Option<MapOnly<Box<crate::MenuBar>>> = serde::Deserialize::deserialize(decoder)?;
+    Ok(menu.map(|MapOnly(menu)| menu))
 }
 
 // Keep title required: serde otherwise treats a missing Option field as null.
@@ -3419,4 +3454,96 @@ fn decode_window_title<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
     serde::Deserialize::deserialize(deserializer)
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod map_only_tests {
+    use serde_json::{Value, json};
+
+    fn entries<'a>(fixture: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
+        fixture
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("missing fixture {key}"))
+    }
+
+    #[test]
+    fn struct_shaped_values_require_maps() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/protocol/struct-map-only.json"
+        ))?;
+        for step in entries(&fixture, "steps")? {
+            let batch = step.get("batch").ok_or("missing fixture batch")?;
+            assert!(
+                serde_json::from_value::<super::Batch>(batch.clone()).is_err(),
+                "accepted array for an object: {batch}"
+            );
+        }
+        for entry in entries(&fixture, "events")? {
+            let event = entry.get("event").ok_or("missing fixture event")?;
+            assert!(
+                serde_json::from_value::<super::Event>(event.clone()).is_err(),
+                "accepted array for an object: {event}"
+            );
+        }
+
+        let window = json!({"width": 1000, "height": 700, "scale": 2, "font_scale": 1});
+        let environment =
+            json!({"root": 0, "revision": 0, "color_scheme": "dark", "window": window});
+        let startup =
+            json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": environment});
+        serde_json::from_value::<super::Startup>(startup.clone())?;
+        serde_json::from_value::<crate::ClipboardRequest>(json!({"root": 0, "op": "get_string"}))?;
+        for startup in [
+            json!([crate::PROTOCOL_VERSION, [0], environment]),
+            json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": [0, 0, "dark", window]}),
+            json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": {
+                "root": 0, "revision": 0, "color_scheme": "dark", "window": [1000, 700, 2, 1]
+            }}),
+        ] {
+            assert!(
+                serde_json::from_value::<super::Startup>(startup.clone()).is_err(),
+                "{startup}"
+            );
+        }
+        assert!(
+            serde_json::from_value::<crate::ClipboardRequest>(json!(["get_string", 0])).is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn map_only_values_keep_their_set_reset_and_keep_forms()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = json!({"request": 1, "value": {"bundle": "a.png"}});
+        for (wire, expected) in [
+            (json!({}), super::Patch::Keep),
+            (json!({"source": "keep"}), super::Patch::Keep),
+            (json!({"source": "reset"}), super::Patch::Reset),
+            (
+                json!({"source": {"set": source}}),
+                super::Patch::Set(serde_json::from_value(source.clone())?),
+            ),
+        ] {
+            let patch: super::PropsPatch = serde_json::from_value(wire.clone())?;
+            let image = patch.image.as_deref().map(|image| image.source.clone());
+            assert_eq!(image.unwrap_or_default(), expected, "{wire}");
+            assert_eq!(
+                serde_json::from_value::<super::PropsPatch>(serde_json::to_value(&patch)?)?,
+                patch
+            );
+        }
+        let batch = json!({"version": crate::PROTOCOL_VERSION, "ops": [
+            {"op": "create", "id": 65536, "kind": {"text": {"style": {}}}},
+            {"op": "patch", "id": 65536, "props": {"style": {"set": {}}}},
+            {"op": "create", "id": 65537, "kind": {"image": {"source": source}}},
+            {"op": "menu_bar", "root": 0, "menu": null},
+        ]});
+        let decoded: super::Batch = serde_json::from_value(batch)?;
+        assert_eq!(
+            serde_json::from_value::<super::Batch>(serde_json::to_value(&decoded)?)?,
+            decoded
+        );
+        Ok(())
+    }
 }

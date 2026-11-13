@@ -41,6 +41,10 @@ pub struct EnvironmentSnapshot {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "required_color_scheme"))]
     pub color_scheme: Option<ColorScheme>,
     /// Logical viewport and scale.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "crate::protocol::map_only")
+    )]
     pub window: WindowDimensions,
 }
 

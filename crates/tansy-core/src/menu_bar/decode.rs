@@ -43,7 +43,7 @@ impl<'de> Visitor<'de> for ItemSeed {
             match key.as_str() {
                 "item" => field!(item, MenuItemToken),
                 "label" => field!(label, String),
-                "shortcut" => field!(shortcut, MenuShortcut),
+                "shortcut" => field!(shortcut, crate::protocol::MapOnly<MenuShortcut>),
                 "checked" => field!(checked, bool),
                 "disabled" => field!(disabled, bool),
                 "role" => field!(role, MenuRole),
@@ -65,7 +65,7 @@ impl<'de> Visitor<'de> for ItemSeed {
             (Some(item), Some(label), None, None, None) => Ok(MenuItem::Command {
                 item,
                 label,
-                shortcut,
+                shortcut: shortcut.map(|crate::protocol::MapOnly(shortcut)| shortcut),
                 checked: checked.unwrap_or(false),
                 disabled: disabled.unwrap_or(false),
             }),

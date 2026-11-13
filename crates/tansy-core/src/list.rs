@@ -226,6 +226,7 @@ impl From<ListRowsRequest> for RowsWire {
     }
 }
 
+/// Decodes at most `CAP` entries, each from an object (see `MapOnly`).
 #[cfg(feature = "serde")]
 fn bounded<'de, D, T, const CAP: usize>(deserializer: D) -> Result<Box<[T]>, D::Error>
 where
@@ -238,7 +239,7 @@ where
     {
         type Value = Box<[T]>;
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("bounded list array")
+            formatter.write_str("bounded list array of objects")
         }
         fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self,
@@ -248,7 +249,7 @@ where
                 return Err(serde::de::Error::custom("list array cap"));
             }
             let mut values = Vec::new();
-            while let Some(value) = sequence.next_element()? {
+            while let Some(crate::protocol::MapOnly(value)) = sequence.next_element()? {
                 if values.len() == CAP {
                     return Err(serde::de::Error::custom("list array cap"));
                 }

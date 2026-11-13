@@ -17,7 +17,7 @@
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
 - Reject null except `menu_bar.menu`, environment `color_scheme`, event `list_range.focus`/`drag` and dropped-file `path`; optional fields may be absent, never null.
-- Exact objects have only the fields shown below; tuples have exactly the declared number of entries.
+- Exact objects have only the fields shown below; tuples have exactly the declared number of entries. An object is never accepted as an array: a batch, an op (even one led by its `op` tag), props, a patch, a Style, a `set` value or any nested object given as an array, positional or empty, fails decode.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
 - Enforce resource budgets before allocating: check `ops` length, key counts and string lengths against their caps before building vectors or copying strings.
