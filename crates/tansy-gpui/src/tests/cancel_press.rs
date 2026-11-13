@@ -2,7 +2,7 @@
 //! opens or the window deactivates, because its release goes elsewhere. Driven through
 //! the production surface, the alert controller and GPUI's activation observer.
 use super::{fixtures::*, *};
-use crate::prompt::{Answer, Controller, Presenter};
+use crate::prompt::{Answer, Controller, Presented, Presenter};
 use gpui::{Hsla, Pixels, Point, VisualTestContext};
 use std::time::Duration;
 use tansy_core::{
@@ -71,10 +71,14 @@ impl Harness {
             .map_err(|error| format!("test window root: {error}"))?;
         let answers: Rc<RefCell<Vec<async_channel::Sender<usize>>>> = Rc::default();
         let senders = answers.clone();
-        let presenter: Presenter = Rc::new(move |_, _, _| -> Answer {
+        let presenter: Presenter = Rc::new(move |_, _, _| {
             let (sender, receiver) = async_channel::bounded(1);
             senders.borrow_mut().push(sender);
-            Box::pin(async move { receiver.recv().await.ok() })
+            let answer: Answer = Box::pin(async move { receiver.recv().await.ok() });
+            Presented {
+                answer,
+                end_sheet: None,
+            }
         });
         let controller =
             app.update(|cx| Controller::install(cx, window, id(0), presenter, Rc::new(|_, _| {})));

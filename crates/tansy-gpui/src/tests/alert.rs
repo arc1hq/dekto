@@ -1,5 +1,5 @@
 use super::*;
-use crate::prompt::{Answer, Controller, Presenter, Spec};
+use crate::prompt::{Answer, Controller, EndSheet, Presented, Presenter, Spec};
 use gpui::{PromptButton, PromptLevel, WindowHandle};
 use tansy_core::{
     AlertButton, AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId,
@@ -64,18 +64,42 @@ fn answer(answers: &Answers, prompt: usize, index: usize) -> bool {
         .is_some_and(|sender| sender.try_send(index).is_ok())
 }
 
+/// Work a test runs inside the seam's end-sheet call, standing in for `AppKit`
+/// calling the alert's completion synchronously from `endSheet:returnCode:`.
+type DuringEnd = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+
 /// A presenter seam that records each spec and hands its answer channel to the test.
-fn seam() -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
+/// Each presentation's end-sheet work appends "end sheet" to `log`, then runs the
+/// work in `during`, if any.
+fn sheet_seam(log: &Log, during: &DuringEnd) -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
     let specs = Rc::new(RefCell::new(Vec::new()));
     let answers: Answers = Rc::default();
     let (recorded, senders) = (specs.clone(), answers.clone());
-    let presenter: Presenter = Rc::new(move |spec, _, _| -> Answer {
+    let (log, during) = (log.clone(), during.clone());
+    let presenter: Presenter = Rc::new(move |spec, _, _| {
         recorded.borrow_mut().push(spec);
         let (sender, receiver) = async_channel::bounded(1);
         senders.borrow_mut().push(sender);
-        Box::pin(async move { receiver.recv().await.ok() })
+        let answer: Answer = Box::pin(async move { receiver.recv().await.ok() });
+        let (log, during) = (log.clone(), during.clone());
+        let end_sheet: EndSheet = Box::new(move || {
+            log.borrow_mut().push("end sheet");
+            let work = during.borrow_mut().take();
+            if let Some(work) = work {
+                work();
+            }
+        });
+        Presented {
+            answer,
+            end_sheet: Some(end_sheet),
+        }
     });
     (presenter, specs, answers)
+}
+
+/// [`sheet_seam`] for tests that never end a sheet.
+fn seam() -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
+    sheet_seam(&Log::default(), &DuringEnd::default())
 }
 
 fn controlled(
@@ -121,9 +145,12 @@ fn handle(capacity: usize) -> (Handle, async_channel::Receiver<crate::Command>) 
 fn commit_alert_commit_stay_fifo_and_the_alert_never_touches_the_tree(cx: &mut TestAppContext) {
     let log = Rc::new(RefCell::new(Vec::new()));
     let alert_log = log.clone();
-    let presenter: Presenter = Rc::new(move |spec, _, _| -> Answer {
+    let presenter: Presenter = Rc::new(move |spec, _, _| {
         alert_log.borrow_mut().push(format!("alert {}", spec.title));
-        Box::pin(std::future::pending())
+        Presented {
+            answer: Box::pin(std::future::pending()),
+            end_sheet: None,
+        }
     });
     let (window, controller, completions) = controlled(cx, presenter);
     let view = window
@@ -335,7 +362,7 @@ fn closing_before_presentation_dismisses_once_without_a_prompt(cx: &mut TestAppC
     let (window, controller, completions) = controlled(cx, presenter);
     let (native, receiver) = handle(64);
     cx.update(|cx| {
-        crate::application::close_on_window_exit(cx, receiver.clone());
+        crate::application::close_on_window_exit(cx, receiver.clone(), quits().0);
         crate::application::receive_commands_observed(
             cx,
             window,
@@ -503,4 +530,200 @@ fn presenting_an_alert_dismisses_a_shown_tooltip() -> TestResult {
     assert!(native.pending_alert().is_some());
     assert_eq!(native.tooltip(), None);
     Ok(())
+}
+
+/// A seam controller with a presented alert, its exit, and what the test observes.
+struct TornDown {
+    window: WindowHandle<Surface>,
+    controller: Controller,
+    completions: Completions,
+    answers: Answers,
+    specs: Rc<RefCell<Vec<Spec>>>,
+    exit: crate::application::Exit,
+    log: Log,
+    during: DuringEnd,
+}
+
+fn presented(cx: &mut TestAppContext) -> TornDown {
+    let (exit, log) = quits();
+    let during = DuringEnd::default();
+    let (presenter, specs, answers) = sheet_seam(&log, &during);
+    let (window, controller, completions) = controlled(cx, presenter);
+    exit.attach(controller.clone());
+    open(cx, &controller, request(AlertRequestId::FIRST));
+    assert!(completions.borrow().is_empty());
+    TornDown {
+        window,
+        controller,
+        completions,
+        answers,
+        specs,
+        exit,
+        log,
+        during,
+    }
+}
+
+fn quit(cx: &mut TestAppContext, exit: &crate::application::Exit) {
+    cx.update(|cx| exit.quit(cx));
+}
+
+#[gpui::test]
+fn quit_resolves_the_pending_alert_once_before_ending_its_sheet_and_then_quits(
+    cx: &mut TestAppContext,
+) {
+    let torn = presented(cx);
+    // The answer AppKit delivers from inside `endSheet:returnCode:` arrives while the
+    // sheet is being ended, after the request was resolved.
+    let late: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let (seen, answers, controller) = (late.clone(), torn.answers.clone(), torn.controller.clone());
+    *torn.during.borrow_mut() = Some(Box::new(move || {
+        seen.borrow_mut().push(answer(&answers, 0, 0));
+        seen.borrow_mut()
+            .push(controller.finish(AlertRequestId::FIRST, Ok(AlertResult::Button { index: 0 })));
+    }));
+    quit(cx, &torn.exit);
+    let expected = [(AlertRequestId::FIRST, WINDOW_CLOSED)];
+    // Resolved at once; the sheet is ended in a later task, outside this update.
+    assert_eq!(*torn.completions.borrow(), expected);
+    assert!(torn.log.borrow().is_empty());
+    cx.run_until_parked();
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(*late.borrow(), [false, false]);
+    assert_eq!(*torn.completions.borrow(), expected);
+}
+
+#[gpui::test]
+fn a_native_answer_after_teardown_delivers_nothing(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    quit(cx, &torn.exit);
+    cx.run_until_parked();
+    let expected = [(AlertRequestId::FIRST, WINDOW_CLOSED)];
+    assert_eq!(*torn.completions.borrow(), expected);
+    // The wait was dropped when the request resolved, so the answer has no receiver.
+    assert!(!answer(&torn.answers, 0, 1));
+    assert!(
+        !torn
+            .controller
+            .finish(AlertRequestId::FIRST, Ok(AlertResult::Button { index: 1 }))
+    );
+    cx.run_until_parked();
+    assert_eq!(*torn.completions.borrow(), expected);
+}
+
+#[gpui::test]
+fn quit_with_no_alert_quits_at_once_and_delivers_nothing(cx: &mut TestAppContext) {
+    let (exit, log) = quits();
+    let (presenter, specs, _) = sheet_seam(&log, &DuringEnd::default());
+    let (_, controller, completions) = controlled(cx, presenter);
+    exit.attach(controller);
+    quit(cx, &exit);
+    assert_eq!(*log.borrow(), ["quit"]);
+    cx.run_until_parked();
+    assert_eq!(*log.borrow(), ["quit"]);
+    assert!(specs.borrow().is_empty());
+    assert!(completions.borrow().is_empty());
+}
+
+#[gpui::test]
+fn a_second_quit_only_quits_again(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    quit(cx, &torn.exit);
+    cx.run_until_parked();
+    quit(cx, &torn.exit);
+    cx.run_until_parked();
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit", "quit"]);
+    assert_eq!(
+        *torn.completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+}
+
+#[gpui::test]
+fn a_request_after_teardown_resolves_window_closed_without_presenting(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    quit(cx, &torn.exit);
+    cx.run_until_parked();
+    open(cx, &torn.controller, request(second()));
+    assert_eq!(torn.specs.borrow().len(), 1);
+    assert_eq!(
+        *torn.completions.borrow(),
+        [
+            (AlertRequestId::FIRST, WINDOW_CLOSED),
+            (second(), WINDOW_CLOSED),
+        ]
+    );
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
+}
+
+#[gpui::test]
+fn the_test_window_has_no_native_sheet_so_quit_is_immediate(cx: &mut TestAppContext) {
+    let (exit, log) = quits();
+    let (_, controller, completions) = controlled(cx, crate::prompt::native());
+    exit.attach(controller.clone());
+    open(cx, &controller, request(AlertRequestId::FIRST));
+    assert!(cx.has_pending_prompt());
+    quit(cx, &exit);
+    // No sheet work was prepared, so nothing is deferred.
+    assert_eq!(*log.borrow(), ["quit"]);
+    assert_eq!(
+        *completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+    cx.simulate_prompt_answer("Keep");
+    cx.run_until_parked();
+    assert_eq!(completions.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn closing_the_window_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    let (_, receiver) = handle(64);
+    let exit = torn.exit.clone();
+    cx.update(|cx| crate::application::close_on_window_exit(cx, receiver, exit));
+    close(cx, torn.window);
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(
+        *torn.completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+}
+
+#[gpui::test]
+fn a_js_quit_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    let (sender, batches) = async_channel::bounded(64);
+    let (quit_sender, quit_receiver) = async_channel::bounded(1);
+    let native = Handle {
+        commands: sender,
+        quit: quit_sender,
+    };
+    let exit = torn.exit.clone();
+    cx.update(|cx| crate::application::receive_quit(cx, quit_receiver, batches, exit));
+    native.quit();
+    cx.run_until_parked();
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(
+        *torn.completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+}
+
+#[gpui::test]
+fn the_quit_menu_item_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
+    let torn = presented(cx);
+    let effects = Rc::new(crate::app_menu::Native {
+        exit: torn.exit.clone(),
+    });
+    assert!(
+        cx.update(|cx| crate::app_menu::install(cx, "Tansy", effects))
+            .is_ok()
+    );
+    cx.update(|cx| cx.dispatch_action(&crate::app_menu::Quit));
+    cx.run_until_parked();
+    assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(
+        *torn.completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
 }

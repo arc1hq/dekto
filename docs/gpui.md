@@ -2250,9 +2250,10 @@ installed.
 
 Hide, Hide Others, Show All and Quit are app-level `on_action` listeners. They are
 available with no window, no focus and while an alert sheet is up, and they never
-wait on JS. Quit calls `cx.quit()`. On macOS that is `terminate:`, then
-`applicationWillTerminate:`, then `App::shutdown`. The existing `on_app_quit`
-teardown closes transport, which releases a JS thread blocked in `submit_blocking`.
+wait on JS. Quit goes through the runner's exit (AL-5), then `cx.quit()`. On macOS
+that is `terminate:`, then `applicationWillTerminate:`, then `App::shutdown`. The
+existing `on_app_quit` teardown closes transport, which releases a JS thread blocked
+in `submit_blocking`.
 The runner's shutdown then interrupts and joins JS and exits. Quit has no veto. The
 platform calls go through `PlatformEffects`. The headless harness counts them
 (`Headless::menu_effects`), because GPUI's test platform does not implement hiding.
@@ -2269,3 +2270,46 @@ item runs its effect exactly once and is available without focus or a window; an
 that Quit reaches the teardown and releases a blocked submitter. The last test
 stands in for `AppKit`'s terminate by calling `App::shutdown`, because the test
 platform's `quit` does nothing. Nothing here was run on screen.
+
+## Quit and window close with an alert sheet up (AL-5)
+
+`AppKit` does not terminate while a sheet is attached, even to a closed window, so
+before AL-5 neither the last-window close nor Quit exited with an alert up (AL-4b).
+Every quit the runner makes now goes through one helper, `application::Exit`:
+the last-window close, the JS quit channel (`Handle::quit`), the Quit menu item, and
+the startup failures (before the window exists, so there is nothing to end). The
+runner never removes its window itself. A quit runs `prompt::Controller::tear_down`,
+then asks the platform to quit:
+
+1. It resolves the pending alert `window_closed`, the reason the window-closed path
+   already gives, so the result is the same whichever runs first. Later requests
+   resolve the same way without presenting.
+2. It ends the sheet the controller presented, if still attached, with
+   `endSheet:returnCode:`. This runs in a later main-thread task, outside every GPUI
+   update, because `AppKit` may call GPUI's window callbacks back from inside it. The
+   task also comes after GPUI's own deferred `beginSheet`, so a quit right after a
+   presentation still finds the sheet. The platform quit runs after it. With no
+   sheet to end, the platform quit runs at once.
+
+The return code is `NSModalResponse::MAX`. Bare `endSheet:` answers
+`NSModalResponseStop` (-1000), and the pinned backend's completion runs
+`answer.try_into().unwrap()` (`gpui_macos/src/window.rs:1791`), which panics on a
+negative value. The chosen code converts, and it is larger than every button tag GPUI
+assigns (`setTag(ix)`, `window.rs:1770`), so even if it were delivered it would map
+to `invalid_button`, not to a button. It is not delivered: the request is resolved
+before the sheet ends, which drops the answer receiver. GPUI's send then fails, and
+the backend ignores that failure.
+
+The controller finds the `NSWindow` by identity at presentation, as `input_method.rs`
+finds its view, with no `unsafe`. It holds the window until the answer arrives or a
+teardown ends the sheet, because GPUI closes the window on removal while the sheet
+stays attached. GPUI's test window has no `AppKit` view. There the presenter prepares
+no sheet work and teardown only resolves the request.
+
+Escape: the pinned backend gives Escape only to a `cancel`-style button
+(`window.rs:1772`), so an alert with no `cancel` button stays open when the user
+presses Escape (measured in AL-4). Return still answers the first button.
+
+Not covered: an `AppKit`-initiated termination that does not go through the runner,
+such as Quit from the Dock or logout, still meets the attached sheet. GPUI exposes no
+`applicationShouldTerminate:` hook to run the teardown first.

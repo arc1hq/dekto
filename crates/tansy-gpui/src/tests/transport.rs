@@ -170,7 +170,7 @@ fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
     };
     assert!(handle.submit(batch(vec![])).is_ok());
     cx.update(|cx| {
-        crate::application::close_on_window_exit(cx, receiver);
+        crate::application::close_on_window_exit(cx, receiver, quits().0);
     });
     let (entered, waiting) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
@@ -196,7 +196,7 @@ fn queued_quit_closes_transport_when_receiver_starts(cx: &mut TestAppContext) {
         quit,
     };
     handle.quit();
-    cx.update(|cx| crate::application::receive_quit(cx, receiver, batches));
+    cx.update(|cx| crate::application::receive_quit(cx, receiver, batches, quits().0));
     cx.run_until_parked();
     assert!(matches!(
         handle.submit(batch(vec![])),

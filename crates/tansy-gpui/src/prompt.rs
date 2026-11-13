@@ -5,6 +5,10 @@
 //! exactly one completion per request it is handed. Native answers, receiver
 //! cancellation and window closure all race through [`Controller::finish`], which
 //! accepts only the pending token, so a late or duplicate answer is a no-op.
+//!
+//! `AppKit` neither terminates the app nor lets a closed window go while a sheet is
+//! attached, so every runner quit goes through [`Controller::tear_down`] first: it
+//! resolves the pending alert and then ends the native sheet itself.
 
 use crate::application::Surface;
 use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle};
@@ -20,9 +24,23 @@ pub(crate) type Completion = Rc<dyn Fn(AlertRequestId, Result<AlertResult, Alert
 /// The platform's eventual answer: a button index, or `None` when its sender dropped.
 pub(crate) type Answer = Pin<Box<dyn Future<Output = Option<usize>>>>;
 
+/// Ends the native sheet one presentation attached, if it is still attached. It runs
+/// outside every GPUI update: `AppKit` may call GPUI's window callbacks back from
+/// inside it, and those borrow the app.
+pub(crate) type EndSheet = Box<dyn FnOnce()>;
+
+/// What a presenter hands back for one request.
+pub(crate) struct Presented {
+    /// The platform's eventual answer.
+    pub(crate) answer: Answer,
+    /// Ends the native sheet early; `None` when the platform attached no sheet the
+    /// controller can end, such as GPUI's test window.
+    pub(crate) end_sheet: Option<EndSheet>,
+}
+
 /// Requests one native prompt. Production uses [`native`]; tests substitute a seam that
 /// can cancel or answer out of range, which GPUI's test platform cannot.
-pub(crate) type Presenter = Rc<dyn Fn(Spec, &mut Window, &mut App) -> Answer>;
+pub(crate) type Presenter = Rc<dyn Fn(Spec, &mut Window, &mut App) -> Presented>;
 
 /// The GPUI form of one request's display data.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,8 +88,23 @@ pub(crate) fn native() -> Presenter {
             &spec.buttons,
             cx,
         );
-        Box::pin(async move { receiver.await.ok() })
+        Presented {
+            answer: Box::pin(async move { receiver.await.ok() }),
+            end_sheet: end_sheet(window),
+        }
     })
+}
+
+/// How this platform ends a window's attached sheet, if it attaches one.
+#[cfg(target_os = "macos")]
+fn end_sheet(window: &Window) -> Option<EndSheet> {
+    macos::end_sheet(window)
+}
+
+/// How this platform ends a window's attached sheet, if it attaches one.
+#[cfg(not(target_os = "macos"))]
+fn end_sheet(_: &Window) -> Option<EndSheet> {
+    None
 }
 
 /// Maps a platform answer onto the request it belongs to. A canceled receiver means the
@@ -106,7 +139,12 @@ struct Pending {
 
 struct State {
     pending: Option<Pending>,
-    /// Set once by the window-closed observer; later requests resolve `window_closed`.
+    /// Ends the sheet of the latest presentation until its answer arrives. It outlives
+    /// a pending request that window closure finished, because `AppKit` keeps the sheet
+    /// attached to a closed window and then will not terminate.
+    sheet: Option<EndSheet>,
+    /// Set once by the window-closed observer or by teardown; later requests resolve
+    /// `window_closed` without presenting.
     closed: bool,
 }
 
@@ -140,6 +178,7 @@ impl Controller {
             completion,
             state: Rc::new(RefCell::new(State {
                 pending: None,
+                sheet: None,
                 closed: false,
             })),
             #[cfg(test)]
@@ -191,13 +230,26 @@ impl Controller {
             invocations.set(invocations.get() + 1);
             presenter(spec, window, cx)
         });
-        let Ok(answer) = answer else {
+        let Ok(Presented { answer, end_sheet }) = answer else {
             self.finish(id, CLOSED);
             return;
         };
+        let replaced = {
+            let mut state = self.state.borrow_mut();
+            debug_assert!(
+                state.sheet.is_none(),
+                "only a closed controller keeps an unanswered sheet, and it presents no more"
+            );
+            std::mem::replace(&mut state.sheet, end_sheet)
+        };
+        drop(replaced);
         let controller = self.clone();
         let wait = cx.spawn(async move |cx| {
             let answer = answer.await;
+            // The platform answered, so it has ended its sheet itself. Released after
+            // the borrow: the work may hold the last reference to a native window.
+            let answered = controller.state.borrow_mut().sheet.take();
+            drop(answered);
             let window_live = cx.update(|cx| controller.window.update(cx, |_, _, _| ()).is_ok());
             controller.finish(id, result(answer, buttons, window_live));
         });
@@ -241,6 +293,36 @@ impl Controller {
         true
     }
 
+    /// Ends this window's alert work so the app can quit, then runs `then`: resolves
+    /// the pending alert `window_closed`, refuses later requests the same way, and ends
+    /// a native sheet still attached. A sheet is ended in a later main-thread task,
+    /// outside every GPUI update and after GPUI's own deferred `beginSheet`, and `then`
+    /// runs after it; with no sheet to end, `then` runs before this returns. Once the
+    /// request is resolved, the native answer that ending the sheet produces is stale
+    /// and delivers nothing. Calling it again only runs `then`.
+    pub(crate) fn tear_down(&self, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+        let (pending, sheet) = {
+            let mut state = self.state.borrow_mut();
+            state.closed = true;
+            (
+                state.pending.as_ref().map(|pending| pending.id),
+                state.sheet.take(),
+            )
+        };
+        if let Some(id) = pending {
+            self.finish(id, CLOSED);
+        }
+        match sheet {
+            None => then(cx),
+            Some(end_sheet) => cx
+                .spawn(async move |cx| {
+                    end_sheet();
+                    cx.update(then);
+                })
+                .detach(),
+        }
+    }
+
     fn window_closed(&self) {
         let pending = {
             let mut state = self.state.borrow_mut();
@@ -250,6 +332,68 @@ impl Controller {
         if let Some(id) = pending {
             self.finish(id, CLOSED);
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::EndSheet;
+    use gpui::Window;
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::{NSApplication, NSModalResponse, NSWindow};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    /// The code a teardown ends the sheet with. GPUI's completion converts the answer
+    /// with `try_into::<usize>().unwrap()` (`gpui_macos/src/window.rs:1791`), so a
+    /// negative code, such as the `NSModalResponseStop` that bare `endSheet:` answers,
+    /// would panic; this one converts. It also exceeds every button tag GPUI assigns
+    /// (`setTag(ix)`, `window.rs:1770`), so even a delivered answer would map to
+    /// `invalid_button`, never to a button. The controller resolves the request
+    /// before ending the sheet, so in practice GPUI's send finds no receiver and is
+    /// discarded (`let _ = done_tx.send(..)`).
+    const TEARDOWN_RESPONSE: NSModalResponse = NSModalResponse::MAX;
+
+    /// Finds this window's `NSWindow` now and, when the returned work runs, ends the
+    /// sheet attached to it then, if any. Holding the window keeps the work valid after
+    /// GPUI removes the window and closes it. `None` for a window without an `AppKit`
+    /// view, such as GPUI's test window.
+    pub(super) fn end_sheet(window: &Window) -> Option<EndSheet> {
+        let native = native_window(window)?;
+        Some(Box::new(move || {
+            // Both calls are safe in objc2-app-kit 0.3.2 (NSWindow.rs:1609, 1619); a
+            // `Retained<NSWindow>` is not `Send`, so this runs on the main thread.
+            if let Some(sheet) = native.attachedSheet() {
+                native.endSheet_returnCode(&sheet, TEARDOWN_RESPONSE);
+            }
+        }))
+    }
+
+    /// The `NSWindow` hosting `window`'s GPUI view, found by identity among the
+    /// application's windows instead of from the raw handle's pointer, so no `unsafe`
+    /// is needed. Matches the lookup in `input_method.rs`: GPUI adds its view as a
+    /// subview of the content view, and the content view itself is also checked.
+    fn native_window(window: &Window) -> Option<Retained<NSWindow>> {
+        // Fully qualified: the inherent `Window::window_handle` returns GPUI's own handle.
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+            return None;
+        };
+        let target = appkit.ns_view.as_ptr().cast_const();
+        let main_thread = MainThreadMarker::new()?;
+        NSApplication::sharedApplication(main_thread)
+            .windows()
+            .to_vec()
+            .into_iter()
+            .find(|native| {
+                native.contentView().is_some_and(|content| {
+                    Retained::as_ptr(&content).cast::<std::ffi::c_void>() == target
+                        || content
+                            .subviews()
+                            .to_vec()
+                            .iter()
+                            .any(|view| Retained::as_ptr(view).cast::<std::ffi::c_void>() == target)
+                })
+            })
     }
 }
 

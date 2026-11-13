@@ -1125,10 +1125,11 @@ pub fn run(
         if let Some(shutdown) = hooks.shutdown {
             install_shutdown(cx, receiver.clone(), result.clone(), shutdown);
         }
-        let effects = Rc::new(crate::app_menu::Native);
+        let exit = Exit::new(Rc::new(|cx: &mut gpui::App| cx.quit()));
+        let effects = Rc::new(crate::app_menu::Native { exit: exit.clone() });
         if let Err(error) = crate::app_menu::install(cx, &options.app_name, effects) {
             *result.borrow_mut() = Err(error.into());
-            cx.quit();
+            exit.quit(cx);
             return;
         }
         let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
@@ -1159,12 +1160,12 @@ pub fn run(
             Ok(window) => window,
             Err(error) => {
                 *result.borrow_mut() = Err(RunError::Window(error.into()));
-                cx.quit();
+                exit.quit(cx);
                 return;
             }
         };
         *result.borrow_mut() = Ok(());
-        close_on_window_exit(cx, receiver.clone());
+        close_on_window_exit(cx, receiver.clone(), exit.clone());
         let alerts = crate::prompt::Controller::install(
             cx,
             window,
@@ -1172,6 +1173,7 @@ pub fn run(
             crate::prompt::native(),
             completion,
         );
+        exit.attach(alerts.clone());
         let failure_result = result.clone();
         receive_commands_observed(
             cx,
@@ -1186,7 +1188,7 @@ pub fn run(
             }),
             hooks.applied,
         );
-        receive_quit(cx, quit_receiver, receiver.clone());
+        receive_quit(cx, quit_receiver, receiver.clone(), exit);
         ready(root, Handle { commands, quit });
         cx.activate(true);
         if let Some(mark) = hooks.startup {
@@ -1244,10 +1246,55 @@ pub(crate) fn observe_result(
     }
 }
 
-pub(crate) fn close_on_window_exit(cx: &mut gpui::App, receiver: async_channel::Receiver<Command>) {
+/// The one way the runner quits. `AppKit` will not terminate while an alert sheet is
+/// attached, so a quit first tears down the window's alert controller, once one is
+/// attached, and asks the platform to quit only after that.
+#[derive(Clone)]
+pub(crate) struct Exit {
+    alerts: Rc<std::cell::RefCell<Option<crate::prompt::Controller>>>,
+    /// The platform quit: `App::quit` in production, a recorder in tests, because the
+    /// test platform's quit does nothing.
+    platform: Rc<dyn Fn(&mut gpui::App)>,
+}
+
+impl Exit {
+    /// An exit with no alert controller yet, quitting through `platform`.
+    pub(crate) fn new(platform: Rc<dyn Fn(&mut gpui::App)>) -> Self {
+        Self {
+            alerts: Rc::default(),
+            platform,
+        }
+    }
+
+    /// Makes every later quit tear down `alerts` first.
+    pub(crate) fn attach(&self, alerts: crate::prompt::Controller) {
+        let replaced = self.alerts.borrow_mut().replace(alerts);
+        debug_assert!(
+            replaced.is_none(),
+            "the runner has one window and one controller"
+        );
+    }
+
+    /// Resolves a pending alert and ends its native sheet, then asks the platform to
+    /// quit. Never waits on JS.
+    pub(crate) fn quit(&self, cx: &mut gpui::App) {
+        let alerts = self.alerts.borrow().clone();
+        let platform = self.platform.clone();
+        match alerts {
+            Some(alerts) => alerts.tear_down(cx, move |cx| platform(cx)),
+            None => platform(cx),
+        }
+    }
+}
+
+pub(crate) fn close_on_window_exit(
+    cx: &mut gpui::App,
+    receiver: async_channel::Receiver<Command>,
+    exit: Exit,
+) {
     cx.on_window_closed(move |cx, _| {
         receiver.close();
-        cx.quit();
+        exit.quit(cx);
     })
     .detach();
 }
@@ -1256,11 +1303,12 @@ pub(crate) fn receive_quit(
     cx: &gpui::App,
     quit: async_channel::Receiver<()>,
     batches: async_channel::Receiver<Command>,
+    exit: Exit,
 ) {
     cx.spawn(async move |cx| {
         if quit.recv().await.is_ok() {
             batches.close();
-            cx.update(|cx| cx.quit());
+            cx.update(|cx| exit.quit(cx));
         }
     })
     .detach();

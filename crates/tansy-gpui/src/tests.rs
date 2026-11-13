@@ -48,6 +48,20 @@ fn surface(
     )
 }
 
+/// What a test saw happen, in order.
+type Log = Rc<RefCell<Vec<&'static str>>>;
+
+/// A runner exit whose platform quit appends "quit" to the returned log, because the
+/// test platform's quit does nothing.
+fn quits() -> (crate::application::Exit, Log) {
+    let log: Log = Rc::default();
+    let recorded = log.clone();
+    let exit = crate::application::Exit::new(Rc::new(move |_: &mut gpui::App| {
+        recorded.borrow_mut().push("quit");
+    }));
+    (exit, log)
+}
+
 /// Applies one batch through the production surface path; GPUI's test harness then
 /// draws the window before the update returns.
 fn commit(

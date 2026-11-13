@@ -69,7 +69,9 @@ stale/duplicate tokens are refused. A dedicated reliable slot retains at most on
 reply independently of event queue capacity. Promise resolvers stay on the JS thread.
 
 Completion is a later native task, after the current turn and its microtask drain.
-Fatal/shutdown takes precedence and discards pending resolvers/results. Completion
+Fatal/shutdown takes precedence and discards pending resolvers/results. A runner
+quit or window close first resolves a pending alert `window_closed` and ends its
+sheet (`docs/gpui.md`, AL-5); shutdown may still discard that result. Completion
 is checked before the next ordinary Event and can overtake queued node events:
 there is no total ordering or text-sealing guarantee between service tasks and
 node events. EventLog's ordering among node events is unchanged. The slot is

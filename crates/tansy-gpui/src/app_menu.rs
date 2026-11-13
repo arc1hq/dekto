@@ -92,12 +92,15 @@ pub(crate) trait PlatformEffects {
     fn show_all(&self, cx: &mut App);
 }
 
-/// The real platform calls.
-pub(crate) struct Native;
+/// The real platform calls. Quit goes through the runner's exit, which ends an
+/// attached alert sheet first.
+pub(crate) struct Native {
+    pub(crate) exit: crate::application::Exit,
+}
 
 impl PlatformEffects for Native {
     fn quit(&self, cx: &mut App) {
-        cx.quit();
+        self.exit.quit(cx);
     }
 
     fn hide(&self, cx: &mut App) {
