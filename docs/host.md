@@ -5,6 +5,10 @@ runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines th
 that crosses; this file defines the functions it crosses through and the environment a
 bundle can rely on. Both sides change together with this file.
 
+Native constructs startup, event and fatal payload fields (including array entries) as own
+writable, enumerable and configurable data properties before any documented freezing, so
+inherited prototype setters cannot intercept their construction.
+
 ## Bundle
 
 - A bundle is one classic script (not an ES module), evaluated once as global code.

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 28 as const;
+export const PROTOCOL_VERSION = 29 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -389,7 +389,32 @@ export type Kind =
       image?: never;
       text_input?: never;
     };
+/** One-shot list movement; the three targets are exclusive. */
+export type ScrollListOp = { op: "scroll_list"; id: NodeId } & (
+  | {
+      index: number;
+      view_position?: number;
+      view_offset?: number;
+      offset?: never;
+      end?: never;
+    }
+  | {
+      offset: number;
+      index?: never;
+      view_position?: never;
+      view_offset?: never;
+      end?: never;
+    }
+  | {
+      end: true;
+      index?: never;
+      view_position?: never;
+      view_offset?: never;
+      offset?: never;
+    }
+);
 export type Op =
+  | ScrollListOp
   | {
       op: "list_rows";
       id: NodeId;
@@ -549,6 +574,7 @@ export type Reason =
         | "slider_range"
         | "slider_mode"
         | "slider_revision"
+        | "scroll_request"
         | "list_rows"
         | "list_metadata"
         | "input_mode"

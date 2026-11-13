@@ -16,6 +16,10 @@ mod style;
 /// Native slider declarations and live state.
 pub mod slider;
 
+mod scroll;
+
+pub use scroll::*;
+
 mod tree;
 
 mod values;
@@ -43,7 +47,7 @@ pub use tree::*;
 pub use values::*;
 
 /// Wire version required at startup and on every commit.
-pub const PROTOCOL_VERSION: u32 = 28;
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// Largest integer exactly representable by JavaScript numbers.
 pub const MAX_ID: u64 = 9_007_199_254_740_991;

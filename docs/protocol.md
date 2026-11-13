@@ -1,4 +1,4 @@
-# Tansy protocol version 28
+# Tansy protocol version 29
 
 ## Ownership and transport
 
@@ -6,7 +6,7 @@
 - GPUI owns the main thread; JS executes on a dedicated thread.
 - Render, layout and paint never call JS or wait for its thread.
 - Channels carry owned data; no engine handles, closures or borrowed values.
-- A React commit that mutates host nodes sends exactly one batch. A commit with no host mutations sends nothing (React does not call the host's commit hooks for it).
+- A React commit that mutates host nodes or requests a native effect (`scroll_list`) sends exactly one batch. A commit with neither sends nothing.
 - An empty batch is still legal on the wire and advances the revision; senders have no reason to produce one.
 - The engine adapter decodes live values directly; JSON here is a fixture/debug representation, not a JSON bridge.
 - Apply errors are fatal to the mounted app: stop commits until runtime restart so host state cannot diverge.
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":28,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":28}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":29,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":29}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -270,6 +270,28 @@ may parent it.
 
 ## Lists
 
+`scroll_list` requests one native main-axis movement without retaining state:
+`{"op":"scroll_list","id":65536,"index":120,"view_position":0.5,"view_offset":-8}`,
+`{"op":"scroll_list","id":65536,"offset":4400}`, or
+`{"op":"scroll_list","id":65536,"end":true}`.
+Exactly one target is required. Index is an integer in `0..2^24` (exclusive upper
+bound). Only index accepts optional finite `view_position` in `0..=1` (default 0)
+and finite signed `view_offset` with magnitude at most 2^24 (default 0).
+Absolute offset is finite in `0..=2^50`; end must be exactly true. Negative zero
+equals zero. Unknown keys (including animated), null and undefined fail decode.
+The list axis selects the direction; native clamps to the real content end.
+Requests carry no text/image bytes and count toward the op cap.
+
+At op time the target must exist and may receive only one request in the batch.
+After row and metadata totals are checked, every requested target must still be
+live, a View with a list, and any index must be below the final count (logical
+count in windowed mode, direct child count including hidden rows otherwise).
+Failures report `scroll_request` for the smallest failing ID at batch end.
+A list config may be patched later in the batch, and `list_rows` may precede or
+follow the request. Resetting the list or destroying the target later fails.
+Accepted requests appear once in `ChangeSet::list_scrolls`, in op order; rejected
+batches publish none. Core does not retain or journal them.
+
 `list` is a View-only optional prop. Its exact shape is
 `{"axis":"vertical","item_extent":40,"overscan":120}` (fixed) or
 `{"axis":"vertical","estimated_item_extent":40,"overscan":120}` (measured).
@@ -444,7 +466,7 @@ and items differ in size), `windowed`, `initialNumToRender`, `horizontal` (heade
 the left edge), `overscan`, `style`, `hidden`, and `getItemAccessibility` receiving the
 section item info. Sections are immutable: `SectionList` memoizes on the `sections`
 array reference and does not observe entries replaced or changed in place, so pass a new
-array to change them. There is no imperative scrolling or jump to a section. The
+array to change them. The
 gallery's card 17 is a windowed 200-section example.
 
 In measured mode, `estimated_item_extent` is a provisional border-box main-axis
@@ -510,7 +532,7 @@ duplicate `keyExtractor` result throws in development builds only; changing only
 the declared extent emits one `list` patch and an unchanged render emits nothing.
 It does not guarantee, and the native side does not provide: per-item estimates,
 string keys on the wire (row identity is the wrapper's native node, so a remount
-is a new row), measurement or scroll callbacks, imperative scrolling, follow-tail
+is a new row), measurement or scroll callbacks, follow-tail
 (sticky headers exist only through `stickyHeaderIndices` and `SectionList`), a
 frame-time bound for a single expensive row, or that all rows
 of a window are ready in the first frame.
@@ -994,7 +1016,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":28,"ops":[]}`. Both fields are required.
+A Batch is `{"version":29,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1005,6 +1027,7 @@ A Batch is `{"version":28,"ops":[]}`. Both fields are required.
 | insert           | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
 | remove           | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
 | destroy          | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
+| scroll_list      | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see Lists)                                                  |
 | list_rows        | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed list (see Windowed lists)              |
 | set_slider_value | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
 | set_input_state  | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
@@ -1575,29 +1598,30 @@ Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"ex
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code            | Level           | Additional reason payload                                                                                                                                                                                                     | Trigger                                                                                               |
-| --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| list_metadata   | batch           | id:ID                                                                                                                                                                                                                         | Metadata index is outside final mounted/logical count; smallest offending list ID                     |
-| list_rows       | op/batch        | id:ID                                                                                                                                                                                                                         | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                    |
-| image_request   | op              | id:ID                                                                                                                                                                                                                         | Request decreased or changed source reused its request                                                |
-| slider_mode     | op              | id:ID                                                                                                                                                                                                                         | Conflicting create values, mounted value patch, or request on uncontrolled Slider                     |
-| slider_revision | op              | id:ID                                                                                                                                                                                                                         | Ahead, duplicate or exhausted controlled Slider request                                               |
-| slider_range    | op/native       | id:ID                                                                                                                                                                                                                         | Slider maximum is below minimum; native invalid numeric input                                         |
-| image_source    | op              | id:ID                                                                                                                                                                                                                         | Required Image source cannot be reset                                                                 |
-| version         | batch           | actual:u32, expected:u32                                                                                                                                                                                                      | Unsupported batch version                                                                             |
-| limit           | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                            |
-| revision        | batch/native    | none                                                                                                                                                                                                                          | Revision cannot increment                                                                             |
-| id              | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                         | Create reserved/not increasing; root registration non-root/duplicate                                  |
-| missing         | op              | id:ID                                                                                                                                                                                                                         | Reference absent, including retired ID                                                                |
-| kind            | op              | id:ID                                                                                                                                                                                                                         | Patch root/raw, scroll/list on Text, layer on non-View, text non-raw, destroy root, attach root child |
-| input_mode      | op              | id:ID                                                                                                                                                                                                                         | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input     |
-| input_text      | op              | id:ID                                                                                                                                                                                                                         | Input text or selection violates line-separator, UTF-16 length or scalar-boundary constraints         |
-| input_revision  | op              | id:ID                                                                                                                                                                                                                         | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision |
-| conflict        | op              | id:ID                                                                                                                                                                                                                         | View has both list and non-none scroll after a create or patch                                        |
-| attached        | op              | id:ID, parent:ID                                                                                                                                                                                                              | Attach/destroy requires detached target                                                               |
-| child_kind      | op              | parent:ID, child:ID                                                                                                                                                                                                           | Matrix violation, or a layer View attached or patched under a non-root                                |
-| cycle           | op              | parent:ID, child:ID                                                                                                                                                                                                           | Attachment creates cycle                                                                              |
-| not_child       | op              | parent:ID, child:ID                                                                                                                                                                                                           | Wrong removal parent or missing insertion anchor (child is anchor here)                               |
+| code            | Level           | Additional reason payload                                                                                                                                                                                                     | Trigger                                                                                                            |
+| --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| scroll_request  | op/batch        | id:ID                                                                                                                                                                                                                         | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID) |
+| list_metadata   | batch           | id:ID                                                                                                                                                                                                                         | Metadata index is outside final mounted/logical count; smallest offending list ID                                  |
+| list_rows       | op/batch        | id:ID                                                                                                                                                                                                                         | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                 |
+| image_request   | op              | id:ID                                                                                                                                                                                                                         | Request decreased or changed source reused its request                                                             |
+| slider_mode     | op              | id:ID                                                                                                                                                                                                                         | Conflicting create values, mounted value patch, or request on uncontrolled Slider                                  |
+| slider_revision | op              | id:ID                                                                                                                                                                                                                         | Ahead, duplicate or exhausted controlled Slider request                                                            |
+| slider_range    | op/native       | id:ID                                                                                                                                                                                                                         | Slider maximum is below minimum; native invalid numeric input                                                      |
+| image_source    | op              | id:ID                                                                                                                                                                                                                         | Required Image source cannot be reset                                                                              |
+| version         | batch           | actual:u32, expected:u32                                                                                                                                                                                                      | Unsupported batch version                                                                                          |
+| limit           | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes, limit:usize, value:usize | Named resource exceeds cap                                                                                         |
+| revision        | batch/native    | none                                                                                                                                                                                                                          | Revision cannot increment                                                                                          |
+| id              | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                         | Create reserved/not increasing; root registration non-root/duplicate                                               |
+| missing         | op              | id:ID                                                                                                                                                                                                                         | Reference absent, including retired ID                                                                             |
+| kind            | op              | id:ID                                                                                                                                                                                                                         | Patch root/raw, scroll/list on Text, layer on non-View, text non-raw, destroy root, attach root child              |
+| input_mode      | op              | id:ID                                                                                                                                                                                                                         | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input                  |
+| input_text      | op              | id:ID                                                                                                                                                                                                                         | Input text or selection violates line-separator, UTF-16 length or scalar-boundary constraints                      |
+| input_revision  | op              | id:ID                                                                                                                                                                                                                         | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision              |
+| conflict        | op              | id:ID                                                                                                                                                                                                                         | View has both list and non-none scroll after a create or patch                                                     |
+| attached        | op              | id:ID, parent:ID                                                                                                                                                                                                              | Attach/destroy requires detached target                                                                            |
+| child_kind      | op              | parent:ID, child:ID                                                                                                                                                                                                           | Matrix violation, or a layer View attached or patched under a non-root                                             |
+| cycle           | op              | parent:ID, child:ID                                                                                                                                                                                                           | Attachment creates cycle                                                                                           |
+| not_child       | op              | parent:ID, child:ID                                                                                                                                                                                                           | Wrong removal parent or missing insertion anchor (child is anchor here)                                            |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 `input_mode` (op, id) rejects mixed or changed input modes; `input_text` (op, id) rejects line-separator, UTF-16 length or selection-boundary constraints; `input_revision` (op, id) rejects a `set_input_state` revision JS cannot have observed. Per-string/aggregate byte excesses retain the standard `limit` code.
@@ -1606,13 +1630,14 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 
 ### Check order
 
-- Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops → touched windowed-list run/child totals.
+- Batch: version → op count → aggregate text and image-source bytes → revision → ordered ops → touched windowed-list run/child totals → metadata totals → scroll requests.
 - Create: ID/range/high-water → non-View carrying a layer (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll (`conflict`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/line-separator checks → configured UTF-16 bounds (`input_text`) → retained text budget.
 - TextInput patch: target existence → value and multiline mode (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
 - Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
 - Slider patch: target existence → common slider kind restrictions → any non-keep value (`slider_mode`) → next numeric/range bounds → ignored default validation → native range re-snap and revision advance.
 - set_slider_value: target existence → Slider kind → controlled (`slider_mode`) → one request per slider (`slider_revision`) → ahead (`slider_revision`) → stale (resync, done) → clamp/snap → exact echo (done) → revision exhaustion (`slider_revision`) → replace (ack).
+- scroll_list: target existence → second request for the target in the batch (`scroll_request`) → record. Batch end, after touched list row and metadata totals: live target → View with list → index below the final count (`scroll_request`, smallest ID).
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
 - Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer patch on a non-View (values already valid) → apply all fields → list with non-none scroll (`conflict`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
@@ -1738,3 +1763,12 @@ stable code. Alert replies occupy a dedicated reliable slot outside EventLog.
 Fatal/shutdown wins; completion runs as a later JS task before the next node Event
 and can overtake queued input, without changing ordering within EventLog.
 See `docs/host.md` for admission, lifecycle and Promise scheduling.
+
+Version 29 adds the `scroll_list` op: a one-shot request to move a list View to a
+logical row (`index` with optional `view_position` and `view_offset`), an absolute main
+offset, or the end. It is validated against the final tree of the batch, at most one per
+list per batch, and reported through `ChangeSet::list_scrolls`, never retained. It adds
+the `scroll_request` error. Invariant 2 now counts a requested native effect as a reason
+to send a batch. JS adds `List` and `SectionList` refs (`scrollToIndex`,
+`scrollToOffset`, `scrollToEnd`, `scrollToLocation`) and `initialScrollIndex`. There is
+no animation.

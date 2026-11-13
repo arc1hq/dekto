@@ -499,8 +499,39 @@ const setInputState = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
-/** Every op; `set_input_state` has two shapes, so it sits beside the tagged union. */
+// Separate exact shapes reject alignment fields on offset and end requests.
+const scrollList = z
+  .union([
+    z.strictObject({
+      op: z.literal("scroll_list"),
+      id,
+      index: z
+        .int()
+        .min(0)
+        .max(MAX_LIST_COUNT - 1),
+      view_position: z.number().min(0).max(1).optional(),
+      view_offset: z
+        .number()
+        .min(-(2 ** 24))
+        .max(2 ** 24)
+        .optional(),
+    }),
+    z.strictObject({
+      op: z.literal("scroll_list"),
+      id,
+      offset: z
+        .number()
+        .min(0)
+        .max(2 ** 50),
+    }),
+    z.strictObject({ op: z.literal("scroll_list"), id, end: z.literal(true) }),
+  ])
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+/** Multishape ops sit beside the union of operations with a single tagged shape. */
 export const op = z.union([
+  scrollList,
   z.discriminatedUnion("op", [
     z
       .strictObject({
@@ -756,6 +787,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("slider_range"), id }),
   z.strictObject({ code: z.literal("slider_mode"), id }),
   z.strictObject({ code: z.literal("slider_revision"), id }),
+  z.strictObject({ code: z.literal("scroll_request"), id }),
   z.strictObject({ code: z.literal("list_rows"), id }),
   z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),

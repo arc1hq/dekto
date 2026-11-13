@@ -178,6 +178,7 @@ fn bundle_app(entry: &[u8]) -> Result<String, Box<dyn StdError>> {
 
 mod decode;
 mod delivery;
+mod encode_own;
 mod host;
 mod list;
 mod log;

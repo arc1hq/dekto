@@ -852,3 +852,35 @@ describe("context menus", () => {
       expect(accessibilityRole.safeParse(role).success).toBe(false);
   });
 });
+
+describe("scroll_list live numeric bounds", () => {
+  const accepts = (target: object) =>
+    batchSchema.safeParse({
+      version: PROTOCOL_VERSION,
+      ops: [{ op: "scroll_list", id: 65536, ...target }],
+    }).success;
+
+  test("accepts negative zero and exact bounds", () => {
+    for (const target of [
+      { index: -0, view_position: -0, view_offset: -0 },
+      { index: MAX_LIST_COUNT - 1, view_position: 1, view_offset: 2 ** 24 },
+      { index: 0, view_offset: -(2 ** 24) },
+      { offset: -0 },
+      { offset: 2 ** 50 },
+      { end: true },
+    ])
+      expect(accepts(target)).toBe(true);
+  });
+
+  test("rejects nonfinite values and explicit undefined in every numeric slot", () => {
+    for (const value of [NaN, Infinity, -Infinity, undefined, null]) {
+      for (const target of [
+        { index: value },
+        { index: 0, view_position: value },
+        { index: 0, view_offset: value },
+        { offset: value },
+      ])
+        expect(accepts(target)).toBe(false);
+    }
+  });
+});

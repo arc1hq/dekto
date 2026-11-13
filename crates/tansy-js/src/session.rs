@@ -1,3 +1,5 @@
+use crate::properties::define_own;
+
 use super::{
     Arc, AtomicBool, Ctx, Exception, Ordering, Output, Rc, RefCell, Reserve, StopReason, Value,
     decode, diagnostics::out_of_memory, encode,
@@ -323,23 +325,6 @@ impl Session {
         };
         settle.restore(ctx)?.call((value,))
     }
-}
-
-/// Defines `key` as an own enumerable, writable and configurable data property, the shape an
-/// object literal gives. Define semantics never consult the prototype chain, so an inherited
-/// setter or proxy cannot run, throw, swallow the value or replace it.
-fn define_own<'js, V: rquickjs::IntoJs<'js>>(
-    object: &super::Object<'js>,
-    key: &str,
-    value: V,
-) -> rquickjs::Result<()> {
-    object.prop(
-        key,
-        rquickjs::object::Property::from(value)
-            .writable()
-            .enumerable()
-            .configurable(),
-    )
 }
 
 /// Builds the documented success value, `{kind:"button",index}` or

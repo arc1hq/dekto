@@ -1,6 +1,7 @@
 //! Dedicated JavaScript thread with engine-independent, owned native transport.
 mod decode;
 mod encode;
+mod properties;
 mod scheduler;
 use scheduler::{Scheduler, Source};
 

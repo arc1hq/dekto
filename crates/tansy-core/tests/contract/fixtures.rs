@@ -47,12 +47,24 @@ fn shared_fixture_outcomes() {
                 decoded_batch
             );
             let before = tree.clone();
+            let submitted_scrolls = decoded_batch
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    Op::ScrollList(request) => Some(*request),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
             let result = tree.apply(decoded_batch);
             if let Some(error) = value.get("error") {
                 assert_eq!(json!(result.unwrap_err()), *error, "{path:?}");
                 assert_eq!(tree, before);
             } else {
                 let changes = result.unwrap();
+                assert_eq!(
+                    changes.list_scrolls, submitted_scrolls,
+                    "{path:?}: scroll delivery"
+                );
                 mirror.update(&tree, &changes);
                 assert_eq!(snapshot(&tree), value["tree"], "{path:?}");
                 if let Some(expected) = value.get("slider_events") {

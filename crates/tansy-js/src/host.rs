@@ -1,3 +1,5 @@
+use crate::properties::define_own;
+
 use super::{
     Clock, ConsoleLevel, Context, Ctx, Exception, Function, Object, Options, Output, Persistent,
     Rc, RefCell, Scheduler, Session, Value, checked, decode, diagnostics::out_of_memory, encode,
@@ -85,13 +87,13 @@ pub(super) fn install(
         let bootstrap: Function = ctx.eval(include_str!("host.js"))?;
         let startup = encode::startup(&ctx, &options.startup)?;
         let timers = Object::new(ctx.clone())?;
-        timers.set("schedule", schedule)?;
-        timers.set("clear", clear)?;
+        define_own(&timers, "schedule", schedule)?;
+        define_own(&timers, "clear", clear)?;
         let session = Object::new(ctx.clone())?;
-        session.set("acknowledge", acknowledge)?;
-        session.set("commit", commit)?;
-        session.set("caught", caught)?;
-        session.set("alert", alert)?;
+        define_own(&session, "acknowledge", acknowledge)?;
+        define_own(&session, "commit", commit)?;
+        define_own(&session, "caught", caught)?;
+        define_own(&session, "alert", alert)?;
         let control: Object = bootstrap.call((startup, session, output, now, microtask, timers))?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);

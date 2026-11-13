@@ -49,6 +49,8 @@ impl std::fmt::Display for Budget {
 pub(crate) enum Reason {
     #[error(transparent)]
     Alert(#[from] tansy_core::AlertValidationError),
+    #[error(transparent)]
+    Scroll(#[from] tansy_core::ScrollError),
     #[error("expected {0}")]
     Type(&'static str),
     #[error(transparent)]
@@ -176,6 +178,10 @@ pub(crate) struct Keys {
     row_metadata: Persistent<Atom<'static>>,
     sticky: Persistent<Atom<'static>>,
     index: Persistent<Atom<'static>>,
+    scroll_list: Persistent<Atom<'static>>,
+    view_position: Persistent<Atom<'static>>,
+    view_offset: Persistent<Atom<'static>>,
+    end: Persistent<Atom<'static>>,
     list_rows: Persistent<Atom<'static>>,
     windowed: Persistent<Atom<'static>>,
     mounted: Persistent<Atom<'static>>,
@@ -341,6 +347,10 @@ impl Keys {
             row_metadata: key("row_metadata")?,
             sticky: key("sticky")?,
             index: key("index")?,
+            scroll_list: key("scroll_list")?,
+            view_position: key("view_position")?,
+            view_offset: key("view_offset")?,
+            end: key("end")?,
             list_rows: key("list_rows")?,
             windowed: key("windowed")?,
             mounted: key("mounted")?,
@@ -730,12 +740,88 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                 })
             }
+            tag if tag == self.keys.scroll_list => self.scroll_list(object),
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
     }
+
+    /// Decodes `scroll_list`: an identity and exactly one of `index` (with optional
+    /// alignment), `offset` or `end: true`, each bounded by the core constructors.
+    fn scroll_list(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        // Bits follow the allowed-key slice passed to `scan_object` below.
+        const INDEX: Presence = 1 << 2;
+        const VIEW_POSITION: Presence = 1 << 3;
+        const VIEW_OFFSET: Presence = 1 << 4;
+        const OFFSET: Presence = 1 << 5;
+        const END: Presence = 1 << 6;
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.index,
+                &self.keys.view_position,
+                &self.keys.view_offset,
+                &self.keys.offset,
+                &self.keys.end,
+            ],
+        )?;
+        let target_id = id(self.get(&object, &self.keys.id).field("id")?).field("id")?;
+        let targets = present & (INDEX | OFFSET | END);
+        if targets.count_ones() != 1
+            || (targets != INDEX && present & (VIEW_POSITION | VIEW_OFFSET) != 0)
+        {
+            return Err(fail(Reason::VariantCount));
+        }
+        let target = if targets == INDEX {
+            let row = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
+            let position = if present & VIEW_POSITION != 0 {
+                number(self.get(&object, &self.keys.view_position)?).field("view_position")?
+            } else {
+                0.0
+            };
+            let offset = if present & VIEW_OFFSET != 0 {
+                number(self.get(&object, &self.keys.view_offset)?).field("view_offset")?
+            } else {
+                0.0
+            };
+            let target = tansy_core::IndexTarget::new(row, position, offset)
+                .map_err(|error| fail(error.into()));
+            let field = match &target {
+                Err(DecodeError {
+                    reason: Reason::Scroll(tansy_core::ScrollError::Row),
+                    ..
+                }) => "index",
+                Err(DecodeError {
+                    reason: Reason::Scroll(tansy_core::ScrollError::ViewPosition),
+                    ..
+                }) => "view_position",
+                _ => "view_offset",
+            };
+            tansy_core::ScrollTarget::Index(target.field(field)?)
+        } else if targets == OFFSET {
+            tansy_core::ScrollTarget::Offset(
+                tansy_core::ScrollOffset::new(
+                    number(self.get(&object, &self.keys.offset)?).field("offset")?,
+                )
+                .map_err(|error| fail(error.into()))
+                .field("offset")?,
+            )
+        } else {
+            if !boolean(self.get(&object, &self.keys.end)?).field("end")? {
+                return Err(fail(Reason::VariantCount)).field("end");
+            }
+            tansy_core::ScrollTarget::End
+        };
+        Ok(Op::ScrollList(tansy_core::ListScroll {
+            id: target_id,
+            target,
+        }))
+    }
+
     /// Decodes `list_rows` with required identity, revision, count and mounted runs,
     /// plus optional splices; rejects unknown fields and unbounded collections.
     fn list_rows(&self, object: Object<'_>) -> Result<Op, DecodeError> {
@@ -3086,5 +3172,55 @@ impl Decoder<'_> {
             return Err(fail(Reason::Type("object")));
         }
         self.scan(value, allowed)
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    #[test]
+    fn scroll_numbers_preserve_bounds_and_error_paths() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Keys, batch};
+        use tansy_core::Op;
+        let runtime = rquickjs::Runtime::new()?;
+        let context = rquickjs::Context::full(&runtime)?;
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let keys = Keys::new(&ctx)?;
+            for target in [
+                "index:-0,view_position:-0,view_offset:-0",
+                "offset:-0",
+                "offset:2**50",
+                "index:2**24-1,view_position:1,view_offset:-(2**24)",
+                "end:true",
+            ] {
+                let source = format!(
+                    "({{version:{},ops:[{{op:'scroll_list',id:65536,{target}}}]}})",
+                    tansy_core::PROTOCOL_VERSION
+                );
+                let decoded = batch(ctx.eval(source)?, &keys)?;
+                assert!(matches!(decoded.ops.first(), Some(Op::ScrollList(_))));
+            }
+            for value in ["NaN", "Infinity", "-Infinity", "undefined", "null"] {
+                for (target, field) in [
+                    (format!("index:{value}"), "index"),
+                    (format!("index:0,view_position:{value}"), "view_position"),
+                    (format!("index:0,view_offset:{value}"), "view_offset"),
+                    (format!("offset:{value}"), "offset"),
+                ] {
+                    let source = format!(
+                        "({{version:{},ops:[{{op:'scroll_list',id:65536,{target}}}]}})",
+                        tansy_core::PROTOCOL_VERSION
+                    );
+                    let decoded = batch(ctx.eval(source)?, &keys);
+                    assert!(decoded.is_err(), "{target}");
+                    if let Err(error) = decoded {
+                        assert!(
+                            error.to_string().contains(&format!("ops[0].{field}")),
+                            "{error}"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 }

@@ -58,6 +58,12 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Duplicate request or invalid final list target or row.
+    #[error("invalid scroll request at {id:?}")]
+    ScrollRequest {
+        /// Rejected target identity.
+        id: NodeId,
+    },
     /// Final list metadata/count mismatch.
     #[error("invalid list metadata at {id:?}")]
     ListMetadata {

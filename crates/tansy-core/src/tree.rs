@@ -387,6 +387,9 @@ enum Undo {
 /// Native root registration is separate: initialize roots when registering them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeSet {
+    /// Accepted one-shot scroll requests in op order, at most one per list.
+    /// Consumers act on each once and never treat it as retained state.
+    pub list_scrolls: Vec<crate::ListScroll>,
     /// Accepted logical edits after the last mode reset, in op order, at most one per list.
     pub list_splices: Vec<(NodeId, Box<[crate::ListSplice]>)>,
     /// Final live nodes requiring initialization or refresh, once per identity.
@@ -557,6 +560,8 @@ pub struct Tree {
     // Inputs that received `set_input_state` in the batch being applied. Empty outside
     // apply; the allocation is retained across commits like the journal's.
     requested: HashSet<NodeId>,
+    scroll_requested: HashSet<NodeId>,
+    scrolls: Vec<crate::ListScroll>,
     metadata_touched: HashSet<NodeId>,
     // Counts only nonempty list parents, including detached subtrees.
     child_counts: ListChildCounts,
@@ -881,6 +886,8 @@ impl Tree {
         debug_assert!(journal.is_empty());
         journal.reserve(batch.ops.len());
         debug_assert!(self.requested.is_empty());
+        debug_assert!(self.scrolls.is_empty());
+        debug_assert!(self.scroll_requested.is_empty());
         for (op, value) in batch.ops.into_iter().enumerate() {
             if let Err(reason) = self.apply_op(value, &mut journal) {
                 self.abort(journal, saved);
@@ -891,25 +898,29 @@ impl Tree {
             self.abort(journal, saved);
             return Err(fail(reason));
         }
-        self.metadata_touched.clear();
-        self.rows_requested.clear();
-        self.rows_touched.clear();
-        self.requested.clear();
+        self.clear_requests();
         self.revision = revision;
         let mut changes = self.changes(&journal, previous_high_water);
+        changes.list_scrolls.append(&mut self.scrolls);
         changes.created_images = created_images;
         journal.clear();
         self.journal = journal;
         Ok(changes)
     }
 
-    /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
-    /// back and restores the totals saved before its first op.
-    fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
+    fn clear_requests(&mut self) {
         self.metadata_touched.clear();
         self.rows_requested.clear();
         self.rows_touched.clear();
         self.requested.clear();
+        self.scroll_requested.clear();
+    }
+
+    /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
+    /// back and restores the totals saved before its first op.
+    fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
+        self.clear_requests();
+        self.scrolls.clear();
         self.rollback(&mut journal);
         self.journal = journal;
         self.high_water = saved.high_water;
@@ -976,7 +987,40 @@ impl Tree {
         if let Some(id) = self.metadata_mismatch() {
             return Err(Reason::ListMetadata { id });
         }
+        if let Some(id) = self.scroll_mismatch() {
+            return Err(Reason::ScrollRequest { id });
+        }
         Ok(())
+    }
+
+    fn scroll_mismatch(&self) -> Option<NodeId> {
+        self.scrolls
+            .iter()
+            .filter(|request| {
+                let Some(&slot) = self.ids.get(&request.id) else {
+                    return true;
+                };
+                let NodeKind::Element(Kind::View(props)) = &self.node(slot).kind else {
+                    return true;
+                };
+                let Some(config) = props.list.as_deref() else {
+                    return true;
+                };
+                let crate::ScrollTarget::Index(target) = request.target else {
+                    return false;
+                };
+                let count = if config.windowed {
+                    self.rows
+                        .get(&request.id)
+                        .unwrap_or_else(|| unreachable!("windowed list owns rows"))
+                        .count as usize
+                } else {
+                    self.child_counts.get(request.id)
+                };
+                target.row() as usize >= count
+            })
+            .map(|request| request.id)
+            .min()
     }
 
     fn rows_mismatch(&self) -> Option<NodeId> {
@@ -997,6 +1041,9 @@ impl Tree {
     }
 
     fn text_only_changes(&self, journal: &[Undo]) -> Option<ChangeSet> {
+        if !self.scrolls.is_empty() {
+            return None;
+        }
         if let [Undo::Text { slot, text }] = journal {
             let node = self.slots.get(*slot);
             let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
@@ -1015,6 +1062,7 @@ impl Tree {
                 slider_events: Vec::new(),
                 created_images: false,
                 list_splices: Vec::new(),
+                list_scrolls: Vec::new(),
             });
         }
         None
@@ -1922,6 +1970,15 @@ impl Tree {
 
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
+            Op::ScrollList(request) => {
+                if !self.ids.contains_key(&request.id) {
+                    return Err(Reason::Missing { id: request.id });
+                }
+                if !self.scroll_requested.insert(request.id) {
+                    return Err(Reason::ScrollRequest { id: request.id });
+                }
+                self.scrolls.push(request);
+            }
             Op::ListRows(request) => self.apply_rows(*request, journal)?,
             Op::Create { id, kind } => self.apply_create(id, kind, journal)?,
             Op::Patch { id, props } => {

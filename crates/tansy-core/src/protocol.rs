@@ -330,6 +330,8 @@ pub enum Kind {
     serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Op {
+    /// Request one main-axis list movement, validated against the final tree.
+    ScrollList(crate::ListScroll),
     /// Declare logical rows and the mounted child binding of a windowed list.
     ListRows(Box<crate::ListRowsRequest>),
     /// Allocate a detached node with initial content.
