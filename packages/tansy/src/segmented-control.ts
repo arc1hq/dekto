@@ -124,7 +124,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
     {
       focusGroup: {
         orientation: "horizontal",
-        wrap: false,
+        wrap: true,
         activation: props.selectionFollowsFocus ? "automatic" : "manual",
       },
       accessibilityRole: role,

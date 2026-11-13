@@ -470,13 +470,13 @@ test("segment styling declares equal widths, native transitions and a stable foc
   );
 });
 
-test("segments declare horizontal nonwrapping focus and patch activation only", () => {
+test("segments declare horizontal wrapping focus and patch activation only", () => {
   const runtime = realm();
   runtime.segments({ values: ["A", "B"] });
   const group = withRole(runtime.batches, "radiogroup")[0];
   expect(group?.props.focus_group).toEqual({
     orientation: "horizontal",
-    wrap: false,
+    wrap: true,
     activation: "manual",
   });
   runtime.segments({ values: ["A", "B"], selectionFollowsFocus: false });
@@ -490,7 +490,7 @@ test("segments declare horizontal nonwrapping focus and patch activation only", 
         focus_group: {
           set: {
             orientation: "horizontal",
-            wrap: false,
+            wrap: true,
             activation: "automatic",
           },
         },
@@ -508,7 +508,7 @@ test("segments declare horizontal nonwrapping focus and patch activation only", 
         focus_group: {
           set: {
             orientation: "horizontal",
-            wrap: false,
+            wrap: true,
             activation: "manual",
           },
         },

@@ -2572,7 +2572,7 @@ test("gallery Segments & radios card declares each focus group and patches only 
   const density = expectGroup(
     "Density",
     "radiogroup",
-    { orientation: "horizontal", wrap: false, activation: "manual" },
+    { orientation: "horizontal", wrap: true, activation: "manual" },
     [
       ["Tight", true, true],
       ["Regular", false, true],
@@ -2583,7 +2583,7 @@ test("gallery Segments & radios card declares each focus group and patches only 
   const layout = expectGroup(
     "Layout",
     "radiogroup",
-    { orientation: "horizontal", wrap: false, activation: "automatic" },
+    { orientation: "horizontal", wrap: true, activation: "automatic" },
     [
       ["List", true, true],
       ["Grid", false, true],

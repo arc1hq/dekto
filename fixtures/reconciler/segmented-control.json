@@ -12,7 +12,7 @@
             "view": {
               "focus_group": {
                 "orientation": "horizontal",
-                "wrap": false,
+                "wrap": true,
                 "activation": "manual"
               },
               "style": {
