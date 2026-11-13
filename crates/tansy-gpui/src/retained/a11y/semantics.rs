@@ -1400,3 +1400,229 @@ fn focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer() {
         }
     }
 }
+
+#[test]
+fn live_views_publish_without_a_role_label_value_or_geometry() {
+    for (live, expected) in [
+        (AccessibilityLive::Polite, accesskit::Live::Polite),
+        (AccessibilityLive::Assertive, accesskit::Live::Assertive),
+    ] {
+        let mut ops = create(
+            65_536,
+            view(with(Accessibility {
+                live: Some(live),
+                ..Default::default()
+            })),
+            0,
+        );
+        ops.extend(create(65_537, view(Props::default()), 0));
+        let tree = tree(ops);
+        let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+        let region = node(&consumer, 65_536);
+        assert_eq!(region.role(), Role::Group);
+        assert_eq!(region.live(), expected);
+        assert_eq!(region.value(), None);
+        assert_eq!(region.label(), None);
+        assert_eq!(
+            accesskit_consumer::common_filter(&region),
+            accesskit_consumer::FilterResult::Include
+        );
+        assert!(published(&consumer, 65_537).is_none());
+    }
+}
+
+/// Observe the consumer callback used by `accesskit_macos` 0.26.3 event.rs:297-306.
+/// Its event generator and queued announcements are private; this checks the exact
+/// live/value predicate at that boundary without posting an `AppKit` notification.
+#[derive(Default)]
+struct LiveAnnouncements(Vec<String>);
+
+impl accesskit_consumer::TreeChangeHandler for LiveAnnouncements {
+    fn node_added(&mut self, node: &accesskit_consumer::Node<'_>) {
+        if accesskit_consumer::common_filter(node) == accesskit_consumer::FilterResult::Include
+            && node.live() != accesskit::Live::Off
+            && let Some(value) = node.value()
+        {
+            self.0.push(value);
+        }
+    }
+
+    fn node_updated(
+        &mut self,
+        old: &accesskit_consumer::Node<'_>,
+        new: &accesskit_consumer::Node<'_>,
+    ) {
+        if accesskit_consumer::common_filter(new) == accesskit_consumer::FilterResult::Include
+            && new.live() != accesskit::Live::Off
+            && (new.value() != old.value()
+                || new.live() != old.live()
+                || accesskit_consumer::common_filter(old)
+                    != accesskit_consumer::FilterResult::Include)
+            && let Some(value) = new.value()
+        {
+            self.0.push(value);
+        }
+    }
+
+    fn focus_moved(
+        &mut self,
+        _: Option<&accesskit_consumer::Node<'_>>,
+        _: Option<&accesskit_consumer::Node<'_>>,
+    ) {
+    }
+
+    fn node_removed(&mut self, _: &accesskit_consumer::Node<'_>) {}
+}
+
+#[test]
+fn live_value_changes_reach_the_macos_announcement_predicate_in_the_consumer() {
+    for live in [AccessibilityLive::Polite, AccessibilityLive::Assertive] {
+        let declaration = |value: Option<&str>, label: Option<&str>| Accessibility {
+            live: Some(live),
+            label: label.and_then(text),
+            value: value
+                .and_then(text)
+                .map(tansy_core::AccessibilityValue::text),
+            ..Default::default()
+        };
+        let mut tree = tree(create(65_536, view(with(declaration(None, None))), 0));
+        let mut renderer = Renderer::new(&tree, id(0));
+        let mut consumer = load(&tree, &renderer);
+        for (value, label, expected) in [
+            (
+                Some("Moved to position 2 of 8"),
+                Some("Status"),
+                Some("Moved to position 2 of 8"),
+            ),
+            (
+                Some("Moved to position 3 of 8"),
+                Some("Status"),
+                Some("Moved to position 3 of 8"),
+            ),
+            (Some("Moved to position 3 of 8"), Some("Renamed"), None),
+            (Some("Moved to position 3 of 8"), Some("Renamed"), None),
+            (None, Some("Renamed"), None),
+        ] {
+            apply(
+                &mut tree,
+                &mut renderer,
+                vec![Op::Patch {
+                    id: id(65_536),
+                    props: PropsPatch {
+                        accessibility: Some(Box::new(Patch::Set(declaration(value, label)))),
+                        ..Default::default()
+                    },
+                }],
+            );
+            let mut events = LiveAnnouncements::default();
+            consumer.update_and_process_changes(
+                update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0)),
+                &mut events,
+            );
+            assert_eq!(
+                events.0,
+                expected.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            );
+            assert_eq!(node(&consumer, 65_536).value().as_deref(), value);
+        }
+    }
+}
+
+#[test]
+fn live_regions_respect_hidden_and_explicitly_transparent_declarations() {
+    let live = Accessibility {
+        live: Some(AccessibilityLive::Polite),
+        value: text("Announcement").map(tansy_core::AccessibilityValue::text),
+        ..Default::default()
+    };
+    let mut ops = Vec::new();
+    for (offset, props) in [
+        with(Accessibility {
+            hidden: true,
+            ..live.clone()
+        }),
+        Props {
+            hidden: true,
+            ..with(live.clone())
+        },
+        with(Accessibility {
+            role: Some(AccessibilityRole::None),
+            ..live.clone()
+        }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent =
+            65_536 + u64::try_from(offset).unwrap_or_else(|_| unreachable!("three nodes")) * 2;
+        ops.extend(create(parent, view(props), 0));
+        ops.extend(create(parent + 1, view(with(live.clone())), parent));
+    }
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    for hidden in [65_536, 65_537, 65_538, 65_539, 65_540] {
+        assert!(published(&consumer, hidden).is_none());
+    }
+    // `role:none` flattens only itself, rather than hiding live descendants.
+    assert_eq!(node(&consumer, 65_541).live(), accesskit::Live::Polite);
+}
+
+#[test]
+fn added_live_values_announce_but_off_values_and_label_only_regions_do_not() {
+    let mut tree = tree(Vec::new());
+    let mut renderer = Renderer::new(&tree, id(0));
+    let mut consumer = load(&tree, &renderer);
+    let mut ops = Vec::new();
+    for (offset, live, value) in [
+        (0, Some(AccessibilityLive::Polite), Some("Polite result")),
+        (1, Some(AccessibilityLive::Assertive), Some("Urgent result")),
+        (2, None, Some("Silent result")),
+        (3, Some(AccessibilityLive::Polite), None),
+    ] {
+        ops.extend(create(
+            65_536 + offset,
+            view(with(Accessibility {
+                live,
+                label: text("Status"),
+                value: value
+                    .and_then(text)
+                    .map(tansy_core::AccessibilityValue::text),
+                ..Default::default()
+            })),
+            0,
+        ));
+    }
+    apply(&mut tree, &mut renderer, ops);
+    let mut events = LiveAnnouncements::default();
+    consumer.update_and_process_changes(
+        update(Snapshot::build(&tree, &renderer, Bounds::default(), 1.0)),
+        &mut events,
+    );
+    // Consumer change traversal does not promise sibling callback order.
+    events.0.sort();
+    assert_eq!(events.0, ["Polite result", "Urgent result"]);
+    assert_eq!(node(&consumer, 65_538).live(), accesskit::Live::Off);
+}
+
+#[test]
+fn absent_live_does_not_inherit_a_parent_announcement_priority() {
+    let mut ops = create(
+        65_536,
+        view(with(Accessibility {
+            live: Some(AccessibilityLive::Assertive),
+            ..Default::default()
+        })),
+        0,
+    );
+    ops.extend(paragraph(
+        65_537,
+        65_538,
+        Props::default(),
+        "Ordinary text",
+        65_536,
+    ));
+    let tree = tree(ops);
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    assert_eq!(node(&consumer, 65_536).live(), accesskit::Live::Assertive);
+    assert_eq!(node(&consumer, 65_537).live(), accesskit::Live::Off);
+}

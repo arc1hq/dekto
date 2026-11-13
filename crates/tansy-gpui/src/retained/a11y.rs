@@ -18,7 +18,8 @@ use std::{
     rc::Rc,
 };
 use tansy_core::{
-    Accessibility, AccessibilityRole, AccessibilityText, Checked, NodeId, Props, Tree,
+    Accessibility, AccessibilityLive, AccessibilityRole, AccessibilityText, Checked, NodeId, Props,
+    Tree,
 };
 
 /// A frame-local handoff: the host drains what its child built in prepaint, and the
@@ -995,7 +996,14 @@ fn implicit_role(
         Shape::View | Shape::Image if focusable => Some(Role::Group),
         // An author who names or describes a container means it to be read; a silent
         // drop would waste the declaration. A tooltip describes it too.
-        Shape::View if labelled || described => Some(Role::Group),
+        // A live region must survive flattening even before it has announcement text.
+        Shape::View
+            if labelled
+                || described
+                || declaration.is_some_and(|declaration| declaration.live.is_some()) =>
+        {
+            Some(Role::Group)
+        }
         // common_filter skips GenericContainer parents, so even a purely structural
         // clip needs a Group to retain its clipping boundary.
         Shape::View | Shape::Image if clips => Some(Role::Group),
@@ -1087,6 +1095,12 @@ fn describe(
     shape: Shape,
 ) -> Node {
     let mut node = Node::new(role);
+    // AccessKit otherwise inherits a parent's live priority; the wire's absence is off.
+    node.set_live(match declaration.and_then(|declaration| declaration.live) {
+        Some(AccessibilityLive::Polite) => accesskit::Live::Polite,
+        Some(AccessibilityLive::Assertive) => accesskit::Live::Assertive,
+        None => accesskit::Live::Off,
+    });
     let label = declaration.and_then(|declaration| declaration.label.as_ref());
     let named = if role == Role::Label {
         // Consumers name a Label, and ancestors named from descendants, by its value,
@@ -2219,7 +2233,8 @@ pub mod measurement {
             tests::{create, id},
         };
         use tansy_core::{
-            Batch, Kind, Length, NonNegative, Op, Overflow, PROTOCOL_VERSION, Props, Style,
+            Accessibility, AccessibilityLive, Batch, Kind, Length, NonNegative, Op, Overflow,
+            PROTOCOL_VERSION, Props, Style,
         };
 
         type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -3066,6 +3081,59 @@ pub mod measurement {
                 check(&mut harness, 1);
                 check(&mut harness, 0);
                 assert_eq!(published_node(&harness, 65_536).label(), tooltip);
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn live_only_patches_rebuild_the_cached_snapshot() -> TestResult {
+            let mut harness = Harness::new()?;
+            harness.apply(native_fixture()?)?;
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for (live, expected) in [
+                (Some(AccessibilityLive::Polite), accesskit::Live::Polite),
+                (
+                    Some(AccessibilityLive::Assertive),
+                    accesskit::Live::Assertive,
+                ),
+                (None, accesskit::Live::Off),
+            ] {
+                harness.context.update(|_, cx| -> TestResult {
+                    harness.view.update(cx, |surface, cx| -> TestResult {
+                        let before = surface.renderer.counters();
+                        let generation = surface.renderer.layout.generation();
+                        surface.apply(
+                            batch(vec![Op::Patch {
+                                id: id(65_536),
+                                props: tansy_core::PropsPatch {
+                                    accessibility: Some(Box::new(tansy_core::Patch::Set(
+                                        Accessibility {
+                                            live,
+                                            ..Default::default()
+                                        },
+                                    ))),
+                                    ..Default::default()
+                                },
+                            }]),
+                            cx,
+                        )?;
+                        assert!(surface.renderer.a11y_dirty);
+                        assert!(!surface.renderer.layout_dirty());
+                        assert_eq!(surface.renderer.layout.generation(), generation);
+                        assert_eq!(
+                            surface.renderer.counters() - before,
+                            super::super::super::Counters::default()
+                        );
+                        Ok(())
+                    })
+                })?;
+                check(&mut harness, 1);
+                assert_eq!(published_node(&harness, 65_536).live(), Some(expected));
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                assert_eq!(published_node(&harness, 65_536).live(), Some(expected));
             }
             Ok(())
         }

@@ -2981,3 +2981,20 @@ nothing. Double-click picks the word whose glyph contains the pointer (the clust
 start left of the nearest boundary when the pointer is left of it), so the right half of
 a word's last letter selects that word. Single-click and character drags keep the
 nearest boundary; past a row's end the word lookup uses the row end as before.
+
+### DND-A8: native accessibility live regions (protocol v33)
+
+`accessibility.live` maps `polite` and `assertive` to AccessKit's live priorities;
+absence leaves announcements off. A live View publishes as a Group even without a
+role, label, value or nonzero bounds, so an initially empty status node can receive
+later `value.text` updates. Accessibility-only commits invalidate the cached snapshot
+without layout or paint work. Hidden subtrees and explicit `role:none` retain their
+existing semantics.
+
+The pinned accesskit_macos 0.26.3 announces a live node's published string value when
+it appears or its value or live priority changes. Give a status View `value.text`;
+its label names it and does not supply the announcement. Existing text, input and
+slider value ownership remains in force. Consumer tests verify the adapter's
+announcement predicate; actual AppKit notifications and VoiceOver speech require
+the DND-G10 screen check. Custom reorder actions remain unavailable at this adapter
+pin.
