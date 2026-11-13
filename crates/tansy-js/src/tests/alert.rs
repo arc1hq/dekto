@@ -607,25 +607,38 @@ impl Pollution<'_> {
 
 const THROWS: &str = r#"throw new Error("poisoned completion");"#;
 
-/// Bounds only a broken harness: an unsettled Promise leaves the pollution installed, which
-/// also breaks the probe Event's own encoding, so nothing more would ever arrive.
+/// Bounds only a broken harness: a Promise that never settles produces no reaction log, and
+/// a dead runtime produces nothing at all, so the wait would otherwise never end.
 const HARNESS_BOUND: Duration = Duration::from_secs(10);
 
-/// Installs `pollution` after admission, completes the alert with `result`, then delivers an
-/// ordinary Event whose listener logs whether the Promise settled. The Event is queued behind
-/// the completion, so its log proves the completion task and its microtasks already ran.
-/// Each reaction removes the pollution first, because event encoding still uses `[[Set]]`.
-fn polluted_completion(
-    pollution: &Pollution<'_>,
-    result: Result<AlertResult, AlertServiceError>,
-) -> Result<Vec<Output>, Box<dyn StdError>> {
-    let install = pollution.install()?;
-    let remove = pollution.remove()?;
-    let source = format!(
+/// Where the JS thread's native rotation stands when the completion becomes ready.
+///
+/// Native turns rotate Alert, Clipboard, Linking, environment, ordinary Events
+/// (`docs/host.md`, Tasks and ordering), so a ready completion is not guaranteed to run
+/// before an Event posted after it: that depends on where the rotation stands.
+#[derive(Clone, Copy, Debug)]
+enum Rotation {
+    /// Nothing is held: the completion arrives whenever the JS thread next looks, usually
+    /// while it is parked after startup.
+    Parked,
+    /// JS is inside an environment turn when the completion is posted, so the next native
+    /// turn looks at ordinary Events before Alert. This is the order a JS thread under load
+    /// can reach by itself when a post lands between its Alert and Event checks.
+    PastAlert,
+}
+
+const ROTATIONS: [Rotation; 2] = [Rotation::Parked, Rotation::PastAlert];
+
+/// Logged by the environment listener; the test sink holds the JS thread on it.
+const ENVIRONMENT_TURN: &str = "environment turn";
+
+fn polluted_source(install: &str, remove: &str) -> String {
+    format!(
         r#"
       __tansy.acknowledge({{version:__tansy.startup.version}});
       let settled = false;
       __tansy.listen({{event(){{console.log("settled",settled);}},fatal(){{}}}});
+      __tansy.listenEnvironment(() => console.log({ENVIRONMENT_TURN:?}));
       __tansy.alert({REQUEST}).then(
         result => {{
           {remove}
@@ -641,53 +654,179 @@ fn polluted_completion(
       );
       {install}
     "#
-    );
-    let (sender, receiver) = mpsc::channel();
-    let handle = spawn(alert_options(&source)?, move |output| {
-        let _ = sender.send(output);
-    })?;
-    let mut outputs = Vec::new();
-    let mut request = None;
-    loop {
-        let output = receiver.recv_timeout(HARNESS_BOUND)?;
-        let ready = matches!(output, Output::Ready);
-        if let Output::AlertRequest(admitted) = &output {
-            request = Some(admitted.id);
-        }
-        outputs.push(output);
-        if ready {
-            break;
-        }
-    }
-    handle.alert_result(request.ok_or("missing alert request")?, result)?;
-    handle.event(press()?)?;
-    loop {
-        let output = receiver
-            .recv_timeout(HARNESS_BOUND)
-            .map_err(|error| format!("{error}; outputs so far: {outputs:?}"))?;
-        let observed =
-            matches!(&output, Output::Console { text, .. } if text.starts_with("settled "));
-        let stopped = matches!(output, Output::Stopped(_));
-        outputs.push(output);
-        if observed || stopped {
-            break;
-        }
-    }
-    handle.shutdown();
-    handle.join()?;
-    outputs.extend(receiver.try_iter());
-    Ok(outputs)
+    )
 }
 
-fn assert_clean_settlement(outputs: &[Output], expected: &str) {
+/// A runtime whose sink holds the JS thread on every [`ENVIRONMENT_TURN`] log until the
+/// test releases it, so the test can post while a native turn is in progress.
+struct Held {
+    handle: Handle,
+    receiver: mpsc::Receiver<Output>,
+    release: mpsc::Sender<()>,
+    outputs: Vec<Output>,
+}
+
+impl Held {
+    fn spawn(source: &str) -> Result<Self, Box<dyn StdError>> {
+        let (sender, receiver) = mpsc::channel();
+        let (release, releases) = mpsc::channel::<()>();
+        let releases = Mutex::new(releases);
+        let handle = spawn(alert_options(source)?, move |output| {
+            let environment_turn =
+                matches!(&output, Output::Console { text, .. } if text == ENVIRONMENT_TURN);
+            let _ = sender.send(output);
+            if environment_turn {
+                let _ = releases.lock().map(|receiver| receiver.recv());
+            }
+        })?;
+        Ok(Self {
+            handle,
+            receiver,
+            release,
+            outputs: Vec::new(),
+        })
+    }
+
+    /// Collects outputs until one matches `until` (inclusive) or the runtime stops.
+    fn collect_until(
+        &mut self,
+        until: impl Fn(&Output) -> bool,
+    ) -> Result<bool, Box<dyn StdError>> {
+        loop {
+            let output = self
+                .receiver
+                .recv_timeout(HARNESS_BOUND)
+                .map_err(|error| format!("{error}; outputs so far: {:?}", self.outputs))?;
+            let found = until(&output);
+            let stopped = matches!(output, Output::Stopped(_));
+            self.outputs.push(output);
+            if found || stopped {
+                return Ok(found);
+            }
+        }
+    }
+
+    /// Waits until the JS thread is held inside an environment turn.
+    fn hold_in_environment_turn(&mut self) -> Result<(), Box<dyn StdError>> {
+        self.handle.environment(tansy_core::EnvironmentSnapshot {
+            revision: 1,
+            ..sample_environment()
+        })?;
+        let held = self.collect_until(
+            |output| matches!(output, Output::Console { text, .. } if text == ENVIRONMENT_TURN),
+        )?;
+        if held {
+            Ok(())
+        } else {
+            Err(format!("stopped before the environment turn: {:?}", self.outputs).into())
+        }
+    }
+
+    fn finish(mut self) -> Result<Vec<Output>, Box<dyn StdError>> {
+        self.handle.shutdown();
+        self.handle.join()?;
+        self.outputs.extend(self.receiver.try_iter());
+        Ok(self.outputs)
+    }
+}
+
+/// Collects startup outputs and returns the admitted alert's id.
+fn startup_request(held: &mut Held) -> Result<tansy_core::AlertRequestId, Box<dyn StdError>> {
+    let ready = held.collect_until(|output| matches!(output, Output::Ready))?;
+    if !ready {
+        return Err(format!("stopped during startup: {:?}", held.outputs).into());
+    }
+    held.outputs
+        .iter()
+        .find_map(|output| match output {
+            Output::AlertRequest(request) => Some(request.id),
+            _ => None,
+        })
+        .ok_or_else(|| "missing alert request".into())
+}
+
+fn is_settlement_log(output: &Output) -> bool {
+    matches!(output, Output::Console { text, .. }
+        if text.starts_with("resolved ") || text.starts_with("rejected "))
+}
+
+/// Installs `pollution` after admission and completes the alert with `result` at
+/// `rotation`. Once a reaction has logged the settlement, it delivers an ordinary Event
+/// whose listener logs whether the Promise settled; that Event is a fence, so anything the
+/// completion task or its microtasks reported has been collected before shutdown.
+///
+/// The Event is posted only after the settlement log, never together with the result:
+/// a completion and an Event that are both ready have no ordering fence, and the rotation
+/// may deliver the Event first (`ready_event_may_run_before_a_ready_completion`).
+/// Each reaction removes the pollution first, so the probe runs on clean prototypes.
+fn polluted_completion(
+    pollution: &Pollution<'_>,
+    rotation: Rotation,
+    result: Result<AlertResult, AlertServiceError>,
+) -> Result<Vec<Output>, Box<dyn StdError>> {
+    let mut held = Held::spawn(&polluted_source(
+        &pollution.install()?,
+        &pollution.remove()?,
+    ))?;
+    let request = startup_request(&mut held)?;
+    match rotation {
+        Rotation::Parked => held.handle.alert_result(request, result)?,
+        Rotation::PastAlert => {
+            held.hold_in_environment_turn()?;
+            held.handle.alert_result(request, result)?;
+            held.release.send(())?;
+        }
+    }
+    if held.collect_until(is_settlement_log)? {
+        held.handle.event(press()?)?;
+        held.collect_until(
+            |output| matches!(output, Output::Console { text, .. } if text.starts_with("settled ")),
+        )?;
+    }
+    held.finish()
+}
+
+fn assert_clean_settlement(outputs: &[Output], rotation: Rotation, expected: &str) {
     let logs = console_text(outputs);
-    assert_eq!(logs, [expected, "settled true"], "{outputs:?}");
+    match rotation {
+        Rotation::Parked => assert_eq!(logs, [expected, "settled true"], "{outputs:?}"),
+        Rotation::PastAlert => assert_eq!(
+            logs,
+            [ENVIRONMENT_TURN, expected, "settled true"],
+            "{outputs:?}"
+        ),
+    }
     assert!(
         !outputs
             .iter()
             .any(|output| matches!(output, Output::Exception { .. })),
         "{outputs:?}"
     );
+}
+
+/// Pins the reason `polluted_completion` waits for the settlement log before its probe:
+/// with the rotation past Alert, an Event posted right after a completion runs first.
+#[test]
+fn ready_event_may_run_before_a_ready_completion() -> TestResult {
+    let mut held = Held::spawn(&polluted_source("", ""))?;
+    let request = startup_request(&mut held)?;
+    held.hold_in_environment_turn()?;
+    held.handle
+        .alert_result(request, Ok(AlertResult::Button { index: 0 }))?;
+    held.handle.event(press()?)?;
+    held.release.send(())?;
+    held.collect_until(is_settlement_log)?;
+    let outputs = held.finish()?;
+    assert_eq!(
+        console_text(&outputs),
+        [
+            ENVIRONMENT_TURN,
+            "settled false",
+            "resolved kind,index button 0"
+        ],
+        "{outputs:?}"
+    );
+    Ok(())
 }
 
 #[test]
@@ -697,8 +836,11 @@ fn button_completion_survives_throwing_inherited_setters() -> TestResult {
         keys: &["kind", "index"],
         body: THROWS,
     };
-    let outputs = polluted_completion(&pollution, Ok(AlertResult::Button { index: 0 }))?;
-    assert_clean_settlement(&outputs, "resolved kind,index button 0");
+    for rotation in ROTATIONS {
+        let outputs =
+            polluted_completion(&pollution, rotation, Ok(AlertResult::Button { index: 0 }))?;
+        assert_clean_settlement(&outputs, rotation, "resolved kind,index button 0");
+    }
     Ok(())
 }
 
@@ -709,13 +851,20 @@ fn dismissed_completion_survives_throwing_inherited_setters() -> TestResult {
         keys: &["kind", "reason"],
         body: THROWS,
     };
-    let outputs = polluted_completion(
-        &pollution,
-        Ok(AlertResult::Dismissed {
-            reason: AlertDismissReason::NativeCancelled,
-        }),
-    )?;
-    assert_clean_settlement(&outputs, "resolved kind,reason dismissed native_cancelled");
+    for rotation in ROTATIONS {
+        let outputs = polluted_completion(
+            &pollution,
+            rotation,
+            Ok(AlertResult::Dismissed {
+                reason: AlertDismissReason::NativeCancelled,
+            }),
+        )?;
+        assert_clean_settlement(
+            &outputs,
+            rotation,
+            "resolved kind,reason dismissed native_cancelled",
+        );
+    }
     Ok(())
 }
 
@@ -726,8 +875,11 @@ fn completion_has_own_index_despite_swallowing_inherited_setter() -> TestResult 
         keys: &["index"],
         body: "",
     };
-    let outputs = polluted_completion(&pollution, Ok(AlertResult::Button { index: 0 }))?;
-    assert_clean_settlement(&outputs, "resolved kind,index button 0");
+    for rotation in ROTATIONS {
+        let outputs =
+            polluted_completion(&pollution, rotation, Ok(AlertResult::Button { index: 0 }))?;
+        assert_clean_settlement(&outputs, rotation, "resolved kind,index button 0");
+    }
     Ok(())
 }
 
@@ -743,8 +895,11 @@ fn failure_completion_survives_throwing_inherited_code_setter() -> TestResult {
             keys: &["code"],
             body: THROWS,
         };
-        let outputs = polluted_completion(&pollution, Err(AlertServiceError::Submission))?;
-        assert_clean_settlement(&outputs, &expected);
+        for rotation in ROTATIONS {
+            let outputs =
+                polluted_completion(&pollution, rotation, Err(AlertServiceError::Submission))?;
+            assert_clean_settlement(&outputs, rotation, &expected);
+        }
     }
     Ok(())
 }
@@ -756,12 +911,15 @@ fn failure_completion_keeps_own_message_and_code_despite_swallowing_setters() ->
         keys: &["code", "message"],
         body: "",
     };
-    let outputs = polluted_completion(&pollution, Err(AlertServiceError::Submission))?;
     let expected = format!(
         "rejected true true submission true {}",
         AlertServiceError::Submission
     );
-    assert_clean_settlement(&outputs, &expected);
+    for rotation in ROTATIONS {
+        let outputs =
+            polluted_completion(&pollution, rotation, Err(AlertServiceError::Submission))?;
+        assert_clean_settlement(&outputs, rotation, &expected);
+    }
     Ok(())
 }
 
@@ -774,10 +932,14 @@ fn failure_completion_rejects_with_value_thrown_by_inherited_message_setter() ->
         keys: &["message"],
         body: THROWS,
     };
-    let outputs = polluted_completion(&pollution, Err(AlertServiceError::Submission))?;
-    assert_clean_settlement(
-        &outputs,
-        "rejected true false undefined true poisoned completion",
-    );
+    for rotation in ROTATIONS {
+        let outputs =
+            polluted_completion(&pollution, rotation, Err(AlertServiceError::Submission))?;
+        assert_clean_settlement(
+            &outputs,
+            rotation,
+            "rejected true false undefined true poisoned completion",
+        );
+    }
     Ok(())
 }
