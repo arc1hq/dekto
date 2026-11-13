@@ -31,7 +31,7 @@ export interface SegmentedControlProps
   onChange?: (event: SegmentedControlChangeEvent) => void;
   onValueChange?: (value: string, index: number) => void;
   enabled?: boolean;
-  /** Reserved for native focus groups; on v31 every enabled segment is a Tab stop. */
+  /** Arrow navigation also selects the focused segment; defaults to false. */
   selectionFollowsFocus?: boolean;
   accessibilityRole?: "radiogroup" | "tablist";
   tintColor?: string;
@@ -122,6 +122,11 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
   return createElement(
     View,
     {
+      focusGroup: {
+        orientation: "horizontal",
+        wrap: false,
+        activation: props.selectionFollowsFocus ? "automatic" : "manual",
+      },
       accessibilityRole: role,
       accessibilityLabel: props["aria-label"] ?? props.accessibilityLabel ?? "",
       ...(props.accessibilityHint === undefined

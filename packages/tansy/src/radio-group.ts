@@ -1,12 +1,14 @@
 import {
   Children,
   createElement,
+  Fragment,
   isValidElement,
   type ReactNode,
   useMemo,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { Pressable, type PressableProps, Text, View } from "./renderer.js";
+import { toggle } from "./controls.js";
+import { Text, View } from "./renderer.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -32,6 +34,7 @@ export interface RadioGroupProps
   value?: string | number;
   onValueChange?: (value: string | number, index: number) => void;
   enabled?: boolean;
+  /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -104,17 +107,6 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
 
 const styles = StyleSheet.create({
   group: { gap: 8 },
-  // As with Checkbox, the transparent border reserves space for the native ring.
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderWidth: 2,
-    borderColor: "transparent",
-    borderRadius: 6,
-    cursor: "pointer",
-  },
-  disabled: { opacity: 0.5, cursor: "default" },
   circle: {
     width: 16,
     height: 16,
@@ -143,6 +135,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
   return createElement(
     View,
     {
+      focusGroup: { orientation, wrap: true, activation: "automatic" },
       accessibilityRole: "radiogroup",
       accessibilityLabel: props["aria-label"] ?? props.accessibilityLabel ?? "",
       ...(props.accessibilityHint === undefined
@@ -157,42 +150,44 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
     items.map((item, index) => {
       const checked = item.value === props.value;
       const enabled = props.enabled !== false && item.enabled !== false;
-      const row: PressableProps = {
-        accessibilityRole: "radio",
-        accessibilityLabel: item.accessibilityLabel ?? item.label,
-        accessibilityState: { checked, disabled: !enabled },
-        focusable: enabled,
-        style: [styles.row, props.itemStyle, !enabled && styles.disabled],
-      };
-      if (enabled) {
-        row.focusStyle = { borderColor: color };
-        row.onPress = () => {
-          if (!checked) props.onValueChange?.(item.value, index);
-        };
-      }
       return createElement(
-        Pressable,
-        { ...row, key: index },
-        createElement(
-          View,
+        Fragment,
+        { key: index },
+        toggle(
           {
-            accessibilityElementsHidden: true,
-            style: [
-              styles.circle,
-              { borderColor: checked ? color : "#8c9096" },
-            ],
+            disabled: !enabled,
+            accessibilityLabel: item.accessibilityLabel ?? item.label,
+            ...(props.itemStyle === undefined
+              ? {}
+              : { style: props.itemStyle }),
+            children: createElement(
+              Text,
+              { accessibilityElementsHidden: true, style: props.labelStyle },
+              item.label,
+            ),
           },
-          createElement(View, {
-            style: [
-              styles.dot,
-              { backgroundColor: color, opacity: checked ? 1 : 0 },
-            ],
-          }),
-        ),
-        createElement(
-          Text,
-          { accessibilityElementsHidden: true, style: props.labelStyle },
-          item.label,
+          "radio",
+          checked,
+          color,
+          () => {
+            if (!checked) props.onValueChange?.(item.value, index);
+          },
+          createElement(
+            View,
+            {
+              accessibilityElementsHidden: true,
+              style: [
+                styles.circle,
+                { borderColor: checked ? color : "#8c9096" },
+              ],
+            },
+            createElement(View, {
+              style: [
+                styles.dot,
+                { backgroundColor: color, opacity: checked ? 1 : 0 },
+              ],
+            }),
+          ),
         ),
       );
     }),

@@ -105,7 +105,7 @@ const styles = StyleSheet.create({
 });
 
 /** The pressable row of a toggle: its semantics, press, focus and ring. */
-function toggle(
+export function toggle(
   props: ToggleProps,
   role: AccessibilityRole,
   checked: boolean | "mixed",

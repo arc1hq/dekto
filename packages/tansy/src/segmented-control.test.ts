@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
@@ -469,9 +470,116 @@ test("segment styling declares equal widths, native transitions and a stable foc
   );
 });
 
-test("v31 selectionFollowsFocus declares no wire change", () => {
+test("segments declare horizontal nonwrapping focus and patch activation only", () => {
   const runtime = realm();
+  runtime.segments({ values: ["A", "B"] });
+  const group = withRole(runtime.batches, "radiogroup")[0];
+  expect(group?.props.focus_group).toEqual({
+    orientation: "horizontal",
+    wrap: false,
+    activation: "manual",
+  });
   runtime.segments({ values: ["A", "B"], selectionFollowsFocus: false });
-  runtime.segments({ values: ["A", "B"], selectionFollowsFocus: true });
   expect(runtime.batches).toHaveLength(1);
+  runtime.segments({ values: ["A", "B"], selectionFollowsFocus: true });
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: group?.id,
+      props: {
+        focus_group: {
+          set: {
+            orientation: "horizontal",
+            wrap: false,
+            activation: "automatic",
+          },
+        },
+      },
+    },
+  ]);
+  runtime.segments({ values: ["A", "B"], selectionFollowsFocus: true });
+  expect(runtime.batches).toHaveLength(2);
+  runtime.segments({ values: ["A", "B"] });
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "patch",
+      id: group?.id,
+      props: {
+        focus_group: {
+          set: {
+            orientation: "horizontal",
+            wrap: false,
+            activation: "manual",
+          },
+        },
+      },
+    },
+  ]);
+});
+
+for (const orientation of [undefined, "vertical", "horizontal"] as const)
+  test(`RadioGroup maps ${orientation ?? "default"} orientation to native focus`, () => {
+    const runtime = realm();
+    const props = orientation === undefined ? {} : { orientation };
+    runtime.radios(props, items);
+    const group = withRole(runtime.batches, "radiogroup")[0];
+    expect(group?.props.focus_group).toEqual({
+      orientation: orientation ?? "vertical",
+      wrap: true,
+      activation: "automatic",
+    });
+    expect(group?.props.style?.direction).toBe(
+      orientation === "horizontal" ? "row" : "column",
+    );
+    runtime.radios({ ...props }, [...items]);
+    expect(runtime.batches).toHaveLength(1);
+  });
+
+test("RadioGroup orientation changes patch the retained group and layout together", () => {
+  const runtime = realm();
+  runtime.radios({}, items);
+  const group = withRole(runtime.batches, "radiogroup")[0];
+  runtime.radios({ orientation: "horizontal" }, items);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: group?.id,
+      props: {
+        style: { set: { direction: "row", gap: 8 } },
+        focus_group: {
+          set: {
+            orientation: "horizontal",
+            wrap: true,
+            activation: "automatic",
+          },
+        },
+      },
+    },
+  ]);
+});
+
+test("segmented-control reconciler golden", () => {
+  const runtime = realm();
+  const values = ["Small", "Medium", "Large"];
+  runtime.segments({ values, selectedIndex: 0, accessibilityLabel: "Size" });
+  runtime.segments({ values, selectedIndex: 1, accessibilityLabel: "Size" });
+  runtime.segments({
+    values: [...values],
+    selectedIndex: 1,
+    accessibilityLabel: "Size",
+  });
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(2);
+  const golden = {
+    scenario: "segmented-control",
+    roots: [0],
+    batches: runtime.batches,
+  };
+  const path = new URL(
+    "../../../fixtures/reconciler/segmented-control.json",
+    import.meta.url,
+  );
+  if (process.env.TANSY_UPDATE_GOLDENS === "1")
+    writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
+  expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 });
