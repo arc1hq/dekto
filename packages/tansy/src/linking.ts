@@ -1,6 +1,6 @@
-/** URL services for the sole startup window; unavailable until the native adapter ships. */
+/** URL services for the sole startup window; macOS only, other platforms reject `unavailable`. See docs/host-apis.md. */
 export const Linking = {
-  /** Requests OS submission; a successful result would not guarantee page loading. */
+  /** Resolves once the OS accepts the URL (rejects `open_failed` on refusal); it does not guarantee page loading. */
   async openURL(url: string): Promise<void> {
     const host = globalThis.__tansy;
     const root = host.startup.roots[0];
@@ -17,7 +17,7 @@ export const Linking = {
       );
     return host.linking({ root, op: "open_url", url });
   },
-  /** Queries policy/handler availability; currently rejects unavailable. */
+  /** Resolves whether native policy permits the URL and an OS handler is discoverable; opens nothing. */
   async canOpenURL(url: string): Promise<boolean> {
     const host = globalThis.__tansy;
     const root = host.startup.roots[0];

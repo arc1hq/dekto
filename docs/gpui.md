@@ -2761,7 +2761,8 @@ Denied or invalid calls consume no token. Granted reads consume a token even
 though their backend remains unavailable.
 
 `Linking.openURL(url): Promise<void>` and `Linking.canOpenURL(url): Promise<boolean>`
-are exported now; both reject `unavailable` until H4b installs a native adapter.
+are exported now; both reject `unavailable` until H4b installs a native adapter (done:
+see the H4b section below).
 All four facades normalize synchronous admission throws into Promise rejections
 and preserve the stable own `Error.code` from the raw host. Calls emit no tree
 batch, revision or node event. Writes run in the commit/Alert FIFO, may run while

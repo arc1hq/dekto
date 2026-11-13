@@ -1,0 +1,175 @@
+# Host APIs for apps
+
+Import these APIs from `tansy`. They describe the sole native startup window and
+require a protocol-v31 binary. Their familiar names do not imply full React Native
+compatibility. There is no browser `window` or `navigator`.
+
+## Appearance and window dimensions
+
+`Appearance.getColorScheme()` and `useColorScheme()` return `"light"`, `"dark"`,
+or `null` when a backend cannot identify the window's effective appearance.
+Native captures the initial value before your bundle runs. There is no JS setter.
+`Appearance.addChangeListener(({ colorScheme }) => …)` returns a subscription
+with an idempotent `remove()` method; it reports later changes, not the initial value.
+
+`Dimensions.get("window")` and `useWindowDimensions()` return a frozen
+`{ width, height, scale, fontScale }`. Width and height are content dimensions in
+logical points, excluding title bar and chrome. `scale` is device scale; `fontScale`
+is always 1. Do not multiply logical layout sizes by device scale.
+`Dimensions.addEventListener("change", ({ window }) => …)` also returns
+`{ remove() }` and reports only later size or scale changes. Only `"window"` is
+supported; `"screen"` throws `unavailable` (and is excluded by the TS signature).
+Unknown names/events and non-function listeners throw `invalid_argument`.
+
+Getters read a synchronous JS-thread cache and are safe during render. Hooks subscribe
+only their callers. Dimensions retain object identity across appearance-only changes;
+size-only changes do not notify appearance subscribers. Native publishes at most one
+sample per 100 ms (10 samples/s), retaining the latest pending sample. Samples are
+**eventually current**, with no ordering guarantee against presses or commits. Native
+layout and scrolling update independently, even while JS is blocked. Prefer flex
+layout for immediate sizing; use these samples for coarse responsive choices.
+
+Keep subscriptions outside large lists. A stable boundary looks like this (with
+`stableSource`, `stableRenderItem` and your `Toolbar` defined by the app):
+
+```tsx
+import { memo } from "react";
+import { List, useWindowDimensions, View } from "tansy";
+
+const StableRows = memo(function StableRows() {
+  return (
+    <List source={stableSource} renderItem={stableRenderItem} itemExtent={32} />
+  );
+});
+
+function App() {
+  return (
+    <View style={{ flex: 1 }}>
+      <ResponsiveToolbar />
+      <StableRows />
+    </View>
+  );
+}
+
+function ResponsiveToolbar() {
+  const { width } = useWindowDimensions();
+  return <Toolbar compact={width < 700} />;
+}
+```
+
+Only the toolbar subscribes; the list still relayouts natively. `List` calls
+`renderItem` for every mounted row whenever it renders. A subscribing parent that
+recreates list props can therefore rerender 20,000 eager rows on every sample.
+Stable keys alone do not prevent that work; windowed lists can still rerender every
+mounted row. If a parent must subscribe, keep source, renderItem and style props
+stable behind a memoized boundary. **Rows that subscribe to dimensions request their
+own rerenders**; avoid that pattern for large lists. Appearance subscriptions have
+the same boundary considerations.
+
+## Clipboard
+
+```ts
+await Clipboard.setString("Hello from Tansy");
+```
+
+`setString(text): Promise<void>` submits plain text, including empty text, NUL,
+line breaks and Unicode, up to **1 MiB (1,048,576 UTF-8 bytes)**. Oversized text and
+lone surrogates reject; nothing is coerced or truncated. Success means best-effort
+native submission, without a guarantee of clipboard persistence. There is no rich
+text, image or synthesized file-path API.
+
+`getString(): Promise<string>` currently rejects `permission_denied` by default.
+Even with a native read grant it rejects `unavailable`: no bounded native clipboard
+reader has been established. These rejections never call the platform reader.
+
+Native Edit Copy/Paste and keyboard shortcuts are separate. They follow native focus
+and selection, work while JS is blocked, and do not route through these Promises or
+use these explicit-service grants. These methods do not expose selected text.
+
+## Linking
+
+`Linking.canOpenURL(url): Promise<boolean>` checks native policy and whether an OS
+handler is currently discoverable. It opens nothing. A syntactically valid denied
+URL resolves `false` without probing OS handlers, as does an allowed URL with no
+handler. Invalid input rejects. A `true` result cannot guarantee a later open succeeds.
+
+`Linking.openURL(url): Promise<void>` resolves when the OS accepts the request;
+it does not promise page loading, network success or a safe navigation destination.
+OS refusal rejects `open_failed`. The adapter is implemented on macOS; unsupported
+platforms reject `unavailable`.
+
+HTTPS is allowed by default. HTTP and address-only mailto require native grants;
+file, javascript, data and custom schemes are always denied. Denied opens reject
+`denied`. URLs must be absolute primitive strings of 1–8,192 UTF-8 bytes. HTTP(S)
+requires a host and forbids credentials. Supply Unicode hosts as ASCII IDNA and
+Unicode paths as percent-encoded URI text. Hosts accept ASCII DNS, canonical IPv4
+or bracketed IPv6 without zone identifiers; ports must be decimal in 0–65535.
+Whitespace, controls, backslashes, lone surrogates, malformed percent escapes and
+encoded C0/DEL controls reject. Mailto accepts one ASCII dot-atom address with a
+DNS/IPv4 domain, without headers, query, fragment or percent escapes. See the
+[protocol URL grammar](protocol.md#read-api-and-evolution) for the full contract.
+There are no incoming-link subscriptions, initial-URL, settings or intent methods.
+
+## Concurrency, rates and errors
+
+Call services from handlers or effects, never during render. All four async facades
+turn ordinary synchronous host admission throws into Promise rejections. Catch errors
+and use their stable own enumerable `code`, rather than matching message text:
+
+```ts
+try {
+  await Linking.openURL("https://example.com");
+} catch (error: unknown) {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    console.error(String(error.code));
+  }
+}
+```
+
+Clipboard get/set share one outstanding slot; Linking query/open share another.
+The slots are independent of each other and Alert. A slot includes completion waiting
+for JS, so concurrent requests can reject `busy` even below rate limits. Await one
+call before starting another in the same family; there is no hidden request queue.
+
+Native-clock limits are 10 clipboard admissions/s with burst 2, 10 handler queries/s
+with burst 2, and 1 open/s with burst 1. Opens also have a **60-admission session cap**,
+including admitted requests whose OS execution fails. Busy, invalid and denied requests
+consume no rate tokens; admitted failures do. A granted clipboard read consumes a
+token even though the reader remains unavailable. Sequential awaits can still hit
+`rate_limited`; JS timers cannot refill native buckets.
+
+| Code                | Meaning                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| `invalid_argument`  | Wrong type, malformed text/URL, or invalid facade argument.                                    |
+| `too_large`         | Text or URL exceeds its byte limit.                                                            |
+| `invalid_utf8`      | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.          |
+| `busy`              | This service family's outstanding slot is occupied.                                            |
+| `rate_limited`      | Native rate bucket or the session open cap is exhausted.                                       |
+| `not_ready`         | The runtime has not acknowledged the protocol.                                                 |
+| `invalid_root`      | There is no sole matching startup window.                                                      |
+| `reentrant`         | Admission was attempted during another decode/admission.                                       |
+| `stopped`           | The runtime session has stopped.                                                               |
+| `window_closed`     | The owning window closed while JS was still active.                                            |
+| `unavailable`       | Backend/feature is unsupported, including clipboard reads after a grant and screen dimensions. |
+| `permission_denied` | Native policy denies explicit clipboard access.                                                |
+| `submission`        | The bounded native command queue refused submission.                                           |
+| `open_failed`       | The OS refused URL opening.                                                                    |
+| `token_exhausted`   | Native request identities cannot advance safely in this session.                               |
+| `denied`            | Native URL policy forbids the requested open.                                                  |
+
+Service completion runs in a later native task and can overtake queued node input.
+Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
+results without running JS; a catch does not revive a stopped runtime.
+
+## Native packager policy
+
+The native launcher controls `tansy_gpui::Options::host_api_policy`, a
+`HostApiPolicy` with `read_clipboard`, `write_clipboard`, `allow_https`, `allow_http`
+and `allow_mailto` booleans. Defaults are false, true, true, false and false,
+respectively. A packager can deny writes and HTTPS too. A read grant does not enable
+the unavailable reader. This is native configuration, never a commit prop or a JS
+permission-setting API: an OTA bundle cannot grant itself authority. Development
+bundles do not receive broader grants automatically.
+
+For embedding and scheduling details see the [host contract](host.md) and
+[protocol](protocol.md).

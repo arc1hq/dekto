@@ -3,10 +3,11 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
-import type { Host } from "./host.js";
+import type { Host, ServiceHost } from "./host.js";
 import {
   type Batch,
   type Event,
+  type EnvironmentSnapshot,
   type MenuItem,
   PROTOCOL_VERSION,
 } from "./protocol.js";
@@ -68,7 +69,11 @@ interface Api {
   switch(props: Props, text?: string): void;
 }
 
-function realm(bundle = script, now: () => number = () => 0) {
+function realm(
+  bundle = script,
+  now: () => number = () => 0,
+  services: Partial<ServiceHost> = {},
+) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
@@ -96,6 +101,18 @@ function realm(bundle = script, now: () => number = () => 0) {
       receivers = handlers;
     },
   };
+  let environment = host.startup.environment;
+  let environmentListener:
+    | ((snapshot: EnvironmentSnapshot) => void)
+    | undefined;
+  const environmentHost = {
+    ...host,
+    getEnvironment: () => environment,
+    listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void) {
+      environmentListener = listener;
+    },
+    ...services,
+  };
   const schedule = (callback: () => void) => {
     tasks.set(++timer, callback);
     return timer;
@@ -105,7 +122,7 @@ function realm(bundle = script, now: () => number = () => 0) {
     ...runInNewContext(
       "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
     ),
-    __tansy: host,
+    __tansy: environmentHost,
     console: {
       log() {},
       info() {},
@@ -142,6 +159,13 @@ function realm(bundle = script, now: () => number = () => 0) {
   drain();
   return {
     batches,
+    drain,
+    rowCalls: () => globals.galleryRowCalls,
+    environment(snapshot: EnvironmentSnapshot) {
+      environment = snapshot;
+      environmentListener?.(snapshot);
+      drain();
+    },
     errors,
     warnings,
     render(kind: keyof Api, props: Props, text?: string) {
@@ -1734,7 +1758,11 @@ test("Button rejects malformed titles, disabled flags and colors before emitting
   }
 });
 
-async function galleryRuntime(now?: () => number) {
+async function galleryRuntime(
+  now?: () => number,
+  services: Partial<ServiceHost> = {},
+  instrumentRows = false,
+) {
   const compiledGallery = await build({
     entryPoints: [
       new URL("../../../examples/gallery/src/index.tsx", import.meta.url)
@@ -1749,7 +1777,19 @@ async function galleryRuntime(now?: () => number) {
     define: hostDefines(false),
     plugins: hostPlugins(),
   });
-  return realm(compiledGallery.outputFiles[0]?.text, now);
+  const bundle = compiledGallery.outputFiles[0]?.text;
+  // Count actual row calls, including calls whose equal output would emit no ops.
+  const instrumented = instrumentRows
+    ? bundle?.replace(
+        /function listRow\(index, label\) \{/,
+        "$& globalThis.galleryRowCalls++;",
+      )
+    : bundle;
+  return realm(
+    instrumentRows ? `globalThis.galleryRowCalls = 0;${instrumented}` : bundle,
+    now,
+    services,
+  );
 }
 
 test("gallery Button card mounts and activates only enabled buttons", async () => {
@@ -2336,4 +2376,136 @@ test("gallery Tooltips card declares every tooltip once and re-renders without a
   ).toBe(true);
   expect(runtime.errors).toEqual([]);
   expect(runtime.warnings).toEqual([]);
+});
+
+test("gallery Host APIs toolbar responds locally and unchanged samples send no batch", async () => {
+  const runtime = await galleryRuntime(undefined, {}, true);
+  expect(runtime.errors).toEqual([]);
+  expect(JSON.stringify(runtime.batches[0])).toContain("27 · Host APIs");
+  expect(JSON.stringify(runtime.batches[0])).toContain("Host toolbar: compact");
+  const rows = runtime.rowCalls();
+  expect(rows).toBe(1000);
+  const snapshot = (revision: number, width: number): EnvironmentSnapshot => ({
+    root: 0,
+    revision,
+    color_scheme: null,
+    window: { width, height: 600, scale: 1, font_scale: 1 },
+  });
+  runtime.environment(snapshot(1, 850));
+  expect(runtime.batches).toHaveLength(1);
+  runtime.environment(snapshot(2, 900));
+  const changed = runtime.batches.at(-1);
+  expect(changed?.ops).toHaveLength(2);
+  expect(changed?.ops).toContainEqual({
+    op: "text",
+    id: expect.any(Number),
+    text: "Host toolbar: regular",
+  });
+  expect(changed?.ops).toContainEqual({
+    op: "patch",
+    id: expect.any(Number),
+    props: { style: { set: { direction: "row", gap: 6 } } },
+  });
+  runtime.environment(snapshot(3, 900));
+  expect(runtime.batches).toHaveLength(2);
+  runtime.environment({ ...snapshot(4, 900), color_scheme: "dark" });
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Color scheme: dark",
+  );
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain("[33,37,41,255]");
+  runtime.environment(snapshot(5, 899));
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Host toolbar: compact",
+  );
+  expect(runtime.rowCalls()).toBe(rows);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("gallery Host APIs services submit facade requests and display fake completions", async () => {
+  type Request = { root: number; op: string; text?: string; url?: string };
+  const requests: Request[] = [];
+  let finish: ((result: string | boolean | undefined) => void) | undefined;
+  let fail: ((error: Error) => void) | undefined;
+  const service = (request: Request) => {
+    requests.push(request);
+    return new Promise<string | boolean | undefined>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    });
+  };
+  const runtime = await galleryRuntime(undefined, {
+    // The request's discriminant fixes each result; tests complete the matching kind.
+    clipboard: service as ServiceHost["clipboard"],
+    linking: service as ServiceHost["linking"],
+  });
+  const press = (label: string) => {
+    runtime.press(
+      find(
+        runtime.batches[0],
+        (props) =>
+          (props.accessibility as { label?: string } | undefined)?.label ===
+          label,
+      ),
+    );
+  };
+  const complete = async (
+    result: string | boolean | undefined,
+    code?: string,
+  ) => {
+    if (!finish || !fail) throw new Error("No pending fake service");
+    if (code) fail(Object.assign(new Error("Fake host rejection"), { code }));
+    else finish(result);
+    // Drain adoption by the async facade, then its status reaction. No clocks involved.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    runtime.drain();
+  };
+  const status = (text: string) =>
+    expect(JSON.stringify(runtime.batches.at(-1))).toContain(text);
+  press("Copy sample text");
+  status("Copy: pending");
+  expect(requests.at(-1)).toEqual({
+    root: 0,
+    op: "set_string",
+    text: "Hello from Tansy Host APIs",
+  });
+  await complete(undefined);
+  status("Copy: submitted (best effort)");
+  press("Copy sample text");
+  await complete(undefined, "rate_limited");
+  status("Copy: rate_limited");
+  press("Read clipboard");
+  expect(requests.at(-1)).toEqual({ root: 0, op: "get_string" });
+  await complete(undefined, "permission_denied");
+  status("Read: permission_denied");
+  press("Read clipboard");
+  await complete(undefined, "unavailable");
+  status("Read: unavailable");
+  press("Can open https://example.com?");
+  expect(requests.at(-1)).toEqual({
+    root: 0,
+    op: "can_open_url",
+    url: "https://example.com",
+  });
+  await complete(true);
+  status("Can open: true");
+  press("Can open https://example.com?");
+  await complete(false);
+  status("Can open: false");
+  press("Can open https://example.com?");
+  await complete(undefined, "unavailable");
+  status("Can open: unavailable");
+  press("Open https://example.com");
+  expect(requests.at(-1)).toEqual({
+    root: 0,
+    op: "open_url",
+    url: "https://example.com",
+  });
+  await complete(undefined);
+  status("Open: accepted by OS");
+  press("Open https://example.com");
+  await complete(undefined, "open_failed");
+  status("Open: open_failed");
+  expect(runtime.errors).toEqual([]);
 });

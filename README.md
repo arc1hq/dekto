@@ -10,4 +10,5 @@ Run `pnpm counter` or `pnpm stall` to build both bundles and launch the selected
 The runner also accepts `--title`, `--width`, `--height` and `--timings` after the bundle path.
 Unix requires a 4 MiB main-thread stack (the default macOS and Linux limits pass); the runner checks the process soft stack limit with `getrlimit(RLIMIT_STACK)` before opening a window. This checks the process budget, not the remaining stack or a custom embedding thread’s stack.
 Windows builds reserve 8 MiB at link time.
-See [the protocol](docs/protocol.md) and [host contract](docs/host.md).
+See [the protocol](docs/protocol.md), [host contract](docs/host.md) and
+[host APIs for app developers](docs/host-apis.md).
