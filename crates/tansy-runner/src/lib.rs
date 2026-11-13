@@ -315,6 +315,36 @@ fn bundle_image_roots(
     }))
 }
 
+/// The app's name for the default menu bar: the `<Name>` of an executable inside
+/// `<Name>.app/Contents/MacOS/`, which is what Tansy's packager also writes as the
+/// bundle's `CFBundleName`; otherwise the window title; otherwise `"Tansy"`.
+fn app_name(executable: Option<&std::path::Path>, title: &str) -> String {
+    if let Some(name) = executable.and_then(bundle_name) {
+        return name.to_owned();
+    }
+    if title.trim().is_empty() {
+        "Tansy".to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+/// `<Name>` when `executable` is `…/<Name>.app/Contents/MacOS/<file>`.
+fn bundle_name(executable: &std::path::Path) -> Option<&str> {
+    executable.file_name()?;
+    let macos = executable.parent()?;
+    let contents = macos.parent()?;
+    if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
+        return None;
+    }
+    let name = contents
+        .parent()?
+        .file_name()?
+        .to_str()?
+        .strip_suffix(".app")?;
+    (!name.trim().is_empty()).then_some(name)
+}
+
 /// Runs a desktop session, preserving the last published frame after failure.
 /// On macOS `AppKit` terminates without returning; the runner finishes synchronously
 /// in the quit callback and exits with the joined session's status.
@@ -327,6 +357,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
     let source = read_bundle(&arguments.bundle)?;
     let limits = arguments.limits();
     arguments.window.image_roots = Some(bundle_image_roots(&arguments.bundle)?);
+    arguments.window.app_name = app_name(
+        std::env::current_exe().ok().as_deref(),
+        &arguments.window.title,
+    );
     stack::check()?;
     let session = Rc::new(RefCell::new(Session::new(
         arguments

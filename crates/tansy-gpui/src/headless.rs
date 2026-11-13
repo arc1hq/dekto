@@ -157,6 +157,20 @@ impl PaintedBounds {
 #[error("headless display scale must be finite and positive")]
 pub struct InvalidScale;
 
+/// Platform calls the default menu bar's app-level items made. A headless window
+/// counts them instead of hiding or quitting, which GPUI's test platform cannot do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MenuEffects {
+    /// Quit requests.
+    pub quit: usize,
+    /// Hide requests.
+    pub hide: usize,
+    /// Hide Others requests.
+    pub hide_others: usize,
+    /// Show All requests.
+    pub show_all: usize,
+}
+
 /// One alert completion as the production callback received it.
 pub type AlertCompletion = (
     tansy_core::AlertRequestId,
@@ -176,6 +190,7 @@ pub struct Headless {
     error: Box<dyn Fn(tansy_core::ApplyError)>,
     diagnostics: Rc<std::cell::RefCell<Vec<super::RenderDiagnostic>>>,
     events: Rc<std::cell::RefCell<Vec<tansy_core::Event>>>,
+    menu_effects: Rc<crate::app_menu::Recorded>,
 }
 
 impl Headless {
@@ -282,6 +297,10 @@ impl Headless {
         let root = NodeId::new(0)?;
         let mut tree = Tree::default();
         tree.add_root(root)?;
+        let menu_effects = Rc::new(crate::app_menu::Recorded::default());
+        let effects = menu_effects.clone();
+        let app_name = super::Options::default().app_name;
+        context.update(|cx| crate::app_menu::install(cx, &app_name, effects))?;
         let diagnostics = Rc::new(std::cell::RefCell::new(Vec::new()));
         let captured = diagnostics.clone();
         let events = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -338,7 +357,14 @@ impl Headless {
             error: Box::new(error),
             diagnostics,
             events,
+            menu_effects,
         })
+    }
+
+    /// The platform calls the default menu bar's app-level items have made.
+    #[must_use]
+    pub fn menu_effects(&self) -> MenuEffects {
+        self.menu_effects.counts()
     }
 
     /// Takes native events delivered through the production callback path since

@@ -721,3 +721,45 @@ fn development_flag_selects_only_the_development_heap() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn app_name_comes_from_the_app_bundle_folder_else_the_title() {
+    use std::path::Path;
+    let bundled = Path::new("/Applications/Field Notes.app/Contents/MacOS/tansy-runner");
+    assert_eq!(app_name(Some(bundled), "Window"), "Field Notes");
+    let relative = Path::new("Notes.app/Contents/MacOS/notes");
+    assert_eq!(app_name(Some(relative), "Window"), "Notes");
+    for odd in [
+        // A plain build output, not inside a bundle.
+        "/Users/me/tansy/target/release/tansy-runner",
+        // Bundle-like shapes that are not the executable's own bundle layout.
+        "/Applications/Notes.app/Contents/Resources/notes",
+        "/Applications/Notes.app/MacOS/notes",
+        "/Applications/Notes/Contents/MacOS/notes",
+        "/Applications/Notes.app/Contents/MacOS",
+        "/Applications/.app/Contents/MacOS/notes",
+        "/Applications/ .app/Contents/MacOS/notes",
+        "Contents/MacOS/notes",
+        "notes",
+        "/",
+        "",
+    ] {
+        assert_eq!(
+            app_name(Some(Path::new(odd)), "Window"),
+            "Window",
+            "{odd:?}"
+        );
+    }
+    assert_eq!(app_name(None, "Window"), "Window");
+    assert_eq!(app_name(None, ""), "Tansy");
+    assert_eq!(app_name(Some(Path::new("notes")), " \t"), "Tansy");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_bundle_folder_falls_back_to_the_title() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/Applications/\xff.app"));
+    path.push("Contents/MacOS/notes");
+    assert_eq!(app_name(Some(&path), "Window"), "Window");
+}

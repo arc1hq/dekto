@@ -1,4 +1,5 @@
 //! Main-thread desktop renderer with owned, bounded protocol transport.
+mod app_menu;
 mod application;
 mod image_loading;
 mod input_method;
@@ -10,6 +11,7 @@ mod retained;
 mod style;
 mod transport;
 
+pub use app_menu::MenuError;
 pub use application::run;
 pub use transport::*;
 

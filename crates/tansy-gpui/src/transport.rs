@@ -9,6 +9,8 @@ pub struct Options {
     pub image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     /// Native title bar text.
     pub title: String,
+    /// The app's name in the default menu bar's "Hide <name>" and "Quit <name>" items.
+    pub app_name: String,
     /// Initial logical-point width; must be finite and positive.
     pub width: f32,
     /// Initial logical-point height; must be finite and positive.
@@ -22,6 +24,7 @@ impl Default for Options {
         Self {
             image_roots: None,
             title: "Tansy".into(),
+            app_name: "Tansy".into(),
             width: 640.0,
             height: 480.0,
             background: [255, 255, 255, 255].into(),
@@ -124,6 +127,9 @@ pub enum RunError {
     /// Native root identity construction failed.
     #[error(transparent)]
     Identity(#[from] tansy_core::ValueError),
+    /// A default menu shortcut failed to load; no menu or listener was installed.
+    #[error(transparent)]
+    Menu(#[from] crate::MenuError),
 }
 
 /// Cheap, cloneable Send handle for ordered commits and alerts and independent exit

@@ -1125,6 +1125,12 @@ pub fn run(
         if let Some(shutdown) = hooks.shutdown {
             install_shutdown(cx, receiver.clone(), result.clone(), shutdown);
         }
+        let effects = Rc::new(crate::app_menu::Native);
+        if let Err(error) = crate::app_menu::install(cx, &options.app_name, effects) {
+            *result.borrow_mut() = Err(error.into());
+            cx.quit();
+            return;
+        }
         let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
         let completion: crate::prompt::Completion = Rc::from(callbacks.alert);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);

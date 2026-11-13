@@ -2225,3 +2225,47 @@ exactly one `slide_end`, after the last `value_change`, and a held-button move n
 longer drags. No `press` is posted. The surface delivers the queued events after its
 entity lease, as other surface events. A call with nothing held changes nothing and
 asks for no frame, so the alert and deactivation paths may both run.
+
+## Default app menu bar, Quit and Hide (MB-M0a)
+
+`tansy-gpui` installs a native menu bar for every app at startup (`app_menu.rs`),
+with no protocol change and no JS API. The app menu holds Services, Hide _Name_,
+Hide Others, Show All and Quit _Name_. The Edit menu holds Undo, Redo, Cut, Copy,
+Paste and Select All, each with its `OsAction`. The Window menu holds Minimize, Zoom
+and Close Window. `AppKit` makes the menu named exactly "Window" the window list.
+_Name_ is `Options::app_name`: the runner takes `<Name>` from an executable at
+`<Name>.app/Contents/MacOS/<file>`, else the window title, else "Tansy". The bold
+first title in the bar is `AppKit`'s (the bundle or process name), not this name.
+
+Shortcuts (⌘H, ⌥⌘H, ⌘Q, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘M, ⌘W) are label-only. Every
+binding requires the `tansy_menu_label` context, which no element declares, so GPUI
+never matches one at key time. Keys keep their earlier route: JS `key_down`, then the
+focused TextInput's own clipboard and undo keys. The macOS backend still shows each
+binding as its item's key equivalent, because it falls back to an action's first
+binding. Only a key nobody consumed (`performKeyEquivalent:` returns NO) reaches the
+menu bar, and `AppKit` then validates the item and dispatches its action. Bindings
+load only through `KeyBinding::load` and `KeyBindingContextPredicate::parse`. A
+failure is `RunError::Menu`, returned before any menu, binding or listener is
+installed.
+
+Hide, Hide Others, Show All and Quit are app-level `on_action` listeners. They are
+available with no window, no focus and while an alert sheet is up, and they never
+wait on JS. Quit calls `cx.quit()`. On macOS that is `terminate:`, then
+`applicationWillTerminate:`, then `App::shutdown`. The existing `on_app_quit`
+teardown closes transport, which releases a JS thread blocked in `submit_blocking`.
+The runner's shutdown then interrupts and joins JS and exits. Quit has no veto. The
+platform calls go through `PlatformEffects`. The headless harness counts them
+(`Headless::menu_effects`), because GPUI's test platform does not implement hiding.
+Edit and Window items have no listener in this stage, so validation reports them
+unavailable and the native menu shows them disabled. Their listeners and About come
+in the next stages.
+
+Headless tests cover: the bar's structure; that every default shortcut loads with
+the label predicate; that a bad shortcut is a typed error and installs nothing; that
+⌘Q, ⌘H, ⌥⌘H, ⌘M and ⌘W on a focused Pressable post `key_down`/`key_up` and run no
+effect; that ⌘C and ⌘X on a focused TextInput still copy and cut through the key
+path, after `key_down`, even with Copy and Cut listeners registered; that each app
+item runs its effect exactly once and is available without focus or a window; and
+that Quit reaches the teardown and releases a blocked submitter. The last test
+stands in for `AppKit`'s terminate by calling `App::shutdown`, because the test
+platform's `quit` does nothing. Nothing here was run on screen.
