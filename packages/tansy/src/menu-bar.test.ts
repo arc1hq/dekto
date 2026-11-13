@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { PROTOCOL_VERSION } from "./protocol.js";
-import { eventSchema } from "./protocol.schema.js";
+import { eventSchema, reasonSchema } from "./protocol.schema.js";
 import { isBatch } from "./validate.js";
 
 const command = (item: number, label = "x") => ({ item, label });
@@ -99,6 +99,8 @@ test("closed shortcut grammar, modifiers, collisions and tokens", () => {
     ["n", ["cmd", "cmd"], false],
     ["f20", [], true],
     ["f21", [], false],
+    ["enter", ["cmd"], false],
+    ["tab", ["cmd"], false],
     ["f01", [], false],
     ["🙂", ["cmd"], false],
     ["space", [], false],
@@ -162,7 +164,7 @@ test("every closed key and modifier combination", () => {
   const keys = [
     ..."abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./`",
     ...Array.from({ length: 20 }, (_, index) => `f${index + 1}`),
-    ..."up down left right home end pageup pagedown enter escape tab space backspace delete".split(
+    ..."up down left right home end pageup pagedown escape space backspace delete".split(
       " ",
     ),
   ];
@@ -211,4 +213,34 @@ test("null title requires false edited, and an explicit title is still required"
       }),
     ).toBe(accepted);
   }
+});
+
+test("at most 128 shortcuts across app items and nested menus", () => {
+  for (const count of [128, 129]) {
+    const items = Array.from({ length: count }, (_, item) => ({
+      ...command(item),
+      shortcut: {
+        key: String.fromCharCode(97 + (item % 26)),
+        mods: [
+          ...(Math.floor(item / 26) & 4 ? ["cmd"] : []),
+          "ctrl",
+          ...(Math.floor(item / 26) & 1 ? ["alt"] : []),
+          ...(Math.floor(item / 26) & 2 ? ["shift"] : []),
+        ],
+      },
+    }));
+    expect(
+      valid(
+        declaration(items.slice(0, 64), [
+          {
+            label: "File",
+            items: [{ label: "Nested", items: items.slice(64) }],
+          },
+        ]),
+      ),
+    ).toBe(count === 128);
+  }
+  expect(
+    reasonSchema.parse({ code: "menu_bar", root: 0, reason: "shortcut_count" }),
+  ).toEqual({ code: "menu_bar", root: 0, reason: "shortcut_count" });
 });

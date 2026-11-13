@@ -444,7 +444,7 @@ impl Surface {
             .map_or("Tansy", |menu| menu.app_name.as_str());
         let result = crate::app_menu::declared_menus(self.tree.menu_bar(self.root), app_name, cx);
         debug_assert!(result.is_ok(), "validated menu shortcuts must load");
-        let Ok((menus, bindings)) = result else {
+        let Ok((mut menus, mut bindings)) = result else {
             self.menu_budget.exhausted = true;
             self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
             return;
@@ -452,13 +452,20 @@ impl Surface {
         let count = crate::app_menu::action_count(&menus);
         if count > crate::app_menu::RebuildBudget::CAP - self.menu_budget.rebuilt {
             self.menu_budget.exhausted = true;
+            // One fixed-cost final rebuild removes commands whose JS tokens are stale.
+            let defaults = crate::app_menu::declared_menus(None, app_name, cx);
+            debug_assert!(defaults.is_ok(), "default shortcuts must load");
+            let Ok(defaults) = defaults else {
+                self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
+                return;
+            };
+            (menus, bindings) = defaults;
             self.menu_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
-            return;
         }
         cx.clear_key_bindings();
         cx.bind_keys(bindings);
+        self.menu_budget.rebuilt += crate::app_menu::action_count(&menus);
         cx.set_menus(menus);
-        self.menu_budget.rebuilt += count;
         self.menu_budget.last = Some(now);
     }
 

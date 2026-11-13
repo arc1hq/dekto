@@ -463,6 +463,7 @@ export type MenuBarError =
   | "label"
   | "label_budget"
   | "shortcut"
+  | "shortcut_count"
   | "duplicate_shortcut"
   | "duplicate_item";
 

@@ -1085,6 +1085,9 @@ safe-integer `item` and string `label`; `shortcut`, `checked` and `disabled` are
 (absence means no binding/false). Roles accept only `about`, `hide`, `hideOthers`,
 `showAll`, `quit`, `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`, `minimize`,
 `zoom`, `close`, `services`, with no overrides. Standard names are `edit` or `window`.
+If the declaration omits `edit`, native inserts standard Edit first after the App
+menu; if it omits `window`, native appends standard Window last. An empty `menus`
+array therefore preserves both standard menus. Explicit placements keep their order.
 A separator is exactly `{"separator":true}`; submenus have only `label` and `items`.
 
 There are at most 16 top-level menus and 1000 total items, including separators and
@@ -1095,13 +1098,14 @@ Decoders check depth before nested traversal; core validation walks iteratively.
 
 Shortcuts have exact `key` and `mods` fields. Keys are lowercase `a`–`z`, `0`–`9`,
 `-=[]\\;',./` and backtick, `f1`–`f20`, or `up down left right home end pageup
-pagedown enter escape tab space backspace delete`. Mods are a unique sorted subset
+pagedown escape space backspace delete`. Mods are a unique sorted subset
 in `cmd ctrl alt shift` order. Printable keys, including `space`, require cmd or ctrl. Bindings must be
-unique across the declaration and the reserved native set: cmd-q, cmd-h, cmd-alt-h,
+limited to 128 custom shortcuts across the whole declaration (including disabled
+commands), and unique across the declaration and the reserved native set: cmd-q, cmd-h, cmd-alt-h,
 cmd-m, cmd-w, cmd-z, cmd-shift-z, cmd-x, cmd-c, cmd-v, cmd-a.
 
 Typed op errors are `{"code":"menu_bar","root":ID,"reason":REASON}` where reason is
-`count`, `depth`, `label`, `label_budget`, `shortcut`, `duplicate_shortcut` or
+`count`, `depth`, `label`, `label_budget`, `shortcut`, `shortcut_count`, `duplicate_shortcut` or
 `duplicate_item`, and `{"code":"window_title","root":ID}`. Unknown names, keys and
 wrong types fail decode. A null title with `edited: true` is invalid (`window_title`).
 Bounded decoders may reject budget violations before apply.
@@ -1713,7 +1717,7 @@ Native root registration returns a Reason directly.
 | not_child       | op              | parent:ID, child:ID                                                                                                                                                                                                           | Wrong removal parent or missing insertion anchor (child is anchor here)                                            |
 
 Menu declaration failures use `menu_bar` (op, `root:ID`, `reason` from `count`,
-`depth`, `label`, `label_budget`, `shortcut`, `duplicate_shortcut`, `duplicate_item`).
+`depth`, `label`, `label_budget`, `shortcut`, `shortcut_count`, `duplicate_shortcut`, `duplicate_item`).
 Invalid titles use `window_title` (op, `root:ID`). See Menu bars for all bounds.
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.

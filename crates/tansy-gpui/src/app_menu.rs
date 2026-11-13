@@ -287,21 +287,22 @@ pub(crate) fn install_shortcuts(
     let hide_others = effects.clone();
     cx.on_action(move |_: &HideOthers, cx| hide_others.hide_others(cx));
     cx.on_action(move |_: &ShowAll, cx| effects.show_all(cx));
-    cx.on_action(|action: &MenuCommand, cx| {
-        // The startup bar is installed before the window and its destination exist.
-        if let Some(target) = cx.try_global::<CommandTarget>() {
-            let event = target.event.clone();
-            let root = target.root;
-            event(tansy_core::Event {
-                node: root,
-                kind: tansy_core::EventKind::MenuSelect { item: action.item },
-            });
-        }
-    });
+    cx.on_action(|action: &MenuCommand, cx| post_selection(action.item, cx));
+    cx.on_action(|action: &MenuUnboundCommand, cx| post_selection(action.item, cx));
     // The macOS backend reads key equivalents from the keymap while building the bar.
     cx.bind_keys(bindings);
     cx.set_menus(menus(app_name));
     Ok(())
+}
+
+fn post_selection(item: tansy_core::MenuItemToken, cx: &App) {
+    // The startup bar precedes the window and its event destination.
+    if let Some(target) = cx.try_global::<CommandTarget>() {
+        (target.event)(tansy_core::Event {
+            node: target.root,
+            kind: tansy_core::EventKind::MenuSelect { item },
+        });
+    }
 }
 
 /// Counts each platform call instead of making it.
@@ -365,17 +366,53 @@ impl PlatformEffects for Recorded {
 }
 
 /// A validated custom selection; its listener deliberately also accepts stale tokens.
-#[derive(Clone, Debug, PartialEq, Action)]
+#[derive(Clone, Debug, Action)]
 #[action(namespace = tansy, no_json)]
 pub(crate) struct MenuCommand {
     pub(crate) item: tansy_core::MenuItemToken,
 }
 
 /// No listener may be registered for this type: `AppKit` ignores the disabled flag.
-#[derive(Clone, Debug, PartialEq, Action)]
+#[derive(Clone, Debug, Action)]
 #[action(namespace = tansy, no_json)]
 pub(crate) struct MenuDisabled {
     pub(crate) item: tansy_core::MenuItemToken,
+}
+
+/// An enabled command without a shortcut; its type never enters the keymap.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = tansy, no_json)]
+pub(crate) struct MenuUnboundCommand {
+    pub(crate) item: tansy_core::MenuItemToken,
+}
+
+/// A disabled command without a shortcut; it has neither bindings nor listeners.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = tansy, no_json)]
+pub(crate) struct MenuUnboundDisabled {
+    pub(crate) item: tansy_core::MenuItemToken,
+}
+
+#[cfg(test)]
+thread_local! {
+    // Thread-local counting isolates concurrent tests without timing or locks.
+    pub(crate) static PAYLOAD_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl PartialEq for MenuCommand {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        PAYLOAD_COMPARISONS.set(PAYLOAD_COMPARISONS.get() + 1);
+        self.item == other.item
+    }
+}
+
+impl PartialEq for MenuDisabled {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        PAYLOAD_COMPARISONS.set(PAYLOAD_COMPARISONS.get() + 1);
+        self.item == other.item
+    }
 }
 
 /// Converts only the closed, core-validated shortcut grammar to GPUI syntax.
@@ -430,7 +467,13 @@ fn map_items(
                 checked,
                 disabled,
             } => {
-                let action: Box<dyn Action> = if *disabled {
+                let action: Box<dyn Action> = if shortcut.is_none() {
+                    if *disabled {
+                        Box::new(MenuUnboundDisabled { item: *item })
+                    } else {
+                        Box::new(MenuUnboundCommand { item: *item })
+                    }
+                } else if *disabled {
                     Box::new(MenuDisabled { item: *item })
                 } else {
                     Box::new(MenuCommand { item: *item })
@@ -478,7 +521,26 @@ pub(crate) fn declared_menus(
             1..1,
             map_items(&declaration.app_items, app_name, &mut shortcuts),
         );
+        let has_edit = declaration.menus.iter().any(|menu| {
+            matches!(
+                menu,
+                tansy_core::Menu::Standard {
+                    standard: tansy_core::StandardMenu::Edit
+                }
+            )
+        });
+        let has_window = declaration.menus.iter().any(|menu| {
+            matches!(
+                menu,
+                tansy_core::Menu::Standard {
+                    standard: tansy_core::StandardMenu::Window
+                }
+            )
+        });
         let mut result = vec![app];
+        if !has_edit {
+            result.push(edit);
+        }
         for menu in &declaration.menus {
             result.push(match menu {
                 tansy_core::Menu::Standard {
@@ -497,6 +559,9 @@ pub(crate) fn declared_menus(
                     Menu::new(label.clone()).items(map_items(items, app_name, &mut shortcuts))
                 }
             });
+        }
+        if !has_window {
+            result.push(window);
         }
         result
     } else {

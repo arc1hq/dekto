@@ -158,6 +158,51 @@
           "children": []
         }
       ]
+    },
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "menu_bar",
+            "root": 0,
+            "menu": {
+              "app_items": [
+                {
+                  "item": 18,
+                  "label": "Dismiss",
+                  "shortcut": {
+                    "key": "escape",
+                    "mods": []
+                  }
+                },
+                {
+                  "item": 19,
+                  "label": "Space",
+                  "shortcut": {
+                    "key": "space",
+                    "mods": ["ctrl"]
+                  }
+                }
+              ],
+              "menus": [
+                {
+                  "label": "File",
+                  "items": []
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
     }
   ],
   "events": [

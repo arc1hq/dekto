@@ -559,7 +559,7 @@ const menuShortcut = z
     const printable = /^[a-z0-9\-=[\]\\;',./`]$/u.test(key);
     const validKey =
       printable ||
-      /^(?:f(?:[1-9]|1[0-9]|20)|up|down|left|right|home|end|pageup|pagedown|enter|escape|tab|space|backspace|delete)$/u.test(
+      /^(?:f(?:[1-9]|1[0-9]|20)|up|down|left|right|home|end|pageup|pagedown|escape|space|backspace|delete)$/u.test(
         key,
       );
     return (
@@ -634,6 +634,7 @@ const menuBarShape = z
   })
   .refine((menu) => {
     let count = 0;
+    let shortcutCount = 0;
     let bytes = 0;
     const tokens = new Set<number>();
     const shortcuts = new Set([
@@ -670,6 +671,7 @@ const menuBarShape = z
           if (tokens.has(entry.item)) return false;
           tokens.add(entry.item);
           if (entry.shortcut) {
+            if (++shortcutCount > 128) return false;
             const shortcut = `${entry.shortcut.key}:${entry.shortcut.mods.join(",")}`;
             if (shortcuts.has(shortcut)) return false;
             shortcuts.add(shortcut);
@@ -976,6 +978,7 @@ export const reasonSchema = z.union([
       "label",
       "label_budget",
       "shortcut",
+      "shortcut_count",
       "duplicate_shortcut",
       "duplicate_item",
     ]),

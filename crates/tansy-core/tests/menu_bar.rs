@@ -106,6 +106,8 @@ fn shortcuts_tokens_and_exact_shapes() {
         ("n", vec!["cmd", "cmd"], false),
         ("f20", vec![], true),
         ("f21", vec![], false),
+        ("enter", vec!["cmd"], false),
+        ("tab", vec!["cmd"], false),
         ("f01", vec![], false),
         ("🙂", vec!["cmd"], false),
         ("space", vec![], false),
@@ -251,9 +253,7 @@ fn every_closed_key_and_modifier_combination() {
             "end",
             "pageup",
             "pagedown",
-            "enter",
             "escape",
-            "tab",
             "space",
             "backspace",
             "delete",
@@ -450,4 +450,35 @@ fn null_title_removes_declaration_and_rolls_back_atomically() {
             edited: false
         })
     );
+}
+
+#[test]
+fn shortcut_count_boundary_and_typed_error() {
+    for count in [128, 129] {
+        let items = (0..count)
+            .map(|item| {
+                let key = char::from(b'a' + u8::try_from(item % 26).unwrap()).to_string();
+                let mut mods = vec!["ctrl"];
+                if (item / 26) & 1 != 0 {
+                    mods.push("alt");
+                }
+                if (item / 26) & 2 != 0 {
+                    mods.push("shift");
+                }
+                if (item / 26) & 4 != 0 {
+                    mods.insert(0, "cmd");
+                }
+                json!({"item":item,"label":"x","shortcut":{"key":key,"mods":mods}})
+            })
+            .collect();
+        assert_eq!(
+            validate(declaration(items)),
+            if count == 128 {
+                Ok(())
+            } else {
+                Err(MenuBarError::ShortcutCount)
+            }
+        );
+    }
+    assert_eq!(json!(MenuBarError::ShortcutCount), json!("shortcut_count"));
 }

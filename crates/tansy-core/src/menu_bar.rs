@@ -58,6 +58,9 @@ pub enum MenuBarError {
     /// A shortcut is outside the closed grammar.
     #[error("shortcut")]
     Shortcut,
+    /// More than 128 custom shortcuts were declared.
+    #[error("shortcut_count")]
+    ShortcutCount,
     /// A shortcut collides with another item or native binding.
     #[error("duplicate_shortcut")]
     DuplicateShortcut,
@@ -270,9 +273,7 @@ impl MenuShortcut {
                 | "end"
                 | "pageup"
                 | "pagedown"
-                | "enter"
                 | "escape"
-                | "tab"
                 | "space"
                 | "backspace"
                 | "delete"
@@ -306,6 +307,7 @@ impl MenuBar {
             }
         }
         let mut count = 0usize;
+        let mut shortcut_count = 0;
         let mut tokens = HashSet::new();
         let mut shortcuts = HashSet::new();
         for key in ["q", "h", "m", "w", "z", "x", "c", "v", "a"] {
@@ -343,6 +345,10 @@ impl MenuBar {
                             return Err(MenuBarError::DuplicateItem);
                         }
                         if let Some(shortcut) = shortcut {
+                            shortcut_count += 1;
+                            if shortcut_count > 128 {
+                                return Err(MenuBarError::ShortcutCount);
+                            }
                             if !shortcut.is_valid() {
                                 return Err(MenuBarError::Shortcut);
                             }

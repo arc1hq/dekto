@@ -2472,10 +2472,10 @@ commands, native roles and standard Edit/Window placement follow the declaration
 No declaration restores the exact stage-0 bar. Roles reuse the existing actions and
 conditional listeners, including the native-sheet gate.
 
-Enabled commands use `MenuCommand`; disabled commands use `MenuDisabled`, which has
-no listener (AppKit validation overrides GPUI's disabled bit). One global command
-listener posts ordered, discrete `menu_select` events targeted at the root. It also
-posts stale tokens: GPUI retains old native tags, and JS owns token lifetime/filtering.
+Enabled shortcut commands use `MenuCommand`; disabled shortcut commands use
+`MenuDisabled`, which has no listener (AppKit validation overrides GPUI's disabled
+bit). Global command listeners post ordered, discrete `menu_select` events targeted
+at the root. They also post stale tokens: GPUI retains old native tags, and JS owns token lifetime/filtering.
 Shortcut strings come only from core's validated grammar and load fallibly as
 label-only bindings; replacement clears and reinstalls the owned keymap.
 
@@ -2483,8 +2483,10 @@ The startup bar counts against the session budget. Native rebuilds occur at most
 once per accepted batch and once per 250 ms, including the startup interval. A single
 foreground timer reads the latest retained declaration, coalescing intermediate
 changes. The cumulative cap is 2,000,000 action items, including duplicate native
-roles and every startup action. On exhaustion the last bar and keymap remain, later
-commits still validate and retain, and one typed `MenuBudget` diagnostic is deferred.
+roles and every startup action. On exhaustion one final rebuild restores the exact
+stage-0 bar and keymap, removing custom commands whose JS handlers may already be stale. Its fixed 14-action cost may
+exceed the cap. No further rebuilds occur; later commits still validate and retain,
+and one typed `MenuBudget` diagnostic is deferred.
 This bounds GPUI's never-cleared macOS `menu_actions` allocations (roughly 64 MB at
 the design's estimated 32 bytes per action; not a measured process-memory bound).
 A closed-grammar loading failure is an internal assertion plus a typed
@@ -2556,3 +2558,18 @@ Core-apply latency, quiet-frame overhead and JS per-call latency are not measure
 these shapes. The runner's deterministic real-bundle acceptance test separately
 jumps via a List ref to row 500,000 of 1M rows, checks the exact 10,000,000-point
 offset, answers native ranges and verifies mounted rows and viewport coverage.
+
+## Menu bar review fixes (MB-FIX, amended v30)
+
+Commands without shortcuts use separate enabled/disabled action types that never
+enter the keymap; enabled selections share the same event listener behavior and
+disabled selections have no listener. The declaration accepts at most 128 custom
+shortcuts, including disabled commands. GPUI scans bindings by action type during
+native menu construction, so payload comparisons are bounded by 128² plus fixed
+native-role work rather than by the square of all commands. A deterministic test
+drives the production mapper and pinned Keymap with 10,000 commands and 128 shortcuts.
+Enter and Tab are excluded because the pinned macOS key-equivalent conversion does
+not map them. Omitted Edit is inserted after App; omitted Window is appended last.
+Cap exhaustion installs the default bar once, including its fixed 14 actions beyond
+the budget if necessary. These changes have headless regression coverage; no new
+physical-keyboard or AppKit on-screen verification is claimed.
