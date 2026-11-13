@@ -1,6 +1,7 @@
 //! Native alert presentation for one window.
 //!
-//! The controller holds at most one pending alert. It asks GPUI for a prompt from an
+//! The controller holds at most one JS alert, presented or deferred behind About.
+//! It asks GPUI for a prompt from an
 //! ordinary main-thread update, never from render, layout or paint, and it delivers
 //! exactly one completion per request it is handed. Native answers, receiver
 //! cancellation and window closure all race through [`Controller::finish`], which
@@ -139,6 +140,9 @@ struct Pending {
 
 struct State {
     pending: Option<Pending>,
+    about: bool,
+    about_wait: Option<gpui::Task<()>>,
+    deferred: Option<AlertRequest>,
     /// Ends the sheet of the latest presentation until its answer arrives. It outlives
     /// a pending request that window closure finished, because `AppKit` keeps the sheet
     /// attached to a closed window and then will not terminate.
@@ -156,6 +160,7 @@ pub(crate) struct Controller {
     presenter: Presenter,
     completion: Completion,
     state: Rc<RefCell<State>>,
+    alert_open: Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     pub(crate) invocations: Rc<std::cell::Cell<usize>>,
 }
@@ -178,17 +183,28 @@ impl Controller {
             completion,
             state: Rc::new(RefCell::new(State {
                 pending: None,
+                about: false,
+                about_wait: None,
+                deferred: None,
                 sheet: None,
                 closed: false,
             })),
+            alert_open: window
+                .read(cx)
+                .map(|surface| surface.alert_open.clone())
+                .unwrap_or_default(),
             #[cfg(test)]
             invocations: Rc::default(),
         };
+        if let Ok(surface) = window.read(cx) {
+            surface.alerts.replace(Some(controller.clone()));
+        }
         let observer = controller.clone();
         let id = window.window_id();
-        cx.on_window_closed(move |_, closed| {
+        cx.on_window_closed(move |cx, closed| {
             if closed == id {
                 observer.window_closed();
+                observer.notify(cx);
             }
         })
         .detach();
@@ -199,12 +215,20 @@ impl Controller {
     /// window has closed (`window_closed`), it names another root, or another alert is
     /// still pending (`submission`). Never invokes a second prompt while one is pending.
     pub(crate) fn open(&self, request: AlertRequest, cx: &mut App) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.about && !state.closed && request.root == self.root && state.deferred.is_none()
+            {
+                state.deferred = Some(request);
+                return;
+            }
+        }
         let (id, root, spec) = split(request);
         let refusal = {
             let mut state = self.state.borrow_mut();
             if state.closed {
                 Some(CLOSED)
-            } else if root != self.root || state.pending.is_some() {
+            } else if root != self.root || state.pending.is_some() || state.about {
                 Some(Err(AlertServiceError::Submission))
             } else {
                 state.pending = Some(Pending { id, wait: None });
@@ -215,6 +239,37 @@ impl Controller {
             (self.completion)(id, refusal);
             return;
         }
+        self.alert_open.set(true);
+        self.present(Some(id), spec, cx);
+    }
+
+    /// Presents a native-owned About sheet without allocating a JS request token.
+    pub(crate) fn about(&self, app_name: &str, cx: &mut App) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.closed || self.alert_open.get() {
+                return;
+            }
+            state.about = true;
+        }
+        self.alert_open.set(true);
+        self.present(
+            None,
+            Spec {
+                level: PromptLevel::Info,
+                title: app_name.to_owned(),
+                detail: Some("Built with Tansy".to_owned()),
+                buttons: vec![PromptButton::Other("OK".into())],
+            },
+            cx,
+        );
+    }
+
+    fn notify(&self, cx: &mut App) {
+        let _ = self.window.update(cx, |_, _, cx| cx.notify());
+    }
+
+    fn present(&self, id: Option<AlertRequestId>, spec: Spec, cx: &mut App) {
         let buttons = spec.buttons.len();
         let presenter = self.presenter.clone();
         #[cfg(test)]
@@ -231,7 +286,12 @@ impl Controller {
             presenter(spec, window, cx)
         });
         let Ok(Presented { answer, end_sheet }) = answer else {
-            self.finish(id, CLOSED);
+            match id {
+                Some(id) => {
+                    self.finish(id, CLOSED);
+                }
+                None => self.finish_about(cx),
+            }
             return;
         };
         let replaced = {
@@ -251,17 +311,37 @@ impl Controller {
             let answered = controller.state.borrow_mut().sheet.take();
             drop(answered);
             let window_live = cx.update(|cx| controller.window.update(cx, |_, _, _| ()).is_ok());
-            controller.finish(id, result(answer, buttons, window_live));
+            match id {
+                Some(id) => {
+                    controller.finish(id, result(answer, buttons, window_live));
+                }
+                None => cx.update(|cx| controller.finish_about(cx)),
+            }
+            cx.update(|cx| controller.notify(cx));
         });
-        if let Some(pending) = self
-            .state
-            .borrow_mut()
-            .pending
-            .as_mut()
-            .filter(|pending| pending.id == id)
-        {
-            pending.wait = Some(wait);
+        let mut state = self.state.borrow_mut();
+        match id {
+            Some(id) => {
+                if let Some(pending) = state.pending.as_mut().filter(|pending| pending.id == id) {
+                    pending.wait = Some(wait);
+                }
+            }
+            None => state.about_wait = Some(wait),
         }
+    }
+
+    fn finish_about(&self, cx: &mut App) {
+        let (wait, deferred) = {
+            let mut state = self.state.borrow_mut();
+            state.about = false;
+            (state.about_wait.take(), state.deferred.take())
+        };
+        self.alert_open.set(false);
+        drop(wait);
+        if let Some(request) = deferred {
+            self.open(request, cx);
+        }
+        self.notify(cx);
     }
 
     /// Completes `id` if it is the pending alert and reports whether it was. A stale or
@@ -286,6 +366,7 @@ impl Controller {
         let Some(pending) = taken else {
             return false;
         };
+        self.alert_open.set(false);
         (self.completion)(id, result);
         // Dropped after delivery; when this runs inside the wait itself, GPUI drops the
         // future after the current poll.
@@ -301,17 +382,26 @@ impl Controller {
     /// request is resolved, the native answer that ending the sheet produces is stale
     /// and delivers nothing. Calling it again only runs `then`.
     pub(crate) fn tear_down(&self, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
-        let (pending, sheet) = {
+        let (pending, sheet, deferred, about_wait) = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
+            state.about = false;
             (
                 state.pending.as_ref().map(|pending| pending.id),
                 state.sheet.take(),
+                state.deferred.take(),
+                state.about_wait.take(),
             )
         };
         if let Some(id) = pending {
             self.finish(id, CLOSED);
         }
+        self.alert_open.set(false);
+        drop(about_wait);
+        if let Some(request) = deferred {
+            (self.completion)(request.id, CLOSED);
+        }
+        self.notify(cx);
         match sheet {
             None => then(cx),
             Some(end_sheet) => cx
@@ -324,11 +414,21 @@ impl Controller {
     }
 
     fn window_closed(&self) {
-        let pending = {
+        let (pending, deferred, about_wait) = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
-            state.pending.as_ref().map(|pending| pending.id)
+            state.about = false;
+            (
+                state.pending.as_ref().map(|pending| pending.id),
+                state.deferred.take(),
+                state.about_wait.take(),
+            )
         };
+        self.alert_open.set(false);
+        drop(about_wait);
+        if let Some(request) = deferred {
+            (self.completion)(request.id, CLOSED);
+        }
         if let Some(id) = pending {
             self.finish(id, CLOSED);
         }

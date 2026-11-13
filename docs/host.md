@@ -89,7 +89,8 @@ redefined afterwards, and if that setter throws, the Promise rejects with the th
 value instead of staying pending.
 The runner presents each accepted request as a native window-modal sheet through
 GPUI's `Window::prompt`; commits and alerts share one ordered command queue, so an
-alert never overtakes an earlier commit (`docs/gpui.md`, AL-2). The public facade is
+alert never overtakes an earlier commit (`docs/gpui.md`, AL-2). A JS alert submitted during the native About sheet waits for About to close; closing the window or quitting instead dismisses that waiting alert as `window_closed`.
+The public facade is
 `Alert.alert` / `Alert.show` (`docs/gpui.md`, AL-3).
 
 ### Heap exhaustion

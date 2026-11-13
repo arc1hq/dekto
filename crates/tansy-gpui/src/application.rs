@@ -22,6 +22,8 @@ pub(crate) struct Surface {
     pub(crate) images: crate::image_loading::Scheduler,
     pub(crate) image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
+    pub(crate) alert_open: Rc<std::cell::Cell<bool>>,
+    pub(crate) alerts: std::cell::RefCell<Option<crate::prompt::Controller>>,
     _activation_subscription: gpui::Subscription,
     motion: Option<crate::motion::Preference>,
     pub(crate) tree: Tree,
@@ -86,6 +88,8 @@ impl Surface {
             images: crate::image_loading::Scheduler::default(),
             image_roots: None,
             focus_handle,
+            alert_open: Rc::default(),
+            alerts: std::cell::RefCell::default(),
             _activation_subscription: activation_subscription,
             motion: None,
             tree,
@@ -527,6 +531,19 @@ impl Surface {
         let Some(action) = action else {
             return false;
         };
+        self.run_input_action(id, action, window, cx);
+        true
+    }
+
+    /// Runs `action` on focused input `id`: the one path for both a key and an Edit
+    /// menu item, so an item does exactly what its key does (minus the key events).
+    fn run_input_action(
+        &mut self,
+        id: NodeId,
+        action: crate::retained::KeyAction,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
             crate::retained::KeyAction::Edit(command) => {
                 self.input_edit_command(id, command, window, cx);
@@ -581,7 +598,6 @@ impl Surface {
                 }
             }
         }
-        true
     }
 
     /// Applies an app command and notifies the platform of the resulting state.
@@ -777,6 +793,137 @@ impl Surface {
     }
 }
 
+impl Surface {
+    /// Registers the listener of each Edit menu item that applies now, by
+    /// `edit_availability`. The native menu validates an item by whether its action
+    /// has a listener on the focused path, so an item this frame leaves out is greyed
+    /// out; one it adds re-resolves its target when it runs.
+    fn edit_items(
+        &self,
+        host: gpui::Stateful<gpui::Div>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::app_menu::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+        use crate::retained::KeyAction;
+        if self.alert_open.get() {
+            return host;
+        }
+        let availability = self.renderer.edit_availability(&self.tree);
+        let surface = cx.entity().downgrade();
+        let host = edit_item::<Undo>(
+            host,
+            availability.undo(),
+            &surface,
+            KeyAction::Edit(EditCommand::Undo),
+        );
+        let host = edit_item::<Redo>(
+            host,
+            availability.redo(),
+            &surface,
+            KeyAction::Edit(EditCommand::Redo),
+        );
+        let host = edit_item::<Cut>(
+            host,
+            availability.cut(),
+            &surface,
+            KeyAction::Copy { cut: true },
+        );
+        let host = edit_item::<Copy>(
+            host,
+            availability.copy(),
+            &surface,
+            KeyAction::Copy { cut: false },
+        );
+        let host = edit_item::<Paste>(host, availability.paste(), &surface, KeyAction::Paste);
+        edit_item::<SelectAll>(
+            host,
+            availability.select_all(),
+            &surface,
+            KeyAction::Edit(EditCommand::SelectAll),
+        )
+    }
+}
+
+/// Adds Edit item `A`'s listener to `host` when the item is `available`.
+fn edit_item<A: gpui::Action>(
+    host: gpui::Stateful<gpui::Div>,
+    available: bool,
+    surface: &WeakEntity<Surface>,
+    action: crate::retained::KeyAction,
+) -> gpui::Stateful<gpui::Div> {
+    if !available {
+        return host;
+    }
+    let surface = surface.clone();
+    host.on_action(move |_: &A, window, cx| menu_edit(&surface, action.clone(), window, cx))
+}
+
+/// Runs an Edit menu item through the input key path, on the input focused when it
+/// runs: the frame that registered the item may be older than the tree. It is not a
+/// key, so it posts no `key_down`; the edit's own events are delivered after the
+/// entity lease, as for a key.
+fn menu_edit(
+    surface: &WeakEntity<Surface>,
+    action: crate::retained::KeyAction,
+    window: &Window,
+    cx: &mut App,
+) {
+    let delivery = surface.update(cx, |surface, cx| {
+        // No input focused now (destroyed, hidden or blurred since the frame that
+        // offered the item): the item does nothing, as its key would.
+        if !surface.alert_open.get()
+            && let Some(id) = surface.renderer.focused_input(&surface.tree)
+        {
+            surface.run_input_action(id, action, window, cx);
+        }
+        surface.settle_composition(cx);
+        cx.notify();
+        (surface.renderer.focus_events(), surface.event.clone())
+    });
+    if let Ok((events, callback)) = delivery {
+        for event in events {
+            callback(event);
+        }
+    }
+}
+
+impl Surface {
+    fn window_items(
+        &self,
+        host: gpui::Stateful<gpui::Div>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::app_menu::{About, CloseWindow, Minimize, WindowMenu, Zoom};
+        let Some(menu) = cx.try_global::<WindowMenu>() else {
+            return host;
+        };
+        let minimize = menu.effects.clone();
+        let zoom = menu.effects.clone();
+        let host = host
+            .on_action(move |_: &Minimize, window, _| minimize.minimize(window))
+            .on_action(move |_: &Zoom, window, _| zoom.zoom(window));
+        if self.alert_open.get() {
+            return host;
+        }
+        let gate = self.alert_open.clone();
+        let host = host.on_action(move |_: &CloseWindow, window, _| {
+            if !gate.get() {
+                window.remove_window();
+            }
+        });
+        let Some(alerts) = self.alerts.borrow().clone() else {
+            return host;
+        };
+        let name = menu.app_name.clone();
+        host.on_action(move |_: &About, _, cx| {
+            // The action holds the window lease; prompt presentation needs its own update.
+            let alerts = alerts.clone();
+            let name = name.clone();
+            cx.defer(move |cx| alerts.about(&name, cx));
+        })
+    }
+}
+
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renderer.consume_input_damage(&mut self.tree, window);
@@ -803,7 +950,10 @@ impl Render for Surface {
             })
             .on_key_up(move |event, window, cx| {
                 dispatch_key(&key_up_surface, &event.keystroke, false, false, window, cx);
-            })
+            });
+        let host = self.window_items(host, cx);
+        let host = self
+            .edit_items(host, cx)
             .child(crate::retained::SurfaceElement::new(
                 cx.entity(),
                 snapshot.clone(),

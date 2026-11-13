@@ -75,6 +75,8 @@ fn default_menu_bar_has_the_standard_menus_items_and_separators() -> TestResult 
         outline(&menus),
         [
             "Notes",
+            "  About Notes = tansy::About",
+            "  ---",
             "  Services > services",
             "  ---",
             "  Hide Notes = tansy::Hide",
@@ -316,13 +318,19 @@ fn app_items_are_available_with_nothing_focused_and_without_a_window() -> TestRe
         ]
         .map(|action| cx.is_action_available(action))
     };
-    // Edit and Window items have no listener yet, so the native menu greys them out.
+    // With no window there are no window or Edit listeners.
     let expected = [true, true, true, true, false, false, false, false];
     assert_eq!(app.update(available), expected);
     let mut cx = unfocused_window(&mut app);
-    cx.update(|window, _| window.refresh());
+    cx.update(|window, _| {
+        window.activate_window();
+        window.refresh();
+    });
     cx.run_until_parked();
-    assert_eq!(cx.update(|_, cx| available(cx)), expected);
+    assert_eq!(
+        cx.cx.update(available),
+        [true, true, true, true, false, false, true, true]
+    );
     Ok(())
 }
 
@@ -332,6 +340,14 @@ fn app_items_are_available_with_nothing_focused_and_without_a_window() -> TestRe
 struct Terminate(Recorded);
 
 impl PlatformEffects for Terminate {
+    fn minimize(&self, window: &gpui::Window) {
+        self.0.minimize(window);
+    }
+
+    fn zoom(&self, window: &gpui::Window) {
+        self.0.zoom(window);
+    }
+
     fn quit(&self, cx: &mut gpui::App) {
         self.0.quit(cx);
         cx.shutdown();
@@ -386,5 +402,29 @@ fn quit_runs_the_existing_teardown_and_releases_a_blocked_submitter() -> TestRes
         .join()
         .unwrap_or_else(|_| unreachable!("the submitter thread does not panic"));
     assert!(matches!(released, Err(crate::SubmitError::Closed(_))));
+    Ok(())
+}
+
+#[test]
+fn window_items_call_the_seam_and_close_through_the_existing_exit() -> TestResult {
+    let mut app = TestAppContext::single();
+    let effects = recorder();
+    install(&mut app, "Notes", effects.clone())?;
+    let mut cx = unfocused_window(&mut app);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let count = Rc::new(std::cell::Cell::new(0));
+    let recorded = count.clone();
+    let exit = crate::application::Exit::new(Rc::new(move |_| recorded.set(recorded.get() + 1)));
+    let (_, receiver) = async_channel::bounded(1);
+    app.update(|cx| crate::application::close_on_window_exit(cx, receiver, exit));
+    cx.dispatch_action(app_menu::Minimize);
+    cx.dispatch_action(app_menu::Zoom);
+    assert_eq!(effects.minimizes.get(), 1);
+    assert_eq!(effects.zooms.get(), 1);
+    cx.dispatch_action(app_menu::CloseWindow);
+    app.run_until_parked();
+    assert_eq!(count.get(), 1);
+    assert_eq!(app.update(|cx| cx.windows().len()), 0);
     Ok(())
 }

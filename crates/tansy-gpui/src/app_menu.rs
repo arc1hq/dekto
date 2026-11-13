@@ -9,10 +9,10 @@
 //! its action.
 //!
 //! Items whose action has no listener are unavailable, so the native menu shows them
-//! disabled. In this stage that is every Edit and Window item; their listeners come
-//! with the Surface.
+//! disabled. The Surface registers each Edit item's listener only while the item
+//! applies to the focused `TextInput`, with window items and About gated by sheet state.
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, Window};
 use std::rc::Rc;
 
 gpui::actions!(
@@ -20,6 +20,8 @@ gpui::actions!(
     [
         /// Quits the app through the platform's normal termination path.
         Quit,
+        /// Shows the native About sheet.
+        About,
         /// Hides the app.
         Hide,
         /// Hides every other app.
@@ -76,7 +78,7 @@ pub enum MenuError {
 }
 
 /// The platform calls the default menu makes. Production uses [`Native`]; tests
-/// substitute counters, because GPUI's test platform does not implement hiding.
+/// substitute counters, because GPUI's test platform does not implement these effects.
 pub(crate) trait PlatformEffects {
     /// Asks the platform to terminate the app. On macOS this ends in
     /// `applicationWillTerminate:`, which runs Tansy's `on_app_quit` teardown.
@@ -90,6 +92,12 @@ pub(crate) trait PlatformEffects {
 
     /// Shows every hidden app.
     fn show_all(&self, cx: &mut App);
+
+    /// Minimizes the selected window.
+    fn minimize(&self, window: &Window);
+
+    /// Toggles the selected window's zoom.
+    fn zoom(&self, window: &Window);
 }
 
 /// The real platform calls. Quit goes through the runner's exit, which ends an
@@ -114,7 +122,23 @@ impl PlatformEffects for Native {
     fn show_all(&self, cx: &mut App) {
         cx.unhide_other_apps();
     }
+
+    fn minimize(&self, window: &Window) {
+        window.minimize_window();
+    }
+
+    fn zoom(&self, window: &Window) {
+        window.zoom_window();
+    }
 }
+
+/// Window menu configuration shared by the Surface listeners.
+pub(crate) struct WindowMenu {
+    pub(crate) app_name: String,
+    pub(crate) effects: Rc<dyn PlatformEffects>,
+}
+
+impl gpui::Global for WindowMenu {}
 
 /// One shortcut before loading: its keystrokes and the action it labels.
 pub(crate) struct Shortcut {
@@ -186,6 +210,8 @@ pub(crate) fn bindings(shortcuts: Vec<Shortcut>, cx: &App) -> Result<Vec<KeyBind
 pub(crate) fn menus(app_name: &str) -> Vec<Menu> {
     vec![
         Menu::new(app_name.to_owned()).items([
+            MenuItem::action(format!("About {app_name}"), About),
+            MenuItem::separator(),
             MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(format!("Hide {app_name}"), Hide),
@@ -234,6 +260,10 @@ pub(crate) fn install_shortcuts(
     shortcuts: Vec<Shortcut>,
 ) -> Result<(), MenuError> {
     let bindings = bindings(shortcuts, cx)?;
+    cx.set_global(WindowMenu {
+        app_name: app_name.to_owned(),
+        effects: effects.clone(),
+    });
     // App-level listeners: available with no window, no focus and an alert sheet up,
     // and they never wait on JS.
     let quit = effects.clone();
@@ -254,6 +284,8 @@ pub(crate) fn install_shortcuts(
 #[derive(Default)]
 pub(crate) struct Recorded {
     counts: std::cell::Cell<crate::headless::MenuEffects>,
+    pub(crate) minimizes: std::cell::Cell<usize>,
+    pub(crate) zooms: std::cell::Cell<usize>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -286,5 +318,13 @@ impl PlatformEffects for Recorded {
 
     fn show_all(&self, _: &mut App) {
         self.record(|counts| counts.show_all += 1);
+    }
+
+    fn minimize(&self, _: &Window) {
+        self.minimizes.set(self.minimizes.get() + 1);
+    }
+
+    fn zoom(&self, _: &Window) {
+        self.zooms.set(self.zooms.get() + 1);
     }
 }

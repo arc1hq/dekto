@@ -181,3 +181,5 @@ mod progress_bar;
 mod cancel_press;
 
 mod app_menu;
+
+mod app_menu_edit;

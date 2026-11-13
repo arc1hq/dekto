@@ -727,3 +727,118 @@ fn the_quit_menu_item_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
         [(AlertRequestId::FIRST, WINDOW_CLOSED)]
     );
 }
+
+#[gpui::test]
+fn about_defers_one_js_alert_and_completes_it_once(cx: &mut TestAppContext) {
+    let (presenter, specs, answers) = seam();
+    let (_, controller, completions) = controlled(cx, presenter);
+    cx.update(|cx| controller.about("Notes", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        *specs.borrow(),
+        [Spec {
+            level: PromptLevel::Info,
+            title: "Notes".into(),
+            detail: Some("Built with Tansy".into()),
+            buttons: vec![PromptButton::Other("OK".into())],
+        }]
+    );
+    open(cx, &controller, request(AlertRequestId::FIRST));
+    assert!(completions.borrow().is_empty());
+    assert_eq!(specs.borrow().len(), 1);
+    open(cx, &controller, request(second()));
+    assert_eq!(
+        *completions.borrow(),
+        [(second(), Err(AlertServiceError::Submission))]
+    );
+    assert!(answer(&answers, 0, 0));
+    cx.run_until_parked();
+    assert_eq!(specs.borrow().len(), 2);
+    assert_eq!(
+        specs.borrow().get(1).map(|spec| spec.title.as_str()),
+        Some("Delete item?")
+    );
+    assert!(answer(&answers, 1, 1));
+    cx.run_until_parked();
+    assert_eq!(
+        *completions.borrow(),
+        [
+            (second(), Err(AlertServiceError::Submission)),
+            (AlertRequestId::FIRST, Ok(AlertResult::Button { index: 1 })),
+        ]
+    );
+    assert!(!controller.finish(AlertRequestId::FIRST, WINDOW_CLOSED));
+}
+
+#[gpui::test]
+fn about_without_a_js_request_never_completes_to_js(cx: &mut TestAppContext) {
+    let (presenter, specs, answers) = seam();
+    let (_, controller, completions) = controlled(cx, presenter);
+    cx.update(|cx| controller.about("Notes", cx));
+    cx.update(|cx| controller.about("Ignored", cx));
+    cx.run_until_parked();
+    assert_eq!(specs.borrow().len(), 1);
+    assert!(answer(&answers, 0, 0));
+    cx.run_until_parked();
+    assert!(completions.borrow().is_empty());
+    open(cx, &controller, request(AlertRequestId::FIRST));
+    cx.update(|cx| controller.about("Ignored", cx));
+    assert_eq!(specs.borrow().len(), 2);
+}
+
+#[gpui::test]
+fn close_during_about_dismisses_the_deferred_alert_and_ends_the_sheet(cx: &mut TestAppContext) {
+    let (exit, log) = quits();
+    let (presenter, specs, answers) = sheet_seam(&log, &DuringEnd::default());
+    let (window, controller, completions) = controlled(cx, presenter);
+    exit.attach(controller.clone());
+    let (_, receiver) = handle(1);
+    cx.update(|cx| crate::application::close_on_window_exit(cx, receiver, exit));
+    cx.update(|cx| controller.about("Notes", cx));
+    open(cx, &controller, request(AlertRequestId::FIRST));
+    close(cx, window);
+    assert_eq!(
+        *completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+    assert_eq!(*log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(specs.borrow().len(), 1);
+    assert!(!answer(&answers, 0, 0));
+}
+
+#[gpui::test]
+fn quit_during_about_dismisses_the_deferred_alert_and_ends_the_sheet(cx: &mut TestAppContext) {
+    let (exit, log) = quits();
+    let (presenter, specs, answers) = sheet_seam(&log, &DuringEnd::default());
+    let (_, controller, completions) = controlled(cx, presenter);
+    exit.attach(controller.clone());
+    let effects = Rc::new(crate::app_menu::Native { exit });
+    assert!(
+        cx.update(|cx| crate::app_menu::install(cx, "Notes", effects))
+            .is_ok()
+    );
+    cx.update(|cx| controller.about("Notes", cx));
+    open(cx, &controller, request(AlertRequestId::FIRST));
+    cx.update(|cx| cx.dispatch_action(&crate::app_menu::Quit));
+    cx.run_until_parked();
+    assert_eq!(
+        *completions.borrow(),
+        [(AlertRequestId::FIRST, WINDOW_CLOSED)]
+    );
+    assert_eq!(*log.borrow(), ["end sheet", "quit"]);
+    assert_eq!(specs.borrow().len(), 1);
+    assert!(!answer(&answers, 0, 0));
+    open(cx, &controller, request(second()));
+    assert_eq!(
+        *completions.borrow(),
+        [
+            (AlertRequestId::FIRST, WINDOW_CLOSED),
+            (second(), WINDOW_CLOSED)
+        ]
+    );
+}
+
+/// A valid request for sibling menu tests.
+pub(super) fn menu_request() -> AlertRequest {
+    request(AlertRequestId::FIRST)
+}

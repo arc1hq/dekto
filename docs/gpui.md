@@ -2372,3 +2372,64 @@ the hold. A hold whose target JS never mounts asks for no frames.
 Cost when no request is waiting: layout checks two empty maps per laid-out list.
 `NodeState` is unchanged at 200 B. A waiting request costs 24 B per list
 (`ScrollTarget`) plus the map key, and a hold costs 24 B (`ScrollHold`).
+
+## Edit menu routed to the focused TextInput (MB-M0b)
+
+The Edit menu's Undo, Redo, Cut, Copy, Paste and Select All act on the focused
+TextInput. Each item runs the input's key path (`Surface::run_input_action`, the
+part of `input_key` after the key is mapped), with the `KeyAction` its shortcut maps
+to: Undo and Redo `Edit(Undo | Redo)`, Cut and Copy `Copy { cut }`, Paste `Paste`,
+Select All `Edit(SelectAll)`. It then settles the composition and notifies, as a key
+does. So clipboard writes, the paste byte budget, read-only and length refusals,
+history grouping, controlled-input revisions and replies, marked text and multiline
+behave exactly as for the key. An item is not a key: it posts no `key_down` or
+`key_up`, only the edit's own `change_text` and selection events.
+
+Enabled state: `AppKit` validates an item with `App::is_action_available`, which
+asks whether the action has a listener on the active window's focused dispatch path
+in the last drawn frame, or a global listener (`gpui/src/app.rs:2885`,
+`gpui/src/window.rs:3581`, `gpui/src/key_dispatch.rs:382`). The Surface host div is
+that path, because the Surface keeps GPUI focus. `Surface::render` registers an
+item's `on_action` listener only while the item applies, by one rule,
+`Renderer::edit_availability`: no item without a focused input (nothing focused, a
+non-input focused, or an input hidden or outside the top modal's scope); Select All
+for any focused input; Copy with a non-empty selection; Paste, Undo and Redo when
+`editable`; Cut when both. Undo and Redo do not check for history: an empty history
+is the key's no-op. The rule is one frame old at most, since every focus, selection
+and prop change notifies. It decides only the greyed look. A chosen item re-resolves
+the focused input when it runs and does nothing if there is none, so an item offered
+by a frame whose input has since been destroyed changes nothing.
+
+The label-only shortcuts are unchanged: ⌘C and the rest still reach JS and the input
+as keys, and reach the menu only when nobody consumed them, which a focused input
+never leaves to the menu. Not in this stage: withdrawing the items while an alert
+sheet is up (M0c), and a window text selection as a Copy and Select All target (it
+extends `edit_availability`). Nothing here was run on screen.
+
+## Window menu and native About sheet (MB-M0c)
+
+Minimize and Zoom use window listeners and `PlatformEffects`, so tests never call
+GPUI's unimplemented test-platform methods. Close Window removes the window; the
+existing last-window observer uses `application::Exit`, including AL-5 sheet teardown.
+The M0a availability test now activates its window before querying availability;
+the test platform does not activate windows automatically.
+
+The controller owns one shared `alert_open` flag. While either kind of native sheet
+is pending, the Surface withdraws Edit, Close Window and About listeners; it keeps
+Minimize and Zoom, and the global Quit and Hide listeners remain available. The
+Edit gate wraps the existing `edit_availability` rule once. Stale Edit and Close
+listeners also check the flag when dispatched. Sheet completion notifies the Surface
+to restore listeners in its next frame.
+
+About is first in the app menu, followed by a separator. Its conditional listener
+lives on the Surface: GPUI's global listeners cannot express conditional availability.
+It presents the app name, "Built with Tansy" and OK through the existing Presenter,
+with no JS token or completion. One JS request may wait behind About; another is
+refused with `submission`. After About answers, the waiting request presents through
+the same controller and completes normally. Close or Quit resolves a waiting request
+`window_closed`, cancels the About wait and ends its attached sheet through AL-5.
+
+Headless tests cover both window effects, close/exit, sheet availability with an
+active window and selected input, the About display data, one-entry deferral and
+refusal, normal completion exactly once, and close/Quit during About. Native AppKit
+menu tracking and window behavior still require M0d on-screen verification.

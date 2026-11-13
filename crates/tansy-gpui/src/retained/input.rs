@@ -853,6 +853,28 @@ impl Renderer {
             .filter(|&id| tree.edit_state(id).is_some() && self.eligible(tree, id))
     }
 
+    /// What the native Edit menu can act on now: the single rule its items' listeners
+    /// are registered by. Only the focused input counts, so nothing focused, a
+    /// non-input focus target and an input hidden in a closed modal all give `None`.
+    pub(crate) fn edit_availability(&self, tree: &Tree) -> EditAvailability {
+        let Some(id) = self.focused_input(tree) else {
+            return EditAvailability::None;
+        };
+        let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
+            tree.get(id).map(tansy_core::NodeRef::kind)
+        else {
+            unreachable!("the focused input is a live TextInput");
+        };
+        // The same test the Copy key makes before it writes the clipboard.
+        let selected = tree
+            .edit_state(id)
+            .is_some_and(|edit| !edit.selected_text().is_empty());
+        EditAvailability::Input {
+            editable: input.editable,
+            selected,
+        }
+    }
+
     /// The content box input `id` was last recorded with, possibly from an older
     /// frame; `None` before its first recording.
     pub(crate) fn input_content_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {
@@ -1345,6 +1367,60 @@ pub(crate) enum KeyAction {
     /// Cmd+Backspace in a multiline input: delete the selection, else back to the
     /// head's visual line start.
     DeleteToLineStart,
+}
+
+/// The Edit menu's target, from [`Renderer::edit_availability`]. Each item is available
+/// exactly when its accessor says so; availability only drives the native menu's
+/// enabled look, because each item re-resolves its target when it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditAvailability {
+    /// Nothing the Edit menu can act on: every item is unavailable.
+    None,
+    /// The focused `TextInput`.
+    Input {
+        /// Its `editable` prop.
+        editable: bool,
+        /// Whether its selection is non-empty.
+        selected: bool,
+    },
+}
+
+impl EditAvailability {
+    /// Undo applies to an editable input; an empty history is the key's no-op.
+    pub(crate) fn undo(self) -> bool {
+        matches!(self, Self::Input { editable: true, .. })
+    }
+
+    /// Redo applies to an editable input; an empty history is the key's no-op.
+    pub(crate) fn redo(self) -> bool {
+        self.undo()
+    }
+
+    /// Cut needs an editable input with a non-empty selection.
+    pub(crate) fn cut(self) -> bool {
+        matches!(
+            self,
+            Self::Input {
+                editable: true,
+                selected: true
+            }
+        )
+    }
+
+    /// Copy needs a non-empty selection, editable or not.
+    pub(crate) fn copy(self) -> bool {
+        matches!(self, Self::Input { selected: true, .. })
+    }
+
+    /// Paste applies to an editable input.
+    pub(crate) fn paste(self) -> bool {
+        matches!(self, Self::Input { editable: true, .. })
+    }
+
+    /// Select All applies to any focused input.
+    pub(crate) fn select_all(self) -> bool {
+        matches!(self, Self::Input { .. })
+    }
 }
 
 /// A multiline caret move resolved against the wrap index (`Renderer::caret_plan`).
