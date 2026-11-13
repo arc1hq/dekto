@@ -27,6 +27,84 @@ const WAKE_CAPACITY: usize = 4;
 pub(super) struct Inbox {
     log: Mutex<crate::log::EventLog>,
     pub(super) alerts: Arc<AlertSlot>,
+    pub(super) environment: EnvironmentSlot,
+}
+
+/// Independent of `EventLog`: ordered presses must never seal environment samples.
+#[derive(Default)]
+pub(super) struct EnvironmentSlot(Mutex<EnvironmentState>);
+
+#[derive(Default)]
+struct EnvironmentState {
+    mailbox: Option<EnvironmentMailbox>,
+    closed: bool,
+}
+
+struct EnvironmentMailbox {
+    latest: tansy_core::EnvironmentSnapshot,
+    pending: bool,
+}
+
+impl EnvironmentSlot {
+    pub(super) fn initialize(
+        &self,
+        initial: &tansy_core::EnvironmentSnapshot,
+    ) -> Result<(), Error> {
+        let mut state = self.0.lock().map_err(|_| Error::Thread)?;
+        if !state.closed && state.mailbox.is_none() {
+            state.mailbox = Some(EnvironmentMailbox {
+                latest: initial.clone(),
+                pending: false,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn post(&self, snapshot: tansy_core::EnvironmentSnapshot) -> Result<bool, Error> {
+        let mut state = self.0.lock().map_err(|_| Error::Thread)?;
+        // An uninitialized or closed slot cannot admit samples.
+        let mailbox = state.mailbox.as_mut().ok_or(Error::Stopped)?;
+        snapshot
+            .validate(&[mailbox.latest.root])
+            .map_err(Error::Environment)?;
+        if snapshot.revision <= mailbox.latest.revision {
+            return Ok(false);
+        }
+        mailbox.latest = snapshot;
+        mailbox.pending = true;
+        Ok(true)
+    }
+
+    pub(super) fn take(&self) -> Result<Option<tansy_core::EnvironmentSnapshot>, Error> {
+        let mut state = self.0.lock().map_err(|_| Error::Thread)?;
+        match state.mailbox.as_mut() {
+            Some(mailbox) => {
+                if std::mem::take(&mut mailbox.pending) {
+                    Ok(Some(mailbox.latest.clone()))
+                } else {
+                    Ok(None)
+                }
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn pending(&self) -> Result<bool, Error> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| Error::Thread)?
+            .mailbox
+            .as_ref()
+            .is_some_and(|mailbox| mailbox.pending))
+    }
+
+    pub(super) fn close(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            state.closed = true;
+            state.mailbox = None;
+        }
+    }
 }
 
 struct PendingAlert {
@@ -54,7 +132,7 @@ impl AlertSlot {
         Ok(())
     }
 
-    fn complete(
+    pub(super) fn complete(
         &self,
         id: tansy_core::AlertRequestId,
         mut result: Result<tansy_core::AlertResult, tansy_core::AlertServiceError>,
@@ -87,6 +165,15 @@ impl AlertSlot {
         Ok(result)
     }
 
+    fn ready(&self) -> Result<bool, Error> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| Error::Thread)?
+            .as_ref()
+            .is_some_and(|pending| pending.result.is_some()))
+    }
+
     pub(super) fn clear(&self) {
         if let Ok(mut slot) = self.0.lock() {
             *slot = None;
@@ -99,6 +186,7 @@ impl Inbox {
         Self {
             log: Mutex::new(crate::log::EventLog::new(capacity)),
             alerts: Arc::default(),
+            environment: EnvironmentSlot::default(),
         }
     }
 
@@ -107,6 +195,7 @@ impl Inbox {
         Self {
             log: Mutex::new(crate::log::EventLog::with_budgets(capacity, budgets)),
             alerts: Arc::default(),
+            environment: EnvironmentSlot::default(),
         }
     }
 
@@ -149,6 +238,9 @@ impl Inbox {
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
+        if self.environment.pending()? || self.alerts.ready()? {
+            return Ok(false);
+        }
         Ok(self.log.lock().map_err(|_| Error::Thread)?.park())
     }
 }
@@ -181,6 +273,21 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// Replaces the sole pending environment snapshot without sealing node events.
+    /// Stale/equal revisions are ignored; accepted samples wake idle JS.
+    ///
+    /// # Errors
+    /// Returns `Environment` for invalid root/payload, Stopped after fatal/shutdown,
+    /// or Thread for an unexpected poisoned transport mutex.
+    pub fn environment(&self, snapshot: tansy_core::EnvironmentSnapshot) -> Result<(), Error> {
+        self.running()?;
+        if self.shared.inbox.environment.post(snapshot)? {
+            // Always wake: a post racing the separate EventLog park check is retained.
+            let _ = self.shared.sender.try_send(Message::Wake);
+        }
+        Ok(())
+    }
+
     /// Stores the current alert completion independently of event capacity and wakes JS.
     /// Duplicate/stale tokens are refused; invalid button indices become service errors.
     ///
@@ -257,6 +364,7 @@ impl Handle {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
+            self.shared.inbox.environment.close();
             self.shared
                 .fatal
                 .sender
@@ -269,6 +377,7 @@ impl Handle {
 
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
     pub fn shutdown(&self) {
+        self.shared.inbox.environment.close();
         self.shared.shutdown.store(true, Ordering::Release);
         let _ = self.shared.sender.try_send(Message::Wake);
     }
@@ -323,6 +432,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
         .validate(&options.startup.roots)?;
     let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
     let inbox = Arc::new(Inbox::new(options.limits.message_capacity));
+    inbox.environment.initialize(&options.startup.environment)?;
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();

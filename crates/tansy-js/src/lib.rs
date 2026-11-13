@@ -207,6 +207,9 @@ pub enum Error {
     /// Initial snapshot is invalid; app code has not run.
     #[error("invalid startup environment: {0}")]
     StartupEnvironment(#[from] tansy_core::EnvironmentError),
+    /// A later native environment sample is invalid; the previous snapshot stays.
+    #[error("invalid environment sample: {0}")]
+    Environment(tansy_core::EnvironmentError),
 }
 
 /// Why an ordered event was refused.

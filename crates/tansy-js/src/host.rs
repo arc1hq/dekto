@@ -232,3 +232,28 @@ fn alert_function<'js>(
         state.alert(&ctx, value, &roots, sink.as_ref(), &keys)
     })
 }
+
+// Every field is own data: bundle-installed prototype setters cannot intercept delivery.
+pub(super) fn environment<'js>(
+    ctx: &Ctx<'js>,
+    snapshot: &tansy_core::EnvironmentSnapshot,
+) -> rquickjs::Result<Value<'js>> {
+    let object = Object::new(ctx.clone())?;
+    define_own(&object, "root", snapshot.root.get())?;
+    define_own(&object, "revision", snapshot.revision)?;
+    let color = snapshot.color_scheme.map(|color| match color {
+        tansy_core::ColorScheme::Light => "light",
+        tansy_core::ColorScheme::Dark => "dark",
+    });
+    match color {
+        Some(color) => define_own(&object, "color_scheme", color)?,
+        None => define_own(&object, "color_scheme", Value::new_null(ctx.clone()))?,
+    }
+    let window = Object::new(ctx.clone())?;
+    define_own(&window, "width", snapshot.window.width)?;
+    define_own(&window, "height", snapshot.window.height)?;
+    define_own(&window, "scale", snapshot.window.scale)?;
+    define_own(&window, "font_scale", snapshot.window.font_scale)?;
+    define_own(&object, "window", window)?;
+    Ok(object.into_value())
+}

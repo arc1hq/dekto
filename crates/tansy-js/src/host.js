@@ -17,7 +17,8 @@
   const join = Function.prototype.call.bind(Array.prototype.join);
   const slice = Function.prototype.call.bind(Array.prototype.slice);
   const includes = Function.prototype.call.bind(Array.prototype.includes);
-  let eventHandler, fatalHandler;
+  let eventHandler, fatalHandler, environmentHandler;
+  let environment = startup.environment;
   const inspect = (value, depth = 0, seen = []) => {
     try {
       if (typeof value === "string") return value;
@@ -110,6 +111,12 @@
     commit,
     caught,
     alert,
+    getEnvironment: () => environment,
+    listenEnvironment(listener) {
+      if (typeof listener !== "function")
+        throw new TypeErrorType("listenEnvironment requires a function");
+      environmentHandler = listener;
+    },
     listen(handlers) {
       const event = handlers.event,
         fatal = handlers.fatal;
@@ -123,6 +130,14 @@
   define(globalThis, "__tansy", { value: host });
   return {
     native(kind, data) {
+      if (kind === "environment") {
+        if (data.revision <= environment.revision) return;
+        freeze(data.window);
+        environment = freeze(data);
+        if (environmentHandler)
+          apply(environmentHandler, undefined, [environment]);
+        return;
+      }
       const handler = kind === "event" ? eventHandler : fatalHandler;
       if (handler) apply(handler, undefined, [data]);
     },

@@ -2643,3 +2643,12 @@ and with platform text.
 It is a binary of its own: compiled into `render_timing`, these shapes made that
 binary's 5k `app` `text_width_update` row bimodal from run to run (0.76 ms in some
 rounds, 0.85–0.89 ms in others) over the same library.
+
+## Engine environment attachment (H2b, protocol v31)
+
+The runner now forwards `RunHooks::environment` snapshots to
+`tansy_js::Handle::environment`. A single retained value bridges initial capture and
+engine attachment; after spawn the runner flushes it without overwriting a newer
+pre-attachment sample with startup. Subsequent publications replace the engine's
+independent latest slot. This completes the live delivery deferred in the H2a section.
+No GPUI callback waits for JS execution; native layout and scrolling remain independent.

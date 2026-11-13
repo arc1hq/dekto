@@ -72,7 +72,7 @@ Completion is a later native task, after the current turn and its microtask drai
 Fatal/shutdown takes precedence and discards pending resolvers/results. A runner
 quit or window close first resolves a pending alert `window_closed` and ends its
 sheet (`docs/gpui.md`, AL-5); shutdown may still discard that result. Completion
-is checked before the next ordinary Event and can overtake queued node events:
+rotates with environment delivery and ordinary Events and can overtake queued node events:
 there is no total ordering or text-sealing guarantee between service tasks and
 node events. EventLog's ordering among node events is unchanged. The slot is
 released before resolving, so a Promise reaction can open the next alert.
@@ -228,7 +228,11 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
   callback, an immediate callback, or the delivery of one native message.
 - After every task, all pending microtasks (promise jobs) run to completion before the
   next task starts.
-- Native messages are delivered in the order the main thread sent them.
+- Node events retain EventLog ordering. Service replies and environment snapshots have
+  no ordering fence with node input or commits and may overtake queued events.
+- Native turns rotate among ready service replies, environment and node events,
+  delivering at most one before draining microtasks. Timers and immediates retain
+  their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.
 - No task source can starve another: a bundle that re-queues an immediate or a 0 ms
@@ -279,7 +283,8 @@ listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
 `startup` is exactly `{version, roots, environment}` as specified in protocol.md.
 Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
 protocol acknowledgement remains the only compatibility handshake. H1a declares the
-contract; service slots, live delivery and public facades ship in subsequent stages.
+contract. The environment cache, live delivery and public environment facades are
+implemented; Clipboard/Linking service slots remain subsequent work.
 
 Clipboard and Linking each have one independent reliable slot, including decoding,
 submission, native execution and completion awaiting JS. Get/set share Clipboard's
@@ -312,11 +317,18 @@ precedes spawn/evaluation. Bounds/appearance publication is throttled to once pe
 with one trailing sample, never driven by paint or JS polling. Rust layout/scrolling
 continue immediately. Same-size movement sends nothing; scale-only or appearance-only
 changes publish. Stale/equal revisions are ignored; invalid values retain the last good
-snapshot. Fatal/close cancels observers and pending work.
+snapshot. Native admission validates the sole root and all snapshot bounds before
+encoding: invalid startup data fails with the typed `StartupEnvironment` error and an
+invalid live sample with `Environment`. Fatal/close cancels observers and pending work.
+The engine closes and clears its dedicated slot on fatal, shutdown and runtime exit;
+ordered node events never seal environment samples.
 
 getEnvironment reads a frozen JS-thread cache synchronously, without a main-thread
 round trip. Delivery replaces the cache even without a listener; listenEnvironment
-replaces one callback, owned by the facade module. Environment is eventually current,
+replaces one callback, owned by the facade module. Non-functions throw `TypeError`.
+The cache starts as `startup.environment`; each accepted delivery freezes the own-data
+snapshot and window before replacing the cache or invoking the listener. Throwing
+listeners use the ordinary task exception policy; the new cache remains available. Environment is eventually current,
 not ordered with presses or commits. The public dimensions facade must preserve its
 window-object identity across appearance-only changes. fontScale remains 1; screen
 geometry and JS appearance setters are unsupported. Hooks subscribe only callers;

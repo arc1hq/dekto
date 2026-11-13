@@ -75,3 +75,10 @@ test("window hooks reach only React at runtime", () => {
     runtimeDependencies(new URL("./menu-bar.ts", import.meta.url)),
   ).toEqual(new Set(["react"]));
 });
+
+test("environment facades reach only React at runtime", () => {
+  for (const facade of ["./appearance.ts", "./dimensions.ts"])
+    expect(runtimeDependencies(new URL(facade, import.meta.url))).toEqual(
+      new Set(["react"]),
+    );
+});

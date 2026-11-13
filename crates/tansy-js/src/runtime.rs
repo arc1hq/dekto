@@ -22,6 +22,79 @@ impl Drop for AlertGuard<'_> {
     }
 }
 
+struct EnvironmentGuard<'run>(&'run super::transport::EnvironmentSlot);
+
+impl Drop for EnvironmentGuard<'_> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NativeSource {
+    Alert,
+    Environment,
+    Event,
+}
+
+impl NativeSource {
+    fn next(self) -> Self {
+        match self {
+            Self::Alert => Self::Environment,
+            Self::Environment => Self::Event,
+            Self::Event => Self::Alert,
+        }
+    }
+
+    fn deliver(
+        &mut self,
+        entries: &Entries<'_>,
+        inbox: &super::transport::Inbox,
+        control: &super::Persistent<super::Object<'static>>,
+    ) -> Result<bool, super::Error> {
+        let mut worked = false;
+        for _ in 0..3 {
+            if entries.state.stopped() {
+                break;
+            }
+            let candidate = *self;
+            *self = self.next();
+            match candidate {
+                NativeSource::Alert => {
+                    if let Some(result) = inbox.alerts.take()? {
+                        worked = true;
+                        entries.turn(|ctx| entries.state.complete_alert(ctx, result));
+                    }
+                }
+                NativeSource::Environment => {
+                    if let Some(snapshot) = inbox.environment.take()? {
+                        worked = true;
+                        entries.turn(|ctx| {
+                            deliver(
+                                ctx,
+                                control,
+                                "environment",
+                                super::host::environment(ctx, &snapshot),
+                            )
+                        });
+                    }
+                }
+                NativeSource::Event => {
+                    if let Some(event) = inbox.pop()? {
+                        worked = true;
+                        entries
+                            .turn(|ctx| deliver(ctx, control, "event", encode::event(ctx, &event)));
+                    }
+                }
+            }
+            if worked {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 pub(super) fn run(
     options: Options,
     receiver: &Receiver<Message>,
@@ -31,6 +104,8 @@ pub(super) fn run(
     fatal_receiver: &Receiver<ApplyError>,
     inbox: &super::transport::Inbox,
 ) -> Result<StopReason, RunError> {
+    let _environment_guard = EnvironmentGuard(&inbox.environment);
+    inbox.environment.initialize(&options.startup.environment)?;
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(options.limits.memory_bytes);
     runtime.set_max_stack_size(options.limits.stack_bytes);
@@ -64,6 +139,7 @@ pub(super) fn run(
     entries.drain();
     sink(Output::Ready);
     let mut source = Source::Native;
+    let mut native_source = NativeSource::Alert;
     let mut pending = None;
     #[cfg(test)]
     let mut heap_request = None;
@@ -73,6 +149,7 @@ pub(super) fn run(
         }
         let fatal = state.take_fatal();
         if let Some(fatal) = fatal {
+            inbox.environment.close();
             entries.turn(|ctx| deliver(ctx, &control, "fatal", encode::fatal(ctx, &fatal)));
             entries.drain();
         }
@@ -92,17 +169,7 @@ pub(super) fn run(
                     Message::Wake => {}
                 }
             }
-            if !state.stopped()
-                && let Some(result) = inbox.alerts.take()?
-            {
-                worked = true;
-                entries.turn(|ctx| state.complete_alert(ctx, result));
-            } else if !state.stopped()
-                && let Some(event) = inbox.pop()?
-            {
-                worked = true;
-                entries.turn(|ctx| deliver(ctx, &control, "event", encode::event(ctx, &event)));
-            }
+            worked = native_source.deliver(&entries, inbox, &control)?;
         } else {
             let callback = scheduler.borrow_mut().take(source, clock.now());
             if let Some(callback) = callback {
@@ -119,7 +186,8 @@ pub(super) fn run(
         if !worked && source == Source::Native && !state.stopped() {
             let timeout = scheduler.borrow().delay(clock.now());
             // Recheck after the other sources: a post may have raced with the native turn.
-            // The empty check and idle flag share the same lock as every post.
+            // Node admission shares the idle lock; independent ready slots prevent
+            // parking, and their producers always send a wake to cover the race.
             if inbox.park()? {
                 #[cfg(test)]
                 answer_heap_request(&runtime, &mut heap_request, timeout);

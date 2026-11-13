@@ -384,9 +384,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
         .measurement
         .clone()
         .map(|timings| Box::new(move |name| timings.mark(name)) as Box<dyn Fn(&'static str)>);
-    // Until H2b attaches an engine lane, retain exactly one latest native sample.
+    // Retain samples captured before the engine is attached.
     let latest_environment = Rc::new(RefCell::new(None));
     let environment_updates = latest_environment.clone();
+    let environment_session = session.clone();
     let result = tansy_gpui::run_with_environment(
         arguments.window,
         tansy_gpui::Callbacks {
@@ -420,11 +421,23 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
                 },
                 renderer,
             );
+            if let Phase::Running(live) = &session.phase
+                && let Some(snapshot) = latest_environment.borrow_mut().take()
+                && let Err(error) = live.runtime.environment(snapshot)
+            {
+                eprintln!("[warn] environment discarded: {error}");
+            }
         },
         tansy_gpui::RunHooks {
             environment_error: Some(Box::new(|error| eprintln!("[warn] environment: {error}"))),
             environment: Some(Box::new(move |snapshot| {
-                *environment_updates.borrow_mut() = Some(snapshot);
+                if let Phase::Running(live) = &environment_session.borrow().phase {
+                    if let Err(error) = live.runtime.environment(snapshot) {
+                        eprintln!("[warn] environment discarded: {error}");
+                    }
+                } else {
+                    *environment_updates.borrow_mut() = Some(snapshot);
+                }
             })),
             startup,
             applied,

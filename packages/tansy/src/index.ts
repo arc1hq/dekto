@@ -9,6 +9,12 @@ export {
   type AlertServiceErrorCode,
 } from "./alert.js";
 export {
+  Appearance,
+  type AppearanceChange,
+  type ColorSchemeName,
+  useColorScheme,
+} from "./appearance.js";
+export {
   ActivityIndicator,
   type ActivityIndicatorProps,
   Button,
@@ -22,6 +28,16 @@ export {
   Switch,
   type SwitchProps,
 } from "./controls.js";
+export {
+  Dimensions,
+  type DimensionsChange,
+  type ScaledSize,
+  useWindowDimensions,
+} from "./dimensions.js";
+export type {
+  EnvironmentErrorCode,
+  EnvironmentSubscription,
+} from "./environment.js";
 export type { ContextMenuRequestEvent } from "./events.js";
 export type { Fatal, Host } from "./host.js";
 export {
