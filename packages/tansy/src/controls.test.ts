@@ -2509,3 +2509,177 @@ test("gallery Host APIs services submit facade requests and display fake complet
   status("Open: open_failed");
   expect(runtime.errors).toEqual([]);
 });
+
+test("gallery Segments & radios card declares each focus group and patches only the changed items", async () => {
+  const runtime = await galleryRuntime();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  const mounted = runtime.batches[0];
+  expect(JSON.stringify(mounted)).toContain("28 · Segments & radios");
+  const nodes = created(mounted);
+  const parents = new Map<number, number>();
+  const children = new Map<number, number[]>();
+  for (const operation of mounted?.ops ?? [])
+    if (operation.op === "append") {
+      parents.set(operation.child, operation.parent);
+      children.set(operation.parent, [
+        ...(children.get(operation.parent) ?? []),
+        operation.child,
+      ]);
+    }
+  type Declared = {
+    role?: string;
+    label?: string;
+    state?: { checked?: boolean; disabled?: boolean };
+  };
+  const accessibility = (id: number) =>
+    (nodes.get(id)?.accessibility ?? {}) as Declared;
+  const group = (label: string) =>
+    find(
+      mounted,
+      (props) =>
+        (props.accessibility as Declared | undefined)?.label === label &&
+        props.focus_group !== undefined,
+    );
+  const expectGroup = (
+    label: string,
+    role: string,
+    focusGroup: Props,
+    items: readonly [label: string, checked: boolean, enabled: boolean][],
+  ) => {
+    const id = group(label);
+    expect(nodes.get(id)?.focus_group).toEqual(focusGroup);
+    expect(accessibility(id).role).toBe(role);
+    const members = children.get(id) ?? [];
+    expect(members.map((member) => accessibility(member).label)).toEqual(
+      items.map(([itemLabel]) => itemLabel),
+    );
+    for (const [index, [, checked, enabled]] of items.entries()) {
+      const member = members[index] ?? -1;
+      if (role === "toolbar") {
+        expect(accessibility(member).role).toBe("button");
+        expect(nodes.get(member)?.press).toBe(true);
+        continue;
+      }
+      expect(accessibility(member).role).toBe("radio");
+      expect(accessibility(member).state?.checked ?? false).toBe(checked);
+      expect(accessibility(member).state?.disabled ?? false).toBe(!enabled);
+      expect(nodes.get(member)?.focusable ?? false).toBe(enabled);
+      expect(nodes.get(member)?.press ?? false).toBe(enabled);
+    }
+    return members;
+  };
+  const density = expectGroup(
+    "Density",
+    "radiogroup",
+    { orientation: "horizontal", wrap: false, activation: "manual" },
+    [
+      ["Tight", true, true],
+      ["Regular", false, true],
+      ["Roomy", false, true],
+      ["Spacious", false, false],
+    ],
+  );
+  const layout = expectGroup(
+    "Layout",
+    "radiogroup",
+    { orientation: "horizontal", wrap: false, activation: "automatic" },
+    [
+      ["List", true, true],
+      ["Grid", false, true],
+      ["Columns", false, true],
+    ],
+  );
+  const shipping = expectGroup(
+    "Shipping",
+    "radiogroup",
+    { orientation: "vertical", wrap: true, activation: "automatic" },
+    [
+      ["Standard", true, true],
+      ["Express", false, true],
+      ["Overnight", false, true],
+    ],
+  );
+  const alignment = expectGroup(
+    "Alignment",
+    "radiogroup",
+    { orientation: "horizontal", wrap: true, activation: "automatic" },
+    [
+      ["Left", true, true],
+      ["Center", false, true],
+      ["Right", false, true],
+      ["Justify", false, false],
+    ],
+  );
+  const tools = expectGroup(
+    "Zoom",
+    "toolbar",
+    { orientation: "horizontal", wrap: false, activation: "manual" },
+    [
+      ["Zoom out", false, true],
+      ["Actual size", false, true],
+      ["Zoom in", false, true],
+    ],
+  );
+
+  const within = (id: number, ancestors: readonly number[]) => {
+    for (let node: number | undefined = id; node !== undefined; )
+      if (ancestors.includes(node)) return true;
+      else node = parents.get(node);
+    return false;
+  };
+  // A press re-renders the whole card. Only the old and new item subtrees are
+  // patched, plus the one status line; every other group stays silent.
+  const select = (
+    members: readonly number[],
+    from: number,
+    to: number,
+    status: string,
+  ) => {
+    const count = runtime.batches.length;
+    runtime.press(members[to] ?? -1);
+    expect(runtime.batches).toHaveLength(count + 1);
+    const ops = runtime.batches.at(-1)?.ops ?? [];
+    const changed = [members[from] ?? -1, members[to] ?? -1];
+    const patched = ops.flatMap((operation) =>
+      operation.op === "patch" ? [operation.id] : [],
+    );
+    for (const item of changed)
+      expect(patched.filter((id) => within(id, [item])).length).toBeGreaterThan(
+        0,
+      );
+    for (const id of patched) expect(within(id, changed)).toBe(true);
+    expect(ops.filter((operation) => operation.op !== "patch")).toEqual([
+      expect.objectContaining({ op: "text", text: status }),
+    ]);
+    expect(
+      ops.find(
+        (operation) => operation.op === "patch" && operation.id === changed[1],
+      ),
+    ).toMatchObject({
+      props: { accessibility: { set: { state: { checked: true } } } },
+    });
+  };
+  select(density, 0, 1, "Density: Regular · Layout: List");
+  select(layout, 0, 1, "Density: Regular · Layout: Grid");
+  select(shipping, 0, 2, "Shipping: Overnight · Alignment: Left");
+  select(alignment, 0, 1, "Shipping: Overnight · Alignment: Center");
+
+  // Pressing a selected item or a disabled one asks for nothing.
+  const count = runtime.batches.length;
+  runtime.press(density[1] ?? -1);
+  runtime.press(density[3] ?? -1);
+  runtime.press(alignment[3] ?? -1);
+  expect(runtime.batches).toHaveLength(count);
+
+  // A toolbar press changes only the status text; repeating it re-renders the
+  // card, every group included, with equal declarations and sends nothing.
+  runtime.press(tools[1] ?? -1);
+  expect(runtime.batches.at(-1)?.ops).toEqual([
+    expect.objectContaining({ op: "text", text: "Last tool: Actual size" }),
+  ]);
+  runtime.press(tools[1] ?? -1);
+  expect(runtime.batches).toHaveLength(count + 1);
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.warnings).toEqual([]);
+});

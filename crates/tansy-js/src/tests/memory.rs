@@ -771,8 +771,8 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 
 #[test]
 fn production_gallery_retained_heap_stays_below_24_mib() -> TestResult {
-    // The peak is 19,092,408 allocator bytes with cards 24-27, the 250-choice country
-    // Picker open; 24 MiB leaves 6,073,416 bytes (24%) of headroom, enough for a few
+    // The peak is 19,375,432 allocator bytes with cards 24-28, the 250-choice country
+    // Picker open; 24 MiB leaves 5,790,392 bytes (23%) of headroom, enough for a few
     // more small cards while catching multi-megabyte regressions early. History:
     // 25,962,520 (SEC-14a) grew to 32,850,200 with cards 18-23 under a 32 MiB gate;
     // GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000 eager rows with shared styles,
