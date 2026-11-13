@@ -2495,3 +2495,64 @@ outside the surface lease. No declaration restores the launch title and clears t
 edited indicator. These changes introduce no JS calls in render, layout or paint.
 Headless tests use GPUI's fake clock and the platform-effects/presenter seams; no
 native AppKit on-screen verification was performed in this stage.
+
+## Imperative list-scroll benchmark (SC5)
+
+`render_timing --list-scroll-only` adds isolated `scroll_list` commit shapes. Existing
+modes and CSV rows are unchanged. Index shapes use 48 golden-ratio jumps in each of
+three windows; the first window warms up, leaving 96 timing samples. All 144 intents
+are checked. Fixed/measured shapes cycle positions 0, 0.5 and 1. Sticky fixed shapes
+have exactly 10,000 markers and cycle 0 and 0.5. The mounted append shape starts with
+5,000 measured rows and sends 1,000 append-plus-end commits (20 timing warm-ups).
+`scroll_frame` includes apply/layout/paint; `mount_frame` separately times the
+simulated JS `list_rows` answer. `scounters.max_settle_frames` counts subsequent
+continuation frames. No GPU presentation or real JS execution is timed.
+
+One successful release run on the shared machine, 2026-11-13; starting load averages
+23.22 / 23.73 / 28.74. These are informational CPU timings, with no timing gate or
+A/B claim. Command:
+
+```sh
+CARGO_TARGET_DIR=/tmp/tansy-target-sc5-rel cargo run --release -p tansy-gpui --features test-support --example render_timing -- --list-scroll-only
+```
+
+|    Rows | Shape                      | Metric         | Median ms | p95 ms | Samples |
+| ------: | -------------------------- | -------------- | --------: | -----: | ------: |
+|   10000 | `list_windowed_jump_fixed` | `jump_frame`   |     0.017 |  0.019 |      96 |
+|   10000 | `list_scroll_index_fixed`  | `scroll_frame` |     0.017 |  0.018 |      96 |
+|   10000 | `list_scroll_index`        | `scroll_frame` |     0.023 |  0.025 |      96 |
+|   10000 | `list_scroll_index_sticky` | `scroll_frame` |     0.018 |  0.019 |      96 |
+|  100000 | `list_windowed_jump_fixed` | `jump_frame`   |     0.017 |  0.018 |      96 |
+|  100000 | `list_scroll_index_fixed`  | `scroll_frame` |     0.017 |  0.019 |      96 |
+|  100000 | `list_scroll_index`        | `scroll_frame` |     0.024 |  0.028 |      96 |
+|  100000 | `list_scroll_index_sticky` | `scroll_frame` |     0.019 |  0.020 |      96 |
+| 1000000 | `list_windowed_jump_fixed` | `jump_frame`   |     0.018 |  0.020 |      96 |
+| 1000000 | `list_scroll_index_fixed`  | `scroll_frame` |     0.018 |  0.021 |      96 |
+| 1000000 | `list_scroll_index`        | `scroll_frame` |     0.024 |  0.027 |      96 |
+| 1000000 | `list_scroll_index_sticky` | `scroll_frame` |     0.019 |  0.023 |      96 |
+|    5000 | `list_scroll_end_append`   | `commit_frame` |     0.174 |  0.201 |     980 |
+|    5000 | `list_scroll_end_append`   | `commit_total` |     0.174 |  0.202 |     980 |
+|   20000 | `list_scroll_mounted`      | `scroll_frame` |     0.060 |  0.063 |      96 |
+
+Raw per-solve maxima (all list sizes): fixed windowed 5 tree visits / 0 mounted
+prefix walks; measured windowed 28 / 0; sticky fixed 15 / 0 and 1 placement evaluation
+(≤3); mounted fixed 0 / 1. Append-end reads neither tree nor prefix. Each windowed
+intent posts exactly one range in its scroll frame; mounted shapes post zero. Measured
+index holds settle in at most 3 continuation frames and append-end in at most 1
+(≤16). The largest total measurements per intent are 62 and 40 respectively;
+every individual frame is separately gated at 32 measurements and 512 admissions.
+The counters include warm-ups and fail the process on a bound violation.
+
+Against §6.2 of the scroll design: fixed frame medians are level with wheel-jump
+controls at the printed 0.001 ms precision. The 1M p95 is 0.021 versus 0.020 ms;
+shared load precludes a 5% timing claim. The logarithmic work and ≤16-frame estimates
+hold. The literal fixed-tree estimate `2*ceil(log2 C)+4` misses one root/count read:
+a single occupied chunk gives 5 visits, not 4. The benchmark reports this raw count
+and gates the source-derived bound `2*ceil(log2 capacity)+5` (7 here, capacity 2).
+Measured solves use `3*ceil(log2 capacity)+5` (29 here). Sticky bounds additionally
+allow one marker query and three placements, each with at most six logical queries;
+placement count itself remains capped at three. No product scrolling logic changed.
+Core-apply latency, quiet-frame overhead and JS per-call latency are not measured by
+these shapes. The runner's deterministic real-bundle acceptance test separately
+jumps via a List ref to row 500,000 of 1M rows, checks the exact 10,000,000-point
+offset, answers native ranges and verifies mounted rows and viewport coverage.

@@ -621,7 +621,7 @@ fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
 
 /// Index-space work of the latest `scroll_destination` on this test thread: logical
 /// chunk steps, mounted prefix walks and sticky placement evaluations.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ScrollWork {
     pub(crate) chunk_steps: usize,
@@ -629,7 +629,7 @@ pub(crate) struct ScrollWork {
     pub(crate) placements: usize,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SCROLL_WORK: std::cell::Cell<ScrollWork> = const {
         std::cell::Cell::new(ScrollWork { chunk_steps: 0, prefix_walks: 0, placements: 0 })
@@ -771,12 +771,14 @@ impl Renderer {
         geometry: ListGeometry,
         target: tansy_core::ScrollTarget,
     ) -> f64 {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let before = (
             super::list_logical::work_counters().0,
             RowIndex::prefix_walks(),
             SCROLL_PLACEMENTS.with(|count| count.replace(0)),
         );
+        #[cfg(feature = "test-support")]
+        let tree_before = super::list_logical::tree_visits();
         let viewport = f64::from(geometry.viewport);
         let id = self.nodes.get(slot).id;
         let desired = match target {
@@ -837,7 +839,7 @@ impl Renderer {
                 }
             }
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         SCROLL_WORK.with(|work| {
             work.set(ScrollWork {
                 chunk_steps: super::list_logical::work_counters().0 - before.0,
@@ -845,6 +847,12 @@ impl Renderer {
                 placements: SCROLL_PLACEMENTS.with(|count| count.replace(before.2)),
             });
         });
+        #[cfg(feature = "test-support")]
+        crate::headless::record_scroll_work(
+            Self::last_scroll_work().prefix_walks,
+            Self::last_scroll_work().placements,
+            super::list_logical::tree_visits() - tree_before,
+        );
         desired
     }
 
@@ -889,7 +897,7 @@ impl Renderer {
         let padding_start = f64::from(geometry.start);
         let marker = sticky.index.active(row);
         let mut at = |offset: f64| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             SCROLL_PLACEMENTS.with(|count| count.set(count.get() + 1));
             sticky_placement(&mut sticky.index, index, windowed, geometry, offset, scale)
         };
@@ -1004,14 +1012,20 @@ impl Renderer {
         });
     }
 
+    /// Logical index storage size for benchmark bounds, in O(1).
+    #[cfg(feature = "test-support")]
+    pub(crate) fn logical_chunks(&self, id: NodeId) -> Option<crate::headless::LogicalChunks> {
+        Some(self.windowed_lists.get(&id)?.rows.benchmark_chunks())
+    }
+
     /// Index-space work of the latest scroll destination on this test thread.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn last_scroll_work() -> ScrollWork {
         SCROLL_WORK.with(std::cell::Cell::get)
     }
 
     /// Requests waiting for layout and holds settling, for tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn list_scroll_state(&self, id: NodeId) -> (bool, bool) {
         (
             self.list_scrolls.contains_key(&id),

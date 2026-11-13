@@ -93,6 +93,7 @@ struct Config {
     measured: bool,
     initial: u32,
     stall_on_mount: bool,
+    scroll_target: Option<u32>,
 }
 
 impl Config {
@@ -103,13 +104,20 @@ impl Config {
             measured: false,
             initial: 10,
             stall_on_mount: false,
+            scroll_target: None,
         }
     }
 
     fn prelude(&self) -> String {
         format!(
-            "globalThis.windowedTest={{count:{},rowHeight:{},measured:{},initial:{},stallOnMount:{}}};",
-            self.count, self.row_height, self.measured, self.initial, self.stall_on_mount
+            "globalThis.windowedTest={{count:{},rowHeight:{},measured:{},initial:{},stallOnMount:{},scrollTarget:{}}};",
+            self.count,
+            self.row_height,
+            self.measured,
+            self.initial,
+            self.stall_on_mount,
+            self.scroll_target
+                .map_or_else(|| "undefined".into(), |target| target.to_string())
         )
     }
 }
@@ -810,5 +818,48 @@ fn a_measured_windowed_list_remounts_rows_at_their_remembered_extents() -> Resul
         "measured remount: {:.0} ms",
         started.elapsed().as_secs_f64() * 1000.0
     );
+    Ok(())
+}
+
+// Fixed lists guarantee an exact logical offset, even past f32 precision.
+#[allow(clippy::float_cmp)]
+#[test]
+fn a_list_ref_jump_mounts_row_500000_of_one_million_at_the_exact_offset() -> Result {
+    let config = Config {
+        count: 1_000_000,
+        scroll_target: Some(500_000),
+        ..Config::fixed()
+    };
+    let mut harness = settled(&config)?;
+    let app = harness.app()?;
+    assert!(!harness.mounted()?.contains_key(&500_000));
+    assert!(harness.native.click_node(app.hold));
+    let command = harness.next_batch()?;
+    // The ref emits a scroll-only commit; no row declaration changes yet.
+    assert_eq!(command, None);
+    let posted = harness.apply(command)?;
+    assert_eq!(harness.offset()?, 10_000_000.0);
+    assert_eq!(posted.len(), 1);
+    let request = *posted.first().ok_or("no range request after jump")?;
+    assert!(request.start() <= 500_000 && request.end() > 500_000);
+    harness.assert_placeholders()?;
+    harness.settle(posted)?;
+    assert_eq!(harness.offset()?, 10_000_000.0);
+    let mounted = harness.mounted()?;
+    assert!(mounted.contains_key(&500_000));
+    assert!(!mounted.contains_key(&0));
+    let declared = harness.committed.as_ref().ok_or("no row declaration")?;
+    assert_eq!(declared.runs, Rows::window(request));
+    assert_eq!(
+        mounted.len(),
+        usize::try_from(request.end() - request.start())?
+    );
+    assert!(
+        mounted
+            .keys()
+            .all(|row| *row >= request.start() && *row < request.end())
+    );
+    harness.assert_viewport_mounted(config.row_height)?;
+    harness.finish();
     Ok(())
 }

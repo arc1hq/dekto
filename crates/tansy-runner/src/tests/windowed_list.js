@@ -4,7 +4,7 @@
 // range request queued during the hold. "probe" logs a marker the test waits for, so
 // it can tell which batches JS sent before that marker. The test sets
 // `globalThis.windowedTest` before this bundle runs.
-import { createElement as h, useEffect, useState } from "react";
+import { createElement as h, useEffect, useRef, useState } from "react";
 import { List, Pressable, render, Text, View } from "./src/index.ts";
 
 const config = globalThis.windowedTest;
@@ -36,6 +36,7 @@ function Row({ index }) {
 }
 
 function App() {
+  const listRef = useRef(null);
   const [data, setData] = useState(() =>
     Array.from({ length: config.count }, (_, id) => ({ id })),
   );
@@ -50,7 +51,13 @@ function App() {
     null,
     h(Pressable, {
       style: styles.button,
-      onPress: () => console.log("stall"),
+      onPress: () => {
+        if (config.scrollTarget !== undefined) {
+          listRef.current.scrollToIndex({ index: config.scrollTarget });
+        } else {
+          console.log("stall");
+        }
+      },
     }),
     h(Pressable, {
       style: styles.button,
@@ -69,6 +76,7 @@ function App() {
       onPress: () => console.log("probe"),
     }),
     h(List, {
+      ref: listRef,
       windowed: true,
       initialNumToRender: config.initial,
       data,

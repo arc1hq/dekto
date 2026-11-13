@@ -44,7 +44,7 @@ const RESERVED_LEAVES: usize = 8;
 const RESERVED_PER: usize = 3;
 
 // Per-thread, so parallel tests cannot see each other's work.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TREE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHUNK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -68,7 +68,7 @@ pub(super) fn prefix_queries() -> usize {
 }
 
 /// Chunk steps and `set_extents` calls on this test thread so far, for renderer tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn work_counters() -> (usize, usize) {
     (
         CHUNK_STEPS.with(std::cell::Cell::get),
@@ -83,7 +83,7 @@ pub(super) fn snapshot_count() -> usize {
     COPIES.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn count(counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>, amount: usize) {
     counter.with(|cell| cell.set(cell.get() + amount));
 }
@@ -478,7 +478,7 @@ impl ChunkBuilder {
     }
 
     fn push(&mut self, chunk: Chunk) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         count(&CHUNK_STEPS, 1);
         let chunk = match chunk {
             Chunk::Dense(rows) if rows.uninformative() => Chunk::Uniform { count: rows.len() },
@@ -517,7 +517,7 @@ impl ChunkSource {
     /// that the source holds them.
     fn take(&mut self, mut rows: u32, mut sink: impl FnMut(Chunk)) {
         while rows > 0 {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             count(&CHUNK_STEPS, 1);
             let chunk = self
                 .head
@@ -625,7 +625,7 @@ impl ChunkStore {
     #[allow(clippy::indexing_slicing)]
     fn node(&self, cursor: usize) -> Summary {
         debug_assert!(cursor > 0 && cursor < self.nodes.len());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         count(&TREE_VISITS, 1);
         self.nodes[cursor]
     }
@@ -1166,6 +1166,15 @@ impl LogicalRows {
             store: ChunkStore::new(chunks),
             estimate,
         })
+    }
+
+    /// Occupied chunks and summary-tree capacity, without a walk.
+    #[cfg(feature = "test-support")]
+    pub(super) fn benchmark_chunks(&self) -> crate::headless::LogicalChunks {
+        crate::headless::LogicalChunks {
+            chunks: self.store.occupied,
+            capacity: self.store.capacity,
+        }
     }
 
     /// Logical row count.
@@ -2362,3 +2371,9 @@ fn narrow(value: u64) -> u32 {
 
 #[cfg(test)]
 mod tests;
+
+/// Summary nodes read on this benchmark thread.
+#[cfg(feature = "test-support")]
+pub(super) fn tree_visits() -> usize {
+    TREE_VISITS.with(std::cell::Cell::get)
+}

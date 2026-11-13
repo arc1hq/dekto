@@ -1128,3 +1128,79 @@ impl Headless {
             .update(|_, cx| self.view.read(cx).renderer.blocking_test_focus_target())
     }
 }
+
+/// Per-solve maxima since the last benchmark read; excludes ordinary layout.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScrollWork {
+    /// Number of destination solves, including measured hold corrections.
+    pub solves: usize,
+    /// Maximum logical summary nodes read by one solve.
+    pub tree_visits: usize,
+    /// Maximum mounted prefix walks by one solve.
+    pub prefix_walks: usize,
+    /// Maximum sticky placements by one solve.
+    pub placements: usize,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SCROLL_TOTAL: std::cell::Cell<ScrollWork> = const {
+        std::cell::Cell::new(ScrollWork { solves: 0, tree_visits: 0, prefix_walks: 0, placements: 0 })
+    };
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn record_scroll_work(prefix_walks: usize, placements: usize, tree_visits: usize) {
+    SCROLL_TOTAL.with(|total| {
+        let previous = total.get();
+        total.set(ScrollWork {
+            solves: previous.solves + 1,
+            tree_visits: previous.tree_visits.max(tree_visits),
+            prefix_walks: previous.prefix_walks.max(prefix_walks),
+            placements: previous.placements.max(placements),
+        });
+    });
+}
+
+/// Pending layout request and measured settling hold for a list.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug)]
+pub struct ListScrollState {
+    /// An intent is waiting for layout.
+    pub waiting: bool,
+    /// A measured intent is still settling.
+    pub holding: bool,
+}
+
+/// O(1) logical chunk storage information for checking logarithmic bounds.
+#[cfg(feature = "test-support")]
+pub struct LogicalChunks {
+    /// Number of occupied chunks.
+    pub chunks: usize,
+    /// Number of summary-tree leaves.
+    pub capacity: usize,
+}
+
+#[cfg(feature = "test-support")]
+impl Headless {
+    /// Returns and clears per-solve scroll maxima on the calling thread.
+    #[must_use]
+    pub fn take_scroll_work(&self) -> ScrollWork {
+        SCROLL_TOTAL.with(std::cell::Cell::take)
+    }
+
+    /// Reads waiting and holding state without changing layout.
+    pub fn list_scroll_state(&mut self, list: NodeId) -> ListScrollState {
+        self.context.update(|_, cx| {
+            let (waiting, holding) = self.view.read(cx).renderer.list_scroll_state(list);
+            ListScrollState { waiting, holding }
+        })
+    }
+
+    /// Reads logical chunk storage sizes without traversing rows.
+    pub fn logical_chunks(&mut self, list: NodeId) -> Option<LogicalChunks> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.logical_chunks(list))
+    }
+}
