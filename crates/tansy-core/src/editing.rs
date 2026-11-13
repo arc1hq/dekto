@@ -311,14 +311,20 @@ pub fn grapheme_range(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
 /// The word, whitespace run or punctuation segment at `offset`, using UAX #29
 /// with `AppKit`'s colon split. Offsets inside scalars round back; past EOF clamps.
 /// At a segment boundary the following segment wins; EOF selects the preceding one.
-/// Scans at most 4 KiB either side, further bounded by LF. Longer units are cut at
-/// scalar-safe window edges. Cost and temporary storage are independent of text length.
+/// Segments at most 4 KiB either side, further bounded by LF.
+///
+/// When `offset` is a grapheme boundary of `text`, so are both endpoints, and the
+/// range contains `offset`: an edge inside a cluster (CR LF split at LF, a colon
+/// before a combining mark, a window cut) widens to the cluster's edge when that lies
+/// within another 4 KiB, and otherwise narrows towards `offset`. A unit inside one
+/// cluster longer than that collapses to `offset`. Cost and temporary storage are
+/// independent of text length, apart from the lookback a single boundary test needs
+/// in a run of regional indicators.
 #[must_use]
 pub fn word_at(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
-    const WINDOW: usize = 4096;
     let offset = text.floor_char_boundary(offset.0);
-    let window_start = text.ceil_char_boundary(offset.saturating_sub(WINDOW));
-    let window_end = text.floor_char_boundary(offset.saturating_add(WINDOW).min(text.len()));
+    let window_start = text.ceil_char_boundary(offset.saturating_sub(WORD_WINDOW));
+    let window_end = text.floor_char_boundary(offset.saturating_add(WORD_WINDOW).min(text.len()));
     // These bounds are clamped scalar boundaries, including for arbitrary caller offsets.
     #[allow(clippy::indexing_slicing)]
     let window = &text[window_start..window_end];
@@ -332,17 +338,82 @@ pub fn word_at(text: &str, offset: ByteOffset) -> Range<ByteOffset> {
         .and_then(|after| after.find('\n'))
         .map_or(window.len(), |separator| local + separator);
     // LF itself is a selectable punctuation unit, rather than the preceding word.
-    if window.as_bytes().get(local) == Some(&b'\n') {
-        return ByteOffset(offset)..ByteOffset(offset + 1);
+    let range = if window.as_bytes().get(local) == Some(&b'\n') {
+        offset..offset + 1
+    } else {
+        // LF searches above return ordered scalar boundaries inside this window.
+        #[allow(clippy::indexing_slicing)]
+        let segment = &window[start..end];
+        let target = local - start;
+        let range = words::segments(segment)
+            .find(|range| {
+                range.contains(&target) || (target == segment.len() && range.end == target)
+            })
+            .unwrap_or(target..target);
+        window_start + start + range.start..window_start + start + range.end
+    };
+    debug_assert!(range.start <= offset && offset <= range.end);
+    ByteOffset(cluster_edge(text, range.start, offset, Direction::Backward))
+        ..ByteOffset(cluster_edge(text, range.end, offset, Direction::Forward))
+}
+
+/// How far `word_at` segments, and how much further it looks for a cluster edge, on
+/// each side of its offset.
+const WORD_WINDOW: usize = 4096;
+
+/// Which way an edge of a unit faces: its start widens backward, its end forward.
+#[derive(Clone, Copy)]
+enum Direction {
+    Backward,
+    Forward,
+}
+
+/// `edge` when it is a grapheme boundary of `text`. Otherwise the nearest boundary
+/// outward (in `outward`) within `WORD_WINDOW` bytes, else the nearest boundary from
+/// `edge` towards `inner` (inclusive), else `inner`. `edge` and `inner` are scalar
+/// boundaries with `inner` on the inward side, so the result never crosses `inner`.
+fn cluster_edge(text: &str, edge: usize, inner: usize, outward: Direction) -> usize {
+    if is_grapheme_boundary(text, edge) {
+        return edge;
     }
-    // LF searches above return ordered scalar boundaries inside this window.
+    let widened = match outward {
+        Direction::Backward => {
+            let limit = text.ceil_char_boundary(edge.saturating_sub(WORD_WINDOW));
+            first_boundary(text, limit..edge, Direction::Backward)
+        }
+        Direction::Forward => {
+            let limit = text.floor_char_boundary(edge.saturating_add(WORD_WINDOW).min(text.len()));
+            first_boundary(text, edge..limit, Direction::Forward)
+        }
+    };
+    widened
+        .or_else(|| match outward {
+            Direction::Backward => first_boundary(text, edge..inner, Direction::Forward),
+            Direction::Forward => first_boundary(text, inner..edge, Direction::Backward),
+        })
+        .unwrap_or(inner)
+}
+
+/// The first grapheme boundary of `text` among the scalar boundaries of `span`
+/// (both ends included), walking in `direction`. `span`'s ends are scalar boundaries
+/// with `start <= end`. One boundary test per scalar, each constant time except in
+/// regional-indicator runs.
+fn first_boundary(text: &str, span: Range<usize>, direction: Direction) -> Option<usize> {
+    debug_assert!(span.start <= span.end);
+    // Callers pass ordered scalar boundaries of `text`.
     #[allow(clippy::indexing_slicing)]
-    let segment = &window[start..end];
-    let target = local - start;
-    let range = words::segments(segment)
-        .find(|range| range.contains(&target) || (target == segment.len() && range.end == target))
-        .unwrap_or(target..target);
-    ByteOffset(window_start + start + range.start)..ByteOffset(window_start + start + range.end)
+    let slice = &text[span.clone()];
+    let starts = slice.char_indices().map(|(index, _)| span.start + index);
+    let boundary = |position: &usize| is_grapheme_boundary(text, *position);
+    match direction {
+        Direction::Forward => starts.chain(std::iter::once(span.end)).find(boundary),
+        Direction::Backward => std::iter::once(span.end).chain(starts.rev()).find(boundary),
+    }
+}
+
+/// Whether `offset`, a scalar boundary of `text`, is an extended grapheme boundary.
+fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
+    grapheme_query(GraphemeCursor::new(offset, text.len(), true).is_boundary(text, 0))
 }
 
 /// The LF-delimited paragraph at `offset`, including its trailing LF when present.
@@ -1401,7 +1472,63 @@ mod tests;
 
 #[cfg(test)]
 mod selection_unit_tests {
-    use super::{ByteOffset, paragraph_at, word_at};
+    use super::{ByteOffset, grapheme_range, paragraph_at, word_at};
+
+    /// The word at `offset` (a grapheme boundary), checked to have cluster-edge
+    /// endpoints around `offset`.
+    fn word_on_cluster_edges(text: &str, offset: usize) -> std::ops::Range<usize> {
+        let range = word_at(text, ByteOffset(offset));
+        for endpoint in [range.start, range.end] {
+            assert!(
+                grapheme_range(text, endpoint).is_empty() && text.is_char_boundary(endpoint.0),
+                "{range:?} splits a cluster at {endpoint:?}"
+            );
+        }
+        assert!(range.start.0 <= offset && offset <= range.end.0);
+        range.start.0..range.end.0
+    }
+
+    #[test]
+    fn words_widen_to_crlf_and_combining_clusters() {
+        assert_eq!(word_on_cluster_edges("a\r\nb", 1), 1..3);
+        assert_eq!(word_on_cluster_edges("a\r\nb", 3), 3..4);
+        assert_eq!(
+            word_at("a\r\nb", ByteOffset(2)),
+            ByteOffset(1)..ByteOffset(3)
+        );
+        assert_eq!(word_on_cluster_edges("a:\u{301}b", 1), 1..4);
+        assert_eq!(word_on_cluster_edges("a:\u{301}b", 0), 0..1);
+        assert_eq!(word_on_cluster_edges("a:\u{301}b", 4), 4..5);
+        for offset in [0, 1, 3, 5, 8] {
+            word_on_cluster_edges("x\r\n\r\n:\u{301}", offset);
+        }
+    }
+
+    #[test]
+    fn window_cuts_widen_within_bound_and_narrow_past_it() {
+        // The cut lands 106 bytes before the cluster ends: widened to its end.
+        let near = format!("{}b{}", "a".repeat(4000), "\u{301}".repeat(100));
+        assert_eq!(word_on_cluster_edges(&near, 0), 0..near.len());
+        // The cluster runs on far past the extra bound: narrowed to its start.
+        let far = format!("{}b{}", "a".repeat(4000), "\u{301}".repeat(6000));
+        assert_eq!(word_on_cluster_edges(&far, 0), 0..4000);
+        // One cluster longer than both bounds collapses onto the offset.
+        let long = format!("a{}", "\u{301}".repeat(5000));
+        assert_eq!(word_on_cluster_edges(&long, 0), 0..0);
+        assert_eq!(
+            word_on_cluster_edges(&long, long.len()),
+            long.len()..long.len()
+        );
+        // A cut start widens backward the same way: EOF of a 6001-byte cluster.
+        let tail = format!("b{}", "\u{301}".repeat(3000));
+        assert_eq!(word_on_cluster_edges(&tail, tail.len()), 0..tail.len());
+        // Leading marks at a window cut segment apart from the letters after them.
+        let split = format!("b{}{}", "\u{301}".repeat(3000), "a".repeat(1000));
+        assert_eq!(
+            word_on_cluster_edges(&split, split.len()),
+            6001..split.len()
+        );
+    }
 
     #[test]
     fn words_keep_spaces_punctuation_and_split_colons() {

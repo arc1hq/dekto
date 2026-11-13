@@ -551,3 +551,62 @@ fn right_to_left_selection_paints_without_panicking() -> TestResult {
     assert_eq!(partial.drawn, partial.expected);
     Ok(())
 }
+
+#[test]
+fn ordinary_wrapped_text_selects_at_fractional_scale() -> TestResult {
+    let mut harness = Harness::new(
+        Some(1.25),
+        rooted(
+            "abcdef\ng",
+            Style {
+                width: Some(points(1.0)),
+                ..Style::default()
+            },
+        ),
+    )?;
+    harness.select_all()?;
+    let frame = harness.frame()?;
+    assert_eq!(frame.range, 0..8);
+    assert_eq!(frame.drawn, frame.expected);
+    Ok(())
+}
+
+/// Whole selections of wrapped and hard-broken text at every common display scale,
+/// several leaf widths and fractional line heights paint, draw what SEL-S2 computes and
+/// draw rows that never overlap.
+#[test]
+fn whole_selections_tile_rows_at_every_scale_and_width() -> TestResult {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        for width in [1.0, 7.3, 33.0, 61.7] {
+            for line_height in [None, Some(16.8), Some(13.3)] {
+                let content = "alpha beta gamma\nd\n\nepsilon zeta";
+                let mut harness = Harness::new(
+                    Some(scale),
+                    rooted(
+                        content,
+                        Style {
+                            width: Some(points(width)),
+                            line_height: line_height.map(number),
+                            ..Style::default()
+                        },
+                    ),
+                )?;
+                harness.select_all()?;
+                let frame = harness.frame()?;
+                let case = format!("scale {scale} width {width} line height {line_height:?}");
+                assert_eq!(frame.range, 0..content.len(), "{case}");
+                assert_eq!(frame.drawn, frame.expected, "{case}");
+                assert!(frame.drawn.len() > 4, "{case}");
+                assert!(
+                    frame
+                        .drawn
+                        .windows(2)
+                        .all(|pair| matches!(pair, [above, below] if above.top() < below.top())),
+                    "{case}: {:?}",
+                    frame.drawn
+                );
+            }
+        }
+    }
+    Ok(())
+}

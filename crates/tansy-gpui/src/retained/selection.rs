@@ -193,6 +193,16 @@ impl TextSelection {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
 
+    /// Whether both endpoints are grapheme boundaries of the owner's whole flattened
+    /// content: hits and units guarantee it, and Copy relies on it. Constant time per
+    /// endpoint that holds, so cheap enough for a debug check on every update.
+    fn on_cluster_edges(&self) -> bool {
+        [self.anchor, self.head].into_iter().all(|endpoint| {
+            editing::grapheme_range(&self.content, ByteOffset(endpoint)).is_empty()
+                && self.content.is_char_boundary(endpoint)
+        })
+    }
+
     /// Moves the head to `boundary`, by grapheme or keeping the origin word or
     /// paragraph whole. Returns whether the selected range changed.
     fn extend_to(&mut self, boundary: usize) -> bool {
@@ -210,6 +220,7 @@ impl TextSelection {
                 }
             }
         }
+        debug_assert!(self.on_cluster_edges());
         previous != self.range()
     }
 
@@ -343,14 +354,17 @@ impl Renderer {
             self.clear_text_selection();
             return;
         };
-        let Some(boundary) = geometry.hit.closest_boundary(geometry.bounds, position) else {
+        let Some(boundaries) = geometry.hit.pointer_boundaries(geometry.bounds, position) else {
             return;
         };
         if shift
             && let Some(selection) = &mut self.text_selection
             && selection.owner == owner
         {
-            selection.head = boundary;
+            // The kept anchor becomes the gesture's origin, so the drag this press
+            // starts extends from it and a move that stays put changes nothing.
+            selection.origin = selection.anchor..selection.anchor;
+            selection.extend_to(boundaries.nearest);
             selection.dragging = true;
             selection.geometry = geometry;
             return;
@@ -361,13 +375,15 @@ impl Renderer {
         else {
             unreachable!("selection owner was resolved to a paragraph slot");
         };
-        let unit = match clicks {
-            0 | 1 => Unit::Grapheme,
-            2 => Unit::Word,
-            _ => Unit::Paragraph,
+        // A double click picks the word whose glyph is under the pointer; characters
+        // and paragraphs start at the nearest boundary.
+        let (unit, boundary) = match clicks {
+            0 | 1 => (Unit::Grapheme, boundaries.nearest),
+            2 => (Unit::Word, boundaries.under),
+            _ => (Unit::Paragraph, boundaries.nearest),
         };
         let origin = unit.range(&content, boundary);
-        self.text_selection = Some(Box::new(TextSelection {
+        let selection = Box::new(TextSelection {
             owner,
             anchor: origin.start,
             head: origin.end,
@@ -382,7 +398,9 @@ impl Renderer {
             drawn: None,
             #[cfg(test)]
             autoscroll_steps: 0,
-        }));
+        });
+        debug_assert!(selection.on_cluster_edges());
+        self.text_selection = Some(selection);
     }
 
     /// Extends a captured gesture against the owner's latest painted geometry, which

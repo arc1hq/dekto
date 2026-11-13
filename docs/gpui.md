@@ -2948,3 +2948,36 @@ not traced them. The test asserts that the cost is constant and at most 16, not 
 a select-all of a 1 MiB, 20,000-row paragraph against none; Cmd+C of that selection;
 a drag step over a 100,000-line paragraph; and a double click in a 1 MiB line with no
 spaces.
+
+## Selectable Text review fixes (SEL-FIX)
+
+Rows: one expression, `row_top(line_top, line_height, row) = line_top + line_height * row`,
+places every wrapped row and hard line in selection fragments, selection hits and the
+paragraph's paint loop. With `row` equal to the row count it is bit-identical to adding
+GPUI's `WrappedLineLayout::size` height, so a hard line starts exactly where the last row
+of the previous one ends. A fragment spans `row_top(row)..row_top(row + 1)`, with its
+height reduced by one unit in the last place when `top + height` would round above the
+next top. Fragments therefore never overlap at any display scale; before, rows
+accumulated by addition while hard lines advanced by multiplication, and at 1.25x a
+16.8pt row overlapped the next hard line by 8e-6pt and tripped the cache's debug check.
+A selection hit picks the row by division, corrected by one against `row_top`, and asks
+GPUI for the glyph at that row's centre. GPUI's own glyph rows still accumulate by
+addition; glyphs are snapped to device pixels, so that difference is not visible.
+
+Grapheme endpoints: selection endpoints are boundaries of the owner's whole flattened
+content. `TextHit::pointer_boundaries` (behind `closest_boundary`) maps the end of a hard
+line ending in CR to before the CR, since CR LF is one cluster and hard lines exclude the
+LF. `editing::word_at` checks both ends of its unit. An end inside a cluster (a CR LF
+split at the LF, the colon split before a combining mark, a 4 KiB window cut) widens to
+the cluster edge within another 4 KiB, else narrows towards the offset; a unit inside
+one longer cluster collapses to the offset. Each boundary test is constant time except
+for regional-indicator parity, so the word lookup stays bounded. `TextSelection` debug
+checks the invariant whenever a press or move sets endpoints.
+
+Shift-click keeps the anchor and keeps the unit, as SEL-S3 said, and now also makes the
+anchor the gesture's origin and applies the unit at the press: after a double-click,
+Shift-click extends by words from the kept anchor, and a move that stays put changes
+nothing. Double-click picks the word whose glyph contains the pointer (the cluster
+start left of the nearest boundary when the pointer is left of it), so the right half of
+a word's last letter selects that word. Single-click and character drags keep the
+nearest boundary; past a row's end the word lookup uses the row end as before.

@@ -474,3 +474,95 @@ fn selectable_cursor_tracks_reset_and_explicit_cursor_wins() -> TestResult {
     assert_eq!(cursor(&mut harness), tansy_core::Cursor::Pointer);
     Ok(())
 }
+
+/// Whether `offset` is a grapheme boundary of `content`.
+fn on_cluster_edge(content: &str, offset: usize) -> bool {
+    tansy_core::editing::grapheme_range(content, tansy_core::editing::ByteOffset(offset)).is_empty()
+}
+
+#[test]
+fn crlf_drags_words_and_select_all_keep_content_cluster_edges() -> TestResult {
+    let mut harness = Harness::new(false, false, false)?;
+    harness.commit(vec![Op::Text {
+        id: id(RAW),
+        text: "a\r\nb".into(),
+    }])?;
+    let content = "a\r\nbbeta";
+    let start = harness.point(OWNER, 0.0)?;
+    let end = harness.point(OWNER, 400.0)?;
+    harness.down(start, 1, false);
+    harness.drag(end, true);
+    let (_, range, _) = harness.selection().ok_or("missing selection")?;
+    assert_eq!(range, 0..1);
+    harness.down(end, 2, false);
+    let (_, range, text) = harness.selection().ok_or("missing selection")?;
+    assert!(on_cluster_edge(content, range.start) && on_cluster_edge(content, range.end));
+    assert_eq!(text, "\r\n");
+    harness.down(start, 1, false);
+    harness.down(end, 1, true);
+    assert_eq!(harness.selected(), "a");
+    let below = point(end.x, end.y + px(20.0));
+    harness.drag(below, true);
+    assert_eq!(harness.selected(), "a\r\nbbeta");
+    Ok(())
+}
+
+#[test]
+fn shift_click_after_a_word_drags_from_the_kept_anchor() -> TestResult {
+    let mut harness = Harness::new(false, false, false)?;
+    let start = harness.point(OWNER, 0.0)?;
+    let end = harness.point(OWNER, 400.0)?;
+    harness.down(end, 2, false);
+    assert_eq!(harness.selected(), "beta");
+    harness.down(start, 1, true);
+    assert_eq!(harness.selected(), "alpha ");
+    harness.drag(start, true);
+    assert_eq!(harness.selected(), "alpha ");
+    harness.drag(end, true);
+    assert_eq!(harness.selected(), "beta");
+    // The same for a paragraph unit, in the second paragraph.
+    let first = harness.point(SECOND, 0.0)?;
+    let below = point(first.x, first.y + px(20.0));
+    harness.down(below, 3, false);
+    assert_eq!(harness.selected(), "delta");
+    harness.down(first, 1, true);
+    assert_eq!(harness.selected(), "gamma\n");
+    harness.drag(first, true);
+    assert_eq!(harness.selected(), "gamma\n");
+    assert!(harness.events.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn double_click_selects_the_word_under_the_pointer() -> TestResult {
+    let mut harness = Harness::new(false, false, false)?;
+    let painted = harness
+        .cx
+        .update(|_, cx| harness.entity.read(cx).renderer.painted_lines(id(OWNER)))
+        .ok_or("missing painted lines")?;
+    let line = painted.lines.first().ok_or("missing line")?;
+    let x = |index: usize| painted.bounds.left() + line.unwrapped_layout.x_for_index(index);
+    let at = |from: gpui::Pixels, to: gpui::Pixels, fraction: f32| {
+        point(
+            from + (to - from) * fraction,
+            painted.bounds.top() + px(5.0),
+        )
+    };
+    // Either half of the last letter of "alpha" selects "alpha".
+    for fraction in [0.25, 0.75, 0.95] {
+        harness.down(at(x(4), x(5), fraction), 2, false);
+        assert_eq!(harness.selected(), "alpha", "fraction {fraction}");
+    }
+    // Either half of the space selects the space; the first letter of "beta" selects it.
+    for fraction in [0.1, 0.9] {
+        harness.down(at(x(5), x(6), fraction), 2, false);
+        assert_eq!(harness.selected(), " ", "fraction {fraction}");
+    }
+    harness.down(at(x(6), x(7), 0.2), 2, false);
+    assert_eq!(harness.selected(), "beta");
+    // Character presses still go to the nearest boundary.
+    harness.down(at(x(4), x(5), 0.75), 1, false);
+    assert_eq!(harness.selection().map(|(_, range, _)| range), Some(5..5));
+    assert!(harness.events.borrow().is_empty());
+    Ok(())
+}

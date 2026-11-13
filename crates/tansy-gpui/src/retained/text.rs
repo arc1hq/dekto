@@ -160,6 +160,68 @@ struct LineTop {
     start: usize,
 }
 
+/// What a selection press resolves under the pointer, as byte offsets into the whole
+/// flattened content; both are grapheme boundaries of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PointerBoundaries {
+    /// The nearest boundary, for carets and character drags.
+    pub(super) nearest: usize,
+    /// The start of the cluster whose glyphs contain the pointer, for word lookup;
+    /// `nearest` when the pointer is past the row's glyphs.
+    pub(super) under: usize,
+}
+
+impl PointerBoundaries {
+    fn at(offset: usize) -> Self {
+        Self {
+            nearest: offset,
+            under: offset,
+        }
+    }
+}
+
+/// The top of wrapped row `row` of a hard line whose first row is at `line_top`.
+/// Selection fragments, selection hits and paint all place rows and hard lines with
+/// this one expression, so a row's bottom is exactly the next row's top at every scale.
+/// It is monotonic in `row`, and with `row` equal to the line's row count it is
+/// bit-identical to adding GPUI's `WrappedLineLayout::size` height.
+fn row_top(line_top: Pixels, line_height: Pixels, row: usize) -> Pixels {
+    line_top + line_height * row
+}
+
+/// The top of the hard line after `line`.
+fn next_line_top(line_top: Pixels, line: &WrappedLineLayout, line_height: Pixels) -> Pixels {
+    row_top(line_top, line_height, line.wrap_boundaries().len() + 1)
+}
+
+/// The wrapped row of `line` (first row at `line_top`) holding `y`, which lies in the
+/// line: the row `r` with `row_top(r) <= y < row_top(r + 1)`, from a division that
+/// rounding can leave one row off, corrected against `row_top` itself.
+fn row_at(line_top: Pixels, line_height: Pixels, line: &WrappedLineLayout, y: Pixels) -> usize {
+    let last = line.wrap_boundaries().len();
+    // y is finite and at or below the line top; truncation of a nonnegative is a floor.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let mut row = (((y - line_top) / line_height).max(0.0) as usize).min(last);
+    if row > 0 && row_top(line_top, line_height, row) > y {
+        row -= 1;
+    } else if row < last && row_top(line_top, line_height, row + 1) <= y {
+        row += 1;
+    }
+    row
+}
+
+/// A fragment spanning `left..right` horizontally and `top..bottom` vertically whose
+/// `bottom()` never exceeds `bottom`: `top + (bottom - top)` can round one unit in the
+/// last place above `bottom`, which would overlap the next row's fragment.
+fn fragment(left: Pixels, right: Pixels, top: Pixels, bottom: Pixels) -> Bounds<Pixels> {
+    let mut height = bottom - top;
+    if top + height > bottom {
+        height = px(f32::from(height).next_down());
+    }
+    debug_assert!(top + height <= bottom);
+    Bounds::new(gpui::point(left, top), gpui::size(right - left, height))
+}
+
 impl TextHit {
     /// The innermost pressable span under `position`, else the paragraph if pressable.
     /// `bounds` are the text leaf's painted bounds.
@@ -196,14 +258,29 @@ impl TextHit {
             .and_then(|index| self.targets.hover.at(index))
     }
 
-    /// Nearest grapheme boundary, clamped to row ends and paragraph ends. Non-finite
-    /// points have no result. The first query indexes hard lines; later queries use
-    /// O(log hard lines) lookup plus GPUI's glyph search in the chosen hard line.
+    /// Nearest grapheme boundary of the whole content, clamped to row ends and
+    /// paragraph ends. Non-finite points have no result. See `pointer_boundaries`.
     pub(super) fn closest_boundary(
         &self,
         bounds: Bounds<Pixels>,
         position: Point<Pixels>,
     ) -> Option<usize> {
+        self.pointer_boundaries(bounds, position)
+            .map(|boundaries| boundaries.nearest)
+    }
+
+    /// The nearest grapheme boundary under `position` and the start of the cluster
+    /// whose glyphs contain it. Both are boundaries of the whole flattened content, not
+    /// only of the hard line: a CR before the content's LF ends its row at the CR,
+    /// since CR LF is one cluster. Rows are found with `row_top`, as selection
+    /// fragments and paint place them. The first query indexes hard lines; later
+    /// queries use O(log hard lines) lookup plus GPUI's glyph search in the chosen
+    /// hard line.
+    pub(super) fn pointer_boundaries(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) -> Option<PointerBoundaries> {
         if !f32::from(position.x).is_finite()
             || !f32::from(position.y).is_finite()
             || self.line_height <= Pixels::ZERO
@@ -211,8 +288,9 @@ impl TextHit {
             return None;
         }
         let local = position - bounds.origin;
+        let paragraph_end = PointerBoundaries::at(self.content.len());
         if local.y < Pixels::ZERO {
-            return Some(0);
+            return Some(PointerBoundaries::at(0));
         }
         let tops = self.line_tops.get_or_init(|| {
             let mut top = Pixels::ZERO;
@@ -221,7 +299,7 @@ impl TextHit {
                 .iter()
                 .map(|line| {
                     let entry = LineTop { top, start };
-                    top += line.size(self.line_height).height;
+                    top = next_line_top(top, line, self.line_height);
                     start += line.len() + 1;
                     entry
                 })
@@ -231,27 +309,20 @@ impl TextHit {
             .partition_point(|entry| entry.top <= local.y)
             .saturating_sub(1);
         let Some((entry, line)) = tops.get(index).zip(self.lines.get(index)) else {
-            return Some(0);
+            return Some(PointerBoundaries::at(0));
         };
-        let y = local.y - entry.top;
-        if y >= line.size(self.line_height).height {
-            return Some(self.content.len());
+        if local.y >= next_line_top(entry.top, line, self.line_height) {
+            return Some(paragraph_end);
         }
-        // y is finite, nonnegative and below the hard line's bounded row count.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let row = (y / self.line_height) as usize;
+        let row = row_at(entry.top, self.line_height, line, local.y);
         let row_range = wrapped_row(line, row);
-        let x = local.x - row_shift(line, row, bounds.size.width, self.align)
-            + line.unwrapped_layout.x_for_index(row_range.start);
+        let shift = row_shift(line, row, bounds.size.width, self.align);
+        let x = local.x - shift + line.unwrapped_layout.x_for_index(row_range.start);
         let source = self.content.get(entry.start..entry.start + line.len())?;
+        // The row's centre keeps GPUI's own row choice equal to `row`.
+        let centre = self.line_height * row + self.line_height / 2.0;
         let estimate = line
-            .closest_index_for_position(
-                gpui::point(
-                    local.x - row_shift(line, row, bounds.size.width, self.align),
-                    y,
-                ),
-                self.line_height,
-            )
+            .closest_index_for_position(gpui::point(local.x - shift, centre), self.line_height)
             .unwrap_or_else(|edge| edge)
             .clamp(row_range.start, row_range.end);
         let cluster = editing::grapheme_range(source, ByteOffset(estimate));
@@ -268,17 +339,45 @@ impl TextHit {
                     .end
                     .0
             });
-        let distance = |offset| (line.unwrapped_layout.x_for_index(offset) - x).abs();
-        let best = [cluster.start.0, cluster.end.0, previous, next]
+        let x_of = |offset| line.unwrapped_layout.x_for_index(offset);
+        let candidates = [previous, cluster.start.0, cluster.end.0, next];
+        let in_row = |offset: &usize| row_range.start <= *offset && *offset <= row_range.end;
+        let best = candidates
             .into_iter()
-            .filter(|offset| row_range.start <= *offset && *offset <= row_range.end)
+            .filter(in_row)
             .min_by(|left, right| {
-                distance(*left)
-                    .partial_cmp(&distance(*right))
+                (x_of(*left) - x)
+                    .abs()
+                    .partial_cmp(&(x_of(*right) - x).abs())
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then(left.cmp(right))
             })?;
-        Some(entry.start + best)
+        // Left of the nearest boundary, the glyph under the pointer ends there.
+        let under = if x < x_of(best) {
+            candidates
+                .into_iter()
+                .filter(|offset| in_row(offset) && *offset < best)
+                .max()
+                .unwrap_or(best)
+        } else {
+            best
+        };
+        // Hard lines exclude their LF, so the end of a line ending in CR is the one
+        // hard-line boundary inside a cluster of the whole content.
+        let global = |offset: usize| {
+            if offset == line.len()
+                && source.ends_with('\r')
+                && entry.start + offset < self.content.len()
+            {
+                entry.start + offset - 1
+            } else {
+                entry.start + offset
+            }
+        };
+        Some(PointerBoundaries {
+            nearest: global(best),
+            under: global(under),
+        })
     }
 
     /// Selection fragments of `selected` for a leaf `width` wide, from exactly the lines,
@@ -306,7 +405,7 @@ impl TextHit {
         let mut line_origin = bounds.origin;
         let mut line_start = 0;
         for line in &self.lines {
-            let line_bottom = line_origin.y + line.size(self.line_height).height;
+            let line_bottom = next_line_top(line_origin.y, line, self.line_height);
             if position.y > line_bottom {
                 line_origin.y = line_bottom;
                 line_start += line.len() + 1;
@@ -374,10 +473,10 @@ fn wrapped_row(line: &WrappedLineLayout, row: usize) -> Range<usize> {
     row.checked_sub(1).and_then(boundary).unwrap_or(0)..boundary(row).unwrap_or(line.len())
 }
 
-/// Selection fragments in leaf-local coordinates, in y order, written into
-/// `rectangles` (cleared first, capacity reused). Hard-line tops accumulate exactly as
-/// `ParagraphState::paint` advances its line origin, and rows step by the same snapped
-/// line height as GPUI's row painter. Continuing selections fill to the leaf's right
+/// Selection fragments in leaf-local coordinates, in y order and disjoint in y, written
+/// into `rectangles` (cleared first, capacity reused). Rows and hard lines are placed
+/// by `row_top`, exactly as `ParagraphState::paint` advances its line origin and as
+/// selection hits find rows, and each fragment ends where the next row begins. Continuing selections fill to the leaf's right
 /// edge, including selected LF on empty hard lines. Hard lines before the range cost
 /// one addition each and the walk stops at the range end; inside it the cost is
 /// O(glyphs + wrap rows), with at most two full glyph lookups per hard line.
@@ -400,7 +499,7 @@ pub(super) fn selection_rects_into(
             break;
         }
         if selected.start > line_start + line.len() {
-            line_top += line.size(line_height).height;
+            line_top = next_line_top(line_top, line, line_height);
             line_start += line.len() + 1;
             continue;
         }
@@ -408,7 +507,6 @@ pub(super) fn selection_rects_into(
         let local_end = selected.end.saturating_sub(line_start).min(line.len());
         let start_x = line.unwrapped_layout.x_for_index(local_start);
         let end_x = line.unwrapped_layout.x_for_index(local_end);
-        let mut top = line_top;
         for row in 0..=line.wrap_boundaries().len() {
             let range = wrapped_row(line, row);
             let start = line_start + range.start;
@@ -438,15 +536,16 @@ pub(super) fn selection_rects_into(
                     end_x - row_x + shift
                 };
                 if right > left {
-                    rectangles.push(Bounds::new(
-                        gpui::point(left, top),
-                        gpui::size(right - left, line_height),
+                    rectangles.push(fragment(
+                        left,
+                        right,
+                        row_top(line_top, line_height, row),
+                        row_top(line_top, line_height, row + 1),
                     ));
                 }
             }
-            top += line_height;
         }
-        line_top += line.size(line_height).height;
+        line_top = next_line_top(line_top, line, line_height);
         line_start += line.len() + 1;
     }
 }
@@ -836,7 +935,7 @@ impl ParagraphState {
         for line in &shaped.lines {
             // GPUI's text element logs and skips lines whose glyphs cannot be rasterized.
             let _ = line.paint(origin, line_height, align, Some(bounds), window, cx);
-            origin.y += line.size(line_height).height;
+            origin.y = next_line_top(origin.y, line, line_height);
         }
     }
 
@@ -1058,6 +1157,109 @@ mod selection_geometry_tests {
         assert_eq!(query(&geometry, f32::NAN, 0.0), None);
         assert_eq!(query(&geometry, 0.0, f32::INFINITY), None);
         assert_eq!(query(&hit("", &[], TextAlign::Center), 20.0, 1.0), Some(0));
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)] // A missing finite hit must fail this test.
+    fn crlf_row_ends_and_glyphs_under_the_pointer_are_content_boundaries() {
+        let geometry = hit("a\r\nb", &[], TextAlign::Left);
+        for x in [-5.0, 4.0, 6.0, 14.0, 16.0, 200.0] {
+            let offset = query(&geometry, x, 1.0).unwrap();
+            let cluster = editing::grapheme_range(&geometry.content, ByteOffset(offset));
+            assert_eq!(cluster.start, cluster.end, "x {x} gave {offset}");
+        }
+        assert_eq!(query(&geometry, 200.0, 1.0), Some(1));
+        assert_eq!(query(&geometry, 200.0, 21.0), Some(4));
+        let words = hit("abcd ef", &[], TextAlign::Left);
+        let under = |x: f32| {
+            let position = bounds().origin + point(px(x), px(1.0));
+            let found = words.pointer_boundaries(bounds(), position).unwrap();
+            (found.nearest, found.under)
+        };
+        assert_eq!(under(34.0), (3, 3));
+        assert_eq!(under(36.0), (4, 3));
+        assert_eq!(under(-10.0), (0, 0));
+        assert_eq!(under(200.0), (7, 7));
+    }
+
+    /// At every scale and line height, fragments of a full selection tile the rows
+    /// without overlap, a row's bottom is the next row's top, and a selection hit at a
+    /// fragment's exact top resolves to that fragment's row.
+    #[test]
+    #[allow(clippy::unwrap_used)] // A missing finite hit must fail this test.
+    fn fractional_rows_tile_and_hits_agree_at_every_scale_and_width() {
+        let origin = Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(1.0e4)));
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for logical in [16.8_f32, 19.2, 13.3, 21.7] {
+                let metrics = Metrics {
+                    font_size: px(16.0),
+                    line_height: px(logical),
+                };
+                let line_height = metrics.snapped_line_height(scale);
+                for wraps in [0_usize, 1, 3, 5, 9] {
+                    let wrap_at: Vec<usize> = (1..=wraps).collect();
+                    let source = "abcdefghij\nabcdefghij\nab";
+                    let mut geometry = hit(source, &[], TextAlign::Left);
+                    geometry.line_height = line_height;
+                    geometry.lines = vec![
+                        line("abcdefghij", &wrap_at),
+                        line("abcdefghij", &wrap_at),
+                        line("ab", &[]),
+                    ];
+                    let starts: Vec<usize> = [0, 11]
+                        .into_iter()
+                        .flat_map(|line_start| {
+                            std::iter::once(0)
+                                .chain(1..=wraps)
+                                .map(move |row| line_start + row)
+                        })
+                        .chain([22])
+                        .collect();
+                    for width in [1.0_f32, 37.5, 100.0] {
+                        let rects = selection_rects(
+                            &geometry.lines,
+                            line_height,
+                            TextAlign::Left,
+                            px(width),
+                            0..source.len(),
+                        );
+                        let case =
+                            format!("scale {scale} height {logical} wraps {wraps} width {width}");
+                        assert_eq!(rects.len(), starts.len(), "{case}");
+                        assert!(
+                            rects
+                                .windows(2)
+                                .all(|pair| matches!(pair, [above, below] if above.bottom() <= below.top())),
+                            "{case}: {rects:?}"
+                        );
+                        for (rect, start) in rects.iter().zip(&starts) {
+                            let position = point(px(-50.0), rect.top());
+                            assert_eq!(
+                                geometry.closest_boundary(origin, position),
+                                Some(*start),
+                                "{case}: row at {rect:?}"
+                            );
+                        }
+                        let last = rects.last().unwrap();
+                        let below = point(px(-50.0), last.top() + line_height);
+                        assert_eq!(geometry.closest_boundary(origin, below), Some(source.len()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_rows_are_disjoint_at_a_hard_line() {
+        let lines = vec![line("abcdef", &[1, 2, 3, 4, 5]), line("g", &[])];
+        let rectangles = selection_rects(&lines, px(16.8), TextAlign::Left, px(100.0), 0..8);
+        assert_eq!(rectangles.len(), 7);
+        assert!(
+            rectangles
+                .windows(2)
+                .all(|pair| matches!(pair, [above, below] if above.bottom() <= below.top())),
+            "{rectangles:?}"
+        );
     }
 
     fn rect(left: f32, top: f32, width: f32) -> Bounds<Pixels> {
