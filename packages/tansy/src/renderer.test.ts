@@ -3026,18 +3026,18 @@ scenario("drag-drop-api", (runtime) => {
     kind: "reorder",
     row,
     from: 0,
-    to: 2,
+    to: 1,
     input: "keyboard",
     priority: "discrete",
   });
-  expect(JSON.stringify(runtime.batches.at(-1))).not.toContain("a at 3");
-  runtime.api.dndList(["b", "c", "a"], {
+  expect(JSON.stringify(runtime.batches.at(-1))).not.toContain("a at 2");
+  runtime.api.dndList(["b", "a", "c"], {
     onReorder: () => {},
     getReorderAnnouncement: (item: string, to: number) =>
       `${item} at ${to + 1}`,
   });
   runtime.drain();
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain("a at 3");
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain("a at 2");
 });
 
 test("file-drop callbacks use committed handlers, reset interest, and ignore hidden or unmounted targets", () => {
@@ -3223,17 +3223,17 @@ test("pointer moves and rejected keyboard moves announce nothing; accepted keybo
   expect(JSON.stringify(runtime.batches.at(-1))).not.toContain(
     "Moved to position",
   );
-  runtime.event({ ...event, from: 2, to: 0, input: "keyboard" });
+  runtime.event({ ...event, from: 2, to: 1, input: "keyboard" });
   runtime.api.dndList(["b", "c", "a"], options);
   runtime.drain();
   expect(JSON.stringify(runtime.batches.at(-1))).not.toContain(
     "Moved to position",
   );
-  runtime.event({ ...event, from: 2, to: 0, input: "keyboard" });
-  runtime.api.dndList(["a", "b", "c"], options);
+  runtime.event({ ...event, from: 2, to: 1, input: "keyboard" });
+  runtime.api.dndList(["b", "a", "c"], options);
   runtime.drain();
   expect(JSON.stringify(runtime.batches.at(-1))).toContain(
-    "Moved to position 1 of 3",
+    "Moved to position 2 of 3",
   );
 });
 
@@ -3288,4 +3288,243 @@ test("reorder hints follow the axis and preserve application hints without addin
   });
   expect(declarations?.[1]).not.toHaveProperty("focusable");
   expect(declarations?.[2]).not.toHaveProperty("focusable");
+});
+
+test("review_repeated_keyboard_destination_announces_each_accepted_move", () => {
+  const runtime = realm(script);
+  const options = { onReorder: () => {} };
+  runtime.api.dndList(["a", "b", "c"], options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  const send = (row: number | undefined) =>
+    runtime.event({
+      node: list,
+      kind: "reorder",
+      row: row ?? 0,
+      from: 1,
+      to: 0,
+      input: "keyboard",
+      priority: "discrete",
+    });
+  send(rows[1]);
+  runtime.api.dndList(["b", "a", "c"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Moved to position 1 of 3",
+  );
+  const before = runtime.batches.length;
+  send(rows[0]);
+  runtime.api.dndList(["a", "b", "c"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.slice(before))).toContain(
+    "Moved to position 1 of 3",
+  );
+});
+
+test("review_rejected_keyboard_move_does_not_announce_a_later_prepend", () => {
+  const runtime = realm(script);
+  const options = { onReorder: () => {} };
+  runtime.api.dndList(["a", "b", "c"], options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  runtime.event({
+    node: list,
+    kind: "reorder",
+    row: rows[0] ?? 0,
+    from: 0,
+    to: 1,
+    input: "keyboard",
+    priority: "discrete",
+  });
+  // Handler rejected the move. Later an independent data update prepends a row.
+  const before = runtime.batches.length;
+  runtime.api.dndList(["x", "a", "b", "c"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.slice(before))).not.toContain(
+    "Moved to position",
+  );
+});
+
+test("accepted keyboard moves replace only the status node; pointer and idle commits preserve it", () => {
+  const runtime = realm(script);
+  const options = { onReorder: () => {} };
+  const initial = ["a", "b", "c"];
+  runtime.api.dndList(initial, options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  const status = runtime.batches[0]?.ops.find(
+    (op) =>
+      op.op === "create" &&
+      "view" in op.kind &&
+      op.kind.view.accessibility?.live === "polite",
+  );
+  if (status?.op !== "create") throw new Error("Missing status node");
+  let statusId = status.id;
+  const move = (row: number | undefined, input: "pointer" | "keyboard") => {
+    const beforeEvent = runtime.batches.length;
+    runtime.event({
+      node: list,
+      kind: "reorder",
+      row: row ?? 0,
+      from: 1,
+      to: 0,
+      input,
+      priority: "discrete",
+    });
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(beforeEvent);
+  };
+  for (const [row, data] of [
+    [rows[1], ["b", "a", "c"]],
+    [rows[0], initial],
+  ] as const) {
+    move(row, "keyboard");
+    const before = runtime.batches.length;
+    runtime.api.dndList(data, options);
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(before + 1);
+    const operations = runtime.batches.at(-1)?.ops ?? [];
+    const created = operations.filter((op) => op.op === "create");
+    expect(created).toHaveLength(1);
+    const freshStatus = created[0];
+    if (freshStatus?.op !== "create") throw new Error("Missing fresh status");
+    expect(freshStatus.id).not.toBe(statusId);
+    expect(freshStatus.kind).toEqual({
+      view: {
+        style: { width: { points: 0 }, height: { points: 0 } },
+        accessibility: {
+          live: "polite",
+          value: { text: "Moved to position 1 of 3" },
+        },
+      },
+    });
+    expect(operations.filter((op) => op.op === "destroy")).toEqual([
+      { op: "destroy", id: statusId },
+    ]);
+    expect(operations.filter((op) => op.op === "patch")).toEqual([]);
+    expect(operations).toContainEqual({
+      op: "remove",
+      parent: 0,
+      child: statusId,
+    });
+    expect(operations).toContainEqual({
+      op: "append",
+      parent: 0,
+      child: freshStatus.id,
+    });
+    expect(operations).toHaveLength(6);
+    statusId = freshStatus.id;
+    runtime.api.dndList([...data], options);
+    runtime.drain();
+    expect(runtime.batches).toHaveLength(before + 1);
+  }
+  move(rows[1], "pointer");
+  runtime.api.dndList(["b", "a", "c"], options);
+  runtime.drain();
+  expect(runtime.batches.at(-1)?.ops.map((op) => op.op)).toEqual([
+    "remove",
+    "insert",
+  ]);
+});
+
+test.each([
+  ["swap elsewhere", ["a", "b", "d", "c"]],
+  ["same-count shift", ["x", "a", "b", "c"]],
+])(
+  "a rejected handler drops its pending move on an unrelated %s",
+  (_, nextData) => {
+    const runtime = realm(script);
+    const announcements: string[] = [];
+    const options = {
+      onReorder: () => {},
+      getReorderAnnouncement: (item: string) => {
+        announcements.push(item);
+        return `Moved ${item}`;
+      },
+    };
+    runtime.api.dndList(["a", "b", "c", "d"], options);
+    runtime.drain();
+    const { list, rows } = listDeclaration(runtime);
+    runtime.event({
+      node: list,
+      kind: "reorder",
+      row: rows[1] ?? 0,
+      from: 1,
+      to: 2,
+      input: "keyboard",
+      priority: "discrete",
+    });
+    runtime.drain();
+    const before = runtime.batches.length;
+    runtime.api.dndList(nextData, options);
+    runtime.drain();
+    // Even a later snapshot matching the original swap cannot revive the request.
+    runtime.api.dndList(["a", "c", "b", "d"], options);
+    runtime.drain();
+    expect(announcements).toEqual([]);
+    expect(JSON.stringify(runtime.batches.slice(before))).not.toContain(
+      "Moved",
+    );
+  },
+);
+
+test.each(["pointer", "keyboard"] as const)(
+  "a newer %s request replaces the pending keyboard move",
+  (input) => {
+    const runtime = realm(script);
+    const options = { onReorder: () => {} };
+    runtime.api.dndList(["a", "b", "c", "d"], options);
+    runtime.drain();
+    const { list, rows } = listDeclaration(runtime);
+    runtime.event({
+      node: list,
+      kind: "reorder",
+      row: rows[0] ?? 0,
+      from: 0,
+      to: 1,
+      input: "keyboard",
+      priority: "discrete",
+    });
+    runtime.event({
+      node: list,
+      kind: "reorder",
+      row: rows[2] ?? 0,
+      from: 2,
+      to: 3,
+      input,
+      priority: "discrete",
+    });
+    const before = runtime.batches.length;
+    runtime.api.dndList(["b", "a", "c", "d"], options);
+    runtime.drain();
+    expect(JSON.stringify(runtime.batches.slice(before))).not.toContain(
+      "Moved to position",
+    );
+  },
+);
+
+test.each([
+  ["b", "a"],
+  ["b", "a", "c", "x"],
+])("a keyboard swap with changed count is rejected: %j", (...data) => {
+  const runtime = realm(script);
+  const options = { onReorder: () => {} };
+  runtime.api.dndList(["a", "b", "c"], options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  runtime.event({
+    node: list,
+    kind: "reorder",
+    row: rows[0] ?? 0,
+    from: 0,
+    to: 1,
+    input: "keyboard",
+    priority: "discrete",
+  });
+  const before = runtime.batches.length;
+  runtime.api.dndList(data, options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.slice(before))).not.toContain(
+    "Moved to position",
+  );
 });

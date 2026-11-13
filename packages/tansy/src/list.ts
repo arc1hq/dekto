@@ -533,16 +533,21 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
   const pendingMove = useRef<{
     key: string;
     item: T;
+    from: number;
     to: number;
+    destinationKey: string;
+    count: number;
     source: unknown;
   } | null>(null);
   const spoken = useRef("");
+  const announcementSequence = useRef(0);
   const pending = pendingMove.current;
   const moved =
     pending !== null &&
     pending.source !== props.source.snapshot &&
-    pending.to < props.source.count &&
-    props.source.keyAt(pending.to) === pending.key;
+    pending.count === props.source.count &&
+    props.source.keyAt(pending.to) === pending.key &&
+    props.source.keyAt(pending.from) === pending.destinationKey;
   const announcement = moved
     ? (props.getReorderAnnouncement?.(
         pending.item,
@@ -550,7 +555,10 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
         props.source.count,
       ) ?? `Moved to position ${pending.to + 1} of ${props.source.count}`)
     : spoken.current;
+  // Publish the next key during render, but consume it only when this move commits.
+  const announcementKey = announcementSequence.current + (moved ? 1 : 0);
   useInsertionEffect(() => {
+    announcementSequence.current = announcementKey;
     spoken.current = announcement;
     if (pending !== null && pending.source !== props.source.snapshot)
       pendingMove.current = null;
@@ -649,7 +657,10 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
                     ? {
                         key: props.source.keyAt(info.from),
                         item: info.item,
+                        from: info.from,
                         to: info.to,
+                        destinationKey: props.source.keyAt(info.to),
+                        count: props.source.count,
                         source: props.source.snapshot,
                       }
                     : null;
@@ -663,6 +674,7 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
     ),
     props.onReorder
       ? createElement("View", {
+          key: announcementKey,
           accessibilityLiveRegion: "polite",
           accessibilityValue: { text: announcement },
           style: { width: 0, height: 0 },

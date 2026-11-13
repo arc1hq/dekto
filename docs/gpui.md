@@ -3106,3 +3106,16 @@ handle membership without resolving a path, so a fresh request cannot reuse an
 evicted handle or cache a failure for a not-yet-issued identity. Loaded images use
 the existing image cache and request lifecycle; evicting a handle does not remove
 already decoded pixels. There is no JavaScript file reader or new host function.
+
+## Keyboard reorder announcements (DND-FIX-J)
+
+A keyboard reorder request is accepted only at the next
+changed data snapshot, with the same count and both adjacent keys swapped between
+`from` and `to`; otherwise the request is dropped silently. A newer reorder event
+replaces the pending request. Each accepted keyboard move changes the polite status
+View's React key once, so even identical destination text adds a fresh live node
+with a value, satisfying accesskit_macos 0.26.3's `node_added` announcement predicate
+(`src/event.rs`). The extra commit cost is one zero-size View removed/destroyed and
+one created/appended; row identities stay intact. Pointer moves and idle renders
+preserve the status node, and no per-frame work is added. Actual VoiceOver speech
+still requires the DND-G10 screen check.

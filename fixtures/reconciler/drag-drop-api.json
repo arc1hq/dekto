@@ -240,27 +240,50 @@
       "ops": [
         {
           "op": "remove",
+          "parent": 0,
+          "child": 65548
+        },
+        {
+          "op": "destroy",
+          "id": 65548
+        },
+        {
+          "op": "remove",
           "parent": 65538,
           "child": 65539
         },
         {
-          "op": "append",
+          "op": "insert",
           "parent": 65538,
-          "child": 65539
+          "child": 65539,
+          "before": 65545
         },
         {
-          "op": "patch",
-          "id": 65548,
-          "props": {
-            "accessibility": {
-              "set": {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "view": {
+              "style": {
+                "width": {
+                  "points": 0
+                },
+                "height": {
+                  "points": 0
+                }
+              },
+              "accessibility": {
                 "live": "polite",
                 "value": {
-                  "text": "a at 3"
+                  "text": "a at 2"
                 }
               }
             }
           }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65549
         }
       ]
     }
