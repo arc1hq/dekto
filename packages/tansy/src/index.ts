@@ -1,8 +1,5 @@
 /// <reference path="./reconciler.d.ts" />
 
-export { Clipboard } from "./clipboard.js";
-export { Linking } from "./linking.js";
-export type { HostApiErrorCode } from "./host.js";
 export type { AccessibilityProps } from "./accessibility.js";
 export {
   Alert,
@@ -17,6 +14,7 @@ export {
   type ColorSchemeName,
   useColorScheme,
 } from "./appearance.js";
+export { Clipboard } from "./clipboard.js";
 export {
   ActivityIndicator,
   type ActivityIndicatorProps,
@@ -42,7 +40,8 @@ export type {
   EnvironmentSubscription,
 } from "./environment.js";
 export type { ContextMenuRequestEvent } from "./events.js";
-export type { Fatal, Host } from "./host.js";
+export type { Fatal, Host, HostApiErrorCode } from "./host.js";
+export { Linking } from "./linking.js";
 export {
   List,
   type ListHandle,
@@ -68,6 +67,11 @@ export {
 export { Modal, type ModalProps } from "./modal.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export * from "./protocol.js";
+export {
+  RadioGroup,
+  type RadioGroupItemProps,
+  type RadioGroupProps,
+} from "./radio-group.js";
 export type {
   MultilineTextInputProps,
   PressableProps,
@@ -96,5 +100,11 @@ export {
   type SectionListProps,
   type SectionSeparatorProps,
 } from "./section-list.js";
+export {
+  SegmentedControl,
+  type SegmentedControlChangeEvent,
+  type SegmentedControlProps,
+  type SegmentedControlSegment,
+} from "./segmented-control.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";

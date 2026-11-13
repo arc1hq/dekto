@@ -82,3 +82,10 @@ test("environment facades reach only React at runtime", () => {
       new Set(["react"]),
     );
 });
+
+test("selection components reach only React and the reconciler at runtime", () => {
+  for (const component of ["./segmented-control.ts", "./radio-group.ts"])
+    expect(runtimeDependencies(new URL(component, import.meta.url))).toEqual(
+      new Set(["react", "react-reconciler"]),
+    );
+});
