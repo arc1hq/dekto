@@ -185,3 +185,5 @@ mod app_menu;
 mod app_menu_edit;
 
 mod text_selection;
+
+mod app_menu_js;

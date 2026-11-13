@@ -1,4 +1,4 @@
-//! The native default app menu bar installed for every app (stage 0, no JS API).
+//! The native default menu bar and bounded mapping of validated JS declarations.
 //!
 //! Shortcuts are label-only: every binding carries a context predicate that no Tansy
 //! element ever declares, so GPUI never matches one at key time and key routing stays
@@ -53,8 +53,8 @@ gpui::actions!(
 /// so no binding ever matches at key time.
 pub(crate) const LABEL_CONTEXT: &str = "tansy_menu_label";
 
-/// A menu shortcut that failed to load. Every default shortcut is a compile-time
-/// constant that a test loads, so this is reachable only through a broken build.
+/// A menu shortcut that failed to load. Defaults and the validated declaration grammar
+/// are exhaustively tested, so this indicates a broken internal contract.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MenuError {
     /// The label-only context predicate did not parse.
@@ -95,6 +95,12 @@ pub(crate) trait PlatformEffects {
 
     /// Minimizes the selected window.
     fn minimize(&self, window: &Window);
+
+    /// Applies the retained title and edited indicator without involving JS.
+    fn window_declaration(&self, window: &mut Window, title: &str, edited: bool) {
+        window.set_window_title(title);
+        window.set_window_edited(edited);
+    }
 
     /// Toggles the selected window's zoom.
     fn zoom(&self, window: &Window);
@@ -139,6 +145,14 @@ pub(crate) struct WindowMenu {
 }
 
 impl gpui::Global for WindowMenu {}
+
+/// The sole native window's current event destination, installed when it is created.
+pub(crate) struct CommandTarget {
+    pub(crate) root: tansy_core::NodeId,
+    pub(crate) event: crate::application::EventCallback,
+}
+
+impl gpui::Global for CommandTarget {}
 
 /// One shortcut before loading: its keystrokes and the action it labels.
 pub(crate) struct Shortcut {
@@ -273,6 +287,17 @@ pub(crate) fn install_shortcuts(
     let hide_others = effects.clone();
     cx.on_action(move |_: &HideOthers, cx| hide_others.hide_others(cx));
     cx.on_action(move |_: &ShowAll, cx| effects.show_all(cx));
+    cx.on_action(|action: &MenuCommand, cx| {
+        // The startup bar is installed before the window and its destination exist.
+        if let Some(target) = cx.try_global::<CommandTarget>() {
+            let event = target.event.clone();
+            let root = target.root;
+            event(tansy_core::Event {
+                node: root,
+                kind: tansy_core::EventKind::MenuSelect { item: action.item },
+            });
+        }
+    });
     // The macOS backend reads key equivalents from the keymap while building the bar.
     cx.bind_keys(bindings);
     cx.set_menus(menus(app_name));
@@ -286,6 +311,7 @@ pub(crate) struct Recorded {
     counts: std::cell::Cell<crate::headless::MenuEffects>,
     pub(crate) minimizes: std::cell::Cell<usize>,
     pub(crate) zooms: std::cell::Cell<usize>,
+    pub(crate) window_declarations: std::cell::RefCell<Vec<tansy_core::WindowDeclaration>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -304,6 +330,15 @@ impl Recorded {
 
 #[cfg(any(test, feature = "test-support"))]
 impl PlatformEffects for Recorded {
+    fn window_declaration(&self, _: &mut Window, title: &str, edited: bool) {
+        self.window_declarations
+            .borrow_mut()
+            .push(tansy_core::WindowDeclaration {
+                title: title.into(),
+                edited,
+            });
+    }
+
     fn quit(&self, _: &mut App) {
         self.record(|counts| counts.quit += 1);
     }
@@ -326,5 +361,200 @@ impl PlatformEffects for Recorded {
 
     fn zoom(&self, _: &Window) {
         self.zooms.set(self.zooms.get() + 1);
+    }
+}
+
+/// A validated custom selection; its listener deliberately also accepts stale tokens.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = tansy, no_json)]
+pub(crate) struct MenuCommand {
+    pub(crate) item: tansy_core::MenuItemToken,
+}
+
+/// No listener may be registered for this type: `AppKit` ignores the disabled flag.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = tansy, no_json)]
+pub(crate) struct MenuDisabled {
+    pub(crate) item: tansy_core::MenuItemToken,
+}
+
+/// Converts only the closed, core-validated shortcut grammar to GPUI syntax.
+pub(crate) fn shortcut_keys(shortcut: &tansy_core::MenuShortcut) -> String {
+    use tansy_core::MenuModifier;
+    let mut keys = String::new();
+    for modifier in &shortcut.mods {
+        keys.push_str(match modifier {
+            MenuModifier::Cmd => "cmd-",
+            MenuModifier::Ctrl => "ctrl-",
+            MenuModifier::Alt => "alt-",
+            MenuModifier::Shift => "shift-",
+        });
+    }
+    keys.push_str(&shortcut.key);
+    keys
+}
+
+fn role_item(role: tansy_core::MenuRole, app_name: &str) -> MenuItem {
+    use tansy_core::MenuRole;
+    match role {
+        MenuRole::About => MenuItem::action(format!("About {app_name}"), About),
+        MenuRole::Hide => MenuItem::action(format!("Hide {app_name}"), Hide),
+        MenuRole::HideOthers => MenuItem::action("Hide Others", HideOthers),
+        MenuRole::ShowAll => MenuItem::action("Show All", ShowAll),
+        MenuRole::Quit => MenuItem::action(format!("Quit {app_name}"), Quit),
+        MenuRole::Undo => MenuItem::os_action("Undo", Undo, OsAction::Undo),
+        MenuRole::Redo => MenuItem::os_action("Redo", Redo, OsAction::Redo),
+        MenuRole::Cut => MenuItem::os_action("Cut", Cut, OsAction::Cut),
+        MenuRole::Copy => MenuItem::os_action("Copy", Copy, OsAction::Copy),
+        MenuRole::Paste => MenuItem::os_action("Paste", Paste, OsAction::Paste),
+        MenuRole::SelectAll => MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        MenuRole::Minimize => MenuItem::action("Minimize", Minimize),
+        MenuRole::Zoom => MenuItem::action("Zoom", Zoom),
+        MenuRole::Close => MenuItem::action("Close Window", CloseWindow),
+        MenuRole::Services => MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
+    }
+}
+
+fn map_items(
+    items: &[tansy_core::MenuItem],
+    app_name: &str,
+    shortcuts: &mut Vec<(String, Box<dyn Action>)>,
+) -> Vec<MenuItem> {
+    items
+        .iter()
+        .map(|entry| match entry {
+            tansy_core::MenuItem::Command {
+                item,
+                label,
+                shortcut,
+                checked,
+                disabled,
+            } => {
+                let action: Box<dyn Action> = if *disabled {
+                    Box::new(MenuDisabled { item: *item })
+                } else {
+                    Box::new(MenuCommand { item: *item })
+                };
+                if let Some(shortcut) = shortcut {
+                    shortcuts.push((shortcut_keys(shortcut), action.boxed_clone()));
+                }
+                MenuItem::Action {
+                    name: label.clone().into(),
+                    action,
+                    os_action: None,
+                    checked: *checked,
+                    disabled: *disabled,
+                }
+            }
+            tansy_core::MenuItem::Role { role } => role_item(*role, app_name),
+            tansy_core::MenuItem::Separator { .. } => MenuItem::separator(),
+            tansy_core::MenuItem::Submenu { label, items } => MenuItem::submenu(
+                Menu::new(label.clone()).items(map_items(items, app_name, shortcuts)),
+            ),
+        })
+        .collect()
+}
+
+/// Builds a complete replacement and all bindings before mutating the native bar.
+pub(crate) fn declared_menus(
+    declaration: Option<&tansy_core::MenuBar>,
+    app_name: &str,
+    cx: &App,
+) -> Result<(Vec<Menu>, Vec<KeyBinding>), crate::RenderDiagnostic> {
+    let mut shortcuts = Vec::new();
+    let mut defaults = menus(app_name).into_iter();
+    // These are fixed positions in our own three-menu default, never JS indices.
+    let Some(mut app) = defaults.next() else {
+        unreachable!("default app menu exists")
+    };
+    let Some(edit) = defaults.next() else {
+        unreachable!("default Edit menu exists")
+    };
+    let Some(window) = defaults.next() else {
+        unreachable!("default Window menu exists")
+    };
+    let mapped = if let Some(declaration) = declaration {
+        app.items.splice(
+            1..1,
+            map_items(&declaration.app_items, app_name, &mut shortcuts),
+        );
+        let mut result = vec![app];
+        for menu in &declaration.menus {
+            result.push(match menu {
+                tansy_core::Menu::Standard {
+                    standard: tansy_core::StandardMenu::Edit,
+                } => menus(app_name)
+                    .into_iter()
+                    .nth(1)
+                    .unwrap_or_else(|| unreachable!("default Edit menu exists")),
+                tansy_core::Menu::Standard {
+                    standard: tansy_core::StandardMenu::Window,
+                } => menus(app_name)
+                    .into_iter()
+                    .nth(2)
+                    .unwrap_or_else(|| unreachable!("default Window menu exists")),
+                tansy_core::Menu::Custom { label, items } => {
+                    Menu::new(label.clone()).items(map_items(items, app_name, &mut shortcuts))
+                }
+            });
+        }
+        result
+    } else {
+        vec![app, edit, window]
+    };
+    let mut loaded =
+        bindings(default_shortcuts(), cx).map_err(|_| crate::RenderDiagnostic::MenuShortcut)?;
+    let predicate = KeyBindingContextPredicate::parse(LABEL_CONTEXT)
+        .map_err(|_| crate::RenderDiagnostic::MenuShortcut)?;
+    let predicate = Rc::new(predicate);
+    for (keys, action) in shortcuts {
+        loaded.push(
+            KeyBinding::load(&keys, action, Some(predicate.clone()), false, None, cx)
+                .map_err(|_| crate::RenderDiagnostic::MenuShortcut)?,
+        );
+    }
+    Ok((mapped, loaded))
+}
+
+/// Counts the boxed actions retained by GPUI's macOS menu implementation.
+pub(crate) fn action_count(menus: &[Menu]) -> usize {
+    menus
+        .iter()
+        .map(|menu| {
+            menu.items
+                .iter()
+                .map(|item| match item {
+                    MenuItem::Action { .. } => 1,
+                    MenuItem::Submenu(menu) => action_count(std::slice::from_ref(menu)),
+                    MenuItem::Separator | MenuItem::SystemMenu(_) => 0,
+                })
+                .sum::<usize>()
+        })
+        .sum()
+}
+
+/// One surface owns one native menu budget and one trailing timer.
+pub(crate) struct RebuildBudget {
+    pub(crate) last: Option<std::time::Instant>,
+    pub(crate) rebuilt: usize,
+    pub(crate) exhausted: bool,
+}
+
+impl Default for RebuildBudget {
+    fn default() -> Self {
+        Self {
+            last: None,
+            rebuilt: action_count(&menus("")),
+            exhausted: false,
+        }
+    }
+}
+
+impl RebuildBudget {
+    pub(crate) const INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+    pub(crate) const CAP: usize = 2_000_000;
+
+    pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
+        self.last.map(|last| last + Self::INTERVAL)
     }
 }

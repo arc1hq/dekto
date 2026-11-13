@@ -1643,7 +1643,10 @@ impl Renderer {
             })
             .collect();
         // Stable, so each list keeps its queue order; map iteration order is arbitrary.
-        diagnostics.sort_by_key(|crate::RenderDiagnostic::InvalidExtent { list, .. }| *list);
+        diagnostics.sort_by_key(|diagnostic| match diagnostic {
+            crate::RenderDiagnostic::InvalidExtent { list, .. } => Some(*list),
+            crate::RenderDiagnostic::MenuBudget | crate::RenderDiagnostic::MenuShortcut => None,
+        });
         diagnostics
     }
 

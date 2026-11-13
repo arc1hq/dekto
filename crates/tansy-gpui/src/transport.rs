@@ -56,11 +56,18 @@ pub type Alert = Box<dyn Fn(AlertRequestId, Result<AlertResult, AlertServiceErro
 /// A nonfatal rendering problem found natively while drawing accepted content.
 ///
 /// Diagnostics never reject a commit and never stop the session: the renderer has
-/// already recovered when one is delivered. Each is reported at most once per row and
-/// measurement signature (width, scale and inherited text metrics), so a row reports
-/// again only after one of those changes. Delivery order across lists is by list id.
+/// already recovered when one is delivered. Menu failures report once per session.
+/// List failures report at most once per row and measurement signature (width, scale
+/// and inherited text metrics), so a row reports again only after one changes.
+/// Delivery order across lists is by list id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RenderDiagnostic {
+    /// The session native menu action allocation budget was exhausted; the last bar remains.
+    #[error("native menu rebuild budget exhausted; keeping the last menu bar")]
+    MenuBudget,
+    /// A shortcut from the validated closed grammar failed to load; the last bar remains.
+    #[error("validated native menu shortcut failed to load; keeping the last menu bar")]
+    MenuShortcut,
     /// A measured list row produced a non-finite, negative or over-cap main extent.
     /// The row keeps its previous extent (its estimate or last valid measurement) and
     /// is not measured again until its signature or content changes.

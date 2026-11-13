@@ -38,6 +38,9 @@ pub(crate) struct Surface {
     window: gpui::AnyWindowHandle,
     pub(crate) session: crate::input_method::Session,
     history_input: Option<NodeId>,
+    pub(crate) menu_budget: crate::app_menu::RebuildBudget,
+    menu_timer: Option<gpui::Task<()>>,
+    pub(crate) launch_title: String,
     modal_timer: Option<gpui::Task<()>>,
     tooltip_timer: Option<gpui::Task<()>>,
     tooltip_timer_deadline: Option<std::time::Instant>,
@@ -80,6 +83,10 @@ impl Surface {
                     .window_active(&surface.tree, window.is_window_active());
                 cx.notify();
             });
+        cx.set_global(crate::app_menu::CommandTarget {
+            root,
+            event: event.clone(),
+        });
         Self {
             #[cfg(test)]
             controlled_images: None,
@@ -103,6 +110,12 @@ impl Surface {
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
             history_input: None,
+            menu_budget: crate::app_menu::RebuildBudget {
+                last: Some(cx.background_executor().now()),
+                ..Default::default()
+            },
+            menu_timer: None,
+            launch_title: String::new(),
             modal_timer: None,
             tooltip_timer: None,
             tooltip_timer_deadline: None,
@@ -263,6 +276,7 @@ impl Surface {
         if !self.failed {
             match self.tree.apply(batch) {
                 Ok(changes) => {
+                    self.apply_declarations(&changes, cx);
                     for id in &changes.destroyed {
                         self.images.retire(*id);
                     }
@@ -351,20 +365,101 @@ impl Surface {
                     return Err(error);
                 }
             }
-            // A commit can destroy, hide, detach or unfocus the composing input.
-            self.settle_composition(cx);
-            let events = self.renderer.focus_events();
-            if !events.is_empty() {
-                let callback = self.event.clone();
-                cx.defer(move |_| {
-                    for event in events {
-                        callback(event);
-                    }
-                });
-            }
-            cx.notify();
+            self.finish_commit(cx);
         }
         Ok(())
+    }
+
+    fn finish_commit(&mut self, cx: &mut Context<Self>) {
+        // A commit can destroy, hide, detach or unfocus the composing input.
+        self.settle_composition(cx);
+        let events = self.renderer.focus_events();
+        if !events.is_empty() {
+            let callback = self.event.clone();
+            cx.defer(move |_| {
+                for event in events {
+                    callback(event);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn apply_declarations(&mut self, changes: &tansy_core::ChangeSet, cx: &mut Context<Self>) {
+        if changes.menu_bar {
+            self.update_menu(cx);
+        }
+        if changes.window {
+            self.update_window_declaration(cx);
+        }
+    }
+
+    /// Applies the retained window state, restoring the launch state when absent.
+    fn update_window_declaration(&self, cx: &mut Context<Self>) {
+        let declaration = self.tree.window_declaration(self.root);
+        let title =
+            declaration.map_or_else(|| self.launch_title.clone(), |value| value.title.clone());
+        let edited = declaration.is_some_and(|value| value.edited);
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                if let Some(menu) = cx.try_global::<crate::app_menu::WindowMenu>() {
+                    menu.effects.window_declaration(window, &title, edited);
+                } else {
+                    window.set_window_title(&title);
+                    window.set_window_edited(edited);
+                }
+            });
+        });
+    }
+
+    fn menu_diagnostic(&self, diagnostic: crate::RenderDiagnostic, cx: &mut Context<Self>) {
+        let callback = self.diagnostic.clone();
+        cx.defer(move |_| callback(diagnostic));
+    }
+
+    fn update_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu_budget.exhausted {
+            return;
+        }
+        let now = cx.background_executor().now();
+        if let Some(deadline) = self.menu_budget.deadline()
+            && now < deadline
+        {
+            if self.menu_timer.is_none() {
+                let timer = cx.background_executor().timer(deadline - now);
+                self.menu_timer = Some(cx.spawn(async move |surface, cx| {
+                    timer.await;
+                    let _ = surface.update(cx, |surface, cx| {
+                        surface.menu_timer = None;
+                        surface.update_menu(cx);
+                    });
+                }));
+            }
+            return;
+        }
+        self.menu_timer = None;
+        let app_name = cx
+            .try_global::<crate::app_menu::WindowMenu>()
+            .map_or("Tansy", |menu| menu.app_name.as_str());
+        let result = crate::app_menu::declared_menus(self.tree.menu_bar(self.root), app_name, cx);
+        debug_assert!(result.is_ok(), "validated menu shortcuts must load");
+        let Ok((menus, bindings)) = result else {
+            self.menu_budget.exhausted = true;
+            self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
+            return;
+        };
+        let count = crate::app_menu::action_count(&menus);
+        if count > crate::app_menu::RebuildBudget::CAP - self.menu_budget.rebuilt {
+            self.menu_budget.exhausted = true;
+            self.menu_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
+            return;
+        }
+        cx.clear_key_bindings();
+        cx.bind_keys(bindings);
+        cx.set_menus(menus);
+        self.menu_budget.rebuilt += count;
+        self.menu_budget.last = Some(now);
     }
 
     /// Keeps one cancellable timer for all closing layers, including occluded windows.
@@ -1285,6 +1380,7 @@ pub fn run(
         let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
         let completion: crate::prompt::Completion = Rc::from(callbacks.alert);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
+        let launch_title = options.title.clone();
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1298,6 +1394,7 @@ pub fn run(
                 cx.new(|cx| {
                     let mut surface =
                         Surface::new(tree, root, options.background, event, window, cx);
+                    surface.launch_title = launch_title;
                     surface.follow_motion(crate::motion::Preference::platform(), cx);
                     surface.retired = callbacks.retired;
                     surface.diagnostic = Rc::from(callbacks.diagnostic);

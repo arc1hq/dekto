@@ -2462,3 +2462,36 @@ clamped drag pattern is reused; it still has no double/triple-click handling.
 No NodeState storage changes; tests pin it at 200 B and ParagraphState at 240 B
 with its test-only painted-lines record. The boxed selection is 96 B before any
 future painting cache.
+
+## JS menu declarations and window titles (MB-M2, protocol v30)
+
+Accepted `ChangeSet::menu_bar` changes map the retained root declaration to native
+menus in the apply task. The App menu always retains About, Services, Hide, Hide
+Others, Show All and Quit; `app_items` follow About. Custom menus, submenus, checked
+commands, native roles and standard Edit/Window placement follow the declaration.
+No declaration restores the exact stage-0 bar. Roles reuse the existing actions and
+conditional listeners, including the native-sheet gate.
+
+Enabled commands use `MenuCommand`; disabled commands use `MenuDisabled`, which has
+no listener (AppKit validation overrides GPUI's disabled bit). One global command
+listener posts ordered, discrete `menu_select` events targeted at the root. It also
+posts stale tokens: GPUI retains old native tags, and JS owns token lifetime/filtering.
+Shortcut strings come only from core's validated grammar and load fallibly as
+label-only bindings; replacement clears and reinstalls the owned keymap.
+
+The startup bar counts against the session budget. Native rebuilds occur at most
+once per accepted batch and once per 250 ms, including the startup interval. A single
+foreground timer reads the latest retained declaration, coalescing intermediate
+changes. The cumulative cap is 2,000,000 action items, including duplicate native
+roles and every startup action. On exhaustion the last bar and keymap remain, later
+commits still validate and retain, and one typed `MenuBudget` diagnostic is deferred.
+This bounds GPUI's never-cleared macOS `menu_actions` allocations (roughly 64 MB at
+the design's estimated 32 bytes per action; not a measured process-memory bound).
+A closed-grammar loading failure is an internal assertion plus a typed
+`MenuShortcut` diagnostic in release builds and leaves the previous bar intact.
+
+Window changes defer `set_window_title` and `set_window_edited` to a window update
+outside the surface lease. No declaration restores the launch title and clears the
+edited indicator. These changes introduce no JS calls in render, layout or paint.
+Headless tests use GPUI's fake clock and the platform-effects/presenter seams; no
+native AppKit on-screen verification was performed in this stage.
