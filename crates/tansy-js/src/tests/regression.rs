@@ -137,7 +137,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
     let runtime = Runtime::new()?;
     let context = Context::full(&runtime)?;
     context.with(|ctx| -> TestResult {
-        check_envelope_encoders(&ctx, id, parent)?;
+        check_envelope_encoders(&ctx, parent)?;
         for reason in reasons {
             for error in [
                 ApplyError::Batch {
@@ -252,22 +252,16 @@ fn inspector_uses_defined_placeholder_for_poisoned_array_species() -> TestResult
     Ok(())
 }
 
-fn check_envelope_encoders(
-    ctx: &Ctx<'_>,
-    id: tansy_core::NodeId,
-    parent: tansy_core::NodeId,
-) -> TestResult {
+fn check_envelope_encoders(ctx: &Ctx<'_>, parent: tansy_core::NodeId) -> TestResult {
     let startup = Startup {
         version: tansy_core::PROTOCOL_VERSION,
-        roots: vec![parent, id],
+        roots: vec![parent],
+        environment: sample_environment(),
     };
     ctx.globals()
         .set("encoded", encode::startup(ctx, &startup)?)?;
     let json: String = ctx.eval("JSON.stringify(encoded)")?;
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&json)?,
-        serde_json::to_value(&startup)?
-    );
+    assert_eq!(serde_json::from_str::<Startup>(&json)?, startup);
     for (fatal, expected) in [
         (
             encode::Fatal::Decode("invalid".into()),

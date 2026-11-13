@@ -179,6 +179,12 @@ function realm(
   let acknowledged = false;
   const host: Host = {
     startup: {
+      environment: {
+        root: 0,
+        revision: 0,
+        color_scheme: null,
+        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+      },
       version: options.version ?? PROTOCOL_VERSION,
       roots: options.roots ?? [0],
     },

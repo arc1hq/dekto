@@ -1,3 +1,5 @@
+pub use crate::application::run_with_environment;
+
 use tansy_core::{
     AlertRequest, AlertRequestId, AlertResult, AlertServiceError, ApplyError, Batch, Event,
 };
@@ -17,6 +19,19 @@ pub struct Options {
     pub height: f32,
     /// Root fill, including unoccupied window space; defaults to opaque white.
     pub background: tansy_core::Color,
+}
+
+impl Options {
+    pub(crate) fn validate_size(&self) -> Result<(), RunError> {
+        if !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width <= 0.0
+            || self.height <= 0.0
+        {
+            return Err(RunError::Size);
+        }
+        Ok(())
+    }
 }
 
 impl Default for Options {
@@ -116,6 +131,9 @@ pub(crate) enum Command {
 /// Startup failures reported without leaking native UI types.
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
+    /// Actual initial native environment failed validation before JS startup.
+    #[error(transparent)]
+    Environment(#[from] tansy_core::EnvironmentError),
     /// The runtime froze after a fatal commit failure.
     #[error(transparent)]
     Apply(#[from] ApplyError),
@@ -231,6 +249,11 @@ pub const REQUIRED_STACK_BYTES: usize = 4 * 1024 * 1024;
 /// Optional apply observations and synchronous, one-shot termination handling.
 #[derive(Default)]
 pub struct RunHooks {
+    /// Reports invalid native sample episodes and revision exhaustion without stopping.
+    pub environment_error: Option<Box<dyn Fn(tansy_core::EnvironmentError)>>,
+    /// Receives changed native snapshots outside rendering; must return immediately.
+    /// The initial snapshot goes to the ready callback instead.
+    pub environment: Option<Box<dyn Fn(tansy_core::EnvironmentSnapshot)>>,
     /// Optional startup milestones, invoked only when observation is enabled.
     pub startup: Option<Box<dyn Fn(&'static str)>>,
     /// Called after a successful commit, outside tree borrows, with its revision.

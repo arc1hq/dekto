@@ -390,3 +390,40 @@ fn console_error_replaces_lone_surrogates() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn startup_environment_is_exact_and_deeply_frozen() -> TestResult {
+    let outputs = evaluate(
+        r"
+      const environment = __tansy.startup.environment;
+      console.log(Object.keys(environment).sort().join(','));
+      console.log(environment.root, environment.revision, environment.color_scheme);
+      console.log(Object.isFrozen(environment), Object.isFrozen(environment.window));
+      console.log(Object.keys(environment.window).sort().join(','));
+    ",
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        [
+            "color_scheme,revision,root,window",
+            "0 0 null",
+            "true true",
+            "font_scale,height,scale,width"
+        ]
+    );
+    let mut config = options("");
+    config.startup.version = 30;
+    assert!(matches!(
+        spawn(config, |_| {}),
+        Err(Error::StartupVersion(30))
+    ));
+    let mut config = options("");
+    config.startup.environment.window.scale = f64::NAN;
+    assert!(matches!(
+        spawn(config, |_| {}),
+        Err(Error::StartupEnvironment(
+            tansy_core::EnvironmentError::Window
+        ))
+    ));
+    Ok(())
+}

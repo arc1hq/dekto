@@ -183,6 +183,7 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
             startup: tansy_core::Startup {
                 version: tansy_core::PROTOCOL_VERSION,
                 roots: vec![native.root()],
+                environment: crate::initial_environment(native.root(), 640.0, 480.0),
             },
             limits: tansy_js::Limits::default(),
         },

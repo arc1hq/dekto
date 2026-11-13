@@ -7,13 +7,26 @@ use tansy_core::{Event, EventKind, NodeId, PROTOCOL_VERSION, Startup};
 use tansy_js::{Limits, Options, Output, spawn};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+#[allow(clippy::unwrap_used)]
+// The constant native root zero is valid.
 fn options(source: String) -> Options {
     Options {
         source,
         name: "bench.js".into(),
         startup: Startup {
             version: PROTOCOL_VERSION,
-            roots: vec![],
+            roots: vec![tansy_core::NodeId::new(0).unwrap()],
+            environment: tansy_core::EnvironmentSnapshot {
+                root: tansy_core::NodeId::new(0).unwrap(),
+                revision: 0,
+                color_scheme: None,
+                window: tansy_core::WindowDimensions {
+                    width: 640.0,
+                    height: 480.0,
+                    scale: 1.0,
+                    font_scale: 1.0,
+                },
+            },
         },
         limits: Limits::default(),
     }

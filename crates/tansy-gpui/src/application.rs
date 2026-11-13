@@ -1,3 +1,6 @@
+#[path = "environment.rs"]
+pub(crate) mod environment;
+
 use crate::{Callbacks, Command, Handle, Options, RunError, retained::Renderer};
 use gpui::{
     App, AppContext, Bounds, Context, InteractiveElement, IntoElement, Keystroke, ParentElement,
@@ -15,6 +18,7 @@ pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 
 pub(crate) struct Surface {
+    pub(crate) environment: Option<environment::Controller>,
     #[cfg(test)]
     pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
     #[cfg(test)]
@@ -88,6 +92,7 @@ impl Surface {
             event: event.clone(),
         });
         Self {
+            environment: None,
             #[cfg(test)]
             controlled_images: None,
             #[cfg(test)]
@@ -361,6 +366,7 @@ impl Surface {
                     // The tree rolled back and the renderer never saw the batch, so
                     // frames keep drawing the last accepted tree.
                     self.failed = true;
+                    self.environment = None;
                     self.images.stop();
                     return Err(error);
                 }
@@ -1359,13 +1365,26 @@ pub fn run(
     ready: impl FnOnce(NodeId, Handle) + 'static,
     hooks: crate::RunHooks,
 ) -> Result<(), RunError> {
-    if !options.width.is_finite()
-        || !options.height.is_finite()
-        || options.width <= 0.0
-        || options.height <= 0.0
-    {
-        return Err(RunError::Size);
-    }
+    run_with_environment(
+        options,
+        callbacks,
+        move |root, handle, _| ready(root, handle),
+        hooks,
+    )
+}
+
+/// Runs with the validated actual window snapshot captured before the ready callback.
+/// Later snapshots use [`crate::RunHooks::environment`], independently of commits.
+///
+/// # Errors
+/// Returns the same failures as [`run`], including invalid initial native samples.
+pub fn run_with_environment(
+    options: Options,
+    callbacks: Callbacks,
+    ready: impl FnOnce(NodeId, Handle, tansy_core::EnvironmentSnapshot) + 'static,
+    hooks: crate::RunHooks,
+) -> Result<(), RunError> {
+    options.validate_size()?;
     let root = NodeId::new(0)?;
     let mut tree = Tree::default();
     tree.add_root(root)?;
@@ -1418,6 +1437,15 @@ pub fn run(
                 return;
             }
         };
+        let initial =
+            match environment::install(window, cx, hooks.environment, hooks.environment_error) {
+                Ok(initial) => initial,
+                Err(error) => {
+                    *result.borrow_mut() = Err(error);
+                    exit.quit(cx);
+                    return;
+                }
+            };
         *result.borrow_mut() = Ok(());
         close_on_window_exit(cx, receiver.clone(), exit.clone());
         let alerts = crate::prompt::Controller::install(
@@ -1443,7 +1471,7 @@ pub fn run(
             hooks.applied,
         );
         receive_quit(cx, quit_receiver, receiver.clone(), exit);
-        ready(root, Handle { commands, quit });
+        ready(root, Handle { commands, quit }, initial);
         cx.activate(true);
         if let Some(mark) = hooks.startup {
             cx.spawn(async move |_| mark("foreground task entered"))
@@ -1480,6 +1508,7 @@ pub(crate) fn receive_commands_observed(
                 Command::Alert(request) => cx.update(|cx| alerts.open(request, cx)),
             }
         }
+        let _ = window.update(cx, |surface, _, _| surface.environment = None);
     })
     .detach();
 }

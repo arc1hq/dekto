@@ -36,6 +36,7 @@ fn production_and_development_counter() -> Result {
                 startup: tansy_core::Startup {
                     version: tansy_core::PROTOCOL_VERSION,
                     roots: vec![renderer.root()],
+                    environment: crate::initial_environment(renderer.root(), 640.0, 480.0),
                 },
                 limits: tansy_js::Limits::default(),
             },

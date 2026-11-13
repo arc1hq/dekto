@@ -317,6 +317,10 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     if options.startup.version != tansy_core::PROTOCOL_VERSION {
         return Err(Error::StartupVersion(options.startup.version));
     }
+    options
+        .startup
+        .environment
+        .validate(&options.startup.roots)?;
     let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
     let inbox = Arc::new(Inbox::new(options.limits.message_capacity));
     let thread_inbox = inbox.clone();
@@ -519,7 +523,18 @@ mod tests {
             name: "stopped.js".into(),
             startup: tansy_core::Startup {
                 version: tansy_core::PROTOCOL_VERSION,
-                roots: vec![],
+                roots: vec![tansy_core::NodeId::new(0)?],
+                environment: tansy_core::EnvironmentSnapshot {
+                    root: tansy_core::NodeId::new(0)?,
+                    revision: 0,
+                    color_scheme: None,
+                    window: tansy_core::WindowDimensions {
+                        width: 640.0,
+                        height: 480.0,
+                        scale: 1.0,
+                        font_scale: 1.0,
+                    },
+                },
             },
             limits: crate::Limits::default(),
         };

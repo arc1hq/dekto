@@ -204,6 +204,9 @@ pub enum Error {
     /// Native startup must use the supported wire version.
     #[error("unsupported native startup version {0}")]
     StartupVersion(u32),
+    /// Initial snapshot is invalid; app code has not run.
+    #[error("invalid startup environment: {0}")]
+    StartupEnvironment(#[from] tansy_core::EnvironmentError),
 }
 
 /// Why an ordered event was refused.

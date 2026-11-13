@@ -13,7 +13,16 @@ import { normalizeStyle, StyleSheet } from "./style.js";
 function harness() {
   const batches: Batch[] = [];
   const host: Host = {
-    startup: { version: PROTOCOL_VERSION, roots: [0] },
+    startup: {
+      environment: {
+        root: 0,
+        revision: 0,
+        color_scheme: null,
+        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+      },
+      version: PROTOCOL_VERSION,
+      roots: [0],
+    },
     acknowledge() {},
     caught() {},
     listen() {},

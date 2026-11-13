@@ -1,4 +1,4 @@
-# Tansy protocol version 30
+# Tansy protocol version 31
 
 ## Ownership and transport
 
@@ -16,7 +16,7 @@
 ## Decode rules
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
-- Reject null except `menu_bar.menu`; optional fields may be absent, never null.
+- Reject null except `menu_bar.menu` and environment `color_scheme`; optional fields may be absent, never null.
 - Exact objects have only the fields shown below; tuples have exactly the declared number of entries.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
@@ -27,15 +27,15 @@
 
 ## Startup
 
-| Message                                | Required fields           | Example                      |
-| -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":30,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":30}`             |
+| Message                                | Required fields                                             | Example          |
+| -------------------------------------- | ----------------------------------------------------------- | ---------------- |
+| Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":31}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
 - Protocol v28 also requires host interface 2 (`__tansy.alert`); there is no separate host negotiation or fallback.
-- Additional windows may register more roots. Window closing is outside this stage.
+- Protocol v31 requires host interface 3 and exactly one root, with its environment snapshot.
 
 ## Identities and content
 
@@ -1025,7 +1025,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":30,"ops":[]}`. Both fields are required.
+A Batch is `{"version":31,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1051,7 +1051,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 30,
+  "version": 31,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1687,7 +1687,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":30}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":31}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1874,3 +1874,68 @@ Version 30 adds root-scoped `menu_bar` and `window` replacement declarations,
 `ChangeSet::menu_bar` and `ChangeSet::window`, and ordered discrete `menu_select`.
 A declaration-only change sends one commit batch. Native mapping and JS hooks follow
 in M2/M3; Quit always quits without a JS veto or notification.
+
+Version 31 requires host interface 3 and exactly one startup root. Startup now has
+required `environment` data, independent of Batch, Op, Event and tree revision:
+
+```json
+{
+  "version": 31,
+  "roots": [0],
+  "environment": {
+    "root": 0,
+    "revision": 0,
+    "color_scheme": "dark",
+    "window": { "width": 1000, "height": 700, "scale": 2, "font_scale": 1 }
+  }
+}
+```
+
+Every object has exactly these keys. Environment `root` is the sole registered native
+root; revision is a session monotonic integer in 0..9007199254740991, incremented only
+on publication of changed values and never wrapped. At exhaustion retain the last
+snapshot and report a typed diagnostic once. `color_scheme` is `light`, `dark`, or
+explicit null when a backend cannot identify appearance. This is a v31 exception to
+the node no-null rule; missing color is invalid. Width and height are finite logical
+content units in 0..16777216; scale is finite in (0,16]; font_scale is exactly 1.
+Invalid initial samples fail startup; invalid later samples retain the last good value
+and report once per invalid episode. Additional-window environment semantics are deferred.
+
+Clipboard requests are exactly `{root,op:"get_string"}` or
+`{root,op:"set_string",text}`; linking requests are exactly
+`{root,op:"open_url"|"can_open_url",url}`. All require the sole matching native root.
+No request IDs cross JS: native ClipboardRequestId and LinkRequestId have distinct
+monotonic identity spaces, separate from Alert and node IDs. Native completion rejects
+stale/duplicate IDs, mismatched result kinds and oversize text with typed reply errors.
+Get resolves a string, set/open resolve undefined, and can-open resolves boolean.
+Undefined is never a request payload. These services emit no commit or node event.
+
+Clipboard text is at most 1048576 UTF-8 bytes, permits NUL/CR/LF and valid Unicode,
+and rejects lone surrogates before copying. No coercion, truncation, rich text,
+image or synthesized path support. Read remains unavailable even with a native grant:
+no bounded AppKit read was established. A future bounded backend must reject invalid
+UTF-8 rather than replace it. Native Edit commands remain independent of these grants.
+
+URLs are primitive strings of 1..8192 UTF-8 bytes, with no lone surrogates,
+NUL, literal whitespace, C0/C1 controls, backslashes, malformed percent escapes or
+percent-encoded C0/DEL. No double decoding. Require an absolute scheme; HTTP(S)
+requires a nonempty host and forbids credentials. Native code must validate the exact
+parsed URL subsequently opened. Mailto is address-only, nonempty, without query or
+fragment. The core wire validator is a lexical admission check; final platform URL
+parsing and closed policy enforcement belong to the native URL stage.
+
+Native HostApiPolicy defaults to read_clipboard=false, write_clipboard=true and HTTPS
+only; HTTP/mailto need explicit native grants. File/javascript/data/custom schemes are
+always denied. Syntactically valid denied can-open resolves false without OS probing;
+open rejects denied. Invalid syntax/type/size rejects. A missing backend rejects with unavailable;
+OS refusal rejects open_failed. Open success means OS acceptance, never page load.
+Clipboard write success means best-effort submission, never persistence.
+
+Stable own Error.code values are invalid_argument, too_large, invalid_utf8, busy,
+rate_limited, not_ready, invalid_root, reentrant, stopped, window_closed, unavailable,
+permission_denied, submission, open_failed, token_exhausted and denied. Messages are
+bounded and generic and never include URL or clipboard contents. Policy and rate checks
+precede native copies/OS work. Clipboard and can-open each allow 10 admissions/second,
+burst 2; open allows 1/second, burst 1, at most 60 accepted opens/session. Busy and
+invalid requests consume no admission tokens; admitted OS failures do. Native clocks
+own token buckets; open session caps are rechecked at execution.

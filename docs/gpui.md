@@ -2573,3 +2573,20 @@ not map them. Omitted Edit is inserted after App; omitted Window is appended las
 Cap exhaustion installs the default bar once, including its fixed 14 actions beyond
 the budget if necessary. These changes have headless regression coverage; no new
 physical-keyboard or AppKit on-screen verification is claimed.
+
+## Native window environment (H2a, protocol v31)
+
+Before starting JS, `run_with_environment` captures the sole root's effective window
+appearance, logical content viewport and device scale on the main thread. Revision
+starts at zero and font scale is exactly one. Invalid initial values fail startup.
+Bounds and appearance observers share a 100 ms minimum publication interval, with
+one fixed trailing deadline and the newest pending tuple. Movement alone sends
+nothing; device scale changes do publish. Invalid later samples keep the last good
+value and report once per invalid episode; revision exhaustion reports once and
+keeps the final snapshot. Window close and fatal apply cancel observers and timers.
+No sampling occurs in rendering, layout or paint, and native layout is never delayed.
+
+`RunHooks::environment` receives owned later snapshots outside rendering. The runner
+currently retains only its latest native sample; live JS environment delivery awaits
+the separate engine lane. Startup already uses the actual captured snapshot. Legacy
+`run` keeps its ready callback signature and discards the initial snapshot there.

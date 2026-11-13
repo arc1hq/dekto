@@ -9,7 +9,8 @@ fn pollution(throws: bool) -> String {
         const poisoned = {{set(value) {{setterCalls++; {}}}, configurable:true}};
         for (const name of ['node','kind','text','selection','anchor','head','composing',
           'start','end','revision','sync','priority','version','roots','error','level',
-          'reason','code','id','op','message','expected','actual'])
+          'reason','code','id','op','message','expected','actual','environment','root',
+          'color_scheme','window','width','height','scale','font_scale'])
           Object.defineProperty(Object.prototype,name,poisoned);
         Object.defineProperty(Array.prototype,'0',poisoned);
         ",
@@ -93,7 +94,8 @@ fn native_startup_and_fatal_have_literal_descriptors_despite_prototype_setters()
             assert_eq!(ctx.eval::<i32, _>("setterCalls")?, 0, "pollution itself");
             let startup = Startup {
                 version: tansy_core::PROTOCOL_VERSION,
-                roots: vec![NodeId::new(0)?, NodeId::new(7)?],
+                roots: vec![NodeId::new(0)?],
+                environment: sample_environment(),
             };
             define_own(&ctx.globals(), "encoded", encode::startup(&ctx, &startup)?)?;
             // QuickJS JSON.stringify itself writes index zero on a scratch array via [[Set]].
@@ -101,7 +103,7 @@ fn native_startup_and_fatal_have_literal_descriptors_despite_prototype_setters()
             assert_eq!(ctx.eval::<i32, _>("setterCalls")?, 0);
             ctx.eval::<(), _>("delete Array.prototype[0]")?;
             let json: String = ctx.eval("JSON.stringify(encoded)")?;
-            assert_eq!(serde_json::from_str::<serde_json::Value>(&json)?, serde_json::to_value(startup)?);
+            assert_eq!(serde_json::from_str::<Startup>(&json)?, startup);
             assert!(ctx.eval::<bool, _>(r"
                 function literal(object) {
                   return Object.keys(object).every(key => {
@@ -110,8 +112,9 @@ fn native_startup_and_fatal_have_literal_descriptors_despite_prototype_setters()
                       Object.hasOwn(descriptor,'value');
                   });
                 }
-                literal(encoded) && literal(encoded.roots) && encoded.roots.length === 2 &&
-                  Object.hasOwn(encoded.roots,'0') && Object.hasOwn(encoded.roots,'1') && setterCalls === 0
+                literal(encoded) && literal(encoded.roots) && encoded.roots.length === 1 &&
+                  Object.hasOwn(encoded.roots,'0') && literal(encoded.environment) &&
+                  literal(encoded.environment.window) && setterCalls === 0
             ")?);
             for fatal in [
                 encode::Fatal::Decode("invalid".into()),

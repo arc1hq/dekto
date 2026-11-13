@@ -13,6 +13,11 @@ fn options(source: &str) -> tansy_js::Options {
         startup: Startup {
             version: PROTOCOL_VERSION,
             roots: vec![tansy_core::NodeId::new(0).unwrap()],
+            environment: crate::initial_environment(
+                tansy_core::NodeId::new(0).unwrap(),
+                640.0,
+                480.0,
+            ),
         },
         limits: tansy_js::Limits::default(),
     }

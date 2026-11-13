@@ -384,7 +384,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
         .measurement
         .clone()
         .map(|timings| Box::new(move |name| timings.mark(name)) as Box<dyn Fn(&'static str)>);
-    let result = tansy_gpui::run(
+    // Until H2b attaches an engine lane, retain exactly one latest native sample.
+    let latest_environment = Rc::new(RefCell::new(None));
+    let environment_updates = latest_environment.clone();
+    let result = tansy_gpui::run_with_environment(
         arguments.window,
         tansy_gpui::Callbacks {
             event: Box::new(move |event| events.borrow_mut().event(event)),
@@ -396,7 +399,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
             }),
             alert: Box::new(move |id, result| alerts.borrow_mut().alert_result(id, result)),
         },
-        move |root, renderer| {
+        move |root, renderer, environment| {
+            latest_environment
+                .borrow_mut()
+                .get_or_insert_with(|| environment.clone());
             let mut session = ready.borrow_mut();
             if let Some(timings) = &session.measurement {
                 timings.mark("window ready");
@@ -408,6 +414,7 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
                     startup: tansy_core::Startup {
                         version: tansy_core::PROTOCOL_VERSION,
                         roots: vec![root],
+                        environment,
                     },
                     limits,
                 },
@@ -415,6 +422,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
             );
         },
         tansy_gpui::RunHooks {
+            environment_error: Some(Box::new(|error| eprintln!("[warn] environment: {error}"))),
+            environment: Some(Box::new(move |snapshot| {
+                *environment_updates.borrow_mut() = Some(snapshot);
+            })),
             startup,
             applied,
             shutdown: Some(Box::new(move |result| {
@@ -507,5 +518,25 @@ fn stop_reason(reason: &StopReason, development: bool) -> &'static str {
             "JS heap exhausted (out of memory); for development bundles, retry with --development (256 MiB heap)"
         }
         StopReason::OutOfMemory { .. } => "JS heap exhausted (out of memory)",
+    }
+}
+
+// Test fixtures do not open a native window. Production captures through GPUI.
+#[cfg(test)]
+fn initial_environment(
+    root: tansy_core::NodeId,
+    width: f64,
+    height: f64,
+) -> tansy_core::EnvironmentSnapshot {
+    tansy_core::EnvironmentSnapshot {
+        root,
+        revision: 0,
+        color_scheme: None,
+        window: tansy_core::WindowDimensions {
+            width,
+            height,
+            scale: 1.0,
+            font_scale: 1.0,
+        },
     }
 }

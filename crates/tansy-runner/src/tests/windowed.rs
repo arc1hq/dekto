@@ -287,6 +287,7 @@ impl Harness {
                 startup: tansy_core::Startup {
                     version: tansy_core::PROTOCOL_VERSION,
                     roots: vec![native.root()],
+                    environment: crate::initial_environment(native.root(), 640.0, 480.0),
                 },
                 limits: tansy_js::Limits::default(),
             },

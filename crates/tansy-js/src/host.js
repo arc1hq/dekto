@@ -99,6 +99,8 @@
       writable: true,
       configurable: true,
     });
+  freeze(startup.environment.window);
+  freeze(startup.environment);
   freeze(startup.roots);
   freeze(startup);
   const host = {};

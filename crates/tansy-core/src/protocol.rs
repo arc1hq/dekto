@@ -696,13 +696,40 @@ mod text_props {
 
 /// Native startup data, supplied before executing app code.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Startup {
     /// Contract version; the receiver must reject mismatches.
     pub version: u32,
     /// Native window roots already registered in the tree.
     pub roots: Vec<NodeId>,
+    /// Initial sole-window environment, validated before evaluation.
+    pub environment: crate::EnvironmentSnapshot,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Startup {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            version: u32,
+            roots: Vec<NodeId>,
+            environment: crate::EnvironmentSnapshot,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        if wire.version != crate::PROTOCOL_VERSION {
+            return Err(serde::de::Error::custom("unsupported startup version"));
+        }
+        wire.environment
+            .validate(&wire.roots)
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            version: wire.version,
+            roots: wire.roots,
+            environment: wire.environment,
+        })
+    }
 }
 
 /// JS acknowledgement; native checks the version before accepting commits.

@@ -1,4 +1,4 @@
-# Tansy host interface version 2
+# Tansy host interface version 3
 
 This is the contract between the JS engine crate (`tansy-js`) and the JavaScript that
 runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines the data
@@ -24,7 +24,7 @@ A non-writable, non-configurable property. Its own members are non-writable.
 
 | Member        | Signature                                                              | Behaviour                                                                                                                                                                                                                                                                                                                          |
 | ------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots }`. Roots are already registered.                                                                                                                                                                                                                                                    |
+| `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots, environment }`. Roots are already registered.                                                                                                                                                                                                                                       |
 | `acknowledge` | `(ack: Acknowledgement) => void`                                       | Call exactly once before the first commit, with the protocol version the JS side implements. Throws `Error` if the version differs from `startup.version` or if called twice. A version mismatch stops the session.                                                                                                                |
 | `commit`      | `(batch: Batch) => void`                                               | Decodes the batch synchronously and queues it for the main thread. Returns before it is applied. Throws `TypeError` (message names the path and reason) if decoding fails; throws `Error` if called before `acknowledge`, re-entrantly from inside a decode, or after the session has stopped. A decode failure stops the session. |
 | `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught and will not rethrow; the renderer passes every error React reports. The engine's out-of-memory values stop the session (see Heap exhaustion); any other value is ignored. Never throws.                                                                                                    |
@@ -262,3 +262,75 @@ production lookups also pay number-to-string conversion. The emitter probe uses
 10k three-node rows matching `scripts/benchmark.mjs`; the window probe reuses the
 windowed-list heap harness with 1M source rows and 100k rows of window churn.
 These tests report timing without timing assertions and require a release build.
+
+### Host interface 3 (protocol v31)
+
+The full `ServiceHost` additionally declares immutable members:
+
+```ts
+clipboard(request: {root: number; op: "get_string"}): Promise<string>;
+clipboard(request: {root: number; op: "set_string"; text: string}): Promise<undefined>;
+linking(request: {root: number; op: "open_url"; url: string}): Promise<undefined>;
+linking(request: {root: number; op: "can_open_url"; url: string}): Promise<boolean>;
+getEnvironment(): EnvironmentSnapshot;
+listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
+```
+
+`startup` is exactly `{version, roots, environment}` as specified in protocol.md.
+Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
+protocol acknowledgement remains the only compatibility handshake. H1a declares the
+contract; service slots, live delivery and public facades ship in subsequent stages.
+
+Clipboard and Linking each have one independent reliable slot, including decoding,
+submission, native execution and completion awaiting JS. Get/set share Clipboard's
+slot and open/query share Linking's; concurrent calls can reject busy even below rate
+limits. Alert retains its own slot. Admission checks running/acknowledged/reentrant
+state and slot availability before payload property reads. Ordinary malformed service
+calls restore availability and are recoverable, unlike commit decode failures. Heap
+exhaustion keeps the existing fatal policy. Native-generated tokens never wrap.
+
+Reserve reply storage and JS-thread Promise resolvers before nonblocking submission.
+A full main-thread FIFO rejects submission rather than blocking JS. Successfully
+submitted commands share commit/Alert ordering and never overtake an earlier commit.
+Launching an Alert sheet lets the FIFO continue; explicit Clipboard/Linking APIs may
+operate while the sheet is up. Slot release precedes Promise settlement so reactions
+can submit another request. No resolver or engine handle crosses threads.
+
+Results settle in later native tasks after the current task and its microtasks.
+Service replies, the environment lane and ordinary events rotate when ready; service
+families rotate internally. At most one source is delivered per native turn, followed
+by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
+clears resolvers/results without running JS. Close rejects window_closed while JS is
+still active; shutdown may discard that rejection. Shared native liveness revokes queued
+OS effects before execution. Ordinary node EventLog ordering remains unchanged;
+service results and environment samples have no tree revision fence and may overtake
+queued node input.
+
+The environment lane retains one latest snapshot independently of EventLog capacity,
+including samples between initial capture and JS attachment. Initial native capture
+precedes spawn/evaluation. Bounds/appearance publication is throttled to once per 100 ms
+with one trailing sample, never driven by paint or JS polling. Rust layout/scrolling
+continue immediately. Same-size movement sends nothing; scale-only or appearance-only
+changes publish. Stale/equal revisions are ignored; invalid values retain the last good
+snapshot. Fatal/close cancels observers and pending work.
+
+getEnvironment reads a frozen JS-thread cache synchronously, without a main-thread
+round trip. Delivery replaces the cache even without a listener; listenEnvironment
+replaces one callback, owned by the facade module. Environment is eventually current,
+not ordered with presses or commits. The public dimensions facade must preserve its
+window-object identity across appearance-only changes. fontScale remains 1; screen
+geometry and JS appearance setters are unsupported. Hooks subscribe only callers;
+responsive subscriptions should sit outside stable memoized large List boundaries.
+
+Native launch policy owns clipboard grants and URL schemes; OTA bundles cannot grant
+themselves authority. Reads remain unavailable after H7's bounded-read gate failed,
+even when permission is enabled. Never call GPUI's unbounded/lossy clipboard reader.
+Writes are bounded plain-text best-effort submissions. URL success attests OS acceptance
+only. Unsupported backends reject unavailable. Native Edit Copy/Paste remains native,
+works while JS is blocked, and never routes through these Promise APIs.
+
+Error.code is an own enumerable data property with protocol.md's stable catalogue.
+Follow Alert's own-property construction and documented rquickjs message-setter caveat.
+Public async facades normalize ordinary synchronous admission throws into rejections;
+raw host calls can throw. OS submissions are synchronous system calls outside render,
+layout and paint; a JS Promise timeout cannot repair a hung OS call.

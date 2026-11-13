@@ -1,0 +1,1007 @@
+{
+  "roots": [],
+  "steps": [],
+  "environment_cases": [
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": null,
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 9007199254740991,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 1,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 9007199254740992,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": -1,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "blue",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        },
+        "extra": 0
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": -1,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 16777217,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 0,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 17,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 2
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1,
+          "extra": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": null,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": null,
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    },
+    {
+      "value": 42,
+      "valid": false
+    },
+    {
+      "value": "value",
+      "valid": false
+    },
+    {
+      "value": {
+        "root": null,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": [],
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": {},
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": null,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": [],
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": {},
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": [],
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": {},
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": []
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {}
+      },
+      "valid": false
+    }
+  ],
+  "clipboard_cases": [
+    {
+      "value": {
+        "root": 0,
+        "op": "get_string"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "set_string",
+        "text": "a\u0000\r\n😀"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "get_string",
+        "text": ""
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "set_string"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "set_string",
+        "text": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "get_string",
+        "extra": 1
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 1,
+        "op": "get_string"
+      },
+      "valid": false
+    },
+    {
+      "value": null,
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    },
+    {
+      "value": 42,
+      "valid": false
+    },
+    {
+      "value": "value",
+      "valid": false
+    },
+    {
+      "value": {
+        "root": null,
+        "op": "set_string",
+        "text": "ok"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": [],
+        "op": "set_string",
+        "text": "ok"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": {},
+        "op": "set_string",
+        "text": "ok"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": null,
+        "text": "ok"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": [],
+        "text": "ok"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": {},
+        "text": "ok"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "set_string",
+        "text": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "set_string",
+        "text": []
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "set_string",
+        "text": {}
+      },
+      "valid": false
+    }
+  ],
+  "linking_cases": [
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://example.com"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "can_open_url",
+        "url": "https://example.com"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://example.com",
+        "extra": 1
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://user:pass@host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "//host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "relative"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://host/%00"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://host/%7f"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://host/%xx"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://host/\\x"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://host/ x"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "mailto:"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "mailto:a@b?subject=x"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "HTTPS://example.com/%20"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "mailto:a@b"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "file:///tmp/test"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "custom:value"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://host/%2500"
+      },
+      "valid": true
+    },
+    {
+      "value": null,
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    },
+    {
+      "value": 42,
+      "valid": false
+    },
+    {
+      "value": "value",
+      "valid": false
+    },
+    {
+      "value": {
+        "root": null,
+        "op": "open_url",
+        "url": "https://host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": [],
+        "op": "open_url",
+        "url": "https://host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": {},
+        "op": "open_url",
+        "url": "https://host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": null,
+        "url": "https://host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": [],
+        "url": "https://host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": {},
+        "url": "https://host"
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": []
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": {}
+      },
+      "valid": false
+    }
+  ],
+  "startup_cases": [
+    {
+      "value": {
+        "version": 31,
+        "roots": [0],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "version": 30,
+        "roots": [0],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 30,
+        "roots": [0],
+        "environment": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 31,
+        "roots": [],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 31,
+        "roots": [0, 1],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 31,
+        "roots": [1],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 31,
+        "roots": [0],
+        "environment": null
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 31,
+        "roots": [0],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        },
+        "extra": 1
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 30,
+        "roots": [0]
+      },
+      "valid": false
+    }
+  ]
+}

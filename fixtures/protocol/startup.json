@@ -1,10 +1,21 @@
 {
   "startup": {
-    "version": 30,
-    "roots": [0, 65535]
+    "version": 31,
+    "roots": [0],
+    "environment": {
+      "root": 0,
+      "revision": 0,
+      "color_scheme": "dark",
+      "window": {
+        "width": 1000,
+        "height": 700,
+        "scale": 2,
+        "font_scale": 1
+      }
+    }
   },
   "acknowledgement": {
-    "version": 30
+    "version": 31
   },
   "roots": [],
   "steps": []

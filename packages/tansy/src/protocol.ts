@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 30 as const;
+export const PROTOCOL_VERSION = 31 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -516,6 +516,7 @@ export interface Batch {
 export interface Startup {
   version: number;
   roots: NodeId[];
+  environment: EnvironmentSnapshot;
 }
 export interface Acknowledgement {
   version: number;
@@ -678,3 +679,19 @@ export interface ListSplice {
   remove: number;
   insert: number;
 }
+
+/** Sole-window snapshot delivered independently of node events and tree revision. */
+export interface EnvironmentSnapshot {
+  readonly root: NodeId;
+  readonly revision: number;
+  readonly color_scheme: "light" | "dark" | null;
+  readonly window: Readonly<{
+    width: number;
+    height: number;
+    scale: number;
+    font_scale: 1;
+  }>;
+}
+
+export const MAX_CLIPBOARD_BYTES = 1_048_576;
+export const MAX_URL_BYTES = 8192;

@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 30,
+        "version": 31,
         "ops": [
           {
             "op": "create",
@@ -38,7 +38,7 @@
     },
     {
       "batch": {
-        "version": 30,
+        "version": 31,
         "ops": [
           {
             "op": "append",

@@ -135,17 +135,10 @@ fn admission_requires_acknowledgement_and_sole_native_root() -> TestResult {
         "
         ))?;
         options.startup.roots = roots;
-        let outputs = evaluate_options(options)?;
-        assert!(
-            console_text(&outputs)
-                .iter()
-                .any(|text| text.contains("exactly one"))
-        );
-        assert!(
-            !outputs
-                .iter()
-                .any(|output| matches!(output, Output::AlertRequest(_)))
-        );
+        assert!(matches!(
+            spawn(options, |_| {}),
+            Err(Error::StartupEnvironment(_))
+        ));
     }
     let outputs = evaluate_options(alert_options(&format!(
         r"

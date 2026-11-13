@@ -16,8 +16,17 @@ import {
   layer,
   propsPatch,
   startupSchema,
+  environmentSchema,
+  clipboardRequestSchema,
+  urlSchema,
 } from "./protocol.schema.js";
-import { isBatch } from "./validate.js";
+import {
+  isBatch,
+  isStartup,
+  isEnvironmentSnapshot,
+  isClipboardRequest,
+  isLinkRequest,
+} from "./validate.js";
 
 const directory = new URL("../../../fixtures/protocol/", import.meta.url);
 const files = readdirSync(directory).filter((name) => name.endsWith(".json"));
@@ -882,5 +891,112 @@ describe("scroll_list live numeric bounds", () => {
       ])
         expect(accepts(target)).toBe(false);
     }
+  });
+});
+
+// Service fixtures are separate from Batch/Event: these calls never increment tree revision.
+describe("host interface 3", () => {
+  const fixture: Record<string, { value: unknown; valid: boolean }[]> =
+    JSON.parse(readFileSync(new URL("host-api.json", directory), "utf8"));
+  const environment = {
+    root: 0,
+    revision: 0,
+    color_scheme: null,
+    window: { width: 0, height: 2 ** 24, scale: 16, font_scale: 1 },
+  };
+  for (const [name, validator] of [
+    ["environment_cases", isEnvironmentSnapshot],
+    ["clipboard_cases", isClipboardRequest],
+    ["linking_cases", isLinkRequest],
+  ] as const) {
+    test(`shared ${name}`, () => {
+      for (const entry of fixture[name] ?? []) {
+        expect(validator(entry.value, 0), JSON.stringify(entry.value)).toBe(
+          entry.valid,
+        );
+      }
+    });
+  }
+  test("shared startup fixtures", () => {
+    for (const entry of fixture.startup_cases ?? [])
+      expect(isStartup(entry.value)).toBe(entry.valid);
+  });
+  test("exact startup and version", () => {
+    const startup = { version: 31, roots: [0], environment };
+    expect(isStartup(startup)).toBe(true);
+    for (const invalid of [
+      { ...startup, version: 30 },
+      { ...startup, roots: [1] },
+      { ...startup, roots: [] },
+      { ...startup, extra: 0 },
+      { ...startup, environment: null },
+    ])
+      expect(startupSchema.safeParse(invalid).success).toBe(false);
+  });
+  test("rejects symbol and nonenumerable unknown own keys", () => {
+    for (const [sample, validator] of [
+      [environment, isEnvironmentSnapshot],
+      [{ root: 0, op: "get_string" }, isClipboardRequest],
+      [{ root: 0, op: "open_url", url: "https://host" }, isLinkRequest],
+    ] as const) {
+      for (const extra of ["hidden", Symbol("unknown")]) {
+        const value = { ...sample };
+        Object.defineProperty(value, extra, { value: 1, enumerable: false });
+        expect(validator(value, 0)).toBe(false);
+      }
+    }
+  });
+  test("numeric bounds and nonfinite values", () => {
+    for (const field of ["width", "height"] as const) {
+      for (const value of [NaN, Infinity, -Infinity, -1, 2 ** 24 + 1, null])
+        expect(
+          environmentSchema.safeParse({
+            ...environment,
+            window: { ...environment.window, [field]: value },
+          }).success,
+        ).toBe(false);
+    }
+    for (const scale of [NaN, Infinity, -1, 0, 16.001, null])
+      expect(
+        environmentSchema.safeParse({
+          ...environment,
+          window: { ...environment.window, scale },
+        }).success,
+      ).toBe(false);
+    for (const font_scale of [NaN, Infinity, 0, 2, null])
+      expect(
+        environmentSchema.safeParse({
+          ...environment,
+          window: { ...environment.window, font_scale },
+        }).success,
+      ).toBe(false);
+    for (const revision of [NaN, Infinity, -1, 0.5, 2 ** 53, null])
+      expect(
+        environmentSchema.safeParse({ ...environment, revision }).success,
+      ).toBe(false);
+    expect(
+      environmentSchema.safeParse({
+        ...environment,
+        revision: Number.MAX_SAFE_INTEGER,
+      }).success,
+    ).toBe(true);
+  });
+  test("UTF-8 limits, exact text and lone surrogates", () => {
+    const text = "😀".repeat(1_048_576 / 4);
+    const set = { root: 0, op: "set_string", text };
+    expect(clipboardRequestSchema.safeParse(set).success).toBe(true);
+    for (const invalid of [`${text}a`, "\ud800", "\udfff"])
+      expect(
+        clipboardRequestSchema.safeParse({ ...set, text: invalid }).success,
+      ).toBe(false);
+    const prefix = "https://host/";
+    const url = prefix + "a".repeat(8192 - prefix.length);
+    expect(urlSchema.safeParse(url).success).toBe(true);
+    for (const invalid of [
+      `${url}a`,
+      "https://host/\ud800",
+      "https://host/\u0080",
+    ])
+      expect(urlSchema.safeParse(invalid).success).toBe(false);
   });
 });

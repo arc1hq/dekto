@@ -61,8 +61,17 @@ function realm(code = compiled.outputFiles[0]?.text ?? "") {
   let reject: ((error: Error) => void) | undefined;
   let busy = false;
   let receivers: Parameters<ServiceHost["listen"]>[0] | undefined;
-  const host: ServiceHost = {
-    startup: { version: PROTOCOL_VERSION, roots: [0] },
+  const host: Pick<ServiceHost, keyof import("./host.js").Host | "alert"> = {
+    startup: {
+      environment: {
+        root: 0,
+        revision: 0,
+        color_scheme: null,
+        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+      },
+      version: PROTOCOL_VERSION,
+      roots: [0],
+    },
     acknowledge() {},
     listen(handlers) {
       receivers = handlers;

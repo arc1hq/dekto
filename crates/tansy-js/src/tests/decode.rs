@@ -318,7 +318,7 @@ fn startup_fixture_and_invalid_configuration() -> TestResult {
     }
     handle.shutdown();
     handle.join()?;
-    assert_eq!(console_text(&outputs), ["[0, 65535]"]);
+    assert_eq!(console_text(&outputs), ["[0]"]);
     let mut config = options("");
     config.startup.version = 1;
     assert!(matches!(

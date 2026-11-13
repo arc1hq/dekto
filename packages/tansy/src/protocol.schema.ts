@@ -816,11 +816,116 @@ export const batchSchema = z
     }
     return entries <= MAX_BATCH_LIST_METADATA_ENTRIES;
   });
-export const startupSchema = z.strictObject({
-  version: z.number().int().min(0).max(4294967295),
-  roots: z.array(id),
+// Host requests count all own keys, including nonenumerable and symbol properties.
+function exactHostObject<Shape extends Record<string, z.ZodType>>(
+  shape: Shape,
+) {
+  const fields = Object.keys(shape);
+  return z.preprocess((value) => {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      return undefined;
+    const keys = Reflect.ownKeys(value);
+    if (
+      keys.length !== fields.length ||
+      keys.some((key) => typeof key !== "string" || !fields.includes(key))
+    )
+      return undefined;
+    return value;
+  }, z.strictObject(shape));
+}
+
+export const environmentSchema = exactHostObject({
+  root: id.max(65535),
+  revision: id,
+  color_scheme: z.enum(["light", "dark"]).nullable(),
+  window: exactHostObject({
+    width: z
+      .number()
+      .min(0)
+      .max(2 ** 24),
+    height: z
+      .number()
+      .min(0)
+      .max(2 ** 24),
+    scale: z.number().gt(0).max(16),
+    font_scale: z.literal(1),
+  }),
 });
-export const acknowledgementSchema = startupSchema.omit({ roots: true });
+export const startupSchema = exactHostObject({
+  version: z
+    .number()
+    .int()
+    .refine((version) => version === PROTOCOL_VERSION),
+  roots: z.array(id).length(1),
+  environment: environmentSchema,
+}).refine((value) => value.roots[0] === value.environment.root);
+export const acknowledgementSchema = exactHostObject({
+  version: z.number().int().min(0).max(4294967295),
+});
+
+/** Counts UTF-8 bytes without accepting replacement characters for lone surrogates. */
+function validText(text: string, maximum: number): boolean {
+  let bytes = 0;
+  for (const character of text) {
+    const scalar = character.codePointAt(0);
+    if (scalar === undefined || (scalar >= 0xd800 && scalar <= 0xdfff))
+      return false;
+    bytes +=
+      scalar <= 0x7f ? 1 : scalar <= 0x7ff ? 2 : scalar <= 0xffff ? 3 : 4;
+    if (bytes > maximum) return false;
+  }
+  return true;
+}
+export const clipboardRequestSchema = z.union([
+  exactHostObject({ root: id.max(65535), op: z.literal("get_string") }),
+  exactHostObject({
+    root: id.max(65535),
+    op: z.literal("set_string"),
+    text: z.string().refine((text) => validText(text, 1_048_576)),
+  }),
+]);
+export const urlSchema = z.string().refine((url) => {
+  if (
+    !validText(url, 8192) ||
+    url.length === 0 ||
+    /\s/u.test(url) ||
+    url.includes("\\")
+  )
+    return false;
+  for (const character of url) {
+    const scalar = character.codePointAt(0);
+    if (
+      scalar !== undefined &&
+      (scalar < 32 || (scalar >= 127 && scalar <= 159))
+    )
+      return false;
+  }
+  for (let index = 0; index < url.length; index++) {
+    if (url[index] !== "%") continue;
+    const percentEscape = url.slice(index + 1, index + 3);
+    if (!/^[0-9a-f]{2}$/i.test(percentEscape)) return false;
+    const byte = Number.parseInt(percentEscape, 16);
+    if (byte < 32 || byte === 127) return false;
+    index += 2;
+  }
+  const match = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(url);
+  if (!match) return false;
+  const scheme = match[1]?.toLowerCase();
+  const rest = match[2];
+  if (rest === undefined) return false;
+  if (scheme === "https" || scheme === "http") {
+    const authority = /^\/\/([^/?#]*)/.exec(rest)?.[1];
+    if (!authority || authority.includes("@") || authority.startsWith(":"))
+      return false;
+  }
+  if (scheme === "mailto" && (!rest || /[?#]/.test(rest))) return false;
+  return true;
+});
+export const linkingRequestSchema = exactHostObject({
+  root: id.max(65535),
+  op: z.enum(["open_url", "can_open_url"]),
+  url: urlSchema,
+});
 export const modifiersSchema = z.strictObject({
   control: z.boolean(),
   alt: z.boolean(),

@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 30,
+      "version": 31,
       "ops": [
         {
           "op": "create",
@@ -64,7 +64,7 @@
       ]
     },
     {
-      "version": 30,
+      "version": 31,
       "ops": [
         {
           "op": "set_input_state",
@@ -79,7 +79,7 @@
       ]
     },
     {
-      "version": 30,
+      "version": 31,
       "ops": [
         {
           "op": "text",
