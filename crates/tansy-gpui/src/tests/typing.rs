@@ -212,6 +212,8 @@ pub(super) fn labels(events: &[Event]) -> Vec<String> {
             EventKind::MenuSelect { .. } => "menu_select".into(),
             EventKind::Dismiss => "dismiss".into(),
             EventKind::ContextMenu(_) => "context_menu".into(),
+            EventKind::DropFiles(_) => "drop_files".into(),
+            EventKind::Reorder(_) => "reorder".into(),
             EventKind::Press => "press".into(),
             EventKind::Focus => format!("focus:{}", event.node.get()),
             EventKind::Blur => format!("blur:{}", event.node.get()),
@@ -1241,7 +1243,7 @@ fn wrap_in_popover(field: &mut Field, navigation: tansy_core::PopoverNavigation)
             view(
                 MENU,
                 Props {
-                    layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                    view: Layer::Popover(PopoverLayer {
                         anchor: PopoverAnchor::Point([Finite::new(0.0)?; 2]),
                         side: PopoverSide::Bottom,
                         align: PopoverAlign::Start,
@@ -1249,7 +1251,8 @@ fn wrap_in_popover(field: &mut Field, navigation: tansy_core::PopoverNavigation)
                         match_width: false,
                         navigation,
                         initial_focus: PopoverInitialFocus::First,
-                    }))),
+                    })
+                    .into(),
                     style: sized(220.0, 100.0).into(),
                     ..Props::default()
                 },

@@ -453,6 +453,7 @@ fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
     let id = NodeId::new(FIRST_NODE_ID)?;
     let list = ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
+        reorder: false,
         windowed: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0)?),

@@ -36,10 +36,7 @@ fn popover(
     accessibility: Option<Accessibility>,
 ) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Popover(declaration(
-            navigation,
-            id(anchor),
-        )))),
+        view: Layer::Popover(declaration(navigation, id(anchor))).into(),
         style: sized(100.0, 80.0).into(),
         accessibility: accessibility.map(Box::new),
         ..Props::default()
@@ -92,10 +89,11 @@ fn control(margin: [f64; 4]) -> Result<Props, Box<dyn Error>> {
 
 fn modal(animation: LayerAnimation) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Modal(ModalLayer {
+        view: Layer::Modal(ModalLayer {
             animation,
             open: true,
-        }))),
+        })
+        .into(),
         ..Props::default()
     }
 }
@@ -512,6 +510,7 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
                 Props {
                     list: Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
+                        reorder: false,
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),

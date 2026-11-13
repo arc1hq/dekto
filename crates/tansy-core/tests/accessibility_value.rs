@@ -535,7 +535,7 @@ fn set_layer(node: u64, layer: Layer) -> Op {
     Op::Patch {
         id: id(node),
         props: PropsPatch {
-            layer: Some(Box::new(Patch::Set(layer))),
+            view: Patch::Set(layer).into(),
             ..PropsPatch::default()
         },
     }
@@ -552,7 +552,7 @@ fn only_a_real_initial_focus_change_sets_the_layer_flag() {
         Op::Create {
             id: id(65537),
             kind: Kind::View(Props {
-                layer: Some(Box::new(menu("first"))),
+                view: menu("first").into(),
                 ..Props::default()
             }),
         },

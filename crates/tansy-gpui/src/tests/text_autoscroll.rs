@@ -469,6 +469,7 @@ fn list(windowed: bool, headers: &[u32]) -> Result<ListConfig, Box<dyn Error>> {
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(0.0)?),
         windowed,
+        reorder: false,
         row_metadata: if entries.is_empty() {
             ListMetadata::default()
         } else {

@@ -551,10 +551,11 @@ fn a_consumed_press_cancelled_does_not_swallow_the_next_release() -> TestResult 
     let modal = view(
         MODAL,
         Props {
-            layer: Some(Box::new(Layer::Modal(ModalLayer {
+            view: Layer::Modal(ModalLayer {
                 open: true,
                 animation: LayerAnimation::None,
-            }))),
+            })
+            .into(),
             style: sized(200.0, 100.0).into(),
             ..Props::default()
         },

@@ -106,7 +106,7 @@ fn decode_is_exact_and_defaults_round_trip() {
 fn text_has_no_layer_field_and_cannot_serialize_one() {
     assert!(serde_json::from_value::<Kind>(json!({"text": {"layer": {"modal": {}}}})).is_err());
     let text = Kind::Text(Props {
-        layer: Some(Box::new(modal(LayerAnimation::None, true))),
+        view: modal(LayerAnimation::None, true).into(),
         ..Props::default()
     });
     assert!(serde_json::to_value(text).is_err());

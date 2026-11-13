@@ -458,7 +458,9 @@ fn delivery_and_priority_tables_cover_every_kind() {
         | EventKind::ImageError { .. } => (Delivery::Latest(Channel::Image), 0),
         EventKind::ValueChange(_) => (Delivery::Latest(Channel::Value), 0),
         EventKind::ListRange(_) => (Delivery::Latest(Channel::Range), 0),
-        EventKind::SlideStart
+        EventKind::DropFiles(_)
+        | EventKind::Reorder(_)
+        | EventKind::SlideStart
         | EventKind::SlideEnd
         | EventKind::Submit
         | EventKind::RequestClose

@@ -9,7 +9,7 @@ fn declaration(animation: LayerAnimation, open: bool) -> Layer {
 
 fn modal(animation: LayerAnimation) -> Props {
     Props {
-        layer: Some(Box::new(declaration(animation, true))),
+        view: declaration(animation, true).into(),
         style: Style {
             background: Some(Color::from([255, 0, 0, 255])),
             ..Style::default()
@@ -23,7 +23,7 @@ fn toggle(node: u64, animation: LayerAnimation, open: bool) -> Op {
     Op::Patch {
         id: id(node),
         props: PropsPatch {
-            layer: Some(Box::new(Patch::Set(declaration(animation, open)))),
+            view: Patch::Set(declaration(animation, open)).into(),
             ..PropsPatch::default()
         },
     }

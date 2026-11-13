@@ -144,6 +144,7 @@ async function runtime(sectioned: boolean, windowed: boolean) {
         revision,
         start,
         end,
+        drag: null,
         focus,
       });
       drain();

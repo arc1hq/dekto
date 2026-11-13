@@ -306,6 +306,7 @@ fn paint_and_hit_order_follow_tree_order_not_positioning() -> TestResult {
 fn list_config(extent: ListExtent) -> ListConfig {
     ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
+        reorder: false,
         windowed: false,
         axis: ListAxis::Vertical,
         extent,
@@ -606,10 +607,11 @@ fn a_modal_layer_keeps_filling_the_root_whatever_position_it_declares() -> TestR
     for position in [Position::Relative, Position::Absolute] {
         let mut native = Headless::new()?;
         let props = Props {
-            layer: Some(Box::new(Layer::Modal(ModalLayer {
+            view: Layer::Modal(ModalLayer {
                 open: true,
                 ..ModalLayer::default()
-            }))),
+            })
+            .into(),
             style: Style {
                 position: Some(position),
                 inset: Some(inset([at(30.0), at(40.0), percent(50.0), at(10.0)])),

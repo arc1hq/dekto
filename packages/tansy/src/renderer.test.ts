@@ -2468,12 +2468,14 @@ function listRange(
     start: number;
     end: number;
     focus: number | null;
+    drag?: number | null;
   },
 ) {
   runtime.event({
     node,
     kind: "list_range",
     priority: "continuous",
+    drag: null,
     ...request,
   });
 }
@@ -2700,6 +2702,7 @@ test("range requests for a destroyed List or a View without a handler are droppe
     revision: 0,
     start: 0,
     end: 2,
+    drag: null,
     focus: null,
   });
   runtime.drain();
@@ -2929,4 +2932,29 @@ test.each([
   expect(runtime.errors.flat().join(" ")).toContain(
     "Invalid focusGroup declaration",
   );
+});
+
+test("list reorder interest changes once and equal declarations send nothing", () => {
+  const runtime = realm(script);
+  const list = { axis: "vertical", item_extent: 32 };
+  runtime.api.accessible({ view: { list } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.accessible({ view: { list: { ...list, reorder: true } } });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { list: { set: { ...list, reorder: true } } },
+    },
+  ]);
+  runtime.api.accessible({ view: { list: { ...list, reorder: true } } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  runtime.api.accessible({ view: { list } });
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { list: { set: list } } },
+  ]);
 });

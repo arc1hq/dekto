@@ -26,7 +26,8 @@ fn assert_layout_style(change: &NodeChange, old: &NodeKind, new: &NodeKind) {
             !(old.style.same_layout(&new.style)
                 && old.hover_style.same_layout(&new.hover_style)
                 && old.pressed_style.same_layout(&new.pressed_style)
-                && old.focus_style.same_layout(&new.focus_style))
+                && old.focus_style.same_layout(&new.focus_style)
+                && old.drop_style.same_layout(&new.drop_style))
         }
         _ => false,
     };
@@ -36,6 +37,7 @@ fn assert_layout_style(change: &NodeChange, old: &NodeKind, new: &NodeKind) {
             || change.style
             || change.hover_style
             || change.pressed_style
+            || change.drop_style()
             || change.focus_style
     );
 }
@@ -48,6 +50,21 @@ fn common(kind: &NodeKind) -> Option<&Props> {
         NodeKind::Element(Kind::Slider(slider)) => Some(&slider.props),
         NodeKind::Element(Kind::ActivityIndicator(indicator)) => Some(&indicator.props),
         NodeKind::Element(Kind::Raw(_)) | NodeKind::Root => None,
+    }
+}
+
+fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
+    if change.focus_group() {
+        old.focus_group = new.focus_group;
+    }
+    if change.drop_style() {
+        old.drop_style = new.drop_style.clone();
+    }
+    if change.layer() {
+        old.layer.clone_from(&new.layer);
+    }
+    if change.press {
+        old.drop = new.drop;
     }
 }
 
@@ -78,6 +95,7 @@ impl Mirror {
             }
             if change.style
                 || change.focusable
+                || change.drop_style()
                 || change.focus_style
                 || change.hover_style
                 || change.pressed_style
@@ -103,9 +121,7 @@ impl Mirror {
                     NodeKind::Element(Kind::ActivityIndicator(indicator)) => &indicator.props,
                     _ => unreachable!(),
                 };
-                if change.focus_group() {
-                    old.focus_group = new.focus_group;
-                }
+                update_declarations(change, old, new);
                 if change.style {
                     old.style.clone_from(&new.style);
                 }
@@ -138,9 +154,6 @@ impl Mirror {
                 }
                 if change.accessibility {
                     old.accessibility.clone_from(&new.accessibility);
-                }
-                if change.layer() {
-                    old.layer.clone_from(&new.layer);
                 }
             }
             if change.text {

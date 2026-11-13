@@ -342,6 +342,7 @@ fn fragments_follow_a_pinned_sticky_header() -> TestResult {
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(0.0)?),
+        reorder: false,
         windowed: false,
         row_metadata: ListMetadata::new(&[ListRowMetadata::new(0, ListRowKind::Header, true)?])?,
     };
@@ -397,10 +398,11 @@ fn selection_alpha_multiplies_modal_fade_and_ancestor_opacity() -> TestResult {
     let mut ops = vec![view(
         BOX,
         Props {
-            layer: Some(Box::new(Layer::Modal(ModalLayer {
+            view: Layer::Modal(ModalLayer {
                 animation: LayerAnimation::Fade,
                 open: true,
-            }))),
+            })
+            .into(),
             style: Style {
                 background: Some(Color::from([255, 255, 255, 255])),
                 ..Style::default()

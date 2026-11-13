@@ -12,6 +12,7 @@ fn config(
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
+        reorder: false,
         windowed: false,
         axis,
         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
@@ -5259,6 +5260,7 @@ fn measured_config(
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
+        reorder: false,
         windowed: false,
         axis,
         extent: tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(extent)?),

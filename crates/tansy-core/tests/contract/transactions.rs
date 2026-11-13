@@ -585,6 +585,7 @@ fn rust_text_cannot_carry_or_patch_list() {
     let node = id(65536);
     let config = ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
+        reorder: false,
         windowed: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0).unwrap()),

@@ -1165,7 +1165,7 @@ fn menu_slider_keeps_value_keys_and_navigation_never_adjusts_destination() -> Te
                 PARENT,
                 Props {
                     style: sized(220.0, 100.0).into(),
-                    layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                    view: Layer::Popover(PopoverLayer {
                         anchor: PopoverAnchor::Point([Finite::new(0.0)?; 2]),
                         side: PopoverSide::Bottom,
                         align: PopoverAlign::Start,
@@ -1173,7 +1173,8 @@ fn menu_slider_keeps_value_keys_and_navigation_never_adjusts_destination() -> Te
                         match_width: false,
                         navigation,
                         initial_focus: PopoverInitialFocus::First,
-                    }))),
+                    })
+                    .into(),
                     ..Props::default()
                 },
             ),

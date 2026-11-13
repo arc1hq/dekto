@@ -149,6 +149,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
             Props {
                 list: Some(Box::new(ListConfig {
                     row_metadata: tansy_core::ListMetadata::default(),
+                    reorder: false,
                     windowed: false,
                     axis: ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
@@ -310,7 +311,7 @@ fn click_opening_a_menu_makes_its_trigger_the_return_focus_target() -> TestResul
     assert_eq!(recorded.last(), Some(&(id(B), EventKind::Press)));
     // What a Picker's JS commits on press: a menu popover anchored to the trigger.
     let menu = Props {
-        layer: Some(Box::new(Layer::Popover(PopoverLayer {
+        view: Layer::Popover(PopoverLayer {
             anchor: PopoverAnchor::Node(id(B)),
             side: PopoverSide::Bottom,
             align: PopoverAlign::Start,
@@ -318,7 +319,8 @@ fn click_opening_a_menu_makes_its_trigger_the_return_focus_target() -> TestResul
             match_width: false,
             navigation: PopoverNavigation::Menu,
             initial_focus: PopoverInitialFocus::First,
-        }))),
+        })
+        .into(),
         style: sized(100.0, 80.0).into(),
         ..Props::default()
     };
@@ -372,10 +374,11 @@ fn click_inside_an_open_modal_focuses_its_target_and_background_click_stays_iner
             view(
                 MODAL,
                 Props {
-                    layer: Some(Box::new(Layer::Modal(ModalLayer {
+                    view: Layer::Modal(ModalLayer {
                         open: true,
                         ..ModalLayer::default()
-                    }))),
+                    })
+                    .into(),
                     ..Props::default()
                 },
             ),
@@ -939,6 +942,7 @@ const TEXT_RAW: u64 = 400_000;
 fn list_config(extent: f64, overscan: Option<f64>) -> Result<ListConfig, Box<dyn Error>> {
     Ok(ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
+        reorder: false,
         windowed: false,
         axis: ListAxis::Vertical,
         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),

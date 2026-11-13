@@ -315,17 +315,9 @@ pub struct Props {
         )
     )]
     pub accessibility: Option<Box<crate::Accessibility>>,
-    /// Overlay layer declaration, valid only on a View that is a direct child of a
-    /// root. Stored out of line like `list`, so nodes without one pay one pointer.
-    #[cfg_attr(
-        feature = "serde",
-        serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "decode_layer"
-        )
-    )]
-    pub layer: Option<Box<Layer>>,
+    /// Shared, copy-on-write rare View declarations, flattened on the wire.
+    #[cfg_attr(feature = "serde", serde(flatten))]
+    pub view: ViewDeclarationsStorage,
     /// Native focus-group declaration, valid only on View; absence is not a group.
     #[cfg_attr(
         feature = "serde",
@@ -348,6 +340,246 @@ const _: () = assert!(size_of::<PropsPatch>() <= 120);
 // Patch remains the largest op, including its id and enum discriminant; it grows by
 // the one layer pointer in PropsPatch.
 const _: () = assert!(size_of::<Op>() <= 128);
+const _: () = assert!(size_of::<EventKind>() <= 80);
+
+/// Exact file-drop interest. Only `files: true` is accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Drop {
+    /// File drops are enabled; false is invalid on the wire.
+    pub files: bool,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Drop {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(deserialize_with = "decode_true")]
+            files: bool,
+        }
+        let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
+        Ok(Self { files: wire.files })
+    }
+}
+
+/// Rare View-only declarations. Empty overlays have their usual canonical form.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ViewDeclarations {
+    /// Overlay layer declaration, valid only on a View that is a direct child of a
+    /// root. Stored out of line like `list`, so nodes without one pay one pointer.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_layer"
+        )
+    )]
+    pub layer: Option<Box<Layer>>,
+    /// Declared file-drop interest; absence disables it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_drop"
+        )
+    )]
+    pub drop: Option<Drop>,
+    /// Overlay on the resolved drop target, after all other overlays.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Overlay::is_empty",
+            deserialize_with = "decode_drop_style"
+        )
+    )]
+    pub drop_style: Overlay,
+}
+
+#[cfg(feature = "serde")]
+fn decode_drop_style<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Overlay, D::Error> {
+    let MapOnly(style) = serde::Deserialize::deserialize(deserializer)?;
+    Ok(Overlay::new(style))
+}
+
+#[cfg(feature = "serde")]
+fn decode_drop_style_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Patch<Overlay>, D::Error> {
+    let wire: Patch<MapOnly<crate::Style>> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(match wire {
+        Patch::Keep => Patch::Keep,
+        Patch::Reset => Patch::Reset,
+        Patch::Set(MapOnly(style)) => Patch::Set(Overlay::new(style)),
+    })
+}
+
+#[cfg(feature = "serde")]
+fn decode_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if <bool as serde::Deserialize>::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("must be true"))
+    }
+}
+
+#[cfg(feature = "serde")]
+fn decode_drop<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Drop>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// Rare View-only replacement patches.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ViewPatch {
+    /// Keep, reset or replace the layer.
+    pub layer: Option<Box<Patch<Layer>>>,
+    /// Keep, reset or replace file-drop interest.
+    pub drop: Patch<Drop>,
+    /// Keep, reset or replace the target overlay.
+    pub drop_style: Patch<Overlay>,
+}
+
+/// Shared rare data with allocation-free defaults and copy-on-write mutation.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "ViewDeclarations", into = "ViewDeclarations")
+)]
+pub struct ViewDeclarationsStorage(std::sync::Arc<ViewDeclarations>);
+
+impl From<Layer> for ViewDeclarationsStorage {
+    fn from(layer: Layer) -> Self {
+        ViewDeclarations {
+            layer: Some(Box::new(layer)),
+            ..ViewDeclarations::default()
+        }
+        .into()
+    }
+}
+
+impl From<Patch<Layer>> for ViewPatchStorage {
+    fn from(layer: Patch<Layer>) -> Self {
+        ViewPatch {
+            layer: (layer != Patch::Keep).then(|| Box::new(layer)),
+            ..ViewPatch::default()
+        }
+        .into()
+    }
+}
+
+impl Default for ViewDeclarationsStorage {
+    fn default() -> Self {
+        static DEFAULT: std::sync::LazyLock<std::sync::Arc<ViewDeclarations>> =
+            std::sync::LazyLock::new(|| std::sync::Arc::new(ViewDeclarations::default()));
+        Self(std::sync::Arc::clone(&DEFAULT))
+    }
+}
+
+impl From<ViewDeclarations> for ViewDeclarationsStorage {
+    fn from(value: ViewDeclarations) -> Self {
+        if value == ViewDeclarations::default() {
+            Self::default()
+        } else {
+            Self(std::sync::Arc::new(value))
+        }
+    }
+}
+
+impl From<ViewDeclarationsStorage> for ViewDeclarations {
+    fn from(value: ViewDeclarationsStorage) -> Self {
+        std::sync::Arc::unwrap_or_clone(value.0)
+    }
+}
+
+impl std::ops::Deref for ViewDeclarationsStorage {
+    type Target = ViewDeclarations;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ViewDeclarationsStorage {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl std::ops::Deref for Props {
+    type Target = ViewDeclarations;
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+
+impl std::ops::DerefMut for Props {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.view
+    }
+}
+
+/// Shared rare data with allocation-free defaults and copy-on-write mutation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewPatchStorage(std::sync::Arc<ViewPatch>);
+
+impl Default for ViewPatchStorage {
+    fn default() -> Self {
+        static DEFAULT: std::sync::LazyLock<std::sync::Arc<ViewPatch>> =
+            std::sync::LazyLock::new(|| std::sync::Arc::new(ViewPatch::default()));
+        Self(std::sync::Arc::clone(&DEFAULT))
+    }
+}
+
+impl From<ViewPatch> for ViewPatchStorage {
+    fn from(value: ViewPatch) -> Self {
+        if value == ViewPatch::default() {
+            Self::default()
+        } else {
+            Self(std::sync::Arc::new(value))
+        }
+    }
+}
+
+impl From<ViewPatchStorage> for ViewPatch {
+    fn from(value: ViewPatchStorage) -> Self {
+        std::sync::Arc::unwrap_or_clone(value.0)
+    }
+}
+
+impl std::ops::Deref for ViewPatchStorage {
+    type Target = ViewPatch;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ViewPatchStorage {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl std::ops::Deref for PropsPatch {
+    type Target = ViewPatch;
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+
+impl std::ops::DerefMut for PropsPatch {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.view
+    }
+}
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
@@ -431,9 +663,8 @@ pub struct PropsPatch {
     /// props, stored out of line. `None` and `Some(Patch::Keep)` both keep it; setting
     /// an empty declaration equals resetting it.
     pub accessibility: Option<Box<Patch<crate::Accessibility>>>,
-    /// Keep, reset or replace the View-only layer declaration. The complete patch is
-    /// boxed so absence and explicit keep allocate nothing.
-    pub layer: Option<Box<Patch<Layer>>>,
+    /// Rare View patches, stored together to preserve the patch size budget.
+    pub view: ViewPatchStorage,
     /// Keep, remove or replace the View-only native focus-group declaration.
     pub focus_group: Patch<FocusGroup>,
 }
@@ -838,6 +1069,8 @@ mod text_props {
             || props.list.is_some()
             || props.layer.is_some()
             || props.focus_group.is_some()
+            || props.drop.is_some()
+            || !props.drop_style.is_empty()
         {
             return Err(serde::ser::Error::custom(
                 "text has no scroll, list, layer or focus_group prop",
@@ -888,7 +1121,7 @@ mod text_props {
             scroll: Scroll::None,
             list: None,
             accessibility,
-            layer: None,
+            view: super::ViewDeclarationsStorage::default(),
             focus_group: None,
         })
     }
@@ -981,6 +1214,10 @@ pub struct Modifiers {
     serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum EventKind {
+    /// Ordered file-drop gesture, boxed to preserve event storage size.
+    DropFiles(Box<DropFiles>),
+    /// Ordered native list reorder outcome.
+    Reorder(Reorder),
     /// Ordered selection of a custom command, targeted at its native root.
     MenuSelect {
         /// Session-unique JS handler token.
@@ -1053,6 +1290,224 @@ pub enum EventKind {
     ContextMenu(WindowPoint),
 }
 
+/// Invalid native drag-and-drop event payloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DragDropError {
+    /// A file field, count, total or combined byte budget is invalid.
+    #[error("invalid file-drop payload")]
+    DropPayload,
+    /// Reorder indices must differ and remain below the logical row limit.
+    #[error("invalid reorder indices")]
+    ReorderIndices,
+}
+
+/// Maximum entries retained in a single drop event.
+pub const MAX_DROP_FILES: usize = 256;
+/// Maximum UTF-8 bytes of a dropped basename.
+pub const MAX_DROP_NAME_BYTES: usize = 1024;
+/// Maximum UTF-8 bytes of a revealed absolute path.
+pub const MAX_DROP_PATH_BYTES: usize = 4096;
+/// Maximum combined basename and path bytes per event.
+pub const MAX_DROP_BYTES: usize = 256 * 1024;
+/// Maximum live native dropped-file handles per session.
+pub const MAX_DROP_HANDLES: usize = 4096;
+
+/// Nonzero opaque dropped-file identity, distinct from node and request identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct DroppedFileHandle(std::num::NonZeroU32);
+
+impl DroppedFileHandle {
+    /// Constructs a session handle; zero is never a valid identity.
+    #[must_use]
+    pub const fn new(value: u32) -> Option<Self> {
+        match std::num::NonZeroU32::new(value) {
+            Some(value) => Some(Self(value)),
+            None => None,
+        }
+    }
+
+    /// Returns the exact nonzero wire identity.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+/// One native file entry. Paths are absent unless the packager grants disclosure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "MapOnly<DroppedFileWire>"))]
+pub struct DroppedFile {
+    /// UTF-8 basename, never a path.
+    pub name: String,
+    /// Nonzero opaque session handle.
+    pub handle: DroppedFileHandle,
+    /// Granted absolute path, or explicit null.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "required_path"))]
+    pub path: Option<String>,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DroppedFileWire {
+    name: String,
+    handle: DroppedFileHandle,
+    #[serde(deserialize_with = "required_path")]
+    path: Option<String>,
+}
+
+#[cfg(feature = "serde")]
+impl From<MapOnly<DroppedFileWire>> for DroppedFile {
+    fn from(MapOnly(wire): MapOnly<DroppedFileWire>) -> Self {
+        Self {
+            name: wire.name,
+            handle: wire.handle,
+            path: wire.path,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn required_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    serde::Deserialize::deserialize(deserializer)
+}
+
+/// Bounded file-drop gesture; native construction must honor the same caps.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "MapOnly<DropFilesWire>"))]
+pub struct DropFiles {
+    /// Horizontal window coordinate.
+    pub x: crate::Finite,
+    /// Vertical window coordinate.
+    pub y: crate::Finite,
+    /// Files admitted in pasteboard order.
+    pub files: Vec<DroppedFile>,
+    /// Number offered before caps were applied.
+    pub total: u32,
+}
+
+// Finite coordinates and owned strings have reflexive equality.
+impl Eq for DropFiles {}
+
+impl DropFiles {
+    /// Whether all payload bounds and basename/path invariants hold.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.files.len() <= MAX_DROP_FILES
+            && usize::try_from(self.total).is_ok_and(|total| total >= self.files.len())
+            && self.files.iter().all(|file| {
+                !file.name.is_empty()
+                    && file.name.len() <= MAX_DROP_NAME_BYTES
+                    && !file.name.contains(['/', '\0'])
+                    && file.path.as_ref().is_none_or(|path| {
+                        path.starts_with('/')
+                            && path.len() <= MAX_DROP_PATH_BYTES
+                            && !path.contains('\0')
+                    })
+            })
+            && self.payload_bytes() <= MAX_DROP_BYTES
+    }
+
+    /// Combined basename and path bytes charged to transport budgets.
+    #[must_use]
+    pub fn payload_bytes(&self) -> usize {
+        self.files.iter().fold(0_usize, |bytes, file| {
+            bytes
+                .saturating_add(file.name.len())
+                .saturating_add(file.path.as_ref().map_or(0, String::len))
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DropFilesWire {
+    x: crate::Finite,
+    y: crate::Finite,
+    files: Vec<DroppedFile>,
+    total: u32,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MapOnly<DropFilesWire>> for DropFiles {
+    type Error = DragDropError;
+    fn try_from(MapOnly(wire): MapOnly<DropFilesWire>) -> Result<Self, Self::Error> {
+        let value = Self {
+            x: wire.x,
+            y: wire.y,
+            files: wire.files,
+            total: wire.total,
+        };
+        if value.is_valid() {
+            Ok(value)
+        } else {
+            Err(DragDropError::DropPayload)
+        }
+    }
+}
+
+/// Input that completed a native reorder gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum ReorderInput {
+    /// Primary-pointer gesture.
+    Pointer,
+    /// Native keyboard command.
+    Keyboard,
+}
+
+/// Reorder outcome; the tree itself stays unchanged until JS commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "MapOnly<ReorderWire>"))]
+pub struct Reorder {
+    /// Identity of the dragged row wrapper.
+    pub row: NodeId,
+    /// Original logical row index.
+    pub from: u32,
+    /// Final logical row index, after removal of the source.
+    pub to: u32,
+    /// Completed input path.
+    pub input: ReorderInput,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReorderWire {
+    row: NodeId,
+    from: u32,
+    to: u32,
+    input: ReorderInput,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MapOnly<ReorderWire>> for Reorder {
+    type Error = DragDropError;
+    fn try_from(MapOnly(wire): MapOnly<ReorderWire>) -> Result<Self, Self::Error> {
+        if wire.from == wire.to
+            || wire.from >= crate::MAX_LIST_COUNT
+            || wire.to >= crate::MAX_LIST_COUNT
+        {
+            return Err(DragDropError::ReorderIndices);
+        }
+        Ok(Self {
+            row: wire.row,
+            from: wire.from,
+            to: wire.to,
+            input: wire.input,
+        })
+    }
+}
+
 /// A point in window logical coordinates. Each coordinate is finite with magnitude at
 /// most 2^24, so the wire carries neither NaN, the infinities nor unbounded values.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1080,7 +1535,9 @@ impl EventKind {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Priority::Default
             }
-            Self::MenuSelect { .. }
+            Self::DropFiles(_)
+            | Self::Reorder(_)
+            | Self::MenuSelect { .. }
             | Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
@@ -1107,7 +1564,9 @@ impl EventKind {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
-            Self::MenuSelect { .. }
+            Self::DropFiles(_)
+            | Self::Reorder(_)
+            | Self::MenuSelect { .. }
             | Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
@@ -1132,7 +1591,9 @@ impl EventKind {
     #[must_use]
     pub fn payload_bytes(&self) -> usize {
         match self {
-            Self::MenuSelect { .. }
+            Self::DropFiles(drop) => drop.payload_bytes(),
+            Self::Reorder(_)
+            | Self::MenuSelect { .. }
             | Self::ListRange(_)
             | Self::ImageLoadStart { .. }
             | Self::ImageLoad { .. }
@@ -1527,6 +1988,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         #[derive(serde::Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Input {
+            DropFiles(Box<DropFiles>),
+            Reorder(Reorder),
             MenuSelect {
                 item: crate::MenuItemToken,
             },
@@ -1576,6 +2039,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             ChangeText(TextChange),
         }
         Ok(match Input::deserialize(deserializer)? {
+            Input::DropFiles(drop) => Self::DropFiles(drop),
+            Input::Reorder(reorder) => Self::Reorder(reorder),
             Input::MenuSelect { item } => Self::MenuSelect { item },
             Input::ListRange(range) => Self::ListRange(range),
             Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
@@ -1865,12 +2330,17 @@ impl ListExtent {
 /// Validated list declaration; offsets and measurements remain native state.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(from = "ListWire", into = "ListWire"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "MapOnly<ListWire>", into = "ListWire")
+)]
 pub struct ListConfig {
     /// Sparse immutable row classifications, empty when absent.
     pub row_metadata: crate::ListMetadata,
     /// Mount only the logical rows declared by `list_rows`.
     pub windowed: bool,
+    /// Whether native row reorder gestures are enabled.
+    pub reorder: bool,
     /// Axis along which rows advance and scroll.
     pub axis: ListAxis,
     /// Exclusive fixed or estimated main-axis sizing declaration.
@@ -1901,6 +2371,12 @@ struct FixedListWire {
         deserialize_with = "decode_windowed"
     )]
     windowed: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "decode_true"
+    )]
+    reorder: bool,
     axis: ListAxis,
     item_extent: crate::ItemExtent,
     #[serde(
@@ -1923,6 +2399,12 @@ struct EstimatedListWire {
         deserialize_with = "decode_windowed"
     )]
     windowed: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "decode_true"
+    )]
+    reorder: bool,
     axis: ListAxis,
     estimated_item_extent: crate::EstimatedItemExtent,
     #[serde(
@@ -1934,8 +2416,8 @@ struct EstimatedListWire {
 }
 
 #[cfg(feature = "serde")]
-impl From<ListWire> for ListConfig {
-    fn from(value: ListWire) -> Self {
+impl From<MapOnly<ListWire>> for ListConfig {
+    fn from(MapOnly(value): MapOnly<ListWire>) -> Self {
         match value {
             ListWire::Fixed(value) => Self {
                 row_metadata: value.row_metadata,
@@ -1943,6 +2425,7 @@ impl From<ListWire> for ListConfig {
                 extent: ListExtent::Fixed(value.item_extent),
                 overscan: value.overscan,
                 windowed: value.windowed,
+                reorder: value.reorder,
             },
             ListWire::Estimated(value) => Self {
                 row_metadata: value.row_metadata,
@@ -1950,6 +2433,7 @@ impl From<ListWire> for ListConfig {
                 extent: ListExtent::Estimated(value.estimated_item_extent),
                 overscan: value.overscan,
                 windowed: value.windowed,
+                reorder: value.reorder,
             },
         }
     }
@@ -1965,6 +2449,7 @@ impl From<ListConfig> for ListWire {
                 item_extent,
                 overscan: value.overscan,
                 windowed: value.windowed,
+                reorder: value.reorder,
             }),
             ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
                 row_metadata: value.row_metadata,
@@ -1972,6 +2457,7 @@ impl From<ListConfig> for ListWire {
                 estimated_item_extent,
                 overscan: value.overscan,
                 windowed: value.windowed,
+                reorder: value.reorder,
             }),
         }
     }
@@ -2077,6 +2563,10 @@ mod props_patch {
         layer: Patch<Layer>,
         #[serde(default)]
         focus_group: Patch<FocusGroup>,
+        #[serde(default)]
+        drop: Patch<super::Drop>,
+        #[serde(default, deserialize_with = "super::decode_drop_style_patch")]
+        drop_style: Patch<Overlay>,
     }
 
     impl From<Wire> for PropsPatch {
@@ -2153,7 +2643,12 @@ mod props_patch {
                     .then(|| Box::new(wire.accessibility)),
                 focus_group: wire.focus_group,
                 // Explicit keep normalises to absence, as `list` does.
-                layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
+                view: super::ViewPatch {
+                    layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
+                    drop: wire.drop,
+                    drop_style: wire.drop_style,
+                }
+                .into(),
             }
         }
     }
@@ -2227,7 +2722,14 @@ mod props_patch {
                     .map(|accessibility| *accessibility)
                     .unwrap_or_default(),
                 focus_group: patch.focus_group,
-                layer: patch.layer.map(|layer| *layer).unwrap_or_default(),
+                layer: patch
+                    .view
+                    .layer
+                    .clone()
+                    .map(|layer| *layer)
+                    .unwrap_or_default(),
+                drop: patch.view.drop.clone(),
+                drop_style: patch.view.drop_style.clone(),
             }
         }
     }
@@ -2371,6 +2873,8 @@ pub const MAX_TOTAL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
     serde(rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum ImageSource {
+    /// Opaque session-scoped native dropped-file handle; never a path.
+    Dropped(DroppedFileHandle),
     /// Relative path under the bundle asset root.
     Bundle(#[cfg_attr(feature = "serde", serde(deserialize_with = "decode_image_path"))] String),
     /// Relative path under the optional native file grant.
@@ -2380,11 +2884,13 @@ pub enum ImageSource {
 }
 
 impl ImageSource {
-    /// Returns the source bytes without resolving or reading them.
+    /// Returns source-string bytes without resolving or reading them; opaque dropped
+    /// handles have no string bytes and return an empty string.
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Bundle(value) | Self::File(value) | Self::Data(value) => value,
+            Self::Dropped(_) => "",
         }
     }
 

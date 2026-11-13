@@ -574,6 +574,7 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
                     props.scroll = Scroll::None;
                     props.list = Some(Box::new(tansy_core::ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
+                        reorder: false,
                         windowed: false,
                         axis: tansy_core::ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(25.0)?),
@@ -666,6 +667,7 @@ pub fn lean_list(
             .into(),
             list: Some(Box::new(tansy_core::ListConfig {
                 row_metadata: tansy_core::ListMetadata::default(),
+                reorder: false,
                 windowed: false,
                 axis: tansy_core::ListAxis::Vertical,
                 extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(
@@ -871,9 +873,7 @@ pub fn modal_input(root: NodeId) -> Result<ModalInput, ValueError> {
             Op::Create {
                 id: layer,
                 kind: Kind::View(Props {
-                    layer: Some(Box::new(tansy_core::Layer::Modal(
-                        tansy_core::ModalLayer::default(),
-                    ))),
+                    view: tansy_core::Layer::Modal(tansy_core::ModalLayer::default()).into(),
                     ..Props::default()
                 }),
             },
@@ -1000,6 +1000,7 @@ fn windowed_list(
                     .into(),
                     list: Some(Box::new(tansy_core::ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
+                        reorder: false,
                         windowed: true,
                         axis: tansy_core::ListAxis::Vertical,
                         extent: config_extent,

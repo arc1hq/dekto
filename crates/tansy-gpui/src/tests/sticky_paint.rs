@@ -94,6 +94,7 @@ fn rows(
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    reorder: false,
                     axis,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
@@ -337,6 +338,7 @@ fn nested_list_clip_contains_overlay_and_its_hits() -> TestResult {
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(40.0)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    reorder: false,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
                 })),
@@ -482,6 +484,7 @@ fn wheel_over_pin_ignores_nested_scroller_in_underlying_row() -> TestResult {
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    reorder: false,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
                 })),
@@ -527,10 +530,11 @@ fn modal_stays_above_sticky_paint_and_hits() -> TestResult {
             view(
                 300_000,
                 Props {
-                    layer: Some(Box::new(tansy_core::Layer::Modal(tansy_core::ModalLayer {
+                    view: tansy_core::Layer::Modal(tansy_core::ModalLayer {
                         open: true,
                         ..tansy_core::ModalLayer::default()
-                    }))),
+                    })
+                    .into(),
                     press: true,
                     style: Style {
                         background: Some(Color::from([255, 255, 0, 255])),
@@ -735,6 +739,7 @@ impl Measured {
 
     fn config(self) -> Result<ListConfig, Box<dyn Error>> {
         Ok(ListConfig {
+            reorder: false,
             axis: self.axis,
             extent: ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(ESTIMATE)?),
             overscan: Some(Overscan::new(0.0)?),
@@ -1148,6 +1153,7 @@ fn nested_scroller(declaration: Measured, parent: u64) -> Result<Vec<Op>, Box<dy
                     axis: declaration.axis,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    reorder: false,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
                 })),

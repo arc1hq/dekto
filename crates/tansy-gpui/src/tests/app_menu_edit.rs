@@ -421,10 +421,11 @@ const MODAL: u64 = 65_538;
 
 fn modal(open: bool) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Modal(ModalLayer {
+        view: Layer::Modal(ModalLayer {
             open,
             ..ModalLayer::default()
-        }))),
+        })
+        .into(),
         ..Props::default()
     }
 }
@@ -456,10 +457,11 @@ fn no_item_is_available_for_an_input_in_a_closed_modal() -> TestResult {
         vec![Op::Patch {
             id: id(MODAL),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(Layer::Modal(ModalLayer {
+                view: Patch::Set(Layer::Modal(ModalLayer {
                     open: false,
                     ..ModalLayer::default()
-                })))),
+                }))
+                .into(),
                 ..PropsPatch::default()
             },
         }],

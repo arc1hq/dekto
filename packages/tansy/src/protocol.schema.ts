@@ -5,6 +5,10 @@ import {
   MAX_ACCESSIBILITY_TEXT_BYTES,
   MAX_BATCH_LIST_METADATA_ENTRIES,
   MAX_IMAGE_DATA_BYTES,
+  MAX_DROP_FILES,
+  MAX_DROP_NAME_BYTES,
+  MAX_DROP_PATH_BYTES,
+  MAX_DROP_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
   MAX_LIST_COUNT,
@@ -92,12 +96,14 @@ export const list = z.union([
       item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
       overscan: nonnegative.optional(),
       windowed: z.literal(true).optional(),
+      reorder: z.literal(true).optional(),
       row_metadata: rowMetadata.optional(),
     })
     .refine(
       (value) =>
         (!("overscan" in value) || value.overscan !== undefined) &&
         (!("windowed" in value) || value.windowed !== undefined) &&
+        (!("reorder" in value) || value.reorder !== undefined) &&
         (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
   z
@@ -106,12 +112,14 @@ export const list = z.union([
       estimated_item_extent: z.number().gt(0).max(MAX_LAYOUT_POINTS),
       overscan: nonnegative.optional(),
       windowed: z.literal(true).optional(),
+      reorder: z.literal(true).optional(),
       row_metadata: rowMetadata.optional(),
     })
     .refine(
       (value) =>
         (!("overscan" in value) || value.overscan !== undefined) &&
         (!("windowed" in value) || value.windowed !== undefined) &&
+        (!("reorder" in value) || value.reorder !== undefined) &&
         (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
 ]);
@@ -211,6 +219,7 @@ export const accessibilityValue = z
 export const accessibility = z
   .strictObject({
     role: accessibilityRole,
+    live: z.enum(["polite", "assertive"]),
     label: accessibilityText,
     hint: accessibilityText,
     tooltip: accessibilityText,
@@ -296,6 +305,8 @@ export const props = z
     accessibility,
     layer,
     focus_group: focusGroup,
+    drop: z.strictObject({ files: z.literal(true) }),
+    drop_style: styleSchema,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -379,6 +390,7 @@ const imageString = (limit: number) =>
         new TextEncoder().encode(value).length <= limit,
     );
 export const imageSource = z.union([
+  z.strictObject({ dropped: z.number().int().min(1).max(0xffff_ffff) }),
   z.strictObject({ bundle: imageString(MAX_IMAGE_PATH_BYTES) }),
   z.strictObject({ file: imageString(MAX_IMAGE_PATH_BYTES) }),
   z.strictObject({ data: imageString(MAX_IMAGE_DATA_BYTES) }),
@@ -469,6 +481,8 @@ export const propsPatch = z
     accessibility: patch(accessibility),
     layer: patch(layer),
     focus_group: patch(focusGroup),
+    drop: patch(z.strictObject({ files: z.literal(true) })),
+    drop_style: patch(styleSchema),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -983,7 +997,63 @@ const scalarBoundary = (text: string, offset: number) =>
   );
 const eventBase = { node: id, priority: z.literal("discrete") };
 const imageBase = { node: id, priority: z.literal("default"), request: id };
+const droppedHandle = z.number().int().min(1).max(0xffff_ffff);
+const rowIndex = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_LIST_COUNT - 1);
+const dropText = (cap: number) =>
+  z
+    .string()
+    .refine(
+      (text) =>
+        wellFormed(text) && new TextEncoder().encode(text).length <= cap,
+    );
 export const eventSchema = z.union([
+  z
+    .strictObject({
+      ...eventBase,
+      kind: z.literal("drop_files"),
+      x: finite,
+      y: finite,
+      files: z
+        .array(
+          z.strictObject({
+            name: dropText(MAX_DROP_NAME_BYTES).refine(
+              (name) =>
+                name.length > 0 && !name.includes("/") && !name.includes("\0"),
+            ),
+            handle: droppedHandle,
+            path: dropText(MAX_DROP_PATH_BYTES)
+              .refine((path) => path.startsWith("/") && !path.includes("\0"))
+              .nullable(),
+          }),
+        )
+        .max(MAX_DROP_FILES),
+      total: z.number().int().min(0).max(0xffff_ffff),
+    })
+    .refine(
+      (drop) =>
+        drop.total >= drop.files.length &&
+        drop.files.reduce(
+          (bytes, file) =>
+            bytes +
+            new TextEncoder().encode(file.name).length +
+            new TextEncoder().encode(file.path ?? "").length,
+          0,
+        ) <= MAX_DROP_BYTES,
+    ),
+  z
+    .strictObject({
+      ...eventBase,
+      kind: z.literal("reorder"),
+      row: id,
+      from: rowIndex,
+      to: rowIndex,
+      input: z.enum(["pointer", "keyboard"]),
+    })
+    .refine((reorder) => reorder.from !== reorder.to),
   z.strictObject({ ...eventBase, kind: z.literal("menu_select"), item: id }),
   z
     .strictObject({
@@ -993,6 +1063,12 @@ export const eventSchema = z.union([
       revision: id,
       start: z.number().int().min(0).max(MAX_LIST_COUNT),
       end: z.number().int().min(0).max(MAX_LIST_COUNT),
+      drag: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_LIST_COUNT - 1)
+        .nullable(),
       focus: z
         .number()
         .int()

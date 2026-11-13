@@ -2812,6 +2812,7 @@ impl StickyShape {
     fn config(self, sticky: bool, headers: &[u32]) -> Result<tansy_core::ListConfig> {
         use tansy_core::{ListAxis, ListConfig, ListRowKind, ListRowMetadata};
         let mut config = ListConfig {
+            reorder: false,
             windowed: true,
             axis: if self.horizontal {
                 ListAxis::Horizontal
@@ -4478,7 +4479,7 @@ fn report_popovers() -> Result<()> {
             Op::Create {
                 id: menu,
                 kind: Kind::View(Props {
-                    layer: Some(Box::new(Layer::Popover(declaration))),
+                    view: Layer::Popover(declaration).into(),
                     style: sized(150.0, 400.0)?.into(),
                     ..Props::default()
                 }),
@@ -4535,10 +4536,11 @@ fn report_popovers() -> Result<()> {
             Op::Create {
                 id: menu,
                 kind: Kind::View(Props {
-                    layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                    view: Layer::Popover(PopoverLayer {
                         anchor: PopoverAnchor::Node(anchor),
                         ..declaration
-                    }))),
+                    })
+                    .into(),
                     style: sized(10.0, 10.0)?.into(),
                     ..Props::default()
                 }),
@@ -4621,7 +4623,7 @@ fn menu_key_window(text_children: bool) -> Result<Headless> {
             kind: Kind::View(Props {
                 focusable: true,
                 style: sized(200.0)?.into(),
-                layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                view: Layer::Popover(PopoverLayer {
                     anchor: PopoverAnchor::Point([Finite::new(20.0)?; 2]),
                     side: PopoverSide::Bottom,
                     align: PopoverAlign::Start,
@@ -4629,7 +4631,8 @@ fn menu_key_window(text_children: bool) -> Result<Headless> {
                     match_width: false,
                     navigation: PopoverNavigation::Menu,
                     initial_focus: PopoverInitialFocus::First,
-                }))),
+                })
+                .into(),
                 ..Props::default()
             }),
         },
@@ -4778,7 +4781,7 @@ fn menu_open_ops(
                 focusable: true,
                 hidden: true,
                 style: sized(200.0)?.into(),
-                layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                view: Layer::Popover(PopoverLayer {
                     anchor: PopoverAnchor::Point([Finite::new(20.0)?; 2]),
                     side: PopoverSide::Bottom,
                     align: PopoverAlign::Start,
@@ -4786,7 +4789,8 @@ fn menu_open_ops(
                     match_width: false,
                     navigation: PopoverNavigation::Menu,
                     initial_focus,
-                }))),
+                })
+                .into(),
                 ..Props::default()
             }),
         },

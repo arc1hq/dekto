@@ -578,6 +578,7 @@ fn first_list_realization_measures_live_multiline_text() -> TestResult {
     let mut list_props = Props {
         list: Some(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
+            reorder: false,
             windowed: true,
             axis: ListAxis::Vertical,
             extent: ListExtent::Estimated(EstimatedItemExtent::new(20.)?),

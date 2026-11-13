@@ -57,7 +57,7 @@ fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
 }
 fn menu(declaration: PopoverLayer) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Popover(declaration))),
+        view: Layer::Popover(declaration).into(),
         style: sized(100.0, 80.0).into(),
         ..Props::default()
     }
@@ -662,7 +662,7 @@ fn switching_layer_variants_keeps_blocking_and_rearms_show() -> TestResult {
     let mut native = Headless::new()?;
     let modal = Layer::Modal(tansy_core::ModalLayer::default());
     let layer = Props {
-        layer: Some(Box::new(modal)),
+        view: modal.into(),
         style: sized(100.0, 80.0).into(),
         ..Props::default()
     };
@@ -689,7 +689,7 @@ fn switching_layer_variants_keeps_blocking_and_rearms_show() -> TestResult {
         vec![Op::Patch {
             id: id(65537),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(popover))),
+                view: Patch::Set(popover).into(),
                 ..PropsPatch::default()
             },
         }],
@@ -708,7 +708,7 @@ fn switching_layer_variants_keeps_blocking_and_rearms_show() -> TestResult {
         vec![Op::Patch {
             id: id(65537),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(modal))),
+                view: Patch::Set(modal).into(),
                 ..PropsPatch::default()
             },
         }],
@@ -859,7 +859,7 @@ fn escape_and_deactivation_target_only_topmost_popover() -> TestResult {
             view(
                 65536,
                 Props {
-                    layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer::default()))),
+                    view: Layer::Modal(tansy_core::ModalLayer::default()).into(),
                     ..Props::default()
                 },
             ),
@@ -1268,7 +1268,7 @@ fn menu_close_restores_trigger_and_dialog_scope_and_tab_popover_wraps() -> TestR
                 view(
                     65536,
                     Props {
-                        layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer::default()))),
+                        view: Layer::Modal(tansy_core::ModalLayer::default()).into(),
                         ..Props::default()
                     },
                 ),
@@ -1665,12 +1665,13 @@ fn menu_type_ahead_buffer_survives_commit_but_not_popover_removal() -> TestResul
         ops: vec![Op::Patch {
             id: id(70000),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(Layer::Popover({
+                view: Patch::Set(Layer::Popover({
                     let mut config = declaration(PopoverAnchor::Point([Finite::new(0.0)?; 2]));
                     config.navigation = PopoverNavigation::Menu;
                     config.offset = NonNegative::new(2.0)?;
                     config
-                })))),
+                }))
+                .into(),
                 ..PropsPatch::default()
             },
         }],
@@ -1806,10 +1807,11 @@ fn menu_anchor_inside_closed_modal_is_invalid() -> TestResult {
         view(
             65536,
             Props {
-                layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer {
+                view: Layer::Modal(tansy_core::ModalLayer {
                     open: false,
                     ..tansy_core::ModalLayer::default()
-                }))),
+                })
+                .into(),
                 ..Props::default()
             },
         ),
@@ -1948,7 +1950,7 @@ fn closing_anchor_modal_hides_popover_and_requests_close_once_per_loss() -> Test
             view(
                 65536,
                 Props {
-                    layer: Some(Box::new(Layer::Modal(tansy_core::ModalLayer::default()))),
+                    view: Layer::Modal(tansy_core::ModalLayer::default()).into(),
                     ..Default::default()
                 },
             ),
@@ -1973,10 +1975,11 @@ fn closing_anchor_modal_hides_popover_and_requests_close_once_per_loss() -> Test
             vec![Op::Patch {
                 id: id(65536),
                 props: PropsPatch {
-                    layer: Some(Box::new(Patch::Set(Layer::Modal(tansy_core::ModalLayer {
+                    view: Patch::Set(Layer::Modal(tansy_core::ModalLayer {
                         open,
                         ..Default::default()
-                    })))),
+                    }))
+                    .into(),
                     ..Default::default()
                 },
             }],
@@ -2034,7 +2037,7 @@ mod menufix2 {
         Op::Patch {
             id: id(node),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(layer))),
+                view: Patch::Set(layer).into(),
                 ..PropsPatch::default()
             },
         }
@@ -2210,7 +2213,7 @@ mod menufix2 {
                 view(
                     65539,
                     Props {
-                        layer: Some(Box::new(dialog(true))),
+                        view: dialog(true).into(),
                         focusable: true,
                         ..Props::default()
                     },
@@ -2320,11 +2323,12 @@ mod menufix2 {
             ops.push(Op::Patch {
                 id: id(node),
                 props: PropsPatch {
-                    layer: Some(Box::new(Patch::Set(Layer::Popover(PopoverLayer {
+                    view: Patch::Set(Layer::Popover(PopoverLayer {
                         match_width: true,
                         navigation: PopoverNavigation::Menu,
                         ..declaration(PopoverAnchor::Node(id(anchor)))
-                    })))),
+                    }))
+                    .into(),
                     style: Patch::Set(
                         Style {
                             height: Some(points(60.0)),

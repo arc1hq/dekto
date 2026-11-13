@@ -61,7 +61,7 @@ fn layer(navigation: PopoverNavigation, initial_focus: PopoverInitialFocus) -> O
     view(
         LAYER,
         Props {
-            layer: Some(Box::new(Layer::Popover(declaration))),
+            view: Layer::Popover(declaration).into(),
             focusable: true,
             ..Props::default()
         },

@@ -290,7 +290,7 @@ fn uninterested_regions_pass_through_and_an_occluder_stops_the_walk() -> TestRes
         view(
             LAYER,
             Props {
-                layer: Some(Box::new(Layer::Modal(ModalLayer::default()))),
+                view: Layer::Modal(ModalLayer::default()).into(),
                 ..Props::default()
             },
         ),
@@ -309,7 +309,7 @@ fn uninterested_regions_pass_through_and_an_occluder_stops_the_walk() -> TestRes
 
 fn popover(anchor: PopoverAnchor) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Popover(PopoverLayer {
+        view: Layer::Popover(PopoverLayer {
             anchor,
             side: PopoverSide::Bottom,
             align: PopoverAlign::Start,
@@ -317,7 +317,8 @@ fn popover(anchor: PopoverAnchor) -> Props {
             match_width: false,
             navigation: PopoverNavigation::Tab,
             initial_focus: tansy_core::PopoverInitialFocus::First,
-        }))),
+        })
+        .into(),
         style: sized(100.0, 80.0).into(),
         ..Props::default()
     }
@@ -488,7 +489,7 @@ fn show_context_menu_posts_at_the_painted_bottom_left_and_ignores_stale_targets(
         view(
             LAYER,
             Props {
-                layer: Some(Box::new(Layer::Modal(ModalLayer::default()))),
+                view: Layer::Modal(ModalLayer::default()).into(),
                 ..Props::default()
             },
         ),

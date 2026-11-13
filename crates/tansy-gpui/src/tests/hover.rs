@@ -1285,10 +1285,11 @@ mod tooltip {
                 fixtures::view(
                     FIRST,
                     Props {
-                        layer: Some(Box::new(tansy_core::Layer::Modal(tansy_core::ModalLayer {
+                        view: tansy_core::Layer::Modal(tansy_core::ModalLayer {
                             open: true,
                             animation: tansy_core::LayerAnimation::None,
-                        }))),
+                        })
+                        .into(),
                         ..Props::default()
                     },
                 ),
@@ -1347,7 +1348,7 @@ mod tooltip {
                     FIRST,
                     Props {
                         style: sized(100.0, 40.0).into(),
-                        layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                        view: Layer::Popover(PopoverLayer {
                             anchor: PopoverAnchor::Point([
                                 Finite::new(200.0)?,
                                 Finite::new(200.0)?,
@@ -1358,7 +1359,8 @@ mod tooltip {
                             match_width: false,
                             navigation: PopoverNavigation::Tab,
                             initial_focus: PopoverInitialFocus::First,
-                        }))),
+                        })
+                        .into(),
                         ..Props::default()
                     },
                 ),

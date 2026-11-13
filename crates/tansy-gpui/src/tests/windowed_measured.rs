@@ -13,6 +13,7 @@ const OTHER: u64 = 200_000;
 
 fn config(estimate: f64, overscan: f64, windowed: bool) -> Result<ListConfig, Box<dyn Error>> {
     Ok(ListConfig {
+        reorder: false,
         row_metadata: tansy_core::ListMetadata::default(),
         windowed,
         axis: ListAxis::Vertical,

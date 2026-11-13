@@ -144,6 +144,7 @@ export function runtime() {
       revision: requestRevision,
       start,
       end,
+      drag: null,
       focus,
     });
   }

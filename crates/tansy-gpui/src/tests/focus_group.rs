@@ -264,10 +264,11 @@ fn modal_initial_focus_enters_on_checked_radio() -> TestResult {
         view(
             65536,
             Props {
-                layer: Some(Box::new(Layer::Modal(ModalLayer {
+                view: Layer::Modal(ModalLayer {
                     open: true,
                     ..ModalLayer::default()
-                }))),
+                })
+                .into(),
                 ..Props::default()
             },
         ),
@@ -410,6 +411,7 @@ fn pending_list_row_search_resolves_group_entry_in_both_directions() -> TestResu
                 Props {
                     list: Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
+                        reorder: false,
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
@@ -485,10 +487,11 @@ fn group_at_scope_root_stays_one_stop_and_bounds_outer_group_search() -> TestRes
         view(
             65538,
             Props {
-                layer: Some(Box::new(Layer::Modal(ModalLayer {
+                view: Layer::Modal(ModalLayer {
                     open: true,
                     ..ModalLayer::default()
-                }))),
+                })
+                .into(),
                 ..group()
             },
         ),
@@ -907,10 +910,11 @@ fn group_itself_empty_groups_hidden_members_and_scope_boundaries() -> TestResult
         view(
             65537,
             Props {
-                layer: Some(Box::new(Layer::Modal(ModalLayer {
+                view: Layer::Modal(ModalLayer {
                     open: true,
                     ..ModalLayer::default()
-                }))),
+                })
+                .into(),
                 ..Props::default()
             },
         ),

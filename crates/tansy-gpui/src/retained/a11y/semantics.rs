@@ -730,6 +730,7 @@ mod random {
         ];
         let pick = |shift: u16, mask: u16| usize::from((bits >> shift) & mask);
         Accessibility {
+            live: None,
             role: roles.get(pick(0, 7)).copied().flatten(),
             label: (bits & 8 != 0).then(|| text("label")).flatten(),
             hint: (bits & 16 != 0).then(|| text("hint")).flatten(),

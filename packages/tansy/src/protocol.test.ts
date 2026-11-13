@@ -591,6 +591,7 @@ test("list range accepts the named cap and an independent focus pin", () => {
     start: 100,
     end: 100 + MAX_REQUEST_ROWS,
     focus: MAX_LIST_COUNT - 1,
+    drag: null,
   };
   expect(eventSchema.parse(event)).toEqual(event);
   expect(eventSchema.safeParse({ ...event, end: event.end + 1 }).success).toBe(
@@ -999,4 +1000,50 @@ describe("host interface 3", () => {
     ])
       expect(urlSchema.safeParse(invalid).success).toBe(false);
   });
+});
+
+test("file-drop event bounds include the combined byte cap", () => {
+  const entry = { name: "a", handle: 0xffff_ffff, path: null };
+  const event = (
+    files: { name: string; handle: number; path: string | null }[],
+  ) => ({
+    node: 65536,
+    kind: "drop_files",
+    x: 0,
+    y: 0,
+    files,
+    total: files.length,
+    priority: "discrete",
+  });
+  expect(
+    eventSchema.safeParse(event(Array.from({ length: 256 }, () => entry)))
+      .success,
+  ).toBe(true);
+  expect(
+    eventSchema.safeParse(event(Array.from({ length: 257 }, () => entry)))
+      .success,
+  ).toBe(false);
+  for (const [field, cap] of [
+    ["name", 1024],
+    ["path", 4096],
+  ] as const) {
+    for (const extra of [0, 1]) {
+      const value =
+        field === "path"
+          ? `/${"a".repeat(cap - 1 + extra)}`
+          : "a".repeat(cap + extra);
+      expect(
+        eventSchema.safeParse(event([{ ...entry, [field]: value }])).success,
+      ).toBe(extra === 0);
+    }
+  }
+  const entries = Array.from({ length: 64 }, () => ({
+    ...entry,
+    path: `/${"a".repeat(4094)}`,
+  }));
+  expect(eventSchema.safeParse(event(entries)).success).toBe(true);
+  const first = entries[0];
+  if (!first) throw new Error("missing test entry");
+  first.name = "aa";
+  expect(eventSchema.safeParse(event(entries)).success).toBe(false);
 });

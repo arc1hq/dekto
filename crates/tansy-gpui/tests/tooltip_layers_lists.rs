@@ -91,7 +91,7 @@ fn mount_layer(native: &mut Headless, layer: Layer) -> TestResult {
             create(
                 65537,
                 Props {
-                    layer: Some(Box::new(layer)),
+                    view: layer.into(),
                     style: sized(200.0, 100.0).into(),
                     ..Props::default()
                 },
@@ -158,10 +158,11 @@ fn closing_modal_blocks_until_the_exact_exit_deadline() -> TestResult {
         vec![Op::Patch {
             id: id(65537),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(Layer::Modal(ModalLayer {
+                view: Patch::Set(Layer::Modal(ModalLayer {
                     open: false,
                     animation: LayerAnimation::Fade,
-                })))),
+                }))
+                .into(),
                 ..PropsPatch::default()
             },
         }],
@@ -204,6 +205,7 @@ fn mounted_list(native: &mut Headless, sticky: bool) -> TestResult {
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: None,
+                    reorder: false,
                     windowed: false,
                     row_metadata: metadata,
                 })),

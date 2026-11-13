@@ -339,6 +339,7 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
             Props {
                 list: Some(Box::new(ListConfig {
                     row_metadata: tansy_core::ListMetadata::default(),
+                    reorder: false,
                     windowed: false,
                     axis: ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(40.0)?),

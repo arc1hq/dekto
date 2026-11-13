@@ -1,0 +1,1738 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": [null]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": {
+                "set": [true]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": true
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": "Keep"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": {
+                  "extra": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop_style": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": true
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": "Keep"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": {
+                "set": {
+                  "extra": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": false
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": {
+                  "files": false
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": {
+                  "files": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": {
+                  "files": true,
+                  "unknown": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": {
+                  "unknown": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop_style": {
+                  "opacity": "a"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "live": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "live": "off"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "live": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "drop": {
+                  "files": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "drop": {
+                  "files": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "drop": {
+                  "files": true
+                },
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "drop": {
+                  "files": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "drop": {
+                  "files": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "drop_style": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "drop_style": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "drop_style": {},
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "drop_style": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "drop_style": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 40,
+                  "reorder": false
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 40,
+                  "reorder": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 40,
+                  "reorder": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 40,
+                  "reorder": "true"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": -1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 4294967296
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 1.5
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": null
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": "1"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "drop": {
+                  "files": true
+                },
+                "drop_style": {
+                  "opacity": 0.5
+                },
+                "list": {
+                  "axis": "vertical",
+                  "item_extent": 40,
+                  "reorder": true
+                },
+                "accessibility": {
+                  "live": "polite",
+                  "value": {
+                    "text": "Moved"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              },
+              "drop_style": {
+                "opacity": 0.5
+              },
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40.0,
+                "reorder": true
+              },
+              "accessibility": {
+                "live": "polite",
+                "value": {
+                  "text": "Moved"
+                }
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": "keep",
+              "drop_style": "keep"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              },
+              "drop_style": {
+                "opacity": 0.5
+              },
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40.0,
+                "reorder": true
+              },
+              "accessibility": {
+                "live": "polite",
+                "value": {
+                  "text": "Moved"
+                }
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": "reset",
+              "drop_style": "reset",
+              "list": "reset",
+              "accessibility": "reset"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "drop": {
+                "set": {
+                  "files": true
+                }
+              },
+              "drop_style": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 1
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "id": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "image": {
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "dropped": 4294967295
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "id": 65539
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65540,
+            "kind": {
+              "view": {
+                "drop": {
+                  "files": true
+                },
+                "drop_style": {}
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "id": 65540
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 33,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65541,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "horizontal",
+                  "estimated_item_extent": 20,
+                  "reorder": true,
+                  "windowed": true
+                },
+                "accessibility": {
+                  "live": "assertive"
+                }
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "id": 65541
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "drop": {
+                "files": true
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": 65537,
+        "from": 3,
+        "to": 7,
+        "input": "pointer",
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 1,
+        "focus": null,
+        "drag": 16777215,
+        "priority": "continuous"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": null,
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 0,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 16777217,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "continuous"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete",
+        "unknown": 1
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": 65537,
+        "from": 7,
+        "to": 7,
+        "input": "pointer",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": 65537,
+        "from": 3,
+        "to": 16777216,
+        "input": "pointer",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": 65537,
+        "from": 3,
+        "to": 7,
+        "input": "mouse",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": null,
+        "from": 3,
+        "to": 7,
+        "input": "pointer",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": 65537,
+        "from": 3,
+        "to": 7,
+        "input": "pointer",
+        "priority": "discrete",
+        "unknown": true
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "a/b",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "a\u0000",
+            "handle": 7,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 0,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 4294967296,
+            "path": null
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": "relative"
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": "/a\u0000"
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 1,
+        "focus": null,
+        "drag": 16777216,
+        "priority": "continuous"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 1,
+        "focus": null,
+        "drag": -1,
+        "priority": "continuous"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 1,
+        "focus": null,
+        "drag": 1.5,
+        "priority": "continuous"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 1,
+        "focus": null,
+        "drag": "1",
+        "priority": "continuous"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "list_range",
+        "revision": 0,
+        "start": 0,
+        "end": 1,
+        "focus": null,
+        "priority": "continuous"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [
+          {
+            "name": "photo.jpg",
+            "handle": 7,
+            "path": "/private/photo.jpg"
+          }
+        ],
+        "total": 1,
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [],
+        "total": 3,
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "reorder",
+        "row": 65537,
+        "from": 3,
+        "to": 7,
+        "input": "keyboard",
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65536,
+        "kind": "drop_files",
+        "x": 120.5,
+        "y": 44.25,
+        "files": [["a", 1, null]],
+        "total": 1,
+        "priority": "discrete"
+      },
+      "decode_error": true
+    }
+  ]
+}

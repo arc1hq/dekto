@@ -744,6 +744,7 @@ export function createEmitter(
       list?.estimated_item_extent !== previousList?.estimated_item_extent ||
       list?.overscan !== previousList?.overscan ||
       list?.windowed !== previousList?.windowed ||
+      list?.reorder !== previousList?.reorder ||
       !sameRowMetadata(list?.row_metadata, previousList?.row_metadata);
     if (list?.windowed !== previousList?.windowed)
       committedRows.delete(instance);
@@ -841,7 +842,8 @@ export function createEmitter(
       if (
         source.bundle !== previous.bundle ||
         source.file !== previous.file ||
-        source.data !== previous.data
+        source.data !== previous.data ||
+        source.dropped !== previous.dropped
       ) {
         const request = instance.request + 1;
         if (!Number.isSafeInteger(request))

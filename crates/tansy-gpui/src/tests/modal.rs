@@ -12,7 +12,7 @@ fn layer(open: bool) -> Layer {
 
 fn modal() -> Props {
     Props {
-        layer: Some(Box::new(layer(true))),
+        view: layer(true).into(),
         ..Props::default()
     }
 }
@@ -21,7 +21,7 @@ fn set_open(open: bool) -> Op {
     Op::Patch {
         id: id(65536),
         props: PropsPatch {
-            layer: Some(Box::new(Patch::Set(layer(open)))),
+            view: Patch::Set(layer(open)).into(),
             ..PropsPatch::default()
         },
     }
@@ -292,7 +292,7 @@ fn adding_and_removing_layer_declaration_updates_order_and_layout() -> TestResul
         vec![Op::Patch {
             id: id(65536),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Reset)),
+                view: Patch::Reset.into(),
                 ..PropsPatch::default()
             },
         }],

@@ -254,6 +254,12 @@ pub(crate) struct Keys {
     context_menu: Persistent<Atom<'static>>,
     selectable: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
+    drop: Persistent<Atom<'static>>,
+    files: Persistent<Atom<'static>>,
+    drop_style: Persistent<Atom<'static>>,
+    reorder: Persistent<Atom<'static>>,
+    dropped: Persistent<Atom<'static>>,
+    live: Persistent<Atom<'static>>,
     focus_group: Persistent<Atom<'static>>,
     orientation: Persistent<Atom<'static>>,
     wrap: Persistent<Atom<'static>>,
@@ -440,6 +446,12 @@ impl Keys {
             context_menu: key("context_menu")?,
             selectable: key("selectable")?,
             list: key("list")?,
+            drop: key("drop")?,
+            files: key("files")?,
+            drop_style: key("drop_style")?,
+            reorder: key("reorder")?,
+            dropped: key("dropped")?,
+            live: key("live")?,
             focus_group: key("focus_group")?,
             orientation: key("orientation")?,
             wrap: key("wrap")?,
@@ -1296,6 +1308,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.layer,
             &self.keys.context_menu,
             &self.keys.focus_group,
+            &self.keys.drop,
+            &self.keys.drop_style,
         ];
         let text_keys = [
             &self.keys.style,
@@ -1347,7 +1361,29 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("focus_group")?,
             );
         }
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 13) != 0 {
+            props.drop = Some(
+                self.drop(self.get(&object, &self.keys.drop).field("drop")?)
+                    .field("drop")?,
+            );
+        }
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 14) != 0 {
+            props.drop_style = self
+                .overlay(
+                    self.get(&object, &self.keys.drop_style)
+                        .field("drop_style")?,
+                )
+                .field("drop_style")?;
+        }
         Ok(props)
+    }
+
+    fn drop(&self, value: Value<'_>) -> Result<tansy_core::Drop, DecodeError> {
+        let object = self.fields(value, &[&self.keys.files])?;
+        if !boolean(self.get(&object, &self.keys.files).field("files")?).field("files")? {
+            return Err(fail(Reason::UnknownVariant)).field("files");
+        }
+        Ok(tansy_core::Drop { files: true })
     }
 
     fn focus_group(&self, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
@@ -1417,6 +1453,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.state,
                 &self.keys.tooltip,
                 &self.keys.value,
+                &self.keys.live,
             ],
         )?;
         let mut result = Accessibility::default();
@@ -1452,6 +1489,18 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.value = self
                 .accessibility_value(self.get(&object, &self.keys.value).field("value")?)
                 .field("value")?;
+        }
+        if present & (1 << 7) != 0 {
+            result.live = Some(
+                match text(self.get(&object, &self.keys.live).field("live")?, 16)
+                    .field("live")?
+                    .as_str()
+                {
+                    "polite" => tansy_core::AccessibilityLive::Polite,
+                    "assertive" => tansy_core::AccessibilityLive::Assertive,
+                    _ => return Err(fail(Reason::UnknownVariant)).field("live"),
+                },
+            );
         }
         Ok(result)
     }
@@ -1629,8 +1678,24 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .map_err(|error| fail(error.into()))?;
         let (source, present) = self.scan(
             self.get(&object, &self.keys.value)?,
-            &[&self.keys.bundle, &self.keys.file, &self.keys.data],
+            &[
+                &self.keys.bundle,
+                &self.keys.file,
+                &self.keys.data,
+                &self.keys.dropped,
+            ],
         )?;
+        if present == 8 {
+            let raw = integer(self.get(&source, &self.keys.dropped)?)?;
+            let handle = u32::try_from(raw)
+                .ok()
+                .and_then(tansy_core::DroppedFileHandle::new)
+                .ok_or_else(|| fail(Reason::Integer))?;
+            return Ok(tansy_core::ImageRequest {
+                request,
+                value: tansy_core::ImageSource::Dropped(handle),
+            });
+        }
         let (key, cap) = match present {
             1 => (&self.keys.bundle, tansy_core::MAX_IMAGE_PATH_BYTES),
             2 => (&self.keys.file, tansy_core::MAX_IMAGE_PATH_BYTES),
@@ -2061,6 +2126,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.estimated_item_extent,
                 &self.keys.windowed,
                 &self.keys.row_metadata,
+                &self.keys.reorder,
             ],
         )?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
@@ -2111,6 +2177,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             windowed: if present & (1 << 4) != 0 {
                 if !boolean(self.get(&object, &self.keys.windowed)?).field("windowed")? {
                     return Err(fail(Reason::UnknownVariant)).field("windowed");
+                }
+                true
+            } else {
+                false
+            },
+            reorder: if present & (1 << 6) != 0 {
+                if !boolean(self.get(&object, &self.keys.reorder)?).field("reorder")? {
+                    return Err(fail(Reason::UnknownVariant)).field("reorder");
                 }
                 true
             } else {
@@ -2229,6 +2303,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.context_menu,
                 &self.keys.selectable,
                 &self.keys.focus_group,
+                &self.keys.drop,
+                &self.keys.drop_style,
             ],
         )
     }
@@ -2247,6 +2323,23 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |decoder, value| decoder.focus_group(value),
                 )
                 .field("focus_group")?;
+        }
+        if present & (1 << 37) != 0 {
+            result.drop = self
+                .patch(
+                    self.get(&object, &self.keys.drop).field("drop")?,
+                    |decoder, value| decoder.drop(value),
+                )
+                .field("drop")?;
+        }
+        if present & (1 << 38) != 0 {
+            result.drop_style = self
+                .patch(
+                    self.get(&object, &self.keys.drop_style)
+                        .field("drop_style")?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("drop_style")?;
         }
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present & (1 << 35) != 0 {

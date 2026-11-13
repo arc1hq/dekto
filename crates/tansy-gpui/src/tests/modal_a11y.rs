@@ -22,10 +22,11 @@ fn control() -> Props {
 
 fn modal(open: bool) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Modal(ModalLayer {
+        view: Layer::Modal(ModalLayer {
             open,
             ..ModalLayer::default()
-        }))),
+        })
+        .into(),
         ..Props::default()
     }
 }
@@ -120,10 +121,11 @@ fn modal_consumer_omits_background_publishes_name_bounds_and_focus_then_restores
             vec![Op::Patch {
                 id: id(MODAL),
                 props: PropsPatch {
-                    layer: Some(Box::new(Patch::Set(Layer::Modal(ModalLayer {
+                    view: Patch::Set(Layer::Modal(ModalLayer {
                         open: false,
                         ..ModalLayer::default()
-                    })))),
+                    }))
+                    .into(),
                     ..PropsPatch::default()
                 },
             }],
@@ -236,7 +238,7 @@ fn empty_modal_scope_changes_invalidate_cached_snapshots_without_focus_change() 
         vec![Op::Patch {
             id: id(MODAL),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(Layer::Modal(ModalLayer::default())))),
+                view: Patch::Set(Layer::Modal(ModalLayer::default())).into(),
                 ..PropsPatch::default()
             },
         }],
@@ -277,7 +279,7 @@ fn stacked_modals_publish_only_topmost_and_hidden_or_closed_layers_publish_nothi
         vec![Op::Patch {
             id: id(UPPER),
             props: PropsPatch {
-                layer: Some(Box::new(Patch::Set(Layer::Modal(ModalLayer::default())))),
+                view: Patch::Set(Layer::Modal(ModalLayer::default())).into(),
                 ..PropsPatch::default()
             },
         }],
@@ -318,6 +320,7 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
     let list = Props {
         list: Some(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
+            reorder: false,
             windowed: true,
             axis: ListAxis::Vertical,
             extent: ListExtent::Fixed(ItemExtent::new(20.0)?),

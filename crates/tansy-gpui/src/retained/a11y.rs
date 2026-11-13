@@ -1574,6 +1574,7 @@ mod frame_tests {
     fn frame_list_config() -> Result<Box<ListConfig>, tansy_core::ValueError> {
         Ok(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
+            reorder: false,
             windowed: false,
             axis: ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
@@ -1759,6 +1760,7 @@ mod frame_tests {
         };
         list_props.list = Some(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
+            reorder: false,
             windowed: false,
             axis: ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
@@ -2685,6 +2687,7 @@ pub mod measurement {
                         axis: tansy_core::ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
                         overscan: Some(tansy_core::Overscan::new(0.0)?),
+                        reorder: false,
                         windowed: false,
                     })),
                     style: Style {

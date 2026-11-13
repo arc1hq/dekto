@@ -35,6 +35,7 @@ fn metadata(entries: &[(u32, bool)]) -> ListMetadata {
 
 fn config(horizontal: bool, windowed: bool) -> ListConfig {
     ListConfig {
+        reorder: false,
         axis: if horizontal {
             ListAxis::Horizontal
         } else {

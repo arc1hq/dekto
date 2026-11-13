@@ -160,6 +160,10 @@ pub enum LinkResult {
 #[allow(clippy::struct_excessive_bools)]
 // Independent native authority grants have no shared state machine.
 pub struct HostApiPolicy {
+    /// Permit native file drops; OTA bundles cannot change this grant.
+    pub file_drops: bool,
+    /// Reveal absolute dropped paths only under an explicit native grant.
+    pub reveal_dropped_paths: bool,
     /// Explicit read grant; does not lift the bounded-backend release gate.
     pub read_clipboard: bool,
     /// Permit bounded explicit writes.
@@ -175,6 +179,8 @@ pub struct HostApiPolicy {
 impl Default for HostApiPolicy {
     fn default() -> Self {
         Self {
+            file_drops: true,
+            reveal_dropped_paths: false,
             read_clipboard: false,
             write_clipboard: true,
             allow_https: true,

@@ -62,6 +62,17 @@ pub enum AccessibilityRole {
     ProgressBar,
 }
 
+/// Native announcement urgency; absence means announcements are off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum AccessibilityLive {
+    /// Announce after current speech.
+    Polite,
+    /// Announce immediately.
+    Assertive,
+}
+
 /// A non-empty accessibility label, hint, tooltip or value text of at most
 /// `MAX_ACCESSIBILITY_TEXT_BYTES` UTF-8 bytes. The empty string has no value of this
 /// type: it means "absent".
@@ -257,6 +268,8 @@ impl AccessibilityState {
 pub struct Accessibility {
     /// Declared role; absent means the node's implicit role.
     pub role: Option<AccessibilityRole>,
+    /// Optional announcement urgency for changes to the value.
+    pub live: Option<AccessibilityLive>,
     /// Accessible name.
     pub label: Option<AccessibilityText>,
     /// Longer description of the result of acting on the node.
@@ -339,6 +352,12 @@ mod wire {
             deserialize_with = "present"
         )]
         role: Option<AccessibilityRole>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        live: Option<super::AccessibilityLive>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -525,6 +544,7 @@ mod wire {
         fn try_from(MapOnly(wire): MapOnly<Accessibility>) -> Result<Self, Self::Error> {
             Ok(Self {
                 role: wire.role,
+                live: wire.live,
                 label: wire.label,
                 hint: wire.hint,
                 tooltip: wire.tooltip,
@@ -545,6 +565,7 @@ mod wire {
         fn from(declaration: super::Accessibility) -> Self {
             MapOnly(Accessibility {
                 role: declaration.role,
+                live: declaration.live,
                 label: declaration.label,
                 hint: declaration.hint,
                 tooltip: declaration.tooltip,

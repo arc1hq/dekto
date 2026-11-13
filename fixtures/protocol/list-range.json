@@ -10,6 +10,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       }
     },
@@ -21,6 +22,7 @@
         "revision": 9007199254740991,
         "start": 16777216,
         "end": 16777216,
+        "drag": null,
         "focus": null
       }
     },
@@ -32,6 +34,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": 16777215
       }
     },
@@ -43,6 +46,7 @@
         "revision": 0,
         "start": 7,
         "end": 7,
+        "drag": null,
         "focus": 0
       }
     },
@@ -54,6 +58,7 @@
         "revision": 0,
         "start": 16776704,
         "end": 16777216,
+        "drag": null,
         "focus": null
       }
     },
@@ -65,6 +70,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -77,6 +83,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -89,6 +96,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -101,6 +109,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -113,6 +122,7 @@
         "revision": -1,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -125,6 +135,7 @@
         "revision": 1.5,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -137,6 +148,7 @@
         "revision": null,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -149,6 +161,7 @@
         "revision": "1",
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -161,6 +174,7 @@
         "revision": 9007199254740992,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -173,6 +187,7 @@
         "revision": 0,
         "start": -1,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -185,6 +200,7 @@
         "revision": 0,
         "start": 1.5,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -197,6 +213,7 @@
         "revision": 0,
         "start": null,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -209,6 +226,7 @@
         "revision": 0,
         "start": "0",
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -221,6 +239,7 @@
         "revision": 0,
         "start": 513,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -233,6 +252,7 @@
         "revision": 0,
         "start": 16777217,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -245,6 +265,7 @@
         "revision": 0,
         "start": 0,
         "end": -1,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -257,6 +278,7 @@
         "revision": 0,
         "start": 0,
         "end": 1.5,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -269,6 +291,7 @@
         "revision": 0,
         "start": 0,
         "end": null,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -281,6 +304,7 @@
         "revision": 0,
         "start": 0,
         "end": "1",
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -293,6 +317,7 @@
         "revision": 0,
         "start": 0,
         "end": 513,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -305,6 +330,7 @@
         "revision": 0,
         "start": 0,
         "end": 16777217,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -329,6 +355,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": 1.5
       },
       "decode_error": true
@@ -353,6 +380,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": 16777216
       },
       "decode_error": true
@@ -365,6 +393,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": 9007199254740992
       },
       "decode_error": true
@@ -377,6 +406,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -389,6 +419,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -401,6 +432,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -413,6 +445,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null,
         "extra": true
       },
@@ -425,6 +458,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -436,6 +470,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -447,6 +482,7 @@
         "revision": 0,
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -458,6 +494,7 @@
         "priority": "continuous",
         "start": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -469,6 +506,7 @@
         "priority": "continuous",
         "revision": 0,
         "end": 512,
+        "drag": null,
         "focus": null
       },
       "decode_error": true
@@ -480,6 +518,7 @@
         "priority": "continuous",
         "revision": 0,
         "start": 0,
+        "drag": null,
         "focus": null
       },
       "decode_error": true

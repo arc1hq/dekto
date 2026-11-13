@@ -2095,3 +2095,29 @@ fn selectable_prop_decodes_live_on_view_text_and_spans_like_serde() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn drag_drop_events_encode_like_the_shared_wire_fixture() -> TestResult {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/protocol/drag-drop.json"))?;
+    let entries = fixture
+        .get("events")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("missing events")?;
+    let runtime = rquickjs::Runtime::new()?;
+    let context = rquickjs::Context::full(&runtime)?;
+    context.with(|ctx| -> TestResult {
+        for entry in entries {
+            if entry.get("decode_error").is_some() {
+                continue;
+            }
+            let wire = entry.get("event").ok_or("missing event")?;
+            let event: tansy_core::Event = serde_json::from_value(wire.clone())?;
+            ctx.globals()
+                .set("encoded", crate::encode::event(&ctx, &event)?)?;
+            let encoded: String = ctx.eval("JSON.stringify(encoded)")?;
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&encoded)?, *wire);
+        }
+        Ok(())
+    })
+}

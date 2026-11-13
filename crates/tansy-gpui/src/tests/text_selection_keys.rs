@@ -351,7 +351,7 @@ fn open_menu(harness: &mut Harness) -> Result<(), Box<dyn Error>> {
         view(
             MENU,
             Props {
-                layer: Some(Box::new(Layer::Popover(PopoverLayer {
+                view: Layer::Popover(PopoverLayer {
                     anchor: PopoverAnchor::Point([Finite::new(300.0)?, Finite::new(200.0)?]),
                     side: PopoverSide::Bottom,
                     align: PopoverAlign::Start,
@@ -359,7 +359,8 @@ fn open_menu(harness: &mut Harness) -> Result<(), Box<dyn Error>> {
                     match_width: false,
                     navigation: PopoverNavigation::Menu,
                     initial_focus: PopoverInitialFocus::First,
-                }))),
+                })
+                .into(),
                 style: sized(100.0, 80.0).into(),
                 ..Props::default()
             },

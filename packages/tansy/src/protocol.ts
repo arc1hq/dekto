@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 32 as const;
+export const PROTOCOL_VERSION = 33 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -80,6 +80,7 @@ export interface AccessibilityValue {
  * effect; a tooltip (v25) only decides whether the node takes hover.
  */
 export interface Accessibility {
+  live?: "polite" | "assertive";
   role?: AccessibilityRole;
   label?: string;
   hint?: string;
@@ -104,6 +105,7 @@ export const MAX_TOTAL_LIST_METADATA_ENTRIES = 262_144;
 export type ListConfig = {
   axis: "vertical" | "horizontal";
   windowed?: true;
+  reorder?: true;
   row_metadata?: ListRowMetadata[];
   overscan?: number;
 } & (
@@ -192,6 +194,8 @@ export interface FocusGroup {
  * overriding the one before; native evaluates both states, JS is never told.
  */
 export interface Props {
+  drop?: { files: true };
+  drop_style?: Style;
   /** View-only native focus-group declaration. */
   focus_group?: FocusGroup;
   style?: Style;
@@ -212,7 +216,7 @@ export interface Props {
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer` or `focus_group`. */
 export type TextNodeProps = Omit<
   Props,
-  "scroll" | "list" | "layer" | "focus_group"
+  "scroll" | "list" | "layer" | "focus_group" | "drop" | "drop_style"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -283,11 +287,14 @@ export interface PropsPatch {
   /** Anything but "keep" on a non-View target is an apply `kind` error. */
   layer?: Patch<Layer>;
   focus_group?: Patch<FocusGroup>;
+  drop?: Patch<{ files: true }>;
+  drop_style?: Patch<Style>;
 }
 export type ImageSource =
-  | { bundle: string; file?: never; data?: never }
-  | { file: string; bundle?: never; data?: never }
-  | { data: string; bundle?: never; file?: never };
+  | { dropped: number; bundle?: never; file?: never; data?: never }
+  | { bundle: string; file?: never; data?: never; dropped?: never }
+  | { file: string; bundle?: never; data?: never; dropped?: never }
+  | { data: string; bundle?: never; file?: never; dropped?: never };
 export type ResizeMode = "contain" | "cover" | "stretch" | "center";
 export interface ImageRequest {
   request: number;
@@ -580,8 +587,38 @@ export interface ListRangeEvent {
   start: number;
   end: number;
   focus: number | null;
+  drag: number | null;
+}
+/** File-drop payload bounds shared with native. */
+export const MAX_DROP_FILES = 256;
+export const MAX_DROP_NAME_BYTES = 1024;
+export const MAX_DROP_PATH_BYTES = 4096;
+export const MAX_DROP_BYTES = 256 * 1024;
+export const MAX_DROP_HANDLES = 4096;
+export interface DroppedFile {
+  name: string;
+  handle: number;
+  path: string | null;
+}
+export interface DropFilesEvent {
+  x: number;
+  y: number;
+  files: DroppedFile[];
+  total: number;
+}
+export interface ReorderEvent {
+  row: NodeId;
+  from: number;
+  to: number;
+  input: "pointer" | "keyboard";
 }
 export type Event =
+  | ({
+      node: NodeId;
+      kind: "drop_files";
+      priority: "discrete";
+    } & DropFilesEvent)
+  | ({ node: NodeId; kind: "reorder"; priority: "discrete" } & ReorderEvent)
   | { node: NodeId; kind: "menu_select"; item: number; priority: "discrete" }
   | ({
       node: NodeId;

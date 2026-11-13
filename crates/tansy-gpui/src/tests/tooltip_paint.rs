@@ -313,7 +313,7 @@ fn layered(layer: Layer) -> TestResult {
             create(
                 LAYER,
                 Props {
-                    layer: Some(Box::new(layer)),
+                    view: layer.into(),
                     style: Style {
                         background: Some(tansy_core::Color::from([255, 0, 0, 255])),
                         ..sized(300.0, 300.0)

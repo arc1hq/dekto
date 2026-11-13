@@ -1,4 +1,4 @@
-# Tansy protocol version 32
+# Tansy protocol version 33
 
 ## Ownership and transport
 
@@ -16,7 +16,7 @@
 ## Decode rules
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
-- Reject null except `menu_bar.menu` and environment `color_scheme`; optional fields may be absent, never null.
+- Reject null except `menu_bar.menu`, environment `color_scheme`, event `list_range.focus`/`drag` and dropped-file `path`; optional fields may be absent, never null.
 - Exact objects have only the fields shown below; tuples have exactly the declared number of entries.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":32}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":33}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -1026,7 +1026,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":32,"ops":[]}`. Both fields are required.
+A Batch is `{"version":33,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1052,7 +1052,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 32,
+  "version": 33,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1881,7 +1881,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 32,
+  "version": 33,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -1976,3 +1976,64 @@ checked, then selected, member (else first/last); arrow keys along its orientati
 Home and End move within it (wrapping when declared); `activation: "automatic"`
 presses the newly focused member; its orientation is published to accessibility.
 See docs/gpui.md (SEG-2, SEG-3, SEG-4).
+
+Version 33 adds drag-and-drop declarations and outcomes. Host interface remains 3.
+
+- View-only `drop` is exactly `{"files":true}`. Empty objects, false, null,
+  arrays and unknown keys fail decode. It uses keep/reset/set patches; reset
+  removes interest. A real change sets `NodeChange::press` (hit regions).
+- View-only `drop_style` is a Style overlay with the same validation, edge
+  completion and empty-equals-absence rules as `hover_style`. It uses keep/reset/set.
+  A real change sets `NodeChange::drop_style()`; layout-affecting changes also set
+  `layout_style`. Native applies it only to the resolved target, after style,
+  focus, hover and pressed overlays. Non-View creates reject both keys; non-keep
+  patches on non-Views, Raw or roots fail with `kind`. Equal and net-zero updates
+  leave flags clear; failed batches restore declarations and flags atomically.
+- Every fixed/estimated, all-children/windowed list config accepts optional
+  `reorder:true`. Absence disables it; false, null and wrong types fail decode.
+  Header and decoration rows cannot be sources. Removing it cancels native drags.
+- `list_range` requires `drag`: null or a logical row index below 16777216.
+  This independently pins the source, beside the range, focus and sticky pins.
+  JS mounts at most four ascending runs, each row once, within `MAX_LIST_RUNS`.
+  A changed drag pin bypasses the request travel rule like a changed focus pin.
+- Image's fourth exact source variant is `{"dropped":HANDLE}`, where HANDLE is
+  an integer in 1..4294967295. It contains no source-string bytes. Unknown or evicted
+  handles fail loading with the existing sanitized `not_found` image code; image
+  request identities and budgets are unchanged.
+- `accessibility.live` is optional `polite` or `assertive`; absence means off.
+  Null, wrong types and unknown values fail decode. A change sets the existing
+  accessibility flag. Native live regions announce `value.text`, not the label.
+
+The two new ordered, discrete events have exact shapes:
+
+```json
+{"node":65536,"kind":"drop_files","x":120,"y":44,"files":[{"name":"photo.jpg","handle":7,"path":null}],"total":1,"priority":"discrete"}
+{"node":65536,"kind":"reorder","row":65601,"from":3,"to":7,"input":"pointer","priority":"discrete"}
+```
+
+`drop_files` targets the receiving View. Coordinates have the context-menu point
+bounds (finite, magnitude <= 16777216). There are 0..256 entries
+(`MAX_DROP_FILES`); each name is 1..1024 UTF-8 bytes (`MAX_DROP_NAME_BYTES`), without
+slash or NUL. Handles are integers in 1..4294967295. Each required `path` is null or
+an absolute, NUL-free path of at most 4096 UTF-8 bytes (`MAX_DROP_PATH_BYTES`).
+The sum of name and non-null path bytes is at most 262144 (`MAX_DROP_BYTES`).
+`total` is a u32 at least the entry count, including files omitted by native caps.
+Native admits entries in pasteboard order until the next would exceed a cap;
+empty entries with a positive total are legal. Event payload byte accounting charges
+all name and path bytes. `drop_files` is boxed to preserve `EventKind` size.
+
+`reorder` targets the list View; `row` is the source wrapper's node ID. `from` and
+`to` are distinct logical indices below 16777216. `to` is the index after the move:
+for insertion boundary b, use b when b <= from, otherwise b - 1. `input` is exactly
+`pointer` or `keyboard`. Native emits no event for unchanged order and does not
+move nodes; JS commits the resulting tree. Both kinds reject missing/extra fields,
+wrong types, unsafe/fractional numbers and contradictory priority. Neither event
+coalesces; a full ordered queue rejects it with `QueueFull` like press.
+
+The native packager policy adds `file_drops=true` and
+`reveal_dropped_paths=false` by default. The first gates file-drop targets,
+styles and events; the second alone permits non-null paths. OTA bundles cannot
+change these grants. Only names and opaque handles reach JS by default; no size,
+kind or bytes are exposed. A native session holds at most 4096 live handles
+(`MAX_DROP_HANDLES`), evicting whole drops oldest-first. Native enforcement,
+handle resolution, drag gestures and public components follow the wire stage.

@@ -76,6 +76,7 @@ impl Shape {
             ListMetadata::new(&entries)?
         };
         Ok(ListConfig {
+            reorder: false,
             row_metadata,
             windowed: self.windowed,
             axis: ListAxis::Vertical,

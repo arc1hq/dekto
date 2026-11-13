@@ -492,6 +492,13 @@ pub struct NodeChange {
 impl NodeChange {
     const LAYER_CHANGED: u8 = 1;
     const FOCUS_GROUP_CHANGED: u8 = 2;
+    const DROP_STYLE_CHANGED: u8 = 4;
+
+    /// Whether the resolved drop-target overlay changed.
+    #[must_use]
+    pub const fn drop_style(self) -> bool {
+        self.declaration_changes & Self::DROP_STYLE_CHANGED != 0
+    }
 
     /// Whether the overlay layer declaration changed, including open and animation.
     #[must_use]
@@ -1702,11 +1709,7 @@ impl Tree {
             Patch::Set(value) => current.list = Some(Box::new(value)),
         }
         patch_optional(&mut current.focus_group, props.focus_group);
-        match props.layer.map(|update| *update).unwrap_or_default() {
-            Patch::Keep => {}
-            Patch::Reset => current.layer = None,
-            Patch::Set(value) => current.layer = Some(Box::new(value)),
-        }
+        apply_view_patch(current, props.view);
         match props.accessibility.map(|accessibility| *accessibility) {
             None | Some(Patch::Keep) => {}
             Some(Patch::Reset) => current.accessibility = None,
@@ -2658,6 +2661,17 @@ fn patch<T: Default>(target: &mut T, update: Patch<T>) {
     }
 }
 
+fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
+    let update = crate::ViewPatch::from(storage);
+    patch_optional(&mut current.drop, update.drop);
+    patch(&mut current.drop_style, update.drop_style);
+    match update.layer.map(|layer| *layer).unwrap_or_default() {
+        Patch::Keep => {}
+        Patch::Reset => current.layer = None,
+        Patch::Set(value) => current.layer = Some(Box::new(value)),
+    }
+}
+
 fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.style = props.style != current.style;
     change.hover_style = props.hover_style != current.hover_style;
@@ -2667,7 +2681,8 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     // native selection stages can refresh the same hit regions and span targets.
     change.press = props.press != current.press
         || props.context_menu != current.context_menu
-        || props.selectable != current.selectable;
+        || props.selectable != current.selectable
+        || props.drop != current.drop;
     change.focusable = props.focusable != current.focusable;
     change.hidden = props.hidden != current.hidden;
     change.scroll = props.scroll != current.scroll;
@@ -2678,12 +2693,14 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.tooltip = change.accessibility && tooltip(props) != tooltip(current);
     change.declaration_changes = (u8::from(props.layer != current.layer)
         * NodeChange::LAYER_CHANGED)
-        | (u8::from(props.focus_group != current.focus_group) * NodeChange::FOCUS_GROUP_CHANGED);
+        | (u8::from(props.focus_group != current.focus_group) * NodeChange::FOCUS_GROUP_CHANGED)
+        | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED);
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
         || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
-        || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style));
+        || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style))
+        || (change.drop_style() && !props.drop_style.same_layout(&current.drop_style));
 }
 
 fn tooltip(props: &Props) -> Option<&crate::AccessibilityText> {
@@ -2853,8 +2870,12 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
         return Err(Reason::Kind { id });
     }
     if !matches!(kind, Kind::View(_))
-        && kind_props(kind)
-            .is_some_and(|props| props.layer.is_some() || props.focus_group.is_some())
+        && kind_props(kind).is_some_and(|props| {
+            props.layer.is_some()
+                || props.focus_group.is_some()
+                || props.drop.is_some()
+                || !props.drop_style.is_empty()
+        })
     {
         return Err(Reason::Kind { id });
     }
@@ -2904,7 +2925,9 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`) unchanged,
 /// as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
-    props.focus_group == Patch::Keep
+    props.drop == Patch::Keep
+        && props.drop_style == Patch::Keep
+        && props.focus_group == Patch::Keep
         && props.scroll == Patch::Keep
         && props
             .list
@@ -2948,6 +2971,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.accessibility
         || change.tooltip
         || change.focus_group()
+        || change.drop_style()
         || change.layer()
         || change.input_reply.is_some()
         || change.slider_reply.is_some()
@@ -3092,6 +3116,7 @@ mod tests {
             let mut tree = Tree::new();
             let config = crate::ListConfig {
                 row_metadata: crate::ListMetadata::default(),
+                reorder: false,
                 windowed: true,
                 axis: crate::ListAxis::Vertical,
                 extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
@@ -3159,6 +3184,7 @@ mod tests {
         for count in [100_u32, 2_000] {
             let config = crate::ListConfig {
                 row_metadata: crate::ListMetadata::default(),
+                reorder: false,
                 windowed: false,
                 axis: crate::ListAxis::Vertical,
                 extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
@@ -3197,6 +3223,7 @@ mod tests {
                             id: list,
                             props: crate::PropsPatch {
                                 list: Some(Box::new(Patch::Set(crate::ListConfig {
+                                    reorder: false,
                                     row_metadata: crate::ListMetadata::default(),
                                     windowed,
                                     ..config

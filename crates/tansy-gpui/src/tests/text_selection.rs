@@ -392,7 +392,7 @@ fn modal_and_menu_occlude_selection_and_ax_consumer_is_unchanged() -> TestResult
             view(
                 65_546,
                 Props {
-                    layer: Some(Box::new(layer)),
+                    view: layer.into(),
                     ..Props::default()
                 },
             ),

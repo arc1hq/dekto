@@ -390,6 +390,12 @@ impl Scheduler {
 /// All allocation, source copying, disk reads and decoding happen inside the worker.
 pub(crate) fn load(job: &Job, roots: Option<&Roots>) -> Result<DecodedImage, LoadError> {
     let source = match &job.source.value {
+        // Handle resolution belongs to DND-F3; unavailable handles fail without leaking paths.
+        tansy_core::ImageSource::Dropped(_) => {
+            return Err(LoadError::Io(std::io::Error::from(
+                std::io::ErrorKind::NotFound,
+            )));
+        }
         tansy_core::ImageSource::Bundle(relative) => Source::Bundle {
             relative: relative.clone(),
         },

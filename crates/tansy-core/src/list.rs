@@ -290,6 +290,7 @@ pub struct ListRange {
     start: u32,
     end: u32,
     focus: Option<u32>,
+    drag: Option<u32>,
 }
 
 impl ListRange {
@@ -317,7 +318,26 @@ impl ListRange {
             start,
             end,
             focus,
+            drag: None,
         })
+    }
+
+    /// Adds a validated independent drag pin without changing the requested range.
+    ///
+    /// # Errors
+    /// Rejects pins at or above the logical row limit.
+    pub fn with_drag(mut self, drag: Option<u32>) -> Result<Self, ValueError> {
+        if drag.is_some_and(|row| row >= MAX_LIST_COUNT) {
+            return Err(ValueError::ListRange);
+        }
+        self.drag = drag;
+        Ok(self)
+    }
+
+    /// Returns the separately pinned dragged row, if any.
+    #[must_use]
+    pub const fn drag(self) -> Option<u32> {
+        self.drag
     }
 
     /// Returns the rows revision against which native computed this request.
@@ -354,6 +374,8 @@ struct RangeWire {
     end: u32,
     #[serde(deserialize_with = "deserialize_focus")]
     focus: Option<u32>,
+    #[serde(deserialize_with = "deserialize_focus")]
+    drag: Option<u32>,
 }
 
 // deserialize_with makes null legal while requiring the field to be present.
@@ -369,7 +391,7 @@ impl TryFrom<RangeWire> for ListRange {
     type Error = ValueError;
 
     fn try_from(wire: RangeWire) -> Result<Self, Self::Error> {
-        Self::new(wire.revision, wire.start, wire.end, wire.focus)
+        Self::new(wire.revision, wire.start, wire.end, wire.focus)?.with_drag(wire.drag)
     }
 }
 
@@ -676,6 +698,7 @@ mod metadata_tests {
         tree.apply(serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20}}}}]})).unwrap()).unwrap();
         let config = ListConfig {
             axis: crate::ListAxis::Vertical,
+            reorder: false,
             windowed: false,
             extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0).unwrap()),
             overscan: None,

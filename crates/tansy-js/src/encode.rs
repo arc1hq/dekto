@@ -38,6 +38,48 @@ pub(crate) fn startup<'js>(ctx: &Ctx<'js>, startup: &Startup) -> rquickjs::Resul
     Ok(object.into_value())
 }
 
+fn encode_drop<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    drop: &tansy_core::DropFiles,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "x", drop.x.get())?;
+    define_own(object, "y", drop.y.get())?;
+    define_own(object, "total", drop.total)?;
+    let files = Array::new(ctx.clone())?;
+    for (index, file) in drop.files.iter().enumerate() {
+        let entry = Object::new(ctx.clone())?;
+        define_own(&entry, "name", file.name.as_str())?;
+        define_own(&entry, "handle", file.handle.get())?;
+        let path = match &file.path {
+            Some(path) => path.as_str().into_js(ctx)?,
+            None => Value::new_null(ctx.clone()),
+        };
+        define_own(&entry, "path", path)?;
+        define_own(files.as_object(), index.to_string(), entry)?;
+    }
+    define_own(object, "files", files)?;
+    Ok("drop_files")
+}
+
+fn encode_reorder(
+    object: &Object<'_>,
+    reorder: &tansy_core::Reorder,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "row", reorder.row.get())?;
+    define_own(object, "from", reorder.from)?;
+    define_own(object, "to", reorder.to)?;
+    define_own(
+        object,
+        "input",
+        match reorder.input {
+            tansy_core::ReorderInput::Pointer => "pointer",
+            tansy_core::ReorderInput::Keyboard => "keyboard",
+        },
+    )?;
+    Ok("reorder")
+}
+
 pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
     let object = Object::new(ctx.clone())?;
     define_own(&object, "node", event.node.get())?;
@@ -45,6 +87,8 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
         &object,
         "kind",
         match &event.kind {
+            EventKind::DropFiles(drop) => encode_drop(ctx, &object, drop)?,
+            EventKind::Reorder(reorder) => encode_reorder(&object, reorder)?,
             EventKind::MenuSelect { item } => {
                 define_own(&object, "item", item.get())?;
                 "menu_select"
@@ -294,6 +338,11 @@ fn list_range<'js>(
         None => Value::new_null(ctx.clone()),
     };
     define_own(object, "focus", focus)?;
+    let drag = match range.drag() {
+        Some(row) => row.into_js(ctx)?,
+        None => Value::new_null(ctx.clone()),
+    };
+    define_own(object, "drag", drag)?;
     Ok(())
 }
 

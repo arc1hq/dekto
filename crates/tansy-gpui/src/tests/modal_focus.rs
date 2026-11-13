@@ -21,10 +21,11 @@ fn control() -> Props {
 
 fn modal(open: bool) -> Props {
     Props {
-        layer: Some(Box::new(Layer::Modal(ModalLayer {
+        view: Layer::Modal(ModalLayer {
             open,
             ..ModalLayer::default()
-        }))),
+        })
+        .into(),
         ..Props::default()
     }
 }
@@ -59,10 +60,11 @@ fn close(node: u64) -> Op {
     patch(
         node,
         PropsPatch {
-            layer: Some(Box::new(Patch::Set(Layer::Modal(ModalLayer {
+            view: Patch::Set(Layer::Modal(ModalLayer {
                 open: false,
                 ..ModalLayer::default()
-            })))),
+            }))
+            .into(),
             ..PropsPatch::default()
         },
     )
@@ -400,6 +402,7 @@ fn modal_open_cancels_background_windowed_list_tab() -> TestResult {
                 Props {
                     list: Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
+                        reorder: false,
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
