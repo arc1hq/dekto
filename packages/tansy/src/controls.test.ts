@@ -4,7 +4,12 @@ import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { Host } from "./host.js";
-import { type Batch, type Event, PROTOCOL_VERSION } from "./protocol.js";
+import {
+  type Batch,
+  type Event,
+  type MenuItem,
+  PROTOCOL_VERSION,
+} from "./protocol.js";
 import { snapSlider } from "./shadow-tree.js";
 import { batchSchema } from "./protocol.schema.js";
 
@@ -2002,4 +2007,174 @@ test("gallery List scrolling JS block reports completion without requesting a sc
     "Last action: Blocked JS for 2 s",
   );
   expect(runtime.errors).toEqual([]);
+});
+
+test("gallery Menu bar card declares the menu and title once and patches only what changes", async () => {
+  const runtime = await galleryRuntime();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  const mounted = runtime.batches[0];
+  expect(JSON.stringify(mounted)).toContain("24 · Menu bar & title");
+  const ofKind = (batch: Batch | undefined, kind: string) =>
+    (batch?.ops ?? []).filter((operation) => operation.op === kind);
+  const [menuOp, ...extraMenus] = ofKind(mounted, "menu_bar");
+  expect(extraMenus).toEqual([]);
+  expect(ofKind(mounted, "window")).toEqual([
+    { op: "window", root: 0, title: "Tansy gallery", edited: false },
+  ]);
+  if (menuOp?.op !== "menu_bar" || !menuOp.menu)
+    throw new Error("expected a menu declaration");
+  // Item tokens are allocated per declaration, so compare without them.
+  const tokens: number[] = [];
+  const withoutTokens = (value: unknown): unknown =>
+    JSON.parse(JSON.stringify(value), (key, entry) => {
+      if (key !== "item") return entry;
+      tokens.push(entry);
+      return "token";
+    });
+  const command = (label: string, extra: Props = {}) => ({
+    item: "token",
+    label,
+    checked: false,
+    disabled: false,
+    ...extra,
+  });
+  const declaration = (toolbar: boolean) => ({
+    app_items: [],
+    menus: [
+      {
+        label: "File",
+        items: [
+          command("New", { shortcut: { key: "n", mods: ["cmd", "shift"] } }),
+          command("Open…"),
+          { separator: true },
+          command("Revert", { disabled: true }),
+          {
+            label: "Export",
+            items: [command("As PDF"), command("As PNG")],
+          },
+        ],
+      },
+      { standard: "edit" },
+      {
+        label: "View",
+        items: [command("Show toolbar", { checked: toolbar })],
+      },
+      { standard: "window" },
+    ],
+  });
+  expect(withoutTokens(menuOp.menu)).toEqual(declaration(true));
+  expect(new Set(tokens).size).toBe(6);
+
+  const latestMenu = () => {
+    const operation = runtime.batches
+      .flatMap((batch) => ofKind(batch, "menu_bar"))
+      .at(-1);
+    if (operation?.op !== "menu_bar" || !operation.menu)
+      throw new Error("expected a menu declaration");
+    return operation.menu;
+  };
+  const token = (path: readonly string[]) => {
+    let items: MenuItem[] = latestMenu().menus.flatMap((menu) =>
+      "items" in menu && menu.label === path[0] ? menu.items : [],
+    );
+    for (const label of path.slice(1, -1))
+      items = items.flatMap((entry) =>
+        "items" in entry && entry.label === label ? entry.items : [],
+      );
+    const found = items.find(
+      (entry) => "item" in entry && entry.label === path.at(-1),
+    );
+    if (!found || !("item" in found)) throw new Error(`no item ${path}`);
+    return found.item;
+  };
+  const select = (path: readonly string[]) =>
+    runtime.event({
+      node: 0,
+      kind: "menu_select",
+      item: token(path),
+      priority: "discrete",
+    });
+  const labelled = (label: string) =>
+    find(
+      mounted,
+      (props) =>
+        (props.accessibility as { label?: string } | undefined)?.label ===
+        label,
+    );
+
+  // The Switch and the View menu checkmark share one state: a toggle sends one
+  // batch whose menu changes only that item's checkmark.
+  // The Switch is named natively by its text, so find it as that text's
+  // nearest switch ancestor.
+  const switchNamed = (text: string) => {
+    const ops = mounted?.ops ?? [];
+    const raw = ops.find(
+      (operation) =>
+        operation.op === "create" &&
+        "raw" in operation.kind &&
+        operation.kind.raw === text,
+    );
+    const switches = created(mounted);
+    let node = raw?.op === "create" ? raw.id : undefined;
+    while (node !== undefined) {
+      const props = switches.get(node);
+      if (props && role("switch")(props)) return node;
+      const child = node;
+      const parent = ops.find(
+        (operation) => operation.op === "append" && operation.child === child,
+      );
+      node = parent?.op === "append" ? parent.parent : undefined;
+    }
+    throw new Error(`no switch named ${text}`);
+  };
+  runtime.press(switchNamed("Show toolbar"));
+  expect(runtime.batches).toHaveLength(2);
+  const toggled = runtime.batches[1];
+  expect(ofKind(toggled, "menu_bar")).toHaveLength(1);
+  expect(ofKind(toggled, "window")).toEqual([]);
+  expect(withoutTokens(latestMenu())).toEqual(declaration(false));
+  expect(toggled?.ops).toContainEqual(
+    expect.objectContaining({ op: "patch", props: { hidden: { set: true } } }),
+  );
+
+  select(["File", "New"]);
+  expect(runtime.batches).toHaveLength(3);
+  expect(runtime.batches[2]?.ops).toEqual([
+    expect.objectContaining({
+      op: "text",
+      text: "Last menu command: File › New",
+    }),
+  ]);
+
+  // The checkmark item toggles back from the menu and reports itself.
+  select(["View", "Show toolbar"]);
+  expect(runtime.batches).toHaveLength(4);
+  expect(withoutTokens(latestMenu())).toEqual(declaration(true));
+  expect(JSON.stringify(runtime.batches[3])).toContain(
+    "Last menu command: View › Show toolbar",
+  );
+
+  select(["File", "Export", "As PNG"]);
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Last menu command: File › Export › As PNG",
+  );
+
+  const change = labelled("Make a change");
+  runtime.press(change);
+  const changed = runtime.batches.length;
+  expect(runtime.batches.at(-1)?.ops).toEqual([
+    { op: "window", root: 0, title: "Tansy gallery — Edited", edited: true },
+  ]);
+  // A second change re-renders the card with fresh, equal declarations.
+  runtime.press(change);
+  expect(runtime.batches).toHaveLength(changed);
+
+  runtime.press(labelled("Save"));
+  expect(runtime.batches).toHaveLength(changed + 1);
+  expect(runtime.batches.at(-1)?.ops).toEqual([
+    { op: "window", root: 0, title: "Tansy gallery", edited: false },
+  ]);
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.warnings).toEqual([]);
 });
