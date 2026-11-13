@@ -328,6 +328,147 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
     tooltip_frames()?;
     tooltip_declaration_memory()?;
     windowed_tooltip_memory()?;
+    selection_frames()?;
+    selectable_core_memory()?;
+    Ok(())
+}
+
+/// Frames that keep a text selection shown and unchanged allocate a constant amount,
+/// a bounded handful over the same frames before it existed: the box reuses its cached
+/// fragments and painted geometry, and nothing autoscrolls once the drag is released.
+fn selection_frames() -> TestResult {
+    const FRAMES: usize = 64;
+    let mut window = Headless::new()?;
+    let owner = NodeId::new(65_536)?;
+    let raw = NodeId::new(65_537)?;
+    let root = window.root();
+    let content = (0..40)
+        .map(|line| format!("selectable line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    commit(
+        &mut window,
+        Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![
+                Op::Create {
+                    id: owner,
+                    kind: tansy_core::Kind::Text(tansy_core::Props {
+                        selectable: true,
+                        ..tansy_core::Props::default()
+                    }),
+                },
+                Op::Create {
+                    id: raw,
+                    kind: tansy_core::Kind::Raw(content.clone()),
+                },
+                Op::Append {
+                    parent: owner,
+                    child: raw,
+                },
+                Op::Append {
+                    parent: root,
+                    child: owner,
+                },
+            ],
+        },
+    )?;
+    let leaf = window
+        .painted_bounds(owner)
+        .ok_or("owner was not painted")?;
+    let end = (leaf.x + 40.0, leaf.y + leaf.height - 2.0);
+    // The control rests the pointer where the drag will end, over the same hover
+    // region and I-beam, so only the selection differs.
+    window.move_pointer(end);
+    for _ in 0..8 {
+        window.render_pass();
+    }
+    let (plain, plain_profiler) = frame_allocations(&mut window, FRAMES);
+    window.press_down_with((leaf.x + 0.5, leaf.y + 2.0), 1, false);
+    window.timed_drag(end);
+    window.release(end);
+    let selected = window.text_selection().ok_or("no selection")?.1.len();
+    if selected < content.len() / 2 {
+        return Err(format!("only {selected} bytes were selected").into());
+    }
+    for _ in 0..8 {
+        window.render_pass();
+    }
+    let (shown, shown_profiler) = frame_allocations(&mut window, FRAMES);
+    eprintln!(
+        "selection: allocations per frame without {plain:?} (profiler grew: {plain_profiler}), \
+         with {selected} bytes shown {shown:?} (profiler grew: {shown_profiler})"
+    );
+    // Measured: a shown selection costs a constant handful of allocations per frame
+    // over the unselected control (+8 for two rows, +10 for 37), outside Tansy's
+    // selection code: its fragments are computed once and reused (the lib tests count
+    // computes). Asserted here: that cost is bounded and constant, never growing with
+    // frames, so an unchanged selection retains nothing per frame.
+    let baseline = plain.iter().copied().min().unwrap_or(0);
+    let steady = shown.iter().copied().min().unwrap_or(0);
+    assert!(
+        steady <= baseline + 16,
+        "a shown selection allocates {steady} per frame, unselected frames {baseline}"
+    );
+    let over = shown.iter().filter(|&&count| count > steady).count();
+    assert!(
+        over == 0 || shown_profiler,
+        "{over} shown frames allocated more than the steady {steady}"
+    );
+    assert!(
+        shown.iter().filter(|&&count| count == steady).count() >= FRAMES - 2,
+        "shown frames allocate {shown:?}, unselected frames {plain:?}"
+    );
+    Ok(())
+}
+
+/// Core heap of 10,000 Text rows with one raw child each, `selectable` or not.
+fn core_text_bytes(selectable: bool) -> Result<i64, Box<dyn std::error::Error>> {
+    use tansy_core::{Kind, Props, Tree};
+    let mut tree = Tree::default();
+    let root = NodeId::new(0)?;
+    tree.add_root(root)?;
+    let baseline = live_bytes();
+    let mut ops = Vec::with_capacity(40_000);
+    for row in 0..10_000 {
+        let text = shapes::node(2 * row)?;
+        let raw = shapes::node(2 * row + 1)?;
+        ops.extend([
+            Op::Create {
+                id: text,
+                kind: Kind::Text(Props {
+                    selectable,
+                    ..Props::default()
+                }),
+            },
+            Op::Create {
+                id: raw,
+                kind: Kind::Raw("12345678901234567890".to_owned()),
+            },
+            Op::Append {
+                parent: text,
+                child: raw,
+            },
+            Op::Append {
+                parent: root,
+                child: text,
+            },
+        ]);
+    }
+    tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    })?;
+    Ok(live_bytes() - baseline)
+}
+
+/// The `selectable` flag lives in padding: 10,000 selectable rows cost what plain
+/// rows cost in the core tree.
+fn selectable_core_memory() -> TestResult {
+    let plain = core_text_bytes(false)?;
+    let selectable = core_text_bytes(true)?;
+    eprintln!("10k core Text rows: plain {plain}, selectable {selectable} bytes");
+    assert_eq!(selectable, plain);
     Ok(())
 }
 

@@ -194,6 +194,8 @@ mod environment;
 
 mod selection_paint;
 
+mod text_autoscroll;
+
 mod clipboard;
 
 mod linking;

@@ -17,6 +17,14 @@
 //! paints an equivalent absolute row in metadata-free controls. Measured controls
 //! retain the initial 35pt height; subtree and quad counts match later headers.
 //!
+//! `-- --selection-only` runs the selectable Text cost shapes (SEL-S6): quiet frames
+//! over 5,000 and 20,000 Text siblings that are plain, selectable or carry a
+//! `hover_style` instead; a quiet frame with a select-all of a 1 MiB, 20,000-row
+//! paragraph in a `ScrollView` beside the same frame with no selection; one drag step
+//! over a 100,000-line paragraph; a double click in a 1 MiB line with no spaces; and
+//! Cmd+C of a 1 MiB selection. Rows are `selection,<shape>,<metric>,<median ms>,<p95
+//! ms>,<samples>`; each sample includes the one frame it draws. Timing is never asserted.
+//!
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
 //! optionally followed by `-- --platform-text`.
@@ -1021,6 +1029,9 @@ fn report_multiline_navigation(navigation: Navigation) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--selection-only") {
+        return report_selection();
+    }
     if std::env::args().any(|argument| argument == "--group-keys-only") {
         return report_group_navigation(false);
     }
@@ -6245,4 +6256,213 @@ fn report_group_navigation(tab: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Samples per selection metric after `SELECTION_WARMUP` discarded ones.
+const SELECTION_SAMPLES: usize = 24;
+const SELECTION_WARMUP: usize = 4;
+
+/// A Text with one raw child; `selectable` or `hover` (an opacity overlay) on demand.
+fn selection_text(
+    ops: &mut Vec<tansy_core::Op>,
+    next: &mut usize,
+    parent: tansy_core::NodeId,
+    content: String,
+    selectable: bool,
+    hover: bool,
+) -> Result<tansy_core::NodeId> {
+    let text = shapes::node(*next)?;
+    let raw = shapes::node(*next + 1)?;
+    *next += 2;
+    let hover_style = if hover {
+        tansy_core::Overlay::new(tansy_core::Style {
+            opacity: Some(tansy_core::Opacity::new(0.5)?),
+            ..tansy_core::Style::default()
+        })
+    } else {
+        tansy_core::Overlay::default()
+    };
+    ops.extend([
+        tansy_core::Op::Create {
+            id: text,
+            kind: tansy_core::Kind::Text(tansy_core::Props {
+                selectable,
+                hover_style,
+                ..tansy_core::Props::default()
+            }),
+        },
+        tansy_core::Op::Create {
+            id: raw,
+            kind: tansy_core::Kind::Raw(content),
+        },
+        tansy_core::Op::Append {
+            parent: text,
+            child: raw,
+        },
+        tansy_core::Op::Append {
+            parent,
+            child: text,
+        },
+    ]);
+    Ok(text)
+}
+
+fn selection_commit(window: &mut Headless, ops: Vec<tansy_core::Op>) -> Result<()> {
+    window.handle().submit(tansy_core::Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    window.apply_next()?;
+    Ok(())
+}
+
+/// One paragraph in a window-filling vertical `ScrollView`.
+fn selection_paragraph(window: &mut Headless, content: String) -> Result<tansy_core::NodeId> {
+    let viewport = shapes::node(0)?;
+    let mut ops = vec![
+        tansy_core::Op::Create {
+            id: viewport,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                scroll: tansy_core::Scroll::Vertical,
+                style: tansy_core::Style {
+                    grow: Some(tansy_core::NonNegative::new(1.0)?),
+                    ..tansy_core::Style::default()
+                }
+                .into(),
+                ..tansy_core::Props::default()
+            }),
+        },
+        tansy_core::Op::Append {
+            parent: window.root(),
+            child: viewport,
+        },
+    ];
+    let mut next = 1;
+    let owner = selection_text(&mut ops, &mut next, viewport, content, true, false)?;
+    selection_commit(window, ops)?;
+    Ok(owner)
+}
+
+fn print_selection(shape: &str, metric: &str, samples: &mut Vec<Duration>) -> Result<()> {
+    samples.drain(..SELECTION_WARMUP.min(samples.len()));
+    let (median, p95) = quantiles(samples)?;
+    println!(
+        "selection,{shape},{metric},{median:.4},{p95:.4},{}",
+        samples.len()
+    );
+    samples.clear();
+    Ok(())
+}
+
+fn quiet_frames(window: &mut Headless) -> Vec<Duration> {
+    (0..SELECTION_WARMUP + SELECTION_SAMPLES)
+        .map(|_| window.render_pass())
+        .collect()
+}
+
+/// The SEL-S6 shapes of the selectable Text design's cost table.
+fn report_selection() -> Result<()> {
+    println!("bench,shape,metric,median_ms,p95_ms,samples");
+    for count in [5_000, 20_000] {
+        for (variant, selectable, hover) in [
+            ("plain", false, false),
+            ("selectable", true, false),
+            ("hover_style", false, true),
+        ] {
+            let mut window = Headless::new()?;
+            let root = window.root();
+            let mut ops = Vec::with_capacity(4 * count);
+            let mut next = 0;
+            for row in 0..count {
+                selection_text(
+                    &mut ops,
+                    &mut next,
+                    root,
+                    format!("row {row}"),
+                    selectable,
+                    hover,
+                )?;
+            }
+            selection_commit(&mut window, ops)?;
+            let mut samples = quiet_frames(&mut window);
+            print_selection(
+                &format!("siblings_{count}_{variant}"),
+                "quiet_frame",
+                &mut samples,
+            )?;
+        }
+    }
+
+    // A 1 MiB paragraph of 20,000 hard lines.
+    let line = "x".repeat(51);
+    let content = (0..20_000)
+        .map(|_| line.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut window = Headless::new()?;
+    let owner = selection_paragraph(&mut window, content.clone())?;
+    window.render_pass();
+    let mut samples = quiet_frames(&mut window);
+    print_selection("paragraph_1mib", "quiet_frame_no_selection", &mut samples)?;
+    let leaf = window
+        .painted_bounds(owner)
+        .ok_or("paragraph was not painted")?;
+    window.press_down_with((leaf.x + 1.0, leaf.y + 2.0), 1, false);
+    window.key("a", COMMAND, true, false);
+    window.key("a", COMMAND, false, false);
+    window.release((leaf.x + 1.0, leaf.y + 2.0));
+    let selected = window.text_selection().ok_or("no selection")?.1;
+    if selected != (0..content.len()) {
+        return Err(format!("select-all selected {selected:?}").into());
+    }
+    let mut samples = quiet_frames(&mut window);
+    print_selection("paragraph_1mib", "quiet_frame_select_all", &mut samples)?;
+    for _ in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+        samples.push(window.timed_key_down("c", COMMAND));
+        window.key("c", COMMAND, false, false);
+    }
+    print_selection("paragraph_1mib", "copy_dispatch", &mut samples)?;
+
+    // Drag steps over a 100,000-line paragraph, alternating between two rows.
+    let content = (0..100_000)
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut window = Headless::new()?;
+    let owner = selection_paragraph(&mut window, content)?;
+    window.render_pass();
+    let leaf = window
+        .painted_bounds(owner)
+        .ok_or("paragraph was not painted")?;
+    window.press_down_with((leaf.x + 1.0, leaf.y + 2.0), 1, false);
+    for step in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+        let y = if step % 2 == 0 { 120.0 } else { 240.0 };
+        samples.push(window.timed_drag((leaf.x + 30.0, y)));
+    }
+    print_selection("lines_100000", "drag_dispatch", &mut samples)?;
+    window.release((leaf.x + 30.0, 240.0));
+
+    // Double clicks in a 1 MiB line with no spaces (the 4 KiB word window).
+    let mut window = Headless::new()?;
+    let owner = selection_paragraph(&mut window, "y".repeat(1 << 20))?;
+    window.render_pass();
+    let leaf = window
+        .painted_bounds(owner)
+        .ok_or("paragraph was not painted")?;
+    for click in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+        let x = if click % 2 == 0 { 40.0 } else { 120.0 };
+        let start = Instant::now();
+        window.press_down_with((leaf.x + x, leaf.y + 2.0), 2, false);
+        samples.push(start.elapsed());
+        window.release((leaf.x + x, leaf.y + 2.0));
+    }
+    let word = window.text_selection().ok_or("no selection")?.1;
+    if word.len() > 8 * 1024 {
+        return Err(format!("double click selected {} bytes", word.len()).into());
+    }
+    print_selection(
+        "line_1mib_no_spaces",
+        "double_click_with_frame",
+        &mut samples,
+    )
 }

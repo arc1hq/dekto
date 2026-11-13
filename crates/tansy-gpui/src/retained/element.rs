@@ -79,6 +79,9 @@ impl Element for SurfaceElement {
             surface.arm_modal_timer(cx);
             let Surface { tree, renderer, .. } = surface;
             renderer.animation.begin_frame(cx);
+            // Offsets move before layout, so this frame draws them and the owner's
+            // paint moves the head to the content now under the still pointer.
+            renderer.autoscroll_text(tree, cx);
             renderer.layout(tree, bounds, window);
             if window.is_a11y_active()
                 && let Some(snapshot) = &self.snapshot
@@ -113,6 +116,9 @@ impl Element for SurfaceElement {
             let fill = crate::style::color(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
+            if renderer.text_autoscrolling() {
+                window.request_animation_frame();
+            }
             renderer.painted_blocking = renderer.topmost_blocking;
             renderer.count_a11y_listeners(&targets);
             // The platform text handler exists only while a TextInput is focused. Its
@@ -206,6 +212,7 @@ impl Element for SurfaceElement {
                         repaint |= renderer.drag_slider(tree, event.position);
                     }
                     repaint |= renderer.drag_text(
+                        tree,
                         event.position,
                         event.pressed_button == Some(MouseButton::Left),
                     );

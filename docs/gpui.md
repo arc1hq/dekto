@@ -2904,3 +2904,47 @@ after 20 warm-ups and measures production dispatch alone, excluding the resultin
 frame; timing is informational. These flags add independent shapes and leave the
 existing rows unchanged. Tests also dispatch through Headless to prove menu keys
 win and a group key landing on a Slider cannot adjust its value on that same key.
+
+## Selectable Text autoscroll, lists and costs (SEL-S6)
+
+While a selection drag holds the primary button and the pointer is beyond the
+viewport of one of the owner's scroll ancestors, along an axis that ancestor can
+still move towards, that ancestor scrolls. The walk goes innermost first, up to and
+including the nearest layer, and each axis goes to the first ancestor that can take
+it, so a nested ScrollView moves before its container. The viewport is the
+ancestor's padding box as the latest frame painted it, cut to the window. Speed is
+10 points per second per point of overshoot, from 40 to 2,400 points per second.
+
+It runs on animation frames. The element's prepaint advances the offsets before
+layout by the executor clock's time since the previous frame (`BackgroundExecutor::
+now`, at most 100 ms per frame, none on the first). Its paint requests the next
+frame while autoscroll stays active. The owner's `TextSelection::paint` then moves
+the head to the boundary under the still pointer against the geometry it just
+painted, so the head follows in the same frame. A pinned sticky header does not
+move, so its head stays put. Offsets change through `ScrollState::consume`, as a
+wheel does. That includes windowed-list range requests through `windowed_scrolled`,
+the accessibility dirty flag and cancelling a pending reveal. Nothing goes to JS.
+
+Autoscroll stops on release, on a move without the button, on `cancel_press`, on
+Select All, when the pointer comes back inside, when no ancestor can move further
+(the frame after the extent), and when the selection clears. It restarts on the next
+held move outside. A frame with no autoscrolling drag pays two branches and reads no
+clock. Tests count autoscroll steps and drain GPUI's requested frames to show that
+nothing runs or is requested otherwise. A JS unmount of the selected windowed row
+clears the selection in that commit and ends autoscroll. A press on a pinned header
+selects the header's own text.
+
+`TextSelection` grows from 152 B to 176 B (compile-time assertion); `NodeState` and
+`ParagraphState` are unchanged. The memory test adds two rows. A selectable Text costs
+the core tree exactly what a plain one costs: 8,276,532 bytes for 10,000 rows either
+way. Frames that keep an unchanged selection shown allocate a constant amount, but
+it is 8 to 10 allocations a frame above the same frames without a selection (67
+against 75 for two rows and 77 for 37). The fragments are not recomputed, so I
+think the extra allocations come from GPUI's scene work for the added quads. I have
+not traced them. The test asserts that the cost is constant and at most 16, not zero.
+
+`render_timing -- --selection-only` adds the design's cost shapes: quiet frames over
+5,000 and 20,000 plain, selectable and `hover_style` Text siblings; a quiet frame with
+a select-all of a 1 MiB, 20,000-row paragraph against none; Cmd+C of that selection;
+a drag step over a 100,000-line paragraph; and a double click in a 1 MiB line with no
+spaces.
