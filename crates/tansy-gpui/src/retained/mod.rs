@@ -41,6 +41,7 @@ mod nodes;
 mod paint;
 mod popover;
 mod scroll;
+mod selection;
 mod slider;
 mod text;
 
@@ -356,6 +357,7 @@ pub(crate) struct Renderer {
     dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
     interaction: Interaction,
     tooltip: Option<Box<interaction::Tooltip>>,
+    text_selection: Option<Box<selection::TextSelection>>,
     tooltip_clock: Option<gpui::BackgroundExecutor>,
     counters: Counters,
     focus: focus::Focus,
@@ -421,6 +423,7 @@ impl Renderer {
             dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
             tooltip: None,
+            text_selection: None,
             tooltip_clock: None,
             counters: Counters::default(),
             focus: focus::Focus::default(),
@@ -1277,11 +1280,19 @@ impl Renderer {
             unreachable!("only paragraphs are queued for rebuilds");
         };
         counters.paragraphs += 1;
+        let old_content = self
+            .text_selection
+            .as_ref()
+            .filter(|selection| selection.owner == node.id())
+            .map(|_| paragraph.content_shared());
         let remeasure = paragraph.rebuild(node, |id| {
             let mut activity = interaction.activity(id);
             activity.focused = self.focus.shows_ring_on(id);
             activity
         }) == Rebuild::Remeasure;
+        if old_content.is_some_and(|old| old.as_ref() != paragraph.content()) {
+            self.text_selection = None;
+        }
         if remeasure && layout.mark_dirty(paragraph.leaf) {
             counters.layout_writes += 1;
         }

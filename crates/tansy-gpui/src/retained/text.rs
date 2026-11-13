@@ -119,6 +119,7 @@ impl Targets {
         let press = self.own.is_some() || !self.press.nodes.is_empty();
         Interest {
             press,
+            select: false,
             any: press || self.context_menu.is_some() || !self.hover.nodes.is_empty(),
         }
     }
@@ -129,6 +130,7 @@ impl Targets {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Interest {
     press: bool,
+    select: bool,
     /// Press, context-menu or span hover.
     any: bool,
 }
@@ -446,7 +448,7 @@ pub(super) struct ParagraphState {
     /// Span colours times nested span opacity; ancestor opacity is applied when painting.
     runs: Vec<TextRun>,
     targets: Rc<Targets>,
-    /// Always `targets.interest()`.
+    /// Target interest plus the paragraph root's native selection flag.
     interest: Interest,
     metrics: Metrics,
     align: TextAlign,
@@ -457,6 +459,10 @@ pub(super) struct ParagraphState {
     #[cfg(test)]
     pub(super) painted: Option<PaintedLines>,
 }
+
+// Selection interest occupies existing padding; production paragraphs must not grow.
+#[cfg(not(test))]
+const _: () = assert!(size_of::<ParagraphState>() == 192);
 
 /// What the last paint drew, for comparing against the element renderer in tests.
 #[cfg(test)]
@@ -485,6 +491,16 @@ fn props(node: NodeRef<'_>) -> &tansy_core::Props {
 }
 
 impl ParagraphState {
+    /// Shares content for owner-change validation without copying UTF-8 bytes.
+    pub(super) fn content_shared(&self) -> SharedString {
+        self.content.clone()
+    }
+
+    /// Whether the paragraph root declares selection interest.
+    pub(super) fn selectable(&self) -> bool {
+        self.interest.select
+    }
+
     /// Visible flattened text, already maintained by paragraph rebuilds.
     pub(super) fn content(&self) -> &str {
         &self.content
@@ -582,10 +598,10 @@ impl ParagraphState {
         self.metrics = metrics;
         self.align = align;
         if *self.targets != targets {
-            self.interest = targets.interest();
             self.targets = Rc::new(targets);
         }
-        debug_assert_eq!(self.interest, self.targets.interest());
+        self.interest = self.targets.interest();
+        self.interest.select = props.selectable;
         result
     }
 
@@ -634,6 +650,30 @@ impl ParagraphState {
                 })
             })
             .clone()
+    }
+
+    /// Reuses painted geometry in constant time during drags. The general shaping
+    /// memo checks every hard line for fit; selection must not repeat that walk.
+    pub(super) fn selection_hit(
+        &mut self,
+        wrap_width: Pixels,
+        scale: f32,
+        text: &WindowTextSystem,
+        counters: &mut Counters,
+    ) -> Rc<TextHit> {
+        let shaped = self
+            .wrapped
+            .as_ref()
+            .filter(|shaped| shaped.wrap_width == Some(wrap_width))
+            .or_else(|| {
+                self.unwrapped
+                    .as_ref()
+                    .filter(|shaped| shaped.size.width <= wrap_width)
+            });
+        if let Some(hit) = shaped.and_then(|shaped| shaped.hit.as_ref()) {
+            return Rc::clone(hit);
+        }
+        self.hit(wrap_width, scale, text, counters)
     }
 
     /// Drops every shaping, for a change of display scale.

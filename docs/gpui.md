@@ -2433,3 +2433,32 @@ Headless tests cover both window effects, close/exit, sheet availability with an
 active window and selected input, the About display data, one-entry deferral and
 refusal, normal completion exactly once, and close/Quit during About. Native AppKit
 menu tracking and window behavior still require M0d on-screen verification.
+
+## Selectable Text gestures (SEL-S3)
+
+A selectable paragraph records a hover hit region and defaults to the I-beam.
+One boxed window-local selection holds grapheme-boundary byte endpoints in its
+flattened text. Primary drag crosses spans; double-click selects words and
+triple-click selects hard paragraphs including LF, using SEL-S2's bounded word
+units and closest-boundary geometry. Unit drags keep the origin unit in either
+direction. Shift-click preserves the anchor within the same paragraph; another
+paragraph starts fresh. Native press targets win, including inline spans and
+Pressable ancestors. Explicit cursors keep their usual precedence.
+
+Primary presses elsewhere clear. Secondary and Control presses preserve the
+selection. Release, a move without the primary button, and AL-2b's `cancel_press`
+end a drag while preserving its range. Content changes and owner loss (hidden,
+detached, destroyed, turned into a span or no longer selectable) clear it at
+commit. Font and colour restyles preserve it. Modal and popover hit occlusion
+applies before selection routing. Gestures neither post events nor change the
+consumer accessibility tree or Tab order. Selection paint, keys, clipboard and
+autoscroll remain for later stages.
+
+`Headless::press_down_with(position, clicks, shift)` sends actual GPUI mouse events;
+`text_selection()` reports the owner, byte range and selected string. GPUI at
+`58e29b6` provides `MouseDownEvent::click_count: usize` and the Shift/Control flags
+in `interactive.rs` and `platform/keystroke.rs`. TextInput's existing anchor and
+clamped drag pattern is reused; it still has no double/triple-click handling.
+No NodeState storage changes; tests pin it at 200 B and ParagraphState at 240 B
+with its test-only painted-lines record. The boxed selection is 96 B before any
+future painting cache.

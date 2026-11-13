@@ -23,11 +23,43 @@ use tansy_core::{ChangeSet, Cursor, Kind, NodeId, NodeKind, NodeRef, Tree};
 /// The cursor hovered `node` declares: its effective style's, else the I-beam for a
 /// `TextInput`, as a browser shows over a text field.
 fn declared_cursor(node: NodeRef<'_>, pressed: bool, focused: bool) -> Option<Cursor> {
-    props(node)
-        .and_then(|props| overlay::own_cursor(props, pressed, focused))
-        .or_else(|| {
-            matches!(node.kind(), NodeKind::Element(Kind::TextInput(_))).then_some(Cursor::Text)
-        })
+    let properties = props(node)?;
+    if let Some(cursor) = overlay::own_cursor(properties, pressed, focused) {
+        return Some(cursor);
+    }
+    if matches!(node.kind(), NodeKind::Element(Kind::TextInput(_))) {
+        return Some(Cursor::Text);
+    }
+    let selectable_root = matches!(node.kind(), NodeKind::Element(Kind::Text(_)))
+        && properties.selectable
+        && !matches!(
+            node.parent().map(NodeRef::kind),
+            Some(NodeKind::Element(Kind::Text(_)))
+        );
+    if selectable_root
+        && !std::iter::successors(Some(node), |node| node.parent())
+            .any(|ancestor| props(ancestor).is_some_and(|properties| properties.press))
+    {
+        return Some(Cursor::Text);
+    }
+    // A pressable span suppresses the inferred I-beam, but an explicit ancestor
+    // cursor still wins. Other nodes retain the ordinary inherited cursor path.
+    if properties.press {
+        let mut selectable = false;
+        for ancestor in std::iter::successors(node.parent(), |node| node.parent()) {
+            if let Some(properties) = props(ancestor) {
+                if let Some(cursor) = overlay::own_cursor(properties, pressed, focused) {
+                    return Some(cursor);
+                }
+                selectable |= matches!(ancestor.kind(), NodeKind::Element(Kind::Text(_)))
+                    && properties.selectable;
+            }
+        }
+        if selectable {
+            return Some(Cursor::Default);
+        }
+    }
+    None
 }
 
 /// One node of a chain and the cursor in effect at it.
@@ -210,6 +242,7 @@ impl Renderer {
         let mut effect = Effect::default();
         self.focus.pointer_press = None;
         self.input_drag = None;
+        self.end_text_drag();
         self.end_slider_drag(tree);
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
@@ -234,6 +267,7 @@ impl Renderer {
         // The Space key-up goes elsewhere too; a later one finds no press to complete.
         self.focus.space = None;
         self.input_drag = None;
+        self.end_text_drag();
         self.end_slider_drag(tree);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
@@ -497,6 +531,7 @@ impl Renderer {
     /// nothing hovered or pressed; otherwise two set lookups per changed node, plus
     /// O(depth) while a press is held or when a chain is affected.
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.commit_text_selection(tree, changes);
         self.commit_slider_drag(tree);
         let tooltip_changed = changes
             .live
@@ -530,7 +565,8 @@ impl Renderer {
                 press_moved |= pressed;
             }
             cursors |= (hovered || pressed)
-                && (change.style
+                && (change.press
+                    || change.style
                     || change.focus_style
                     || change.hover_style
                     || change.pressed_style);

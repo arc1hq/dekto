@@ -1038,7 +1038,7 @@ fn record_paragraph(
     );
     let wrap_width = gpui::px(leaf.width / scale);
     let clip = visited.context.clip;
-    if hoverable || paragraph.interactive() {
+    if hoverable || paragraph.interactive() || paragraph.selectable() {
         let text = paragraph.hit(wrap_width, scale, traversal.text, traversal.counters);
         let press = paragraph.pressable();
         traversal.hits.push(

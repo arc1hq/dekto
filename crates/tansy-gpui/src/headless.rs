@@ -857,6 +857,26 @@ impl Headless {
         );
     }
 
+    /// Presses selectable text with the platform click count and Shift modifier.
+    pub fn press_down_with(&mut self, (x, y): (f32, f32), clicks: usize, shift: bool) {
+        self.context.simulate_event(gpui::MouseDownEvent {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers {
+                shift,
+                ..gpui::Modifiers::default()
+            },
+            click_count: clicks,
+            first_mouse: false,
+        });
+    }
+
+    /// Returns the native paragraph selection and its selected UTF-8 text.
+    pub fn text_selection(&mut self) -> Option<(NodeId, std::ops::Range<usize>, String)> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.selected_text())
+    }
+
     /// Primary-button release at window point `(x, y)`; a completed press reaches the
     /// event callback.
     pub fn release(&mut self, (x, y): (f32, f32)) {

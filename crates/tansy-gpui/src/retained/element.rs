@@ -205,6 +205,11 @@ impl Element for SurfaceElement {
                         // A moved thumb needs a frame and no layout.
                         repaint |= renderer.drag_slider(tree, event.position);
                     }
+                    repaint |= renderer.drag_text(
+                        event.position,
+                        event.pressed_button == Some(MouseButton::Left),
+                        window.text_system(),
+                    );
                     surface.arm_tooltip_timer(cx);
                     if repaint {
                         cx.notify();
@@ -245,6 +250,9 @@ impl Element for SurfaceElement {
                             surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
                         }
                         if surface.renderer.consume_popover_press(event.position) {
+                            if event.button == MouseButton::Left && !event.modifiers.control {
+                                surface.renderer.clear_text_selection();
+                            }
                             return (surface.renderer.focus_events(), surface.event.clone());
                         }
                         // A context-menu press (secondary, or Control + primary as
@@ -275,6 +283,13 @@ impl Element for SurfaceElement {
                         ) {
                             window.invalidate_character_coordinates();
                         }
+                        renderer.press_text(
+                            tree,
+                            event.position,
+                            event.click_count,
+                            event.modifiers.shift,
+                            window.text_system(),
+                        );
                         // After focus moved, so `slide_start` follows the focus events.
                         renderer.press_slider(tree, event.position);
                         cx.notify();
