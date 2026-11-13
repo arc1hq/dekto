@@ -5,6 +5,12 @@ use super::{
     Rc, RefCell, Scheduler, Session, Value, checked, decode, diagnostics::out_of_memory, encode,
 };
 
+pub(super) struct Control {
+    object: Persistent<Object<'static>>,
+    // Native closures hold weak keys, preventing a QuickJS function/context reference cycle.
+    _service_keys: Rc<crate::session::ServiceKeys>,
+}
+
 pub(super) fn install(
     context: &Context,
     options: Options,
@@ -13,7 +19,7 @@ pub(super) fn install(
     clock: &Rc<dyn Clock>,
     scheduler: &Rc<RefCell<Scheduler>>,
     keys: &Rc<decode::Keys>,
-) -> rquickjs::Result<Persistent<Object<'static>>> {
+) -> rquickjs::Result<Control> {
     context.with(|ctx| -> rquickjs::Result<_> {
         let expected = options.startup.version;
         let ack_keys = Rc::downgrade(keys);
@@ -46,6 +52,7 @@ pub(super) fn install(
             Rc::downgrade(keys),
             options.startup.roots.clone(),
         )?;
+        let services = services(&ctx, state, sink, &options.startup.roots)?;
         let output = console_output(&ctx, sink.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
@@ -94,6 +101,8 @@ pub(super) fn install(
         define_own(&session, "commit", commit)?;
         define_own(&session, "caught", caught)?;
         define_own(&session, "alert", alert)?;
+        define_own(&session, "clipboard", services.clipboard)?;
+        define_own(&session, "linking", services.linking)?;
         let control: Object = bootstrap.call((startup, session, output, now, microtask, timers))?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
@@ -104,17 +113,20 @@ pub(super) fn install(
             sink.as_ref(),
             state,
         );
-        Ok(Persistent::save(&ctx, control))
+        Ok(Control {
+            object: Persistent::save(&ctx, control),
+            _service_keys: services.keys,
+        })
     })
 }
 
 pub(super) fn deliver<'js>(
     ctx: &Ctx<'js>,
-    control: &Persistent<Object<'static>>,
+    control: &Control,
     kind: &str,
     data: rquickjs::Result<Value<'js>>,
 ) -> rquickjs::Result<()> {
-    let control = control.clone().restore(ctx)?;
+    let control = control.object.clone().restore(ctx)?;
     let function: Function = control.get("native")?;
     function.call((kind, data?))
 }
@@ -256,4 +268,54 @@ pub(super) fn environment<'js>(
     define_own(&window, "font_scale", snapshot.window.font_scale)?;
     define_own(&object, "window", window)?;
     Ok(object.into_value())
+}
+
+fn service_function<'js>(
+    ctx: &Ctx<'js>,
+    state: Rc<Session>,
+    sink: Rc<dyn Fn(Output)>,
+    keys: std::rc::Weak<crate::session::ServiceKeys>,
+    roots: Vec<tansy_core::NodeId>,
+    clipboard: bool,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| {
+        let keys = keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
+        state.service(&ctx, value, clipboard, &roots, sink.as_ref(), &keys)
+    })
+}
+
+struct ServiceFunctions<'js> {
+    clipboard: Function<'js>,
+    linking: Function<'js>,
+    keys: Rc<crate::session::ServiceKeys>,
+}
+
+fn services<'js>(
+    ctx: &Ctx<'js>,
+    state: &Rc<Session>,
+    sink: &Rc<dyn Fn(Output)>,
+    roots: &[tansy_core::NodeId],
+) -> rquickjs::Result<ServiceFunctions<'js>> {
+    let keys = Rc::new(crate::session::ServiceKeys::new(ctx)?);
+    let clipboard = service_function(
+        ctx,
+        state.clone(),
+        sink.clone(),
+        Rc::downgrade(&keys),
+        roots.to_vec(),
+        true,
+    )?;
+    let linking = service_function(
+        ctx,
+        state.clone(),
+        sink.clone(),
+        Rc::downgrade(&keys),
+        roots.to_vec(),
+        false,
+    )?;
+    Ok(ServiceFunctions {
+        clipboard,
+        linking,
+        keys,
+    })
 }

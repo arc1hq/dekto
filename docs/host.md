@@ -284,7 +284,11 @@ listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
 Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
 protocol acknowledgement remains the only compatibility handshake. H1a declares the
 contract. The environment cache, live delivery and public environment facades are
-implemented; Clipboard/Linking service slots remain subsequent work.
+implemented, including the independent Clipboard/Linking engine service slots.
+Native Clipboard/Linking execution and their public JS facades are subsequent work.
+Until those adapters are installed, the runner completes every accepted request through
+its reliable reply endpoint with `HostApiError::Unavailable`; its Promise rejects
+`unavailable` on a later task, including clipboard reads with a native read grant.
 
 Clipboard and Linking each have one independent reliable slot, including decoding,
 submission, native execution and completion awaiting JS. Get/set share Clipboard's
@@ -302,9 +306,9 @@ operate while the sheet is up. Slot release precedes Promise settlement so react
 can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
-Service replies, the environment lane and ordinary events rotate when ready; service
-families rotate internally. At most one source is delivered per native turn, followed
-by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
+Native turns rotate through Alert, Clipboard, Linking, environment and ordinary events,
+skipping sources with nothing pending. At most one source is delivered per native turn,
+followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. Shared native liveness revokes queued
 OS effects before execution. Ordinary node EventLog ordering remains unchanged;
@@ -346,3 +350,23 @@ Follow Alert's own-property construction and documented rquickjs message-setter 
 Public async facades normalize ordinary synchronous admission throws into rejections;
 raw host calls can throw. OS submissions are synchronous system calls outside render,
 layout and paint; a JS Promise timeout cannot repair a hung OS call.
+
+The engine emits `Output::ClipboardRequest { command, reply }` and
+`Output::LinkRequest { command, reply }` synchronously through the existing output
+sink in admission order. Sinks must use nonblocking try-submission to the same native
+FIFO as commits and Alert, and call `reply.complete(Err(HostApiError::Submission))`
+when it refuses the command. The reliable reply endpoint is allocated/reserved before
+the sink runs; it contains owned transport state only, never JS functions. Native
+adapters may alternatively use `Handle::clipboard_result` / `Handle::linking_result`.
+Both surfaces validate request identity and operation kind before storing any result;
+invalid replies leave the pending request untouched. Clipboard results above 1 MiB
+are refused before storage. A full ordinary-event queue cannot prevent completion.
+
+Engine admission throws synchronously with the documented own enumerable Error code.
+It checks acknowledgement, stop/reentrancy, family Busy, sole-root availability and
+token exhaustion before inspecting request fields. Exact own keys include symbols and
+nonenumerable fields. Captured intrinsics check proxy arrays and well-formed UTF-16;
+UTF-8 byte bounds and lone surrogates are checked before Rust-owned payload copying.
+Getters execute without holding session or slot borrows. Ordinary decode failure
+restores admission, while OOM follows the fatal heap policy. Tokens advance only for
+admitted requests and never wrap. There is no hidden queue of service requests.

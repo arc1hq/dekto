@@ -196,6 +196,7 @@ mod watchdog;
 mod windowed_heap;
 
 mod alert;
+mod host_api;
 
 #[allow(clippy::unwrap_used)]
 // Constant root zero is valid.

@@ -27,6 +27,8 @@ const WAKE_CAPACITY: usize = 4;
 pub(super) struct Inbox {
     log: Mutex<crate::log::EventLog>,
     pub(super) alerts: Arc<AlertSlot>,
+    pub(super) clipboard: Arc<ClipboardSlot>,
+    pub(super) linking: Arc<LinkSlot>,
     pub(super) environment: EnvironmentSlot,
 }
 
@@ -186,6 +188,8 @@ impl Inbox {
         Self {
             log: Mutex::new(crate::log::EventLog::new(capacity)),
             alerts: Arc::default(),
+            clipboard: Arc::default(),
+            linking: Arc::default(),
             environment: EnvironmentSlot::default(),
         }
     }
@@ -195,6 +199,8 @@ impl Inbox {
         Self {
             log: Mutex::new(crate::log::EventLog::with_budgets(capacity, budgets)),
             alerts: Arc::default(),
+            clipboard: Arc::default(),
+            linking: Arc::default(),
             environment: EnvironmentSlot::default(),
         }
     }
@@ -238,7 +244,11 @@ impl Inbox {
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
-        if self.environment.pending()? || self.alerts.ready()? {
+        if self.environment.pending()?
+            || self.alerts.ready()?
+            || self.clipboard.ready()?
+            || self.linking.ready()?
+        {
             return Ok(false);
         }
         Ok(self.log.lock().map_err(|_| Error::Thread)?.park())
@@ -303,6 +313,34 @@ impl Handle {
         self.shared.inbox.alerts.complete(id, result)?;
         let _ = self.shared.sender.try_send(Message::Wake);
         Ok(())
+    }
+
+    /// Completes the pending clipboard request without waiting for JS.
+    ///
+    /// # Errors
+    /// Returns Stopped after shutdown, `HostApiReply` for invalid completions, or Thread
+    /// for unexpected poisoned storage.
+    pub fn clipboard_result(
+        &self,
+        id: tansy_core::ClipboardRequestId,
+        result: Result<tansy_core::ClipboardResult, tansy_core::HostApiError>,
+    ) -> Result<(), Error> {
+        self.running()?;
+        self.shared.inbox.clipboard.complete(id, result)
+    }
+
+    /// Completes the pending linking request without waiting for JS.
+    ///
+    /// # Errors
+    /// Returns Stopped after shutdown, `HostApiReply` for invalid completions, or Thread
+    /// for unexpected poisoned storage.
+    pub fn linking_result(
+        &self,
+        id: tansy_core::LinkRequestId,
+        result: Result<tansy_core::LinkResult, tansy_core::HostApiError>,
+    ) -> Result<(), Error> {
+        self.running()?;
+        self.shared.inbox.linking.complete(id, result)
     }
 
     /// Queues a native event without waiting for JS execution, by its kind's delivery
@@ -433,6 +471,8 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     let (sender, receiver) = mpsc::sync_channel(WAKE_CAPACITY);
     let inbox = Arc::new(Inbox::new(options.limits.message_capacity));
     inbox.environment.initialize(&options.startup.environment)?;
+    *inbox.clipboard.wake.lock().map_err(|_| Error::Thread)? = Some(sender.clone());
+    *inbox.linking.wake.lock().map_err(|_| Error::Thread)? = Some(sender.clone());
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();
@@ -746,5 +786,230 @@ mod alert_tests {
             Err(Error::AlertReply(_))
         ));
         Ok(())
+    }
+}
+
+struct PendingClipboard {
+    id: tansy_core::ClipboardRequestId,
+    operation: bool,
+    result: Option<Result<tansy_core::ClipboardResult, tansy_core::HostApiError>>,
+}
+
+#[derive(Default)]
+pub(super) struct ClipboardSlot {
+    pending: Mutex<Option<PendingClipboard>>,
+    wake: Mutex<Option<SyncSender<Message>>>,
+}
+
+impl ClipboardSlot {
+    pub(super) fn reserve(
+        &self,
+        id: tansy_core::ClipboardRequestId,
+        operation: bool,
+    ) -> Result<(), Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        debug_assert!(held.is_none(), "admission owns the single reservation");
+        *held = Some(PendingClipboard {
+            id,
+            operation,
+            result: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn complete(
+        &self,
+        id: tansy_core::ClipboardRequestId,
+        result: Result<tansy_core::ClipboardResult, tansy_core::HostApiError>,
+    ) -> Result<(), Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        let pending = held
+            .as_mut()
+            .filter(|pending| pending.id == id && pending.result.is_none())
+            .ok_or(tansy_core::HostApiReplyError::Token)?;
+        if let Ok(result) = &result {
+            match (result, pending.operation) {
+                (tansy_core::ClipboardResult::Written, false) => Ok(()),
+                (tansy_core::ClipboardResult::String(text), true)
+                    if text.len() <= tansy_core::MAX_CLIPBOARD_BYTES =>
+                {
+                    Ok(())
+                }
+                (tansy_core::ClipboardResult::String(_), true) => {
+                    Err(tansy_core::HostApiReplyError::TooLarge)
+                }
+                _ => Err(tansy_core::HostApiReplyError::Kind),
+            }?;
+        }
+        pending.result = Some(result);
+        drop(held);
+        if let Some(sender) = self.wake.lock().map_err(|_| Error::Thread)?.as_ref() {
+            let _ = sender.try_send(Message::Wake);
+        }
+        Ok(())
+    }
+
+    pub(super) fn take(
+        &self,
+    ) -> Result<Option<Result<tansy_core::ClipboardResult, tansy_core::HostApiError>>, Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        let result = held.as_mut().and_then(|pending| pending.result.take());
+        if result.is_some() {
+            *held = None;
+        }
+        Ok(result)
+    }
+
+    fn ready(&self) -> Result<bool, Error> {
+        Ok(self
+            .pending
+            .lock()
+            .map_err(|_| Error::Thread)?
+            .as_ref()
+            .is_some_and(|pending| pending.result.is_some()))
+    }
+
+    pub(super) fn clear(&self) {
+        if let Ok(mut held) = self.pending.lock() {
+            *held = None;
+        }
+    }
+}
+
+/// Reliable completion endpoint for one admitted clipboard request.
+/// Retaining an endpoint does not retain a JS resolver or permit another request.
+#[derive(Clone)]
+pub struct ClipboardReply {
+    pub(super) slot: Arc<ClipboardSlot>,
+    pub(super) id: tansy_core::ClipboardRequestId,
+}
+
+impl std::fmt::Debug for ClipboardReply {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ClipboardReply")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ClipboardReply {
+    /// Stores a validated completion without blocking on JS or event queue capacity.
+    ///
+    /// # Errors
+    /// Returns a typed host reply error for stale, duplicate, oversized or wrong-kind results,
+    /// or Thread if an unexpected Rust failure poisoned transport storage.
+    pub fn complete(
+        &self,
+        result: Result<tansy_core::ClipboardResult, tansy_core::HostApiError>,
+    ) -> Result<(), Error> {
+        self.slot.complete(self.id, result)
+    }
+}
+
+struct PendingLink {
+    id: tansy_core::LinkRequestId,
+    operation: tansy_core::LinkOperation,
+    result: Option<Result<tansy_core::LinkResult, tansy_core::HostApiError>>,
+}
+
+#[derive(Default)]
+pub(super) struct LinkSlot {
+    pending: Mutex<Option<PendingLink>>,
+    wake: Mutex<Option<SyncSender<Message>>>,
+}
+
+impl LinkSlot {
+    pub(super) fn reserve(
+        &self,
+        id: tansy_core::LinkRequestId,
+        operation: tansy_core::LinkOperation,
+    ) -> Result<(), Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        debug_assert!(held.is_none(), "admission owns the single reservation");
+        *held = Some(PendingLink {
+            id,
+            operation,
+            result: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn complete(
+        &self,
+        id: tansy_core::LinkRequestId,
+        result: Result<tansy_core::LinkResult, tansy_core::HostApiError>,
+    ) -> Result<(), Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        let pending = held
+            .as_mut()
+            .filter(|pending| pending.id == id && pending.result.is_none())
+            .ok_or(tansy_core::HostApiReplyError::Token)?;
+        if let Ok(result) = &result {
+            result.validate(pending.operation)?;
+        }
+        pending.result = Some(result);
+        drop(held);
+        if let Some(sender) = self.wake.lock().map_err(|_| Error::Thread)?.as_ref() {
+            let _ = sender.try_send(Message::Wake);
+        }
+        Ok(())
+    }
+
+    pub(super) fn take(
+        &self,
+    ) -> Result<Option<Result<tansy_core::LinkResult, tansy_core::HostApiError>>, Error> {
+        let mut held = self.pending.lock().map_err(|_| Error::Thread)?;
+        let result = held.as_mut().and_then(|pending| pending.result.take());
+        if result.is_some() {
+            *held = None;
+        }
+        Ok(result)
+    }
+
+    fn ready(&self) -> Result<bool, Error> {
+        Ok(self
+            .pending
+            .lock()
+            .map_err(|_| Error::Thread)?
+            .as_ref()
+            .is_some_and(|pending| pending.result.is_some()))
+    }
+
+    pub(super) fn clear(&self) {
+        if let Ok(mut held) = self.pending.lock() {
+            *held = None;
+        }
+    }
+}
+
+/// Reliable completion endpoint for one admitted linking request.
+/// Retaining an endpoint does not retain a JS resolver or permit another request.
+#[derive(Clone)]
+pub struct LinkReply {
+    pub(super) slot: Arc<LinkSlot>,
+    pub(super) id: tansy_core::LinkRequestId,
+}
+
+impl std::fmt::Debug for LinkReply {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LinkReply")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LinkReply {
+    /// Stores a validated completion without blocking on JS or event queue capacity.
+    ///
+    /// # Errors
+    /// Returns a typed host reply error for stale, duplicate, oversized or wrong-kind results,
+    /// or Thread if an unexpected Rust failure poisoned transport storage.
+    pub fn complete(
+        &self,
+        result: Result<tansy_core::LinkResult, tansy_core::HostApiError>,
+    ) -> Result<(), Error> {
+        self.slot.complete(self.id, result)
     }
 }

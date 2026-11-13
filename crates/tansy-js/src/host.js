@@ -1,5 +1,5 @@
 (startup, session, output, now, microtask, timers) => {
-  const { acknowledge, commit, caught, alert } = session;
+  const { acknowledge, commit, caught, alert, clipboard, linking } = session;
   const nativeSchedule = timers.schedule,
     nativeClear = timers.clear;
   const define = Object.defineProperty,
@@ -111,6 +111,8 @@
     commit,
     caught,
     alert,
+    clipboard,
+    linking,
     getEnvironment: () => environment,
     listenEnvironment(listener) {
       if (typeof listener !== "function")

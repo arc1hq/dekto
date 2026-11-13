@@ -36,8 +36,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tansy_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
+pub use transport::{ClipboardReply, Handle, LinkReply, spawn};
 use transport::{Clock, Message};
-pub use transport::{Handle, spawn};
 use watchdog::Watchdog;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
@@ -148,6 +148,20 @@ pub enum Output {
     Batch(Batch),
     /// Owned service request; emits no commit or tree mutation.
     AlertRequest(tansy_core::AlertRequest),
+    /// Owned clipboard command and its reliable completion endpoint; emits no batch.
+    ClipboardRequest {
+        /// Validated native-owned command.
+        command: tansy_core::ClipboardCommand,
+        /// Complete with submission on queue refusal, or with the backend result.
+        reply: ClipboardReply,
+    },
+    /// Owned linking command and its reliable completion endpoint; emits no batch.
+    LinkRequest {
+        /// Validated native-owned command.
+        command: tansy_core::LinkCommand,
+        /// Complete with submission on queue refusal, or with the backend result.
+        reply: LinkReply,
+    },
     /// Console text, with its original method.
     Console {
         /// Original console method.
@@ -195,6 +209,9 @@ pub enum Error {
     /// A stale or duplicate service completion.
     #[error(transparent)]
     AlertReply(#[from] tansy_core::AlertReplyError),
+    /// Stale, duplicate, oversized or wrong-kind host service completion.
+    #[error(transparent)]
+    HostApiReply(#[from] tansy_core::HostApiReplyError),
     /// Unexpected Rust thread failure.
     #[error("JS thread failed")]
     Thread,

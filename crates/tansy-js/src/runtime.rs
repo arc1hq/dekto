@@ -14,11 +14,11 @@ pub(super) enum RunError {
     Transport(#[from] super::Error),
 }
 
-struct AlertGuard<'session>(&'session Session);
+struct ServiceGuard<'session>(&'session Session);
 
-impl Drop for AlertGuard<'_> {
+impl Drop for ServiceGuard<'_> {
     fn drop(&mut self) {
-        self.0.clear_alert();
+        self.0.clear_services();
     }
 }
 
@@ -33,6 +33,8 @@ impl Drop for EnvironmentGuard<'_> {
 #[derive(Clone, Copy)]
 enum NativeSource {
     Alert,
+    Clipboard,
+    Link,
     Environment,
     Event,
 }
@@ -40,7 +42,9 @@ enum NativeSource {
 impl NativeSource {
     fn next(self) -> Self {
         match self {
-            Self::Alert => Self::Environment,
+            Self::Alert => Self::Clipboard,
+            Self::Clipboard => Self::Link,
+            Self::Link => Self::Environment,
             Self::Environment => Self::Event,
             Self::Event => Self::Alert,
         }
@@ -50,10 +54,10 @@ impl NativeSource {
         &mut self,
         entries: &Entries<'_>,
         inbox: &super::transport::Inbox,
-        control: &super::Persistent<super::Object<'static>>,
+        control: &super::host::Control,
     ) -> Result<bool, super::Error> {
         let mut worked = false;
-        for _ in 0..3 {
+        for _ in 0..5 {
             if entries.state.stopped() {
                 break;
             }
@@ -64,6 +68,18 @@ impl NativeSource {
                     if let Some(result) = inbox.alerts.take()? {
                         worked = true;
                         entries.turn(|ctx| entries.state.complete_alert(ctx, result));
+                    }
+                }
+                NativeSource::Clipboard => {
+                    if let Some(result) = inbox.clipboard.take()? {
+                        worked = true;
+                        entries.turn(|ctx| entries.state.complete_clipboard(ctx, result));
+                    }
+                }
+                NativeSource::Link => {
+                    if let Some(result) = inbox.linking.take()? {
+                        worked = true;
+                        entries.turn(|ctx| entries.state.complete_link(ctx, result));
                     }
                 }
                 NativeSource::Environment => {
@@ -116,13 +132,16 @@ pub(super) fn run(
     let _reserve_guard = ReserveGuard(&reserve);
     let watchdog = interrupt_on_stop(&context, shutdown, &reserve);
     // Heap exhaustion raises the shutdown flag, so the interrupt handler above stops JS.
-    let state = Rc::new(Session::new(
-        options.limits.memory_bytes,
-        shutdown.clone(),
-        reserve.clone(),
-        inbox.alerts.clone(),
-    ));
-    let _alert_guard = AlertGuard(&state);
+    let state = Rc::new(
+        Session::new(
+            options.limits.memory_bytes,
+            shutdown.clone(),
+            reserve.clone(),
+            inbox.alerts.clone(),
+        )
+        .with_services(inbox.clipboard.clone(), inbox.linking.clone()),
+    );
+    let _service_guard = ServiceGuard(&state);
     let scheduler = Rc::new(RefCell::new(Scheduler::default()));
     let keys = context.with(|ctx| decode::Keys::new(&ctx).map(Rc::new))?;
     let entries = Entries {

@@ -503,6 +503,13 @@ fn output_received(
                 }
             }
         }
+        Output::ClipboardRequest { reply, .. } => {
+            // H3b supplies native execution; a missing backend must never imply success.
+            let _ = reply.complete(Err(tansy_core::HostApiError::Unavailable));
+        }
+        Output::LinkRequest { reply, .. } => {
+            let _ = reply.complete(Err(tansy_core::HostApiError::Unavailable));
+        }
         Output::Acknowledged(_) | Output::Stopped(_) => {}
     }
 }

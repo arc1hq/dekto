@@ -56,6 +56,12 @@ impl AlertResolversSlot {
 pub(super) struct Session {
     alert_slot: Arc<super::transport::AlertSlot>,
     alert_resolvers: AlertResolversSlot,
+    clipboard_slot: Arc<super::transport::ClipboardSlot>,
+    linking_slot: Arc<super::transport::LinkSlot>,
+    clipboard_resolvers: AlertResolversSlot,
+    linking_resolvers: AlertResolversSlot,
+    next_clipboard: super::Cell<Option<tansy_core::ClipboardRequestId>>,
+    next_link: super::Cell<Option<tansy_core::LinkRequestId>>,
     next_alert: super::Cell<Option<tansy_core::AlertRequestId>>,
 
     phase: RefCell<Phase>,
@@ -74,6 +80,12 @@ impl Session {
     ) -> Self {
         Self {
             alert_slot,
+            clipboard_slot: Arc::default(),
+            linking_slot: Arc::default(),
+            clipboard_resolvers: AlertResolversSlot::default(),
+            linking_resolvers: AlertResolversSlot::default(),
+            next_clipboard: super::Cell::new(Some(tansy_core::ClipboardRequestId::FIRST)),
+            next_link: super::Cell::new(Some(tansy_core::LinkRequestId::FIRST)),
             alert_resolvers: AlertResolversSlot::default(),
             next_alert: super::Cell::new(Some(tansy_core::AlertRequestId::FIRST)),
             phase: RefCell::new(Phase::Awaiting),
@@ -82,6 +94,16 @@ impl Session {
             reserve,
         }
     }
+    pub(super) fn with_services(
+        mut self,
+        clipboard: Arc<super::transport::ClipboardSlot>,
+        linking: Arc<super::transport::LinkSlot>,
+    ) -> Self {
+        self.clipboard_slot = clipboard;
+        self.linking_slot = linking;
+        self
+    }
+
     pub(super) fn stopped(&self) -> bool {
         matches!(*self.phase.borrow(), Phase::Stopped { .. })
     }
@@ -110,7 +132,7 @@ impl Session {
         if self.stopped() {
             return false;
         }
-        self.clear_alert();
+        self.clear_services();
         *self.phase.borrow_mut() = Phase::Stopped {
             reason: StopReason::OutOfMemory {
                 limit_bytes: self.memory_bytes,
@@ -210,7 +232,7 @@ impl Session {
 
     pub(super) fn stop(&self, reason: StopReason, fatal: encode::Fatal) {
         if !self.stopped() {
-            self.clear_alert();
+            self.clear_services();
             *self.phase.borrow_mut() = Phase::Stopped {
                 reason,
                 fatal: Some(fatal),
@@ -220,7 +242,11 @@ impl Session {
 }
 
 impl Session {
-    pub(super) fn clear_alert(&self) {
+    pub(super) fn clear_services(&self) {
+        self.clipboard_resolvers.clear();
+        self.linking_resolvers.clear();
+        self.clipboard_slot.clear();
+        self.linking_slot.clear();
         self.alert_resolvers.clear();
         self.alert_slot.clear();
     }
@@ -406,13 +432,13 @@ mod tests {
                     1 => {
                         assert!(state.exhaust());
                     }
-                    _ => state.clear_alert(),
+                    _ => state.clear_services(),
                 }
                 assert!(!state.alert_resolvers.pending());
                 assert!(slot.take()?.is_none());
                 // The old token can no longer retain a reply after any exit.
                 assert!(slot.reserve(AlertRequestId::FIRST, 1).is_ok());
-                state.clear_alert();
+                state.clear_services();
                 drop(promise);
             }
             Ok(())
@@ -442,9 +468,443 @@ mod tests {
             state.complete_alert(&ctx, Ok(AlertResult::Button { index: 0 }))?;
             assert!(!state.alert_resolvers.pending());
             assert_eq!(promise.state(), rquickjs::promise::PromiseState::Resolved);
-            state.clear_alert();
+            state.clear_services();
             Ok(())
         })?;
         Ok(())
+    }
+}
+
+/// Captured before bundle evaluation so proxy checks and string preflight use trusted intrinsics.
+pub(super) struct ServiceKeys {
+    array: super::Persistent<super::Function<'static>>,
+    well_formed: super::Persistent<super::Function<'static>>,
+    root: super::Persistent<rquickjs::Atom<'static>>,
+    op: super::Persistent<rquickjs::Atom<'static>>,
+    text: super::Persistent<rquickjs::Atom<'static>>,
+    url: super::Persistent<rquickjs::Atom<'static>>,
+}
+
+impl ServiceKeys {
+    pub(super) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
+        Ok(Self {
+            array: super::Persistent::save(ctx, ctx.eval::<super::Function, _>("Array.isArray")?),
+            well_formed: super::Persistent::save(
+                ctx,
+                ctx.eval::<super::Function, _>(
+                    "Function.prototype.call.bind(String.prototype.isWellFormed)",
+                )?,
+            ),
+            root: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "root")?),
+            op: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "op")?),
+            text: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "text")?),
+            url: super::Persistent::save(ctx, rquickjs::Atom::from_str(ctx.clone(), "url")?),
+        })
+    }
+}
+
+fn service_error<'js>(
+    ctx: &Ctx<'js>,
+    error: tansy_core::HostApiError,
+) -> rquickjs::Result<Value<'js>> {
+    let message = error.to_string();
+    let exception = Exception::from_message(ctx.clone(), &message)?;
+    define_own(exception.as_object(), "message", message)?;
+    define_own(exception.as_object(), "code", error.code())?;
+    Ok(exception.into_value())
+}
+
+fn throw_service(ctx: &Ctx<'_>, error: tansy_core::HostApiError) -> rquickjs::Error {
+    match service_error(ctx, error) {
+        Ok(value) => ctx.throw(value),
+        Err(error) => error,
+    }
+}
+
+fn service_string(
+    value: Value<'_>,
+    cap: usize,
+    keys: &ServiceKeys,
+) -> Result<String, tansy_core::HostApiError> {
+    use tansy_core::HostApiError;
+    let string = value.into_string().ok_or(HostApiError::InvalidArgument)?;
+    let length = string
+        .clone()
+        .to_cstring()
+        .map_err(|_| HostApiError::InvalidArgument)?
+        .len();
+    if length > cap {
+        return Err(HostApiError::TooLarge);
+    }
+    let valid: bool = keys
+        .well_formed
+        .clone()
+        .restore(string.ctx())
+        .and_then(|function| function.call((string.clone(),)))
+        .map_err(|_| HostApiError::InvalidArgument)?;
+    if !valid {
+        return Err(HostApiError::InvalidArgument);
+    }
+    string
+        .to_string()
+        .map_err(|_| HostApiError::InvalidArgument)
+}
+
+enum ServiceRequest {
+    Clipboard(tansy_core::ClipboardRequest),
+    Link(tansy_core::LinkRequest),
+}
+
+fn service_decode(
+    value: Value<'_>,
+    clipboard: bool,
+    roots: &[tansy_core::NodeId],
+    keys: &ServiceKeys,
+) -> Result<ServiceRequest, tansy_core::HostApiError> {
+    use tansy_core::{ClipboardOperation, HostApiError, LinkOperation};
+    let invalid = || HostApiError::InvalidArgument;
+    let is_array: bool = keys
+        .array
+        .clone()
+        .restore(value.ctx())
+        .and_then(|function| function.call((value.clone(),)))
+        .map_err(|_| invalid())?;
+    if is_array || value.is_function() {
+        return Err(invalid());
+    }
+    let object = value.into_object().ok_or_else(invalid)?;
+    let mut present = 0_u8;
+    for key in object.own_keys::<rquickjs::Atom>(rquickjs::Filter::new().string().symbol()) {
+        let key = super::Persistent::save(object.ctx(), key.map_err(|_| invalid())?);
+        let bit = if key == keys.root {
+            1
+        } else if key == keys.op {
+            2
+        } else if (clipboard && key == keys.text) || (!clipboard && key == keys.url) {
+            4
+        } else {
+            return Err(invalid());
+        };
+        present |= bit;
+    }
+    if present & 3 != 3 || (!clipboard && present != 7) {
+        return Err(invalid());
+    }
+    let root: Value = object.get("root").map_err(|_| invalid())?;
+    let number = root.as_number().ok_or(HostApiError::InvalidRoot)?;
+    if !number.is_finite() || number.fract() != 0.0 || !(0.0..65536.0).contains(&number) {
+        return Err(HostApiError::InvalidRoot);
+    }
+    // The finite integral native-root range is exactly representable.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let root = tansy_core::NodeId::new(number as u64).map_err(|_| HostApiError::InvalidRoot)?;
+    tansy_core::validate_host_root(root, roots)?;
+    let op = service_string(object.get("op").map_err(|_| invalid())?, 16, keys)?;
+    if clipboard {
+        let operation = match op.as_str() {
+            "get_string" if present == 3 => ClipboardOperation::GetString,
+            "set_string" if present == 7 => ClipboardOperation::SetString {
+                text: service_string(
+                    object.get("text").map_err(|_| invalid())?,
+                    tansy_core::MAX_CLIPBOARD_BYTES,
+                    keys,
+                )?,
+            },
+            _ => return Err(invalid()),
+        };
+        Ok(ServiceRequest::Clipboard(tansy_core::ClipboardRequest {
+            root,
+            operation,
+        }))
+    } else {
+        if present != 7 {
+            return Err(invalid());
+        }
+        let op = match op.as_str() {
+            "open_url" => LinkOperation::OpenUrl,
+            "can_open_url" => LinkOperation::CanOpenUrl,
+            _ => return Err(invalid()),
+        };
+        let url = service_string(
+            object.get("url").map_err(|_| invalid())?,
+            tansy_core::MAX_URL_BYTES,
+            keys,
+        )?;
+        tansy_core::validate_url(&url)?;
+        Ok(ServiceRequest::Link(tansy_core::LinkRequest {
+            root,
+            op,
+            url,
+        }))
+    }
+}
+
+impl Session {
+    pub(super) fn service<'js>(
+        &self,
+        ctx: &Ctx<'js>,
+        value: Value<'js>,
+        clipboard: bool,
+        roots: &[tansy_core::NodeId],
+        sink: &dyn Fn(Output),
+        keys: &ServiceKeys,
+    ) -> rquickjs::Result<rquickjs::Promise<'js>> {
+        use tansy_core::HostApiError;
+        let resolvers = if clipboard {
+            &self.clipboard_resolvers
+        } else {
+            &self.linking_resolvers
+        };
+        let error = match &*self.phase.borrow() {
+            Phase::Awaiting => Some(HostApiError::NotReady),
+            Phase::Decoding | Phase::Acknowledging => Some(HostApiError::Reentrant),
+            Phase::Stopped { .. } => Some(HostApiError::Stopped),
+            Phase::Running if self.interrupt.load(Ordering::Acquire) => Some(HostApiError::Stopped),
+            Phase::Running if resolvers.pending() => Some(HostApiError::Busy),
+            Phase::Running if roots.len() != 1 => Some(HostApiError::InvalidRoot),
+            Phase::Running => None,
+        };
+        if let Some(error) = error {
+            return Err(throw_service(ctx, error));
+        }
+        if (clipboard && self.next_clipboard.get().is_none())
+            || (!clipboard && self.next_link.get().is_none())
+        {
+            return Err(throw_service(ctx, HostApiError::TokenExhausted));
+        }
+        *self.phase.borrow_mut() = Phase::Decoding;
+        let decoded = service_decode(value, clipboard, roots, keys);
+        if let Err(error) = decoded {
+            let pending = ctx.catch();
+            if pending.is_uncatchable_error() || (out_of_memory(ctx, &pending) && self.exhaust()) {
+                return Err(ctx.throw(pending));
+            }
+            if !self.stopped() {
+                *self.phase.borrow_mut() = Phase::Running;
+            }
+            return Err(throw_service(ctx, error));
+        }
+        if self.stopped() || self.interrupt.load(Ordering::Acquire) {
+            return Err(throw_service(ctx, HostApiError::Stopped));
+        }
+        *self.phase.borrow_mut() = Phase::Running;
+        let (promise, resolve, reject) = rquickjs::Promise::new(ctx)?;
+        let output = match decoded {
+            Ok(ServiceRequest::Clipboard(request)) => {
+                let id = self
+                    .next_clipboard
+                    .get()
+                    .ok_or_else(|| throw_service(ctx, HostApiError::TokenExhausted))?;
+                self.clipboard_slot
+                    .reserve(
+                        id,
+                        matches!(request.operation, tansy_core::ClipboardOperation::GetString),
+                    )
+                    .map_err(|_| throw_service(ctx, HostApiError::Submission))?;
+                self.next_clipboard.set(id.next());
+                Output::ClipboardRequest {
+                    command: tansy_core::ClipboardCommand { id, request },
+                    reply: super::transport::ClipboardReply {
+                        slot: self.clipboard_slot.clone(),
+                        id,
+                    },
+                }
+            }
+            Ok(ServiceRequest::Link(request)) => {
+                let id = self
+                    .next_link
+                    .get()
+                    .ok_or_else(|| throw_service(ctx, HostApiError::TokenExhausted))?;
+                self.linking_slot
+                    .reserve(id, request.op)
+                    .map_err(|_| throw_service(ctx, HostApiError::Submission))?;
+                self.next_link.set(id.next());
+                Output::LinkRequest {
+                    command: tansy_core::LinkCommand { id, request },
+                    reply: super::transport::LinkReply {
+                        slot: self.linking_slot.clone(),
+                        id,
+                    },
+                }
+            }
+            Err(error) => return Err(throw_service(ctx, error)),
+        };
+        resolvers.insert(AlertResolvers {
+            resolve: super::Persistent::save(ctx, resolve),
+            reject: super::Persistent::save(ctx, reject),
+        });
+        sink(output);
+        Ok(promise)
+    }
+
+    pub(super) fn complete_clipboard(
+        &self,
+        ctx: &Ctx<'_>,
+        result: Result<tansy_core::ClipboardResult, tansy_core::HostApiError>,
+    ) -> rquickjs::Result<()> {
+        self.complete_service(
+            ctx,
+            &self.clipboard_resolvers,
+            result.map(|result| match result {
+                tansy_core::ClipboardResult::String(text) => {
+                    rquickjs::String::from_str(ctx.clone(), &text).map(rquickjs::String::into_value)
+                }
+                tansy_core::ClipboardResult::Written => Ok(Value::new_undefined(ctx.clone())),
+            }),
+        )
+    }
+
+    pub(super) fn complete_link(
+        &self,
+        ctx: &Ctx<'_>,
+        result: Result<tansy_core::LinkResult, tansy_core::HostApiError>,
+    ) -> rquickjs::Result<()> {
+        self.complete_service(
+            ctx,
+            &self.linking_resolvers,
+            result.map(|result| {
+                Ok(match result {
+                    tansy_core::LinkResult::Opened => Value::new_undefined(ctx.clone()),
+                    tansy_core::LinkResult::CanOpen(value) => Value::new_bool(ctx.clone(), value),
+                })
+            }),
+        )
+    }
+
+    fn complete_service<'js>(
+        &self,
+        ctx: &Ctx<'js>,
+        slot: &AlertResolversSlot,
+        result: Result<rquickjs::Result<Value<'js>>, tansy_core::HostApiError>,
+    ) -> rquickjs::Result<()> {
+        let resolvers = slot.consume();
+        let (success, built) = match result {
+            Ok(value) => (true, value),
+            Err(error) => (false, service_error(ctx, error)),
+        };
+        let (settle, value) = match built {
+            Ok(value) if success => (resolvers.resolve, value),
+            Ok(value) => (resolvers.reject, value),
+            Err(rquickjs::Error::Exception) => {
+                let pending = ctx.catch();
+                if pending.is_uncatchable_error()
+                    || (out_of_memory(ctx, &pending) && self.exhaust())
+                {
+                    return Err(ctx.throw(pending));
+                }
+                (resolvers.reject, pending)
+            }
+            Err(error) => return Err(error),
+        };
+        settle.restore(ctx)?.call((value,))
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+
+    #[test]
+    fn service_token_exhaustion_precedes_payload_reads() -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = super::super::Runtime::new()?;
+        let context = super::super::Context::full(&runtime)?;
+        let limits = super::super::Limits::default();
+        let reserve = Rc::new(Reserve::arm(&context, limits.memory_bytes)?);
+        let _guard = super::super::ReserveGuard(&reserve);
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let state = Session::new(
+                limits.memory_bytes,
+                Arc::default(),
+                reserve.clone(),
+                Arc::default(),
+            );
+            *state.phase.borrow_mut() = Phase::Running;
+            state.next_clipboard.set(None);
+            state.next_link.set(None);
+            let keys = ServiceKeys::new(&ctx)?;
+            for clipboard in [true, false] {
+                let payload =
+                    ctx.eval("new Proxy({}, {ownKeys(){throw 'BAD'},get(){throw 'BAD'}})")?;
+                assert!(
+                    state
+                        .service(
+                            &ctx,
+                            payload,
+                            clipboard,
+                            &[tansy_core::NodeId::new(0)?],
+                            &|_| {},
+                            &keys
+                        )
+                        .is_err()
+                );
+                let error = ctx.catch().into_object().ok_or("missing error")?;
+                assert_eq!(error.get::<_, String>("code")?, "token_exhausted");
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn all_service_stop_paths_clear_resolvers_and_reply_storage()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = super::super::Runtime::new()?;
+        let context = super::super::Context::full(&runtime)?;
+        let limits = super::super::Limits::default();
+        let reserve = Rc::new(Reserve::arm(&context, limits.memory_bytes)?);
+        let _guard = super::super::ReserveGuard(&reserve);
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let keys = ServiceKeys::new(&ctx)?;
+            for stop in 0..3 {
+                let clipboard = Arc::new(super::super::transport::ClipboardSlot::default());
+                let linking = Arc::new(super::super::transport::LinkSlot::default());
+                let state = Session::new(
+                    limits.memory_bytes,
+                    Arc::default(),
+                    reserve.clone(),
+                    Arc::default(),
+                )
+                .with_services(clipboard.clone(), linking.clone());
+                *state.phase.borrow_mut() = Phase::Running;
+                let roots = [tansy_core::NodeId::new(0)?];
+                let get = state.service(
+                    &ctx,
+                    ctx.eval("({root:0,op:'get_string'})")?,
+                    true,
+                    &roots,
+                    &|_| {},
+                    &keys,
+                )?;
+                let open = state.service(
+                    &ctx,
+                    ctx.eval("({root:0,op:'open_url',url:'https://h'})")?,
+                    false,
+                    &roots,
+                    &|_| {},
+                    &keys,
+                )?;
+                clipboard.complete(
+                    tansy_core::ClipboardRequestId::FIRST,
+                    Err(tansy_core::HostApiError::Unavailable),
+                )?;
+                linking.complete(
+                    tansy_core::LinkRequestId::FIRST,
+                    Err(tansy_core::HostApiError::Unavailable),
+                )?;
+                match stop {
+                    0 => state.stop(StopReason::Decode, encode::Fatal::Decode("test".into())),
+                    1 => {
+                        assert!(state.exhaust());
+                    }
+                    _ => state.clear_services(),
+                }
+                assert!(!state.clipboard_resolvers.pending());
+                assert!(!state.linking_resolvers.pending());
+                assert!(clipboard.take()?.is_none());
+                assert!(linking.take()?.is_none());
+                assert_eq!(get.state(), rquickjs::promise::PromiseState::Pending);
+                assert_eq!(open.state(), rquickjs::promise::PromiseState::Pending);
+            }
+            Ok(())
+        })
     }
 }
