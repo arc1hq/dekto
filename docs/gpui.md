@@ -3066,3 +3066,21 @@ Costs, from `tests/file_drag.rs`: moves that keep the target convert no style,
 write no layout, rebuild no paragraph and shape nothing (GPUI still draws a frame
 for every move of an active drag; Tansy paints it from its caches). After the
 session ends, the window draws no further frames.
+
+## Per-frame allocations of a shown selection (SEL-ALLOC)
+
+A backtrace-capturing allocator probe traced every allocation a shown, unchanged text
+selection adds over the unselected frame (67 per `Headless::render_pass`, which draws
+the window twice). Tansy's selection paint, rectangle cache and text paint allocate
+nothing. Per draw, the selection enables the Copy and Select All Edit items, and
+`Surface::edit_items` (application.rs) registers an element action listener for each
+of them every frame. GPUI boxes each listener (`div.rs:485`) and wraps it in an `Rc`
+(`window.rs:7192`): 4 allocations. When the scene holds more than 20 quads (37
+visible selection rows here), `Scene::finish` stable-sorts them (`scene.rs:153`), and
+std's driftsort takes heap scratch for 48 quads of 160 bytes because they exceed its
+4 KiB stack buffer: 1 allocation. Any frame with more than 20 quads pays that sort
+allocation, selection or not. The memory test now asserts the exact counts: 75 for a
+two-row selection and 77 for 37 rows, against 67 unselected. One added allocation per
+draw fails it. The DESIGN §6 target of zero is therefore unreachable without changing
+the Edit menu registration. A capture-free listener that finds the `Surface`
+through the window would avoid the box but not the `Rc`; that is untested.

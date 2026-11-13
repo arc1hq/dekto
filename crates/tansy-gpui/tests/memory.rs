@@ -333,9 +333,25 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
     Ok(())
 }
 
-/// Frames that keep a text selection shown and unchanged allocate a constant amount,
-/// a bounded handful over the same frames before it existed: the box reuses its cached
-/// fragments and painted geometry, and nothing autoscrolls once the drag is released.
+/// Window draws per `Headless::render_pass`: the refresh's update ends by drawing the
+/// dirty window (`App::finish_update`), then the pass draws it again explicitly.
+const DRAWS_PER_PASS: usize = 2;
+
+/// Allocations each draw makes while a non-empty text selection enables the Copy and
+/// Select All Edit items: `Surface::edit_items` (application.rs) registers one element
+/// action listener per enabled item every frame, which GPUI boxes (`div.rs:485`) and
+/// wraps in an `Rc` (`window.rs:7192`). Two items, two allocations each.
+const SELECTION_EDIT_ITEM_ALLOCATIONS: usize = 2 * 2;
+
+/// Allocations each draw makes once the scene holds more than 20 quads: GPUI's
+/// `Scene::finish` stable-sorts them (`scene.rs:153`), and std's driftsort above 20
+/// elements wants scratch for 48 quads of 160 bytes, more than its 4 KiB stack buffer.
+const QUAD_SORT_SCRATCH_ALLOCATIONS: usize = 1;
+
+/// Frames that keep a text selection shown and unchanged allocate exactly what the same
+/// frames allocated before it existed, plus GPUI's per-draw costs named above: the box
+/// reuses its cached fragments and painted geometry, nothing autoscrolls once the drag
+/// is released, and Tansy's selection paint allocates nothing per frame.
 fn selection_frames() -> TestResult {
     const FRAMES: usize = 64;
     let mut window = Headless::new()?;
@@ -376,6 +392,7 @@ fn selection_frames() -> TestResult {
     let leaf = window
         .painted_bounds(owner)
         .ok_or("owner was not painted")?;
+    let start = (leaf.x + 0.5, leaf.y + 2.0);
     let end = (leaf.x + 40.0, leaf.y + leaf.height - 2.0);
     // The control rests the pointer where the drag will end, over the same hover
     // region and I-beam, so only the selection differs.
@@ -384,31 +401,70 @@ fn selection_frames() -> TestResult {
         window.render_pass();
     }
     let (plain, plain_profiler) = frame_allocations(&mut window, FRAMES);
-    window.press_down_with((leaf.x + 0.5, leaf.y + 2.0), 1, false);
+    eprintln!(
+        "selection: allocations per frame without {plain:?} (profiler grew: {plain_profiler})"
+    );
+    let baseline = plain.iter().copied().min().unwrap_or(0);
+    assert!(
+        plain.iter().filter(|&&count| count == baseline).count() >= FRAMES - 2,
+        "unselected frames allocate {plain:?}"
+    );
+    // Two rows draw two quads, under GPUI's sort threshold: only the Edit items cost.
+    let two_rows = (leaf.x + 40.0, leaf.y + 20.0);
+    let selected = shown_selection(&mut window, start, two_rows, &content)?;
+    if selected.matches('\n').count() != 1 {
+        return Err(format!("expected two rows selected, got {selected:?}").into());
+    }
+    steady_selection_frames(
+        &mut window,
+        baseline + DRAWS_PER_PASS * SELECTION_EDIT_ITEM_ALLOCATIONS,
+    );
+    // Every row: 37 visible quads cross GPUI's sort threshold as well.
+    let selected = shown_selection(&mut window, start, end, &content)?;
+    if selected.len() < content.len() / 2 {
+        return Err(format!("only {} bytes were selected", selected.len()).into());
+    }
+    steady_selection_frames(
+        &mut window,
+        baseline
+            + DRAWS_PER_PASS * (SELECTION_EDIT_ITEM_ALLOCATIONS + QUAD_SORT_SCRATCH_ALLOCATIONS),
+    );
+    Ok(())
+}
+
+/// Drags a fresh selection from `start` to `end`, releases, settles the frames, and
+/// returns the selected text.
+fn shown_selection<'a>(
+    window: &mut Headless,
+    start: (f32, f32),
+    end: (f32, f32),
+    content: &'a str,
+) -> Result<&'a str, Box<dyn std::error::Error>> {
+    window.press_down_with(start, 1, false);
     window.timed_drag(end);
     window.release(end);
-    let selected = window.text_selection().ok_or("no selection")?.1.len();
-    if selected < content.len() / 2 {
-        return Err(format!("only {selected} bytes were selected").into());
-    }
+    let range = window.text_selection().ok_or("no selection")?.1;
     for _ in 0..8 {
         window.render_pass();
     }
-    let (shown, shown_profiler) = frame_allocations(&mut window, FRAMES);
+    Ok(content
+        .get(range)
+        .ok_or("selection is not a content range")?)
+}
+
+/// Every frame of the shown selection allocates exactly `expected`, except frames in
+/// which GPUI's profiler histograms grew.
+fn steady_selection_frames(window: &mut Headless, expected: usize) {
+    const FRAMES: usize = 64;
+    let (shown, shown_profiler) = frame_allocations(window, FRAMES);
     eprintln!(
-        "selection: allocations per frame without {plain:?} (profiler grew: {plain_profiler}), \
-         with {selected} bytes shown {shown:?} (profiler grew: {shown_profiler})"
+        "selection: allocations per frame shown {shown:?} (profiler grew: {shown_profiler}), \
+         expected {expected}"
     );
-    // Measured: a shown selection costs a constant handful of allocations per frame
-    // over the unselected control (+8 for two rows, +10 for 37), outside Tansy's
-    // selection code: its fragments are computed once and reused (the lib tests count
-    // computes). Asserted here: that cost is bounded and constant, never growing with
-    // frames, so an unchanged selection retains nothing per frame.
-    let baseline = plain.iter().copied().min().unwrap_or(0);
     let steady = shown.iter().copied().min().unwrap_or(0);
-    assert!(
-        steady <= baseline + 16,
-        "a shown selection allocates {steady} per frame, unselected frames {baseline}"
+    assert_eq!(
+        steady, expected,
+        "a shown selection allocates {steady} per frame"
     );
     let over = shown.iter().filter(|&&count| count > steady).count();
     assert!(
@@ -417,9 +473,8 @@ fn selection_frames() -> TestResult {
     );
     assert!(
         shown.iter().filter(|&&count| count == steady).count() >= FRAMES - 2,
-        "shown frames allocate {shown:?}, unselected frames {plain:?}"
+        "shown frames allocate {shown:?}"
     );
-    Ok(())
 }
 
 /// Core heap of 10,000 Text rows with one raw child each, `selectable` or not.
