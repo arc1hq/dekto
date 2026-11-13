@@ -42,7 +42,8 @@ const TEXT_COLOUR: Hsla = hsla(0.0, 0.0, 0.1, 1.0);
 
 /// What a shaping was made from. The text is identified by its allocation; a text
 /// change while shown also marks the memo stale, because a freed allocation can be
-/// reused at the same address.
+/// reused at the same address. A changed key or stale mark checks content before
+/// deciding whether to reshape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
     owner: NodeId,
@@ -54,6 +55,9 @@ struct Key {
 /// One shaping of a shown tooltip's drawn copy.
 pub(super) struct Shaped {
     key: Key,
+    /// Full bounded declaration, so an accessibility-only replacement can reuse
+    /// shaping even when the allocation changes.
+    content: Box<str>,
     /// Empty exactly when shaping failed; nothing is drawn then, and the failure is
     /// not retried while the same tooltip stays shown.
     lines: Vec<WrappedLine>,
@@ -67,8 +71,9 @@ pub(super) struct Shaped {
 
 impl Shaped {
     /// Keeps the lines that start within the first [`MAX_ROWS`] rows and measures them.
-    /// `line_clamp` bounds wrapping per hard line only, so this also bounds rows.
-    fn new(key: Key, lines: Option<Vec<WrappedLine>>, line_height: Pixels) -> Self {
+    /// GPUI accumulates the wrap clamp across hard lines; this also counts the
+    /// hard rows themselves toward the drawn height limit.
+    fn new(key: Key, content: &str, lines: Option<Vec<WrappedLine>>, line_height: Pixels) -> Self {
         let mut lines = lines.unwrap_or_default();
         let mut rows = 0;
         let mut kept = 0;
@@ -84,6 +89,7 @@ impl Shaped {
         lines.truncate(kept);
         Self {
             key,
+            content: content.into(),
             lines,
             text: size(width, line_height * rows.min(MAX_ROWS)),
             line_height,
@@ -137,7 +143,12 @@ fn shape(
         )
         .ok()
         .map(|lines| lines.into_iter().collect());
-    Shaped::new(key, lines, px(layout::device(LINE_HEIGHT, scale) / scale))
+    Shaped::new(
+        key,
+        content,
+        lines,
+        px(layout::device(LINE_HEIGHT, scale) / scale),
+    )
 }
 
 /// Rounds a logical length up to whole device pixels.
@@ -260,21 +271,28 @@ impl Renderer {
             length: content.len(),
             scale_bits: scale.to_bits(),
         };
-        // A stale memo is a miss even when its key matches: the text changed, and
-        // its new allocation may sit at the old one's address. Replacing it here
-        // keeps the memo's drop glue off the commit path.
+        // Compare content only after a commit replaced the declaration or marked
+        // it stale. Updating the key keeps unchanged frames at O(1); the comparison
+        // is bounded by the protocol's 4096-byte tooltip limit.
+        let reusable = shown.shaped.as_deref().is_some_and(|shaped| {
+            shaped.key.owner == key.owner
+                && shaped.key.scale_bits == key.scale_bits
+                && ((!*shown.stale_shape && shaped.key == key)
+                    || shaped.content.as_ref() == content)
+        });
+        *shown.stale_shape = false;
         let shaped: &mut Shaped = match shown.shaped {
-            Some(shaped) if !*shown.stale_shape && shaped.key == key => shaped,
-            slot => {
-                *shown.stale_shape = false;
-                slot.insert(Box::new(shape(
-                    key,
-                    content,
-                    scale,
-                    text,
-                    &mut self.counters,
-                )))
+            Some(shaped) if reusable => {
+                shaped.key = key;
+                shaped
             }
+            slot => slot.insert(Box::new(shape(
+                key,
+                content,
+                scale,
+                text,
+                &mut self.counters,
+            ))),
         };
         if shaped.lines.is_empty() {
             return;

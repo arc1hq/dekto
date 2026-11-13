@@ -1417,3 +1417,210 @@ mod tooltip {
         Ok(())
     }
 }
+
+/// Regressions for ownership changes across commits and cold dismissals.
+mod tooltip_regressions {
+    use super::*;
+    use std::time::Duration;
+    use tansy_core::{Accessibility, AccessibilityText};
+
+    fn declaration(text: &str) -> Result<Accessibility, tansy_core::ValueError> {
+        Ok(Accessibility {
+            tooltip: AccessibilityText::new(text.to_owned())?,
+            ..Accessibility::default()
+        })
+    }
+
+    fn props(text: &str) -> Result<Props, tansy_core::ValueError> {
+        Ok(Props {
+            style: sized(100.0, 40.0).into(),
+            accessibility: Some(Box::new(declaration(text)?)),
+            ..Props::default()
+        })
+    }
+
+    fn advance(cx: &mut VisualTestContext, milliseconds: u64) {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(milliseconds));
+        while cx.background_executor.tick() {}
+        cx.run_until_parked();
+    }
+
+    fn shown(cx: &mut VisualTestContext, view: &View) -> Option<NodeId> {
+        cx.update(|_, cx| {
+            view.read(cx)
+                .renderer
+                .shown_tooltip()
+                .map(|(owner, _)| owner)
+        })
+    }
+
+    fn at(y: f32) -> Point<Pixels> {
+        point(px(10.0), px(y))
+    }
+
+    fn hidden(node: u64, value: bool) -> Vec<Op> {
+        patch(
+            node,
+            PropsPatch {
+                hidden: Patch::Set(value),
+                ..PropsPatch::default()
+            },
+        )
+    }
+
+    /// Design §4.2/§4.3: press suppression lasts "until the owner changes"; leaving
+    /// the owner for empty space inside the window ends it (existing test
+    /// `press_suppresses_same_owner`...). Leaving the window clears hover too (owner
+    /// none, cold hide), yet re-entering straight onto the same owner stays suppressed
+    /// forever, because `pointer_left` never updates `Tooltip::owner`.
+    #[test]
+    fn window_exit_ends_press_suppression() -> TestResult {
+        let (mut cx, view, _) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![fixtures::view(CARD, props("a")?), append(0, CARD)],
+        )?;
+        move_to(&mut cx, at(10.0));
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        down(&mut cx, at(10.0));
+        up(&mut cx, at(10.0));
+        leave(&mut cx);
+        assert!(hovered(&mut cx, &view).is_empty());
+        move_to(&mut cx, at(12.0));
+        advance(&mut cx, 600);
+        move_to(&mut cx, at(13.0));
+        advance(&mut cx, 600);
+        assert_eq!(
+            shown(&mut cx, &view),
+            Some(id(CARD)),
+            "re-entered owner never shows"
+        );
+        Ok(())
+    }
+
+    /// Design §4.2: "After a press, nothing shows until the owner changes". Here B is
+    /// pressed and the pointer never leaves B, yet B's tooltip shows 500 ms after the
+    /// next 1 pt move: a rehover-driven owner change left `Tooltip::owner` at A, so the
+    /// press on B records `pressed_owner = B` while `owner` is still A, and the next
+    /// move sees A != B as an owner change and clears the suppression.
+    #[test]
+    fn press_suppression_survives_rehover_owner_change() -> TestResult {
+        let (mut cx, view, _) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![
+                fixtures::view(CARD, props("a")?),
+                fixtures::view(FIRST, props("b")?),
+                append(0, CARD),
+                append(0, FIRST),
+            ],
+        )?;
+        move_to(&mut cx, at(10.0));
+        down(&mut cx, at(10.0));
+        up(&mut cx, at(10.0));
+        // Clicking A hides it; B moves up under the resting pointer.
+        commit(&mut cx, &view, hidden(CARD, true))?;
+        assert_eq!(hovered(&mut cx, &view).last(), Some(&id(FIRST)));
+        down(&mut cx, at(10.0));
+        up(&mut cx, at(10.0));
+        move_to(&mut cx, at(11.0));
+        advance(&mut cx, 600);
+        assert_eq!(
+            shown(&mut cx, &view),
+            None,
+            "just-pressed owner shows its tooltip"
+        );
+        Ok(())
+    }
+
+    /// Design §4.3: owner hidden → hide, cold; "after a cold hide, nothing shows until
+    /// the next real pointer move". When the owner is hidden and shown again by two
+    /// batches that land before a frame, `commit_interaction` clears `tooltip_owner`
+    /// but leaves `interaction.target`, so `hover`'s same-target early return never
+    /// resolves the owner again: no real move inside the owner ever shows it.
+    #[test]
+    fn hide_then_unhide_before_a_frame_keeps_ownership() -> TestResult {
+        let (mut cx, view, _) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![fixtures::view(CARD, props("a")?), append(0, CARD)],
+        )?;
+        move_to(&mut cx, at(10.0));
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.apply(batch(hidden(CARD, true)), cx)?;
+                view.apply(batch(hidden(CARD, false)), cx)
+            })
+        })?;
+        assert_eq!(shown(&mut cx, &view), None);
+        for y in [11.0, 12.0, 13.0, 14.0] {
+            move_to(&mut cx, at(y));
+            advance(&mut cx, 600);
+        }
+        assert_eq!(hovered(&mut cx, &view).last(), Some(&id(CARD)));
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)), "owner lost for good");
+        Ok(())
+    }
+
+    /// Design §6: "one reshape per batch" for batches that change the shown owner's
+    /// tooltip; the memo is keyed by text allocation, so a batch that changes only the
+    /// owner's *label* (tooltip text identical) also reshapes it.
+    #[test]
+    fn label_only_patch_does_not_reshape() -> TestResult {
+        let (mut cx, view, _) = window();
+        commit(
+            &mut cx,
+            &view,
+            vec![fixtures::view(CARD, props("a")?), append(0, CARD)],
+        )?;
+        move_to(&mut cx, at(10.0));
+        advance(&mut cx, 500);
+        assert_eq!(shown(&mut cx, &view), Some(id(CARD)));
+        let before = cx.update(|_, cx| view.read(cx).renderer.counters().shapes);
+        for step in 0..10 {
+            let mut changed = declaration("a")?;
+            changed.label = AccessibilityText::new(format!("label {step}"))?;
+            commit(
+                &mut cx,
+                &view,
+                patch(
+                    CARD,
+                    PropsPatch {
+                        accessibility: Some(Box::new(Patch::Set(changed))),
+                        ..PropsPatch::default()
+                    },
+                ),
+            )?;
+        }
+        let after = cx.update(|_, cx| view.read(cx).renderer.counters().shapes);
+        assert_eq!(after - before, 0, "label-only batches reshaped the tooltip");
+        commit(
+            &mut cx,
+            &view,
+            patch(
+                CARD,
+                PropsPatch {
+                    accessibility: Some(Box::new(Patch::Set(declaration("changed")?))),
+                    ..PropsPatch::default()
+                },
+            ),
+        )?;
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).renderer.counters().shapes) - after,
+            1
+        );
+        advance(&mut cx, 600);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).renderer.counters().shapes) - after,
+            1
+        );
+        Ok(())
+    }
+}

@@ -2723,3 +2723,22 @@ the two logical x positions, which may not match the visual extent. No panics.
 Production sizes: `NodeState` 200 B and `ParagraphState` 192 B, both unchanged;
 `TextSelection` 152 B, up from 96 B (compile-time assertion). Test builds add
 `PaintedLines::selection`, which records each frame's drawn quads and colour.
+
+## Tooltip ownership and memo corrections (TIP-FIX)
+
+Losing a hidden, detached or closed-layer owner invalidates hover resolution, so
+restoring it in another batch before a frame still lets the next real move start a
+cold wait. Cold hides synchronize the retained tooltip owner; a press suppresses
+only that owner, and window exit counts as leaving it. Rehover still never starts
+a wait or shows a tooltip.
+
+The shown memo retains the full bounded tooltip text (at most 4096 bytes). After
+a declaration allocation changes or a stale mark is set, paint compares its content
+once and refreshes the allocation key when equal. Label-only patches reuse shaping;
+real text and scale changes reshape once. Unchanged frames still compare only the
+key, and the per-node paint loop is unchanged.
+
+Correction to TIP-T3 above: pinned GPUI's `text_system.rs:728–791` accumulates wrap
+boundaries across hard lines when applying `line_clamp`; it is not a separate clamp
+per hard line. Hard rows still need counting, and the drawn-copy newline bound and
+20-row height bound remain in place.

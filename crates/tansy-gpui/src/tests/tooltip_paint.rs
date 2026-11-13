@@ -631,7 +631,7 @@ fn a_shaping_failure_draws_nothing_and_is_not_retried_per_frame() -> TestResult 
                 && let Some(shaped) = shown.shaped.as_deref()
             {
                 let key: Key = shaped.key;
-                *shown.shaped = Some(Box::new(Shaped::new(key, None, px(14.0))));
+                *shown.shaped = Some(Box::new(Shaped::new(key, "fails", None, px(14.0))));
             }
         });
     });

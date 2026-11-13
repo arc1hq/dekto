@@ -203,9 +203,10 @@ impl Renderer {
     /// drawn.
     pub(crate) fn pointer_left(&mut self, tree: &Tree) -> bool {
         let shown = self.shown_tooltip().is_some();
-        self.hide_tooltip(false);
         self.interaction.pointer = None;
-        self.hover(tree, None).repaint || shown
+        let effect = self.hover(tree, None);
+        self.hide_tooltip(false);
+        effect.repaint || shown
     }
 
     /// Primary-button press-down at `position` in window coordinates: marks the press
@@ -546,6 +547,9 @@ impl Renderer {
             .is_some_and(|owner| !self.shown(tree, owner))
         {
             self.interaction.tooltip_owner = None;
+            // A second batch can restore visibility before rehover sees the loss.
+            // Force the next hover to resolve ownership even at the same target.
+            self.interaction.stale = true;
             self.hide_tooltip(false);
         }
         if self.interaction.hovered.is_empty() && self.interaction.pressed.is_empty() {
@@ -591,7 +595,7 @@ impl Renderer {
     /// the same owner keeps it shown and marks its shaping stale. Cold and out of line,
     /// and it only sets a flag: dropping the memo here put its drop glue on the commit
     /// path, which measured 20k-row list insert and remove frames 4-15% slower
-    /// (TIP-T3R2). The next frame's paint drops and replaces the stale memo.
+    /// (TIP-T3R2). The next frame checks the stale memo's content before replacing it.
     #[cold]
     #[inline(never)]
     fn retarget_tooltip(&mut self, tree: &Tree) {
@@ -654,8 +658,8 @@ enum TooltipPhase {
         point: Point<Pixels>,
         shaped: Memo,
         /// Set by a commit that changed the owner's text while shown. A freed text
-        /// allocation can be reused at the same address, so a stale memo is never
-        /// reused, whatever its key.
+        /// allocation can be reused at the same address, so a stale memo requires
+        /// a content comparison even when its key matches.
         stale_shape: bool,
     },
 }
@@ -669,8 +673,8 @@ pub(super) struct ShownTooltip<'tooltip> {
     /// The frozen pointer point the box is placed from.
     pub(super) point: Point<Pixels>,
     pub(super) shaped: &'tooltip mut Memo,
-    /// Whether `shaped` must be replaced even if its key matches; the paint that
-    /// replaces it clears this.
+    /// Whether the memo's content must be checked even if its key matches; the
+    /// next paint clears this after checking or replacing it.
     pub(super) stale_shape: &'tooltip mut bool,
 }
 
@@ -740,6 +744,11 @@ impl Renderer {
         if let Some(tooltip) = &mut self.tooltip {
             tooltip.phase = None;
             tooltip.warm_until = None;
+            let owner = self.interaction.tooltip_owner;
+            if tooltip.owner != owner {
+                tooltip.owner = owner;
+                tooltip.pressed_owner = None;
+            }
             if press {
                 tooltip.pressed_owner = self.interaction.tooltip_owner;
             }
