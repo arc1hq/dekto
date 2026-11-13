@@ -780,6 +780,7 @@ impl Renderer {
     }
 
     /// Processes a native keystroke; returns whether menu handling consumed it.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn key(
         &mut self,
         tree: &Tree,

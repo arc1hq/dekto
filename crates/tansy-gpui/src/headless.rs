@@ -1049,7 +1049,7 @@ mod scale_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 impl Headless {
     /// Applies a batch and dispatches input inside the same outer update, before draw.
     pub(crate) fn blocking_test_before_paint(

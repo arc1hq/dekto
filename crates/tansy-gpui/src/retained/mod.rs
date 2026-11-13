@@ -1786,7 +1786,7 @@ fn layer_closed(props: &Props) -> bool {
     matches!(props.layer.as_deref(), Some(tansy_core::Layer::Modal(modal)) if !modal.open)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 impl Renderer {
     /// Reads the current focus identity for prepaint input regression tests.
     pub(crate) fn blocking_test_focus_target(&self) -> Option<tansy_core::NodeId> {

@@ -1580,6 +1580,6 @@ fn sticky_optimization_preserves_hot_record_sizes() {
     assert_eq!(size_of::<tansy_core::ListRowMetadata>(), 8);
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 #[path = "../tests/popover.rs"]
 mod popover_tests;
