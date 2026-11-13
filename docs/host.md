@@ -195,9 +195,9 @@ example `pnpm build` then
 `cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.development.js --development`.
 
 The gallery's 100,000-row windowed List mounts ten rows initially. The gallery
-retains about **42.92 MB at mount and 44.32 MB after a press** in development,
-versus **24.20 MB and 24.94 MB** in production (engine allocator bytes after full
-GC, decimal MB). Its first commit emits **22,257 ops**. Before windowing, the
+retains about **29.61 MB at mount and 29.70 MB after a press** in development,
+versus **15.42 MB and 15.46 MB** in production (engine allocator bytes after full
+GC, decimal MB; measured after GALLERY-HEAP). Its first commit emits **13,365 ops**. Before windowing, the
 5,000 eagerly mounted rows cost **123.49 MB / 124.90 MB** in development and
 **76.35 MB / 77.09 MB** in production, with **82,136 ops** at mount.
 

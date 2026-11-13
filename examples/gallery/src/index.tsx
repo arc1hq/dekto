@@ -66,18 +66,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#3b5bdb",
   },
   buttonLabel: { color: "#ffffff", fontSize: 12, fontWeight: "medium" },
-  listRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
   listText: { fontSize: 11, color: "#2b2a26" },
-  // A text's automatic minimum width is its unwrapped line, so a label in a row
-  // overflows instead of wrapping unless that floor is removed.
-  listLabel: { flexShrink: 1, minWidth: 0 },
-  listNumber: { flexShrink: 0 },
   link: { fontWeight: "bold" },
   pressable: {
     paddingHorizontal: 10,
@@ -603,7 +592,53 @@ function HiddenSection(): ReactNode {
   );
 }
 
-const LIST_ROWS = 2_000;
+// Every row stays mounted (about 8 KB of heap each), so the count is only as large
+// as the card needs: far more rows than its viewport while keeping the gallery's
+// heap headroom. Cards 13 and 23 show 100,000 windowed rows.
+const LIST_ROWS = 1_000;
+
+const listRowBase = {
+  flexDirection: "row",
+  justifyContent: "space-between",
+  gap: 8,
+  paddingHorizontal: 6,
+  paddingVertical: 2,
+} as const;
+
+// Every eager row is retained, so each takes whole registered styles: one shared
+// normalised style per kind instead of a merged copy per row (about 1.7 KB a row).
+const listStyles = StyleSheet.create({
+  evenRow: { ...listRowBase, backgroundColor: "#f8f9fa" },
+  oddRow: { ...listRowBase, backgroundColor: "#e9ecef" },
+  // A text's automatic minimum width is its unwrapped line, so a label in a row
+  // overflows instead of wrapping unless that floor is removed.
+  label: { fontSize: 11, color: "#2b2a26", flexShrink: 1, minWidth: 0 },
+  number: { fontSize: 11, color: "#868e96", flexShrink: 0 },
+});
+
+/** A plain element, not a component: a component would add a fiber to every row. */
+function listRow(index: number, label: string): ReactNode {
+  return (
+    <View
+      key={index}
+      style={index % 2 === 0 ? listStyles.evenRow : listStyles.oddRow}
+    >
+      <Text style={listStyles.label}>{label}</Text>
+      <Text style={listStyles.number}>{`#${(index * 7919) % 10007}`}</Text>
+    </View>
+  );
+}
+
+// Only row 0 changes, so the other rows are built once. Hiding the list or editing
+// row 0 then re-renders the card but stops at this element, instead of re-rendering
+// every row and keeping a second fiber for each of its nodes (about 5.7 MB).
+const unchangingListRows = (
+  <>
+    {Array.from({ length: LIST_ROWS - 1 }, (_, offset) =>
+      listRow(offset + 1, `Row ${offset + 1}`),
+    )}
+  </>
+);
 
 function ListSection(): ReactNode {
   const [shown, setShown] = useState(true);
@@ -632,29 +667,13 @@ function ListSection(): ReactNode {
         <ScrollView
           style={{ height: 220, borderWidth: 1, borderColor: "#adb5bd" }}
         >
-          {Array.from({ length: LIST_ROWS }, (_, index) => (
-            <View
-              // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
-              key={index}
-              style={[
-                styles.listRow,
-                { backgroundColor: index % 2 === 0 ? "#f8f9fa" : "#e9ecef" },
-              ]}
-            >
-              <Text style={[styles.listText, styles.listLabel]}>
-                {index === 0 && edits > 0
-                  ? `Row 0, edited ${edits} time${edits === 1 ? "" : "s"}, now long enough to wrap onto another line and push every row below it down`
-                  : `Row ${index}`}
-              </Text>
-              <Text
-                style={[
-                  styles.listText,
-                  styles.listNumber,
-                  { color: "#868e96" },
-                ]}
-              >{`#${(index * 7919) % 10007}`}</Text>
-            </View>
-          ))}
+          {listRow(
+            0,
+            edits > 0
+              ? `Row 0, edited ${edits} time${edits === 1 ? "" : "s"}, now long enough to wrap onto another line and push every row below it down`
+              : "Row 0",
+          )}
+          {unchangingListRows}
         </ScrollView>
       </View>
     </Card>
@@ -760,6 +779,26 @@ function ScrollSection(): ReactNode {
 
 const HOVER_ROWS = 200;
 
+// The rows hold no state, so they are built once: a press elsewhere in the card
+// re-renders the card but bails out at this element instead of re-rendering (and
+// keeping a second fiber for) every row.
+const hoverRows = (
+  <ScrollView
+    style={{ height: 140, borderWidth: 1, borderColor: accents.hover }}
+  >
+    {Array.from({ length: HOVER_ROWS }, (_, index) => (
+      <View
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
+        key={index}
+        style={styles.hoverRow}
+        hoverStyle={styles.hoverRowHover}
+      >
+        <Text style={styles.listText}>{`Hoverable row ${index}`}</Text>
+      </View>
+    ))}
+  </ScrollView>
+);
+
 /** Busy-waits on the JS thread only; the window must stay live meanwhile. */
 function blockJs(milliseconds: number): void {
   const end = performance.now() + milliseconds;
@@ -827,20 +866,7 @@ function HoverSection(): ReactNode {
           Hover grows this box's vertical padding: a layout overlay.
         </Text>
       </View>
-      <ScrollView
-        style={{ height: 140, borderWidth: 1, borderColor: accents.hover }}
-      >
-        {Array.from({ length: HOVER_ROWS }, (_, index) => (
-          <View
-            // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed numbered sequence.
-            key={index}
-            style={styles.hoverRow}
-            hoverStyle={styles.hoverRowHover}
-          >
-            <Text style={styles.listText}>{`Hoverable row ${index}`}</Text>
-          </View>
-        ))}
-      </ScrollView>
+      {hoverRows}
     </Card>
   );
 }
@@ -1089,7 +1115,12 @@ function MultilineSection(): ReactNode {
   );
 }
 
-const nativeRows = Array.from({ length: 100_000 }, (_, index) => index);
+// Cards 13 and 23 share one stable 100,000-number source: each copy cost about
+// 2.2 MB of heap, and windowed lists only render the rows native asks for.
+const hundredThousandRows = Array.from(
+  { length: 100_000 },
+  (_, index) => index,
+);
 
 function NativeListSection(): ReactNode {
   const [lastPressed, setLastPressed] = useState("none");
@@ -1101,7 +1132,7 @@ function NativeListSection(): ReactNode {
     >
       <Text style={styles.caption}>{`Last pressed row: ${lastPressed}`}</Text>
       <List
-        data={nativeRows}
+        data={hundredThousandRows}
         windowed
         itemExtent={48}
         keyExtractor={(item) => String(item)}
@@ -1908,6 +1939,18 @@ const pickerCountries = [
 ];
 const pickerListRows = ["First row", "Second row", "Third row"];
 
+// Module-level items keep every Picker's children stable across renders, so a
+// selection does not rebuild them (250 for the country picker) and each Picker
+// sees the same children it parsed last time.
+const sizeChoices = [
+  <Picker.Item key="small" label="Small" value="Small" />,
+  <Picker.Item key="medium" label="Medium" value="Medium" />,
+  <Picker.Item key="large" label="Large" value="Large" enabled={false} />,
+];
+const countryChoices = pickerCountries.map((name) => (
+  <Picker.Item key={name} label={name} value={name} />
+));
+
 function PickersSection(): ReactNode {
   const [size, setSize] = useState<string | number>("Medium");
   const [placeholder, setPlaceholder] = useState<string | number>("");
@@ -1915,11 +1958,6 @@ function PickersSection(): ReactNode {
   const [dialogValue, setDialogValue] = useState<string | number>("Medium");
   const [rowValue, setRowValue] = useState<string | number>("Medium");
   const [dialog, setDialog] = useState(false);
-  const choices = [
-    <Picker.Item key="small" label="Small" value="Small" />,
-    <Picker.Item key="medium" label="Medium" value="Medium" />,
-    <Picker.Item key="large" label="Large" value="Large" enabled={false} />,
-  ];
   return (
     <Card number={19} title="Pickers" accent={accents.focus}>
       <Text style={styles.caption}>
@@ -1932,7 +1970,7 @@ function PickersSection(): ReactNode {
         selectedValue={size}
         onValueChange={setSize}
       >
-        {choices}
+        {sizeChoices}
       </Picker>
       <Text>{`selected: size ${size}`}</Text>
       <Picker
@@ -1940,7 +1978,7 @@ function PickersSection(): ReactNode {
         enabled={false}
         selectedValue="Medium"
       >
-        {choices}
+        {sizeChoices}
       </Picker>
       <Text>selected: disabled Medium</Text>
       <Picker
@@ -1949,7 +1987,7 @@ function PickersSection(): ReactNode {
         selectedValue={placeholder}
         onValueChange={setPlaceholder}
       >
-        {choices}
+        {sizeChoices}
       </Picker>
       <Text>{`selected: optional ${placeholder || "none"}`}</Text>
       <Picker
@@ -1957,9 +1995,7 @@ function PickersSection(): ReactNode {
         selectedValue={country}
         onValueChange={setCountry}
       >
-        {pickerCountries.map((name) => (
-          <Picker.Item key={name} label={name} value={name} />
-        ))}
+        {countryChoices}
       </Picker>
       <Text>{`selected: country ${country}`}</Text>
       <List
@@ -1975,7 +2011,7 @@ function PickersSection(): ReactNode {
               selectedValue={rowValue}
               onValueChange={setRowValue}
             >
-              {choices}
+              {sizeChoices}
             </Picker>
           </View>
         )}
@@ -2012,7 +2048,7 @@ function PickersSection(): ReactNode {
                 selectedValue={dialogValue}
                 onValueChange={setDialogValue}
               >
-                {choices}
+                {sizeChoices}
               </Picker>
               <Text>{`selected: dialog ${dialogValue}`}</Text>
               <MenuTrigger
@@ -2122,8 +2158,6 @@ function ButtonSection(): ReactNode {
   );
 }
 
-// Keep the large source stable; only the native-requested reservoir is rendered.
-const scrollRows = Array.from({ length: 100_000 }, (_, index) => index);
 const scrollSectionItems = Array.from({ length: 12 }, (_, index) => index);
 const scrollSections: readonly Section<number>[] = ["One", "Two", "Three"].map(
   (key) => ({ key, data: scrollSectionItems }),
@@ -2178,7 +2212,7 @@ function ListScrollingSection(): ReactNode {
       </View>
       <List
         ref={list}
-        data={scrollRows}
+        data={hundredThousandRows}
         windowed
         itemExtent={30}
         keyExtractor={sectionKey}

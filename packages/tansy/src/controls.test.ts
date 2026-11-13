@@ -1769,6 +1769,91 @@ test("gallery Button card mounts and activates only enabled buttons", async () =
   expect(runtime.errors).toEqual([]);
 });
 
+test("gallery Large list card mounts every row once and changes only row 0 or the wrapper", async () => {
+  const runtime = await galleryRuntime();
+  expect(runtime.errors).toEqual([]);
+  const mounted = runtime.batches[0];
+  const ops = mounted?.ops ?? [];
+  expect(JSON.stringify(mounted)).toContain("9 · Large list: 1000 rows");
+  const raws = (match: (text: string) => boolean) =>
+    ops.flatMap((operation) =>
+      operation.op === "create" &&
+      "raw" in operation.kind &&
+      match(operation.kind.raw)
+        ? [{ id: operation.id, text: operation.kind.raw }]
+        : [],
+    );
+  const onlyRaw = (text: string) => {
+    const [first, ...rest] = raws((candidate) => candidate === text);
+    if (!first || rest.length) throw new Error(`expected one raw ${text}`);
+    return first.id;
+  };
+  const children = (parent: number) =>
+    ops.flatMap((operation) =>
+      operation.op === "append" && operation.parent === parent
+        ? [operation.child]
+        : [],
+    );
+  const parentOf = (child: number) => {
+    const [parent, ...rest] = ops.flatMap((operation) =>
+      operation.op === "append" && operation.child === child
+        ? [operation.parent]
+        : [],
+    );
+    if (parent === undefined || rest.length)
+      throw new Error(`expected one parent of ${child}`);
+    return parent;
+  };
+  // Each row's number column is distinct, so it names exactly one row.
+  const numbers = raws((text) => /^#\d+$/.test(text)).map(({ text }) => text);
+  expect(numbers).toHaveLength(1000);
+  expect(new Set(numbers).size).toBe(1000);
+  const firstRow = parentOf(parentOf(onlyRaw("#0")));
+  const lastRow = parentOf(parentOf(onlyRaw(`#${(999 * 7919) % 10007}`)));
+  const scrollView = parentOf(firstRow);
+  expect(parentOf(lastRow)).toBe(scrollView);
+  const rows = children(scrollView);
+  expect(rows).toHaveLength(1000);
+  expect(rows[0]).toBe(firstRow);
+  expect(rows.at(-1)).toBe(lastRow);
+  const [label] = children(firstRow);
+  const [labelRaw] = children(label ?? -1);
+  expect(labelRaw).toBeDefined();
+
+  runtime.press(parentOf(parentOf(onlyRaw("Edit row 0"))));
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "text",
+      id: labelRaw,
+      text: "Row 0, edited 1 time, now long enough to wrap onto another line and push every row below it down",
+    },
+  ]);
+
+  // Hiding patches one ancestor of the rows: every row stays mounted, so the
+  // scroll position survives.
+  const ancestors = (node: number): number[] => {
+    const parent = ops.find(
+      (operation) => operation.op === "append" && operation.child === node,
+    );
+    return parent?.op === "append"
+      ? [parent.parent, ...ancestors(parent.parent)]
+      : [];
+  };
+  runtime.press(parentOf(parentOf(onlyRaw("Hide list"))));
+  const [buttonLabel, patch, ...others] = runtime.batches[2]?.ops ?? [];
+  expect(others).toEqual([]);
+  expect(buttonLabel).toMatchObject({ op: "text", text: "Show list" });
+  expect(patch).toMatchObject({
+    op: "patch",
+    props: { hidden: { set: true } },
+  });
+  expect(ancestors(scrollView)).toContain(
+    patch?.op === "patch" ? patch.id : undefined,
+  );
+  expect(runtime.errors).toEqual([]);
+});
+
 test("gallery List scrolling card emits one targeted scroll per action and appends chat in that batch", async () => {
   const runtime = await galleryRuntime();
   expect(runtime.errors).toEqual([]);

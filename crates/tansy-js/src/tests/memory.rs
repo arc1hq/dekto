@@ -771,9 +771,11 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 
 #[test]
 fn production_gallery_retained_heap_stays_below_32_mib() -> TestResult {
-    // With the SectionList card (SEC-14a) the peak was 25,962,520 allocator bytes,
-    // after its far-section window; 32 MiB allows 7,591,912 bytes (22.6%) of
-    // headroom while rejecting the eager 77 MB mount.
+    // The peak is 18,576,688 allocator bytes, with the 250-choice country Picker
+    // open; 32 MiB allows 14,977,744 bytes (44.6%) of headroom for new cards while
+    // rejecting the eager 77 MB mount. Cards 18 to 23 had raised it from 25,962,520
+    // (SEC-14a) to 32,850,200; GALLERY-HEAP cut card 9 to 1,000 eager rows with
+    // shared styles, shared one 100,000-row source and hoisted static rows.
     gallery_presses("gallery.js", Limits::default(), Some(32 * 1024 * 1024))
 }
 
