@@ -7,6 +7,8 @@ mod menu_bar;
 
 pub use menu_bar::*;
 
+mod node_hash;
+
 pub use alert::*;
 
 pub mod editing;

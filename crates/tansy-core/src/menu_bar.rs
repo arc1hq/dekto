@@ -371,8 +371,8 @@ impl MenuBar {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RootDeclarations {
-    menus: std::collections::HashMap<NodeId, Box<MenuBar>>,
-    windows: std::collections::HashMap<NodeId, Box<WindowDeclaration>>,
+    menus: crate::node_hash::NodeMap<Box<MenuBar>>,
+    windows: crate::node_hash::NodeMap<Box<WindowDeclaration>>,
 }
 
 impl RootDeclarations {

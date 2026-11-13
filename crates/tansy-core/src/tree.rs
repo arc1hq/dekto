@@ -1,8 +1,8 @@
+use crate::node_hash::{NodeMap, NodeSet};
 use crate::{
     ApplyError, Batch, FIRST_NODE_ID, Kind, NodeId, Op, PROTOCOL_VERSION, Patch, Props, Reason,
     Resource, Scroll,
 };
-use std::collections::{HashMap, HashSet};
 
 /// Maximum ancestors of a node reachable from a native root.
 pub const MAX_DEPTH: usize = 256;
@@ -255,7 +255,7 @@ impl Storage {
 
 // Sparse counts keep ordinary parents off the list bookkeeping path.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct ListChildCounts(HashMap<NodeId, usize>);
+struct ListChildCounts(NodeMap<usize>);
 
 impl ListChildCounts {
     fn access() {
@@ -569,18 +569,18 @@ pub struct Tree {
     marks: ReportMarks,
     // Empty outside apply; retain the allocation so tiny commits avoid journal malloc.
     journal: Vec<Undo>,
-    ids: HashMap<NodeId, Slot>,
+    ids: NodeMap<Slot>,
     // Inputs that received `set_input_state` in the batch being applied. Empty outside
     // apply; the allocation is retained across commits like the journal's.
-    requested: HashSet<NodeId>,
-    scroll_requested: HashSet<NodeId>,
+    requested: NodeSet,
+    scroll_requested: NodeSet,
     scrolls: Vec<crate::ListScroll>,
-    metadata_touched: HashSet<NodeId>,
+    metadata_touched: NodeSet,
     // Counts only nonempty list parents, including detached subtrees.
     child_counts: ListChildCounts,
-    rows_requested: HashSet<NodeId>,
-    rows_touched: HashSet<NodeId>,
-    rows: HashMap<NodeId, crate::ListRowsState>,
+    rows_requested: NodeSet,
+    rows_touched: NodeSet,
+    rows: NodeMap<crate::ListRowsState>,
     free: Vec<Slot>,
     roots: Vec<Slot>,
     high_water: Option<NodeId>,
@@ -1098,8 +1098,8 @@ impl Tree {
 
     fn declaration_changes(&self, journal: &[Undo]) -> ChangeSet {
         let mut changes = ChangeSet::default();
-        let mut menu_roots = HashSet::new();
-        let mut window_roots = HashSet::new();
+        let mut menu_roots = NodeSet::default();
+        let mut window_roots = NodeSet::default();
         for undo in journal {
             match undo {
                 Undo::MenuBar { root, previous } if menu_roots.insert(*root) => {
@@ -1221,8 +1221,8 @@ impl Tree {
     ) {
         // Keep only edits belonging to the final incarnation. Recording reset
         // positions avoids rescanning the journal for each list or splice.
-        let mut last_reset = HashMap::new();
-        let mut retired: HashSet<_> = changes.retired_channels.iter().copied().collect();
+        let mut last_reset = NodeMap::default();
+        let mut retired: NodeSet = changes.retired_channels.iter().copied().collect();
         for (position, undo) in journal.iter().enumerate() {
             if let Undo::Rows {
                 id,
@@ -1269,7 +1269,7 @@ impl Tree {
                 });
             }
         }
-        let mut emitted = HashSet::new();
+        let mut emitted = NodeSet::default();
         for undo in journal {
             if let Undo::Slider { id, props, .. } = undo {
                 let Some(node) = self.get(*id) else {
