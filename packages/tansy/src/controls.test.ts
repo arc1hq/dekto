@@ -63,7 +63,7 @@ interface Api {
   switch(props: Props, text?: string): void;
 }
 
-function realm(bundle = script) {
+function realm(bundle = script, now: () => number = () => 0) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
@@ -103,7 +103,7 @@ function realm(bundle = script) {
         errors.push(args);
       },
     },
-    performance: { now: () => 0 },
+    performance: { now },
     setTimeout: schedule,
     clearTimeout: cancel,
     setInterval: schedule,
@@ -1720,7 +1720,7 @@ test("Button rejects malformed titles, disabled flags and colors before emitting
   }
 });
 
-test("gallery Button card mounts and activates only enabled buttons", async () => {
+async function galleryRuntime(now?: () => number) {
   const compiledGallery = await build({
     entryPoints: [
       new URL("../../../examples/gallery/src/index.tsx", import.meta.url)
@@ -1735,7 +1735,11 @@ test("gallery Button card mounts and activates only enabled buttons", async () =
     define: hostDefines(false),
     plugins: hostPlugins(),
   });
-  const runtime = realm(compiledGallery.outputFiles[0]?.text);
+  return realm(compiledGallery.outputFiles[0]?.text, now);
+}
+
+test("gallery Button card mounts and activates only enabled buttons", async () => {
+  const runtime = await galleryRuntime();
   expect(runtime.errors).toEqual([]);
   const batch = runtime.batches[0];
   const labelled = (label: string) =>
@@ -1753,5 +1757,155 @@ test("gallery Button card mounts and activates only enabled buttons", async () =
   expect(runtime.batches).toHaveLength(1);
   runtime.press(enabled);
   expect(JSON.stringify(runtime.batches.at(-1))).toContain("Button presses: 1");
+  expect(runtime.errors).toEqual([]);
+});
+
+test("gallery List scrolling card emits one targeted scroll per action and appends chat in that batch", async () => {
+  const runtime = await galleryRuntime();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  const mounted = runtime.batches[0];
+  expect(JSON.stringify(mounted)).toContain("23 · List scrolling");
+  const nodes = created(mounted);
+  const largeList = find(mounted, (props) => {
+    const list = props.list as
+      | { windowed?: boolean; item_extent?: number }
+      | undefined;
+    return list?.windowed === true && list.item_extent === 30;
+  });
+  const chatList = find(mounted, (props) => {
+    const list = props.list as { estimated_item_extent?: number } | undefined;
+    return list?.estimated_item_extent === 40;
+  });
+  const sectionList = find(mounted, (props) => {
+    const list = props.list as
+      | { item_extent?: number; row_metadata?: unknown[] }
+      | undefined;
+    return list?.item_extent === 30 && list.row_metadata?.length === 3;
+  });
+  expect(nodes.get(sectionList)).toMatchObject({
+    list: {
+      row_metadata: [
+        { index: 0, kind: "header", sticky: true },
+        { index: 13, kind: "header", sticky: true },
+        { index: 26, kind: "header", sticky: true },
+      ],
+    },
+  });
+  expect(
+    mounted?.ops.find(
+      (operation) => operation.op === "list_rows" && operation.id === largeList,
+    ),
+  ).toMatchObject({
+    count: 100_000,
+    mounted: [{ start: 0, count: 10 }],
+  });
+  let messageNumber = 12;
+  for (const { label, id, target, status } of [
+    {
+      label: "Top",
+      id: largeList,
+      target: { index: 0, view_position: 0, view_offset: 0 },
+      status: "Top",
+    },
+    {
+      label: "Row 50,000 centred",
+      id: largeList,
+      target: { index: 50_000, view_position: 0.5, view_offset: 0 },
+      status: "Row 50,000 centred",
+    },
+    { label: "End", id: largeList, target: { end: true }, status: "End" },
+    {
+      label: "Offset 1,000 pt",
+      id: largeList,
+      target: { offset: 1_000 },
+      status: "Offset 1,000 pt",
+    },
+    {
+      label: "Section One",
+      id: sectionList,
+      target: { index: 1, view_position: 0, view_offset: 0 },
+      status: "Section One",
+    },
+    {
+      label: "Section Two",
+      id: sectionList,
+      target: { index: 14, view_position: 0, view_offset: 0 },
+      status: "Section Two",
+    },
+    {
+      label: "Section Three",
+      id: sectionList,
+      target: { index: 27, view_position: 0, view_offset: 0 },
+      status: "Section Three",
+    },
+    {
+      label: "Send",
+      id: chatList,
+      target: { end: true },
+      status: "Send · appended and followed",
+    },
+    {
+      label: "Send",
+      id: chatList,
+      target: { end: true },
+      status: "Send · appended and followed",
+    },
+  ]) {
+    const button = find(
+      mounted,
+      (props) =>
+        (props.accessibility as { label?: string } | undefined)?.label ===
+        label,
+    );
+    const before = runtime.batches.length;
+    runtime.press(button);
+    expect(runtime.batches).toHaveLength(before + 1);
+    const batch = runtime.batches.at(-1);
+    expect(
+      batch?.ops.filter((operation) => operation.op === "scroll_list"),
+    ).toEqual([{ op: "scroll_list", id, ...target }]);
+    if (label === "Send") {
+      messageNumber++;
+      const raw = batch?.ops.find(
+        (operation) =>
+          operation.op === "create" &&
+          typeof operation.kind === "object" &&
+          "raw" in operation.kind &&
+          operation.kind.raw === `Message ${messageNumber}`,
+      );
+      expect(raw).toBeDefined();
+      expect(batch?.ops).toContainEqual(
+        expect.objectContaining({ op: "append", parent: chatList }),
+      );
+    } else {
+      expect(JSON.stringify(batch)).toContain(`Last action: ${status}`);
+    }
+  }
+  expect(runtime.errors).toEqual([]);
+});
+
+test("gallery List scrolling JS block reports completion without requesting a scroll", async () => {
+  // Advance a logical clock instead of spending real time in the busy-wait.
+  let milliseconds = 0;
+  const runtime = await galleryRuntime(() => milliseconds++);
+  const button = find(
+    runtime.batches[0],
+    (props) =>
+      (props.accessibility as { label?: string } | undefined)?.label ===
+      "Block JS 2 s",
+  );
+  const before = milliseconds;
+  runtime.press(button);
+  expect(milliseconds - before).toBeGreaterThanOrEqual(2_000);
+  expect(runtime.batches).toHaveLength(2);
+  expect(
+    runtime.batches[1]?.ops.filter(
+      (operation) => operation.op === "scroll_list",
+    ),
+  ).toEqual([]);
+  expect(JSON.stringify(runtime.batches[1])).toContain(
+    "Last action: Blocked JS for 2 s",
+  );
   expect(runtime.errors).toEqual([]);
 });
