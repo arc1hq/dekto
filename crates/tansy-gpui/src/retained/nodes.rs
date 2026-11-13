@@ -83,7 +83,11 @@ impl Interest {
     pub(super) fn new(props: &tansy_core::Props, slider: bool) -> Self {
         Self {
             press: props.press,
-            hover: props.focusable || props.context_menu || crate::overlay::hover_relevant(props),
+            // A drop target needs a region to resolve to, as a context-menu node does.
+            hover: props.focusable
+                || props.context_menu
+                || props.drop.is_some()
+                || crate::overlay::hover_relevant(props),
             slider,
             tooltip: props
                 .accessibility

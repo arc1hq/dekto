@@ -1,17 +1,22 @@
-//! Hover and pressed overlays: which one applies to a node, the style a node is drawn
-//! with, and what a change of overlay can affect.
+//! Focus, hover, pressed and drop-target overlays: which one applies to a node, the
+//! style a node is drawn with, and what a change of overlay can affect.
 //!
-//! The protocol's merge is `style`, then `hover_style` while hovered, then
-//! `pressed_style` while pressed, each set field overriding the one before.
+//! The protocol's merge is `style`, then `focus_style` while focused, `hover_style`
+//! while hovered, `pressed_style` while pressed and `drop_style` while the node is the
+//! resolved target of a file drag, each set field overriding the one before.
 use std::borrow::Cow;
 use tansy_core::{Cursor, Props, Style};
 
-/// Whether a node is currently hovered and whether it is currently pressed.
+/// Which interaction states a node is currently in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Independent states that hold at the same time; they are not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Activity {
     pub(crate) focused: bool,
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
+    /// The node is the resolved target of a file drag over the window.
+    pub(crate) drop_target: bool,
 }
 
 impl Activity {
@@ -20,15 +25,17 @@ impl Activity {
         focused: false,
         hovered: false,
         pressed: false,
+        drop_target: false,
     };
 }
 
-/// Which of a node's two overlays a state change concerns.
+/// Which of a node's overlays a state change concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Focused,
     Hovered,
     Pressed,
+    DropTarget,
 }
 
 impl State {
@@ -38,6 +45,7 @@ impl State {
             Self::Focused => props.focus_style.style(),
             Self::Hovered => props.hover_style.style(),
             Self::Pressed => props.pressed_style.style(),
+            Self::DropTarget => props.drop_style.style(),
         }
     }
 }
@@ -47,6 +55,7 @@ pub(crate) fn has_overlays(props: &Props) -> bool {
     !props.focus_style.is_empty()
         || !props.hover_style.is_empty()
         || !props.pressed_style.is_empty()
+        || !props.drop_style.is_empty()
 }
 
 /// The style a node with `props` is drawn with in `activity`. Borrowed, with no
@@ -55,11 +64,12 @@ pub(crate) fn effective(props: &Props, activity: Activity) -> Cow<'_, Style> {
     let focus = props.focus_style.style().filter(|_| activity.focused);
     let hover = props.hover_style.style().filter(|_| activity.hovered);
     let pressed = props.pressed_style.style().filter(|_| activity.pressed);
-    if focus.is_none() && hover.is_none() && pressed.is_none() {
+    let drop = props.drop_style.style().filter(|_| activity.drop_target);
+    if focus.is_none() && hover.is_none() && pressed.is_none() && drop.is_none() {
         return Cow::Borrowed(&props.style);
     }
     let mut style = (*props.style).clone();
-    for overlay in [focus, hover, pressed].into_iter().flatten() {
+    for overlay in [focus, hover, pressed, drop].into_iter().flatten() {
         style.overlay(overlay);
     }
     Cow::Owned(style)
@@ -71,11 +81,18 @@ pub(crate) fn field<T: Copy>(
     activity: Activity,
     read: impl Fn(&Style) -> Option<T>,
 ) -> Option<T> {
-    let pressed = props
-        .pressed_style
+    let drop = props
+        .drop_style
         .style()
-        .filter(|_| activity.pressed)
+        .filter(|_| activity.drop_target)
         .and_then(&read);
+    let pressed = || {
+        props
+            .pressed_style
+            .style()
+            .filter(|_| activity.pressed)
+            .and_then(&read)
+    };
     let hovered = || {
         props
             .hover_style
@@ -83,7 +100,7 @@ pub(crate) fn field<T: Copy>(
             .filter(|_| activity.hovered)
             .and_then(&read)
     };
-    pressed
+    drop.or_else(pressed)
         .or_else(hovered)
         .or_else(|| {
             props
@@ -114,6 +131,7 @@ pub(crate) fn own_cursor(props: &Props, pressed: bool, focused: bool) -> Option<
             focused,
             hovered: true,
             pressed,
+            drop_target: false,
         },
         |style| style.cursor,
     )

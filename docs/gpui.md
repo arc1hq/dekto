@@ -3022,3 +3022,47 @@ The JS API and wire are available at this stage. Native file sessions/payloads,
 dropped-image resolution, reorder gestures/preview/auto-scroll/keyboard handling,
 and live-region publication are delivered by the separate DND-F2/F3/R4/R5/R6/K7/A8
 stages. This JS stage does not add a file reader or per-frame JS work.
+
+## File drags from other apps (DND-F2, protocol v33)
+
+GPUI turns an AppKit file drag into pointer input (gpui `window.rs` 5933-5976 at the
+pin): `Entered` stores a GPUI drag holding the `ExternalPaths` and, like `Pending`,
+becomes a `MouseMoveEvent` with the primary button held; `Submit` becomes a primary
+`MouseUpEvent`; `Exited` and `Ended` stay `FileDropEvent`. Tansy never starts a GPUI
+drag, so the surface treats `cx.has_active_drag()` as "a file drag is over the
+window". `retained/drag.rs` keeps one `Option<FileDrag>` on the renderer: whether
+the native policy grants `file_drops` and the current target. With no drag, every
+hook is one `Option` check.
+
+The first such move starts the session. Hover, the cursor and a shown or pending
+tooltip turn off, as GPUI turns hover off in its own divs during a drag. Until the
+session ends, moves skip hover, menu pointer focus, tooltips and the input, slider
+and selection drags. Each move resolves the target: the node hover resolution finds
+under the pointer (topmost region, so a modal's occluder and a popover's dismiss
+region hide what is behind them), then its nearest ancestor-or-self that declares
+`drop` and is shown. A `drop` declaration gives a View a hit region even without
+other interest, as `context_menu` does. Under `file_drops: false` the session still
+suppresses hover but never resolves a target.
+
+`drop_style` applies to the target only, after `style`, `focus_style`,
+`hover_style` and `pressed_style` (`overlay::Activity::drop_target`). A target
+change restyles at most the old and the new target, through the same
+`restyle_state` path as hover, so layout fields relayout and paint-only fields only
+repaint. Paint's rehover pass re-resolves the target at the still pointer instead of
+hover, so a commit that moves, hides or withdraws `drop` from the target retargets
+in its own frame. A commit that changes the target's `drop_style` restyles it like a
+hover overlay change on a hovered node.
+
+The session ends with nothing posted on `Exited` or `Ended` (the element's
+`FileDropEvent` listener), on the drop (the host div's `on_drop::<ExternalPaths>`
+listener, the only way GPUI hands out the paths), on the first move after GPUI no
+longer holds a drag, and on a real press. The element's mouse-up handler returns
+while GPUI holds a drag, so the drop's release completes no press and ends no
+slider drag whichever of the two listeners GPUI runs first. When the session ends,
+the next frame resolves hover at the pointer again. Payload, handles and the
+`drop_files` event are DND-F3.
+
+Costs, from `tests/file_drag.rs`: moves that keep the target convert no style,
+write no layout, rebuild no paragraph and shape nothing (GPUI still draws a frame
+for every move of an active drag; Tansy paints it from its caches). After the
+session ends, the window draws no further frames.

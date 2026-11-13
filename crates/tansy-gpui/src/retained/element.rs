@@ -11,9 +11,9 @@
 use crate::application::Surface;
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style,
-    Window, relative, size,
+    FileDropEvent, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    Style, Window, relative, size,
 };
 use tansy_core::Cursor;
 
@@ -200,6 +200,35 @@ impl Element for SurfaceElement {
                     return;
                 }
                 let delivery = surface.update(cx, |surface, cx| {
+                    // Tansy never starts a GPUI drag, so an active one is a file drag
+                    // from another app. It owns the move: no hover, input, slider or
+                    // selection drag sees it.
+                    let external = cx.has_active_drag();
+                    if external || surface.renderer.file_dragging() {
+                        let Surface {
+                            tree,
+                            renderer,
+                            clipboard,
+                            ..
+                        } = surface;
+                        let repaint = if external {
+                            // The packager's policy lives with the other host grants.
+                            renderer.file_drag_moved(
+                                tree,
+                                event.position,
+                                clipboard.policy.file_drops,
+                            )
+                        } else {
+                            // GPUI dropped its drag without a drop or exit reaching us.
+                            renderer.end_file_drag(tree)
+                        };
+                        if repaint {
+                            cx.notify();
+                        }
+                        if external {
+                            return (surface.renderer.focus_events(), surface.event.clone());
+                        }
+                    }
                     let Surface { tree, renderer, .. } = surface;
                     let hidden = renderer.tooltip_button_held(event.pressed_button.is_some());
                     let mut repaint = renderer.pointer_moved(tree, event.position) || hidden;
@@ -231,6 +260,24 @@ impl Element for SurfaceElement {
         });
         window.on_mouse_event({
             let surface = surface.clone();
+            move |event: &FileDropEvent, phase, _, cx| {
+                // Entering, moving and the drop arrive as mouse events; leaving the window
+                // and the end of the platform session end the drag with nothing posted.
+                if phase != DispatchPhase::Bubble
+                    || !matches!(event, FileDropEvent::Exited | FileDropEvent::Ended)
+                {
+                    return;
+                }
+                let _ = surface.update(cx, |surface, cx| {
+                    let Surface { tree, renderer, .. } = surface;
+                    if renderer.end_file_drag(tree) {
+                        cx.notify();
+                    }
+                });
+            }
+        });
+        window.on_mouse_event({
+            let surface = surface.clone();
             move |_: &MouseExitEvent, phase, _, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
@@ -249,6 +296,10 @@ impl Element for SurfaceElement {
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble {
                     let delivery = surface.update(cx, |surface, cx| {
+                        // A real press means no file drag is over the window any more,
+                        // even if its end never reached this surface.
+                        let Surface { tree, renderer, .. } = surface;
+                        renderer.end_file_drag(tree);
                         surface.renderer.tooltip_press();
                         surface.arm_tooltip_timer(cx);
                         cx.notify();
@@ -314,6 +365,12 @@ impl Element for SurfaceElement {
                 return;
             }
             let primary = event.button == MouseButton::Left;
+            // Only a file drop releases while GPUI holds a drag. The host div's
+            // `ExternalPaths` listener owns it, whichever listener GPUI runs first, and
+            // it completes no press.
+            if cx.has_active_drag() {
+                return;
+            }
             // Resolve inside the lease, deliver after it ends: the callback may re-enter.
             let Ok((press, ended, callback)) = surface.update(cx, |surface, cx| {
                 let (press, repaint) = surface.release(event.position, primary);

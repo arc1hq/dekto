@@ -21,6 +21,7 @@
 pub(crate) mod a11y;
 mod animation;
 mod context_menu;
+mod drag;
 mod element;
 mod focus;
 mod hit;
@@ -117,12 +118,27 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || list
             || list_rows
             || change.layer()
+            || change.drop_style()
             || input
             || image
             || indicator
             || text
             || parent
             || children)
+}
+
+/// Whether a commit changed any of a node's state overlays, applied or not.
+fn overlays_changed(change: &tansy_core::NodeChange) -> bool {
+    change.focus_style || change.hover_style || change.pressed_style || change.drop_style()
+}
+
+/// Whether a commit changed an overlay that applies to the node in `activity`, which
+/// is a change of the style the node is drawn with.
+fn applied_overlay_changed(change: &tansy_core::NodeChange, activity: Activity) -> bool {
+    (change.focus_style && activity.focused)
+        || (change.hover_style && activity.hovered)
+        || (change.pressed_style && activity.pressed)
+        || (change.drop_style() && activity.drop_target)
 }
 
 /// Deterministic work counters, the evidence for incrementality tests and benchmarks.
@@ -359,6 +375,8 @@ pub(crate) struct Renderer {
     interaction: Interaction,
     tooltip: Option<Box<interaction::Tooltip>>,
     text_selection: Option<Box<selection::TextSelection>>,
+    /// The file drag from another app over this window, while one is.
+    file_drag: Option<drag::FileDrag>,
     tooltip_clock: Option<gpui::BackgroundExecutor>,
     counters: Counters,
     focus: focus::Focus,
@@ -425,6 +443,7 @@ impl Renderer {
             interaction: Interaction::default(),
             tooltip: None,
             text_selection: None,
+            file_drag: None,
             tooltip_clock: None,
             counters: Counters::default(),
             focus: focus::Focus::default(),
@@ -695,7 +714,7 @@ impl Renderer {
             };
             // An overlay change is a style change while that overlay applies. Only an
             // overlay change needs the activity lookup.
-            let overlays = change.focus_style || change.hover_style || change.pressed_style;
+            let overlays = overlays_changed(change);
             let activity = if overlays {
                 self.activity(
                     change.id,
@@ -704,10 +723,7 @@ impl Renderer {
             } else {
                 Activity::IDLE
             };
-            let restyled = change.style
-                || (change.focus_style && activity.focused)
-                || (change.hover_style && activity.hovered)
-                || (change.pressed_style && activity.pressed);
+            let restyled = change.style || applied_overlay_changed(change, activity);
             if restyled
                 || overlays
                 || change.focusable
@@ -906,6 +922,7 @@ impl Renderer {
         if overlay::has_overlays(props) {
             let mut activity = self.interaction.activity(id);
             activity.focused = self.focus.shows_ring_on(id);
+            activity.drop_target = self.drop_target() == Some(id);
             activity
         } else {
             Activity::IDLE

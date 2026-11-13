@@ -199,3 +199,5 @@ mod text_autoscroll;
 mod clipboard;
 
 mod linking;
+
+mod file_drag;

@@ -628,6 +628,7 @@ impl Traversal<'_> {
                                     props.hover_style.style(),
                                     props.pressed_style.style(),
                                     props.focus_style.style(),
+                                    props.drop_style.style(),
                                 ]
                                 .into_iter()
                                 .flatten(),

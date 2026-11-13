@@ -155,6 +155,7 @@ impl Interaction {
             focused: false,
             hovered: self.hovered.contains(id),
             pressed: self.pressed.contains(id),
+            drop_target: false,
         }
     }
 }
@@ -292,6 +293,19 @@ impl Renderer {
     /// frame whose content may have moved under it. Applies what changed and reports
     /// what the frame must redo.
     pub(super) fn rehover(&mut self, tree: &Tree) -> Effect {
+        if self.file_drag.is_some() {
+            // Hover stays off during a file drag; its target follows content that
+            // moved under the still pointer instead.
+            let hit = self
+                .interaction
+                .pointer
+                .and_then(|pointer| self.hits.hover_target_scan(pointer));
+            let effect = self.retarget_drop(tree, hit);
+            if effect.relayout {
+                self.measurement_retry = Some(self.measurement_frame);
+            }
+            return effect;
+        }
         let target = self
             .interaction
             .pointer
@@ -305,6 +319,13 @@ impl Renderer {
             self.measurement_retry = Some(self.measurement_frame);
         }
         effect
+    }
+
+    /// Nothing is hovered while the pointer stays put, as at the start of a file drag.
+    /// Returns whether a frame must be drawn.
+    pub(super) fn clear_hover(&mut self, tree: &Tree) -> bool {
+        let effect = self.hover(tree, None);
+        effect.repaint || effect.relayout
     }
 
     /// Moves hover to `target` and its ancestors.

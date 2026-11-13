@@ -1112,6 +1112,7 @@ impl Render for Surface {
         self.renderer.consume_input_damage(&mut self.tree, window);
         let key_down_surface = cx.entity().downgrade();
         let key_up_surface = key_down_surface.clone();
+        let drop_surface = key_down_surface.clone();
         let snapshot = window
             .is_a11y_active()
             .then(crate::retained::a11y::SharedSnapshot::default);
@@ -1133,6 +1134,17 @@ impl Render for Surface {
             })
             .on_key_up(move |event, window, cx| {
                 dispatch_key(&key_up_surface, &event.keystroke, false, false, window, cx);
+            })
+            // GPUI hands a file drop's paths only to a div's drop listener. The surface
+            // element ignores the drop's release while GPUI holds the drag, so the
+            // outcome does not depend on which listener runs first.
+            .on_drop(move |_: &gpui::ExternalPaths, _, cx| {
+                let _ = drop_surface.update(cx, |surface, cx| {
+                    let Surface { tree, renderer, .. } = surface;
+                    if renderer.end_file_drag(tree) {
+                        cx.notify();
+                    }
+                });
             });
         let host = self.window_items(host, cx);
         let host = self
