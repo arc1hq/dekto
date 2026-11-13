@@ -326,6 +326,8 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
     native_list_memory()?;
     accessibility_memory()?;
     tooltip_frames()?;
+    tooltip_declaration_memory()?;
+    windowed_tooltip_memory()?;
     Ok(())
 }
 
@@ -544,6 +546,126 @@ fn accessibility_memory() -> TestResult {
         let cached_nodes = 0;
         harness.publish(false);
         assert_eq!(harness.retained_entries(), cached_nodes);
+    }
+    Ok(())
+}
+
+/// Compare complete retained core heaps, including the declaration allocations.
+fn core_tooltip_bytes(field: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    use tansy_core::{Accessibility, AccessibilityText, Kind, Props, Tree};
+    let mut tree = Tree::default();
+    let root = NodeId::new(0)?;
+    tree.add_root(root)?;
+    let baseline = live_bytes();
+    let mut ops = Vec::with_capacity(20_000);
+    for row in 0..10_000 {
+        let id = shapes::node(row)?;
+        let text = AccessibilityText::new("12345678901234567890".to_owned())?;
+        let accessibility = match field {
+            "tooltip" => Some(Box::new(Accessibility {
+                tooltip: text,
+                ..Accessibility::default()
+            })),
+            "hint" => Some(Box::new(Accessibility {
+                hint: text,
+                ..Accessibility::default()
+            })),
+            _ => None,
+        };
+        ops.extend([
+            Op::Create {
+                id,
+                kind: Kind::View(Props {
+                    accessibility,
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: root,
+                child: id,
+            },
+        ]);
+    }
+    tree.apply(Batch {
+        version: PROTOCOL_VERSION,
+        ops,
+    })?;
+    Ok(live_bytes() - baseline)
+}
+
+fn tooltip_declaration_memory() -> TestResult {
+    let plain = core_tooltip_bytes("none")?;
+    let hint = core_tooltip_bytes("hint")?;
+    let tooltip = core_tooltip_bytes("tooltip")?;
+    eprintln!(
+        "10k core rows: plain {plain}, hint {hint}, tooltip {tooltip}; declaration delta {} bytes",
+        tooltip - plain
+    );
+    assert_eq!(tooltip, hint);
+    assert!(tooltip > plain);
+    assert!(tooltip - plain <= 10_000 * 100);
+    Ok(())
+}
+
+/// Model getItemAccessibility by decorating only creates in each range answer.
+fn windowed_tooltip_memory() -> TestResult {
+    for count in [10_000, 1_000_000] {
+        let mut window = Headless::new()?;
+        let mut list = shapes::windowed_lists(
+            count,
+            1,
+            window.root(),
+            0,
+            shapes::WindowedExtent::Fixed(25.0),
+        )?
+        .pop()
+        .ok_or("list missing")?;
+        commit(&mut window, list.batch)?;
+        for start in [0, count / 2, count - 100, 0] {
+            list.responder.observe(&[tansy_core::Event {
+                node: list.list,
+                kind: tansy_core::EventKind::ListRange(tansy_core::ListRange::new(
+                    1,
+                    start,
+                    start + 100,
+                    None,
+                )?),
+            }]);
+            let mut answer = list.responder.answer()?.ok_or("range answer missing")?;
+            for op in &mut answer.ops {
+                if let Op::Create {
+                    kind: tansy_core::Kind::View(props),
+                    ..
+                } = op
+                {
+                    props.accessibility = Some(Box::new(tansy_core::Accessibility {
+                        tooltip: tansy_core::AccessibilityText::new(
+                            "12345678901234567890".to_owned(),
+                        )?,
+                        ..tansy_core::Accessibility::default()
+                    }));
+                }
+            }
+            commit(&mut window, answer)?;
+            let declarations = window.inspect(|tree| {
+                tree.get(list.list).map_or(0, |node| {
+                    node.children()
+                        .filter(|row| match row.kind() {
+                            tansy_core::NodeKind::Element(tansy_core::Kind::View(props)) => props
+                                .accessibility
+                                .as_deref()
+                                .is_some_and(|declaration| declaration.tooltip.is_some()),
+                            _ => false,
+                        })
+                        .count()
+                })
+            });
+            assert_eq!(declarations, 100);
+            assert_eq!(list.responder.mounted().count(), 100);
+        }
+        eprintln!(
+            "windowed {count} logical rows: exactly 100 tooltip declarations at each of four reservoirs"
+        );
     }
     Ok(())
 }

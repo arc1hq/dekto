@@ -2652,3 +2652,38 @@ engine attachment; after spawn the runner flushes it without overwriting a newer
 pre-attachment sample with startup. Subsequent publications replace the engine's
 independent latest slot. This completes the live delivery deferred in the H2a section.
 No GPUI callback waits for JS execution; native layout and scrolling remain independent.
+
+## Tooltip layers, lists and declaration costs (TIP-T5)
+
+`tests/tooltip_layers_lists.rs` uses the production headless surface and fake
+executor clock. Open modals and the topmost Menu popover hide a previously shown
+background tooltip on the next frame, suppress later background moves, and allow
+an item inside the layer to show after the cold delay. A fading modal keeps the
+background blocked through 199 ms of exit and releases it at 200 ms; rehover alone
+still cannot arm a tooltip. Wheel scrolling hides a row tooltip and repeated
+frames with a resting pointer cannot show it again. A pinned header owns the
+hover above the row it occludes. A row mounted by the test windowed-list source
+shows a tooltip, and replacing its reservoir destroys the owner and hides it
+without any pointer input.
+
+The single allocator-observing `memory` test compares complete core heaps for
+10,000 plain rows, rows with 20-byte hints, and rows with 20-byte tooltips.
+Hint and tooltip heaps are equal; each declaration adds 84 bytes per row,
+including its text, below the 100-byte bound. Windowed lists with 10,000 and
+1,000,000 logical rows retain exactly 100 tooltip declarations when the source
+mounts 100 rows, including after distant reservoir replacements. Existing size
+assertions remain Region 56, paint Context 28, Visit 40 and NodeState 200 bytes.
+There is no new per-node renderer storage or product behavior in this stage.
+
+`tooltip_timing --cost-only` adds the remaining ownership shapes; add
+`--hover-style` for the control. Both modes create identical sibling geometry
+and hover-region populations. The quiet shape has 20,000 overlapping absolute
+siblings, with the pointer resting and no tooltip shown. The move shape has
+1,000 separate siblings in a 50 by 20 grid; every move checks the expected hover
+target. Each process reports 200 quiet-frame samples after 20 warm-ups and 1,000
+move samples after 20 warm-ups. The test-only `Headless::timed_move_pointer`
+reuses the existing timed-dispatch seam: move timing covers native GPUI input dispatch, excluding the resulting
+frame. The helper flushes and draws before returning, outside the timed interval.
+Timing is informational, without assertions.
+The default mode and existing `render_timing` shapes are unchanged. Run at least
+five rounds, alternating tooltip/control order and printing `uptime` each round.

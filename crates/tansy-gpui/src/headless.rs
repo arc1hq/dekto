@@ -829,6 +829,17 @@ impl Headless {
         dispatch
     }
 
+    /// Times a real unheld pointer move through native input dispatch, excluding the
+    /// resulting frame. Flushes notifications and draws before returning, as other
+    /// pointer helpers do; the returned duration covers only `Window::dispatch_event`.
+    pub fn timed_move_pointer(&mut self, (x, y): (f32, f32)) -> Duration {
+        self.timed_dispatch(gpui::MouseMoveEvent {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        })
+    }
+
     /// Moves the pointer to window point `(x, y)` with no button held, through GPUI's
     /// input dispatch. A move that changes what is drawn draws exactly one frame.
     pub fn move_pointer(&mut self, (x, y): (f32, f32)) {

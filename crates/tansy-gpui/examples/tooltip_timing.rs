@@ -10,7 +10,9 @@
 //! versus its tooltip shown; the cold show (500 ms timer, shaping, drawn frame) of a
 //! 40-byte, a 4,096-byte and a 4,000-newline tooltip; and raw `shape_text` cost of the
 //! newline string with only `line_clamp` versus truncated, with the test shaper and with
-//! platform text. Timings exclude GPU presentation and are never asserted.
+//! platform text. `--cost-only` reports 20k resting siblings and 1k real owner moves;
+//! add `--hover-style` for the equal-region control. Timings exclude GPU presentation
+//! and are never asserted.
 use std::time::{Duration, Instant};
 use tansy_gpui::{headless::Headless, shapes};
 
@@ -233,5 +235,107 @@ fn report_tooltips() -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    report_tooltips()
+    let arguments: Vec<_> = std::env::args().collect();
+    if arguments.iter().any(|argument| argument == "--cost-only") {
+        report_owner_costs(arguments.iter().any(|argument| argument == "--hover-style"))
+    } else {
+        report_tooltips()
+    }
+}
+
+/// Equal region populations: tooltip ownership versus an inert paint hover overlay.
+fn owner_cost_tree(native: &mut Headless, count: usize, hover: bool, grid: bool) -> Result<()> {
+    use tansy_core::{
+        Accessibility, AccessibilityText, Color, Edges, Finite, Kind, Length, NonNegative, Op,
+        Overlay, Position, Props, SignedLength, Style,
+    };
+    let mut ops = Vec::with_capacity(count * 2);
+    for index in 0..count {
+        let node = shapes::node(index)?;
+        let coordinate = |value: usize| -> Result<SignedLength> {
+            Ok(SignedLength::Points(Finite::new(f64::from(
+                u32::try_from(value)?,
+            ))?))
+        };
+        let style = Style {
+            position: Some(Position::Absolute),
+            inset: Some(Edges {
+                top: coordinate(if grid { index / 50 * 20 } else { 0 })?,
+                left: coordinate(if grid { index % 50 * 12 } else { 0 })?,
+                right: SignedLength::Auto,
+                bottom: SignedLength::Auto,
+            }),
+            width: Some(Length::Points(NonNegative::new(10.0)?)),
+            height: Some(Length::Points(NonNegative::new(18.0)?)),
+            ..Style::default()
+        };
+        let mut props = Props {
+            style: style.into(),
+            ..Props::default()
+        };
+        if hover {
+            props.hover_style = Overlay::new(Style {
+                background: Some(Color::from([0, 0, 0, 255])),
+                ..Style::default()
+            });
+        } else {
+            props.accessibility = Some(Box::new(Accessibility {
+                tooltip: AccessibilityText::new("12345678901234567890".to_owned())?,
+                ..Accessibility::default()
+            }));
+        }
+        ops.extend([
+            Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            },
+            Op::Append {
+                parent: native.root(),
+                child: node,
+            },
+        ]);
+    }
+    native.handle().submit(tansy_core::Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    native.apply_next()?;
+    Ok(())
+}
+
+fn report_owner_costs(hover: bool) -> Result<()> {
+    println!("tooltip,text,shape,metric,median_ms,p95_ms,samples");
+    let label = if hover { "hover_style" } else { "tooltip" };
+    let mut native = Headless::new()?;
+    owner_cost_tree(&mut native, 20_000, hover, false)?;
+    // Rest inside the topmost owner, without advancing the fake clock to show it.
+    native.move_pointer((5.0, 5.0));
+    let mut samples: Vec<_> = (0..220).map(|_| native.render_pass()).skip(20).collect();
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "tooltip,test,siblings_20000_{label},quiet_resting,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    drop(native);
+    let mut native = Headless::new()?;
+    owner_cost_tree(&mut native, 1_000, hover, true)?;
+    let mut samples = Vec::with_capacity(1_000);
+    for index in 0..1_020 {
+        let row = index % 1_000;
+        let x = f32::from(u16::try_from(row % 50 * 12 + 5)?);
+        let y = f32::from(u16::try_from(row / 50 * 20 + 5)?);
+        let elapsed = native.timed_move_pointer((x, y));
+        if native.hovered().last().copied() != Some(shapes::node(row)?) {
+            return Err("move did not change to the expected sibling".into());
+        }
+        if index >= 20 {
+            samples.push(elapsed);
+        }
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "tooltip,test,siblings_1000_{label},move_dispatch,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    Ok(())
 }
