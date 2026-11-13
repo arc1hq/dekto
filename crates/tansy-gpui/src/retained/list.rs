@@ -619,6 +619,407 @@ fn core_invariant<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|error| unreachable!("core validates logical rows at batch end: {error}"))
 }
 
+/// Index-space work of the latest `scroll_destination` on this test thread: logical
+/// chunk steps, mounted prefix walks and sticky placement evaluations.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScrollWork {
+    pub(crate) chunk_steps: usize,
+    pub(crate) prefix_walks: usize,
+    pub(crate) placements: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCROLL_WORK: std::cell::Cell<ScrollWork> = const {
+        std::cell::Cell::new(ScrollWork { chunk_steps: 0, prefix_walks: 0, placements: 0 })
+    };
+    static SCROLL_PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Each waiting request is one map value; keep it as small as core's target.
+const _: () = assert!(size_of::<tansy_core::ScrollTarget>() <= 24);
+
+impl super::focus::ScrollHold {
+    /// The request this hold keeps solving.
+    fn target(self) -> tansy_core::ScrollTarget {
+        match self {
+            Self::Index(target) => tansy_core::ScrollTarget::Index(target),
+            Self::End => tansy_core::ScrollTarget::End,
+        }
+    }
+}
+
+impl Renderer {
+    /// Records this commit's accepted `scroll_list` requests, latest per list, and
+    /// drops waiting requests and settling holds the commit made stale. A request
+    /// supersedes older native intents in its own list only: a pending or settling
+    /// focus reveal of one of its rows, a Tab waiting on one of its rows and its hold.
+    /// Keyboard focus itself never moves.
+    pub(super) fn prepare_list_scrolls(&mut self, tree: &Tree, changes: &tansy_core::ChangeSet) {
+        if !self.list_scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
+            for id in &changes.destroyed {
+                self.list_scrolls.remove(id);
+                self.focus.scroll_holds.remove(id);
+            }
+            for change in &changes.live {
+                // A `list` change may switch mode, axis or windowing, and a mounted
+                // list's child change is a structural edit: keyed anchoring takes over.
+                if change.list || (change.children && !self.windowed_lists.contains_key(&change.id))
+                {
+                    self.focus.scroll_holds.remove(&change.id);
+                }
+                if change.list && !self.lists.contains(&change.id) {
+                    self.list_scrolls.remove(&change.id);
+                }
+            }
+            for (id, _) in &changes.list_splices {
+                self.focus.scroll_holds.remove(id);
+            }
+        }
+        if changes.list_scrolls.is_empty() {
+            return;
+        }
+        // A scroll-only change set names no live node, so nothing else republishes.
+        self.a11y_dirty = true;
+        for request in &changes.list_scrolls {
+            let list = request.id;
+            debug_assert!(self.lists.contains(&list), "core accepts list targets only");
+            self.list_scrolls.insert(list, request.target);
+            self.focus.scroll_holds.remove(&list);
+            if list_row_of(tree, list, self.focus.reveal).is_some() {
+                self.focus.reveal = None;
+            }
+            if list_row_of(tree, list, self.focus.revealed).is_some() {
+                self.focus.revealed = None;
+            }
+            if self
+                .focus
+                .traversal
+                .is_some_and(|traversal| traversal.list == list)
+            {
+                self.focus.traversal = None;
+            }
+        }
+    }
+
+    /// Applies list `slot`'s waiting request, or re-solves its settling hold, as an
+    /// absolute offset clamped into the content. Runs after keyed anchoring, so the
+    /// request wins over the anchor, and before the focus reveal, which only a reveal
+    /// started after the commit can still hold. A windowed list posts its next range
+    /// without travel hysteresis; a measured list holds an index or end request.
+    fn apply_list_scroll(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
+        let id = self.nodes.get(slot).id;
+        let target = if let Some(target) = self.list_scrolls.remove(&id) {
+            if let Some(state) = self.windowed_lists.get_mut(&id) {
+                state.last_posted = None;
+            }
+            if geometry.estimated {
+                let hold = match target {
+                    tansy_core::ScrollTarget::Index(index) => {
+                        Some(super::focus::ScrollHold::Index(index))
+                    }
+                    tansy_core::ScrollTarget::End => Some(super::focus::ScrollHold::End),
+                    // The leading keyed anchor already keeps the content near an
+                    // absolute offset still while it is measured.
+                    tansy_core::ScrollTarget::Offset(_) => None,
+                };
+                if let Some(hold) = hold {
+                    self.focus.scroll_holds.insert(id, hold);
+                }
+            }
+            target
+        } else if let Some(hold) = self.focus.scroll_holds.get(&id) {
+            hold.target()
+        } else {
+            return;
+        };
+        self.place_list_scroll(tree, slot, geometry, target);
+    }
+
+    /// Moves list `slot` to `target`; returns whether its offset changed.
+    fn place_list_scroll(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        target: tansy_core::ScrollTarget,
+    ) -> bool {
+        let desired = self.scroll_destination(tree, slot, geometry, target);
+        let scroll = self
+            .nodes
+            .get_mut(slot)
+            .scroll
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("lists scroll"));
+        let before = scroll.logical_offset();
+        scroll.place_logical(along(geometry.axis, desired));
+        let moved = scroll.logical_offset() != before;
+        self.a11y_dirty |= moved;
+        moved
+    }
+
+    /// Unclamped main-axis offset for `target` in list `slot`. An index aligns
+    /// `start - view_position * (viewport - extent) - view_offset`, where a hidden row
+    /// has no extent and starts where the next shown row does; sticky headers move
+    /// the row out from under the header that pins over it. An index that a later
+    /// commit put past the end aligns the last row. O(log N) on fixed lists.
+    fn scroll_destination(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        target: tansy_core::ScrollTarget,
+    ) -> f64 {
+        #[cfg(test)]
+        let before = (
+            super::list_logical::work_counters().0,
+            RowIndex::prefix_walks(),
+            SCROLL_PLACEMENTS.with(|count| count.replace(0)),
+        );
+        let viewport = f64::from(geometry.viewport);
+        let id = self.nodes.get(slot).id;
+        let desired = match target {
+            tansy_core::ScrollTarget::Offset(offset) => offset.get(),
+            tansy_core::ScrollTarget::End => (geometry.length - viewport).max(0.0),
+            tansy_core::ScrollTarget::Index(request) => {
+                let index = self
+                    .list_indices
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                let windowed = self.windowed_lists.get(&id);
+                let count = windowed.map_or_else(
+                    || {
+                        u32::try_from(index.row_count())
+                            .unwrap_or_else(|_| unreachable!("core caps list rows below 2^24"))
+                    },
+                    |state| state.rows.count(),
+                );
+                // Core checked the index against the batch's final count; a later
+                // commit may have shrunk the list while this request waited.
+                if let Some(last) = count.checked_sub(1) {
+                    let row = LogicalRow(request.row().min(last));
+                    let start = logical_start(index, windowed, row, geometry);
+                    let visible = windowed.map_or_else(
+                        || {
+                            index
+                                .logical_node(row)
+                                .and_then(|node| index.row_info(node))
+                                .is_some_and(|(visible, _)| visible)
+                        },
+                        |state| core_invariant(state.rows.row_info(row)).visible,
+                    );
+                    let extent = if visible {
+                        logical_extent(index, windowed, row, geometry)
+                    } else {
+                        0.0
+                    };
+                    let natural = start - request.view_position() * (viewport - extent);
+                    let sticky = props(live(tree, id))
+                        .and_then(|props| props.list.as_deref())
+                        .is_some_and(|config| !config.row_metadata.is_empty());
+                    let aligned = if sticky {
+                        self.sticky_aligned(
+                            tree,
+                            id,
+                            geometry,
+                            row,
+                            start,
+                            natural,
+                            request.view_position(),
+                        )
+                    } else {
+                        natural
+                    };
+                    aligned - request.view_offset()
+                } else {
+                    0.0
+                }
+            }
+        };
+        #[cfg(test)]
+        SCROLL_WORK.with(|work| {
+            work.set(ScrollWork {
+                chunk_steps: super::list_logical::work_counters().0 - before.0,
+                prefix_walks: RowIndex::prefix_walks() - before.1,
+                placements: SCROLL_PLACEMENTS.with(|count| count.replace(before.2)),
+            });
+        });
+        desired
+    }
+
+    /// Aligns logical `row` of sticky list `id` (natural offset `natural`, before the
+    /// caller subtracts `view_offset`) so that no other row's pinned header covers it.
+    /// At `view_position` 0 this is `sticky_reveal`'s leading alignment: a header aligns
+    /// its own start, an item starts at the trailing edge of its section's header. A
+    /// positive `view_position` keeps `natural` unless the header pinned there covers
+    /// the row, and then aligns it the same way. At most two placement evaluations,
+    /// each O(log H + log N). A header that fills the viewport leaves the natural row
+    /// start, with no claim that the row is visible.
+    #[allow(clippy::too_many_arguments)] // Each argument is a distinct alignment input.
+    fn sticky_aligned(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        geometry: ListGeometry,
+        row: LogicalRow,
+        start: f64,
+        natural: f64,
+        view_position: f64,
+    ) -> f64 {
+        let viewport = f64::from(geometry.viewport);
+        let metadata = &props(live(tree, id))
+            .and_then(|props| props.list.as_deref())
+            .unwrap_or_else(|| unreachable!("realized list config"))
+            .row_metadata;
+        let index = self
+            .list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        super::list_sticky::StickyState::synchronize(&mut index.sticky, metadata);
+        let Some(mut sticky) = index.sticky.take() else {
+            return natural;
+        };
+        let index = self
+            .list_indices
+            .get(&id)
+            .unwrap_or_else(|| unreachable!("list index"));
+        let windowed = self.windowed_lists.get(&id);
+        let scale = self.scale.unwrap_or(1.0);
+        let padding_start = f64::from(geometry.start);
+        let marker = sticky.index.active(row);
+        let mut at = |offset: f64| {
+            #[cfg(test)]
+            SCROLL_PLACEMENTS.with(|count| count.set(count.get() + 1));
+            sticky_placement(&mut sticky.index, index, windowed, geometry, offset, scale)
+        };
+        let clear_of_header = view_position > 0.0
+            && at(natural)
+                .filter(|placement| placement.row != row)
+                .map(|placement| occupied_main(placement, geometry.horizontal))
+                .filter(|&(_, length)| length > 0.0)
+                .is_none_or(|(leading, length)| {
+                    start >= natural + padding_start + leading + length
+                });
+        let aligned = if clear_of_header {
+            natural
+        } else {
+            match marker {
+                Some(marker) if marker == row => start - padding_start,
+                Some(marker) => {
+                    let extent = logical_extent(index, windowed, marker, geometry);
+                    let below = start - padding_start - extent;
+                    if padding_start + extent < viewport
+                        && at(below).is_some_and(|placement| placement.row == marker)
+                    {
+                        below
+                    } else {
+                        start
+                    }
+                }
+                None => start,
+            }
+        };
+        self.list_indices
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("list index"))
+            .sticky = Some(sticky);
+        aligned
+    }
+
+    /// Resolves this list's one held destination with bounded index lookups. An
+    /// unmounted windowed destination consumes no admission or measurement token.
+    fn measurement_destination(
+        &self,
+        tree: &Tree,
+        id: NodeId,
+        windowed: Option<&Windowed>,
+    ) -> Option<NodeId> {
+        let held =
+            self.focus.scroll_holds.get(&id).and_then(|hold| {
+                let index = self
+                    .list_indices
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                let count = windowed.map_or_else(
+                    || {
+                        u32::try_from(index.row_count())
+                            .unwrap_or_else(|_| unreachable!("core row cap"))
+                    },
+                    |state| state.rows.count(),
+                );
+                let last = count.checked_sub(1)?;
+                let row = LogicalRow(match hold {
+                    super::focus::ScrollHold::Index(target) => target.row().min(last),
+                    super::focus::ScrollHold::End => last,
+                });
+                windowed.map_or_else(
+                    || {
+                        Some(index.logical_node(row).unwrap_or_else(|| {
+                            unreachable!("mounted lists index every logical row")
+                        }))
+                    },
+                    |state| {
+                        state.binding.slot(row).map(|slot| {
+                            state
+                                .binding
+                                .node(slot)
+                                .unwrap_or_else(|| unreachable!("bound slots name mounted nodes"))
+                        })
+                    },
+                )
+            });
+        held.or_else(|| list_row_of(tree, id, self.focus.reveal))
+    }
+
+    /// Re-solves after a measurement pass, before placement and hold release, so
+    /// the destination's own extent contributes `view_position * delta_extent`.
+    fn resolve_measured_scroll(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
+        let id = self.nodes.get(slot).id;
+        if let Some(hold) = self.focus.scroll_holds.get(&id).copied() {
+            self.place_list_scroll(tree, slot, geometry, hold.target());
+        }
+    }
+
+    /// Ends the holds whose target is mounted, called once every window is ready: a
+    /// mounted list's rows are all mounted, and a windowed list keeps waiting, without
+    /// asking for frames, until JS mounts the target row (the last row for an end).
+    pub(super) fn release_settled_list_scrolls(&mut self) {
+        if self.focus.scroll_holds.is_empty() {
+            return;
+        }
+        let windowed_lists = &self.windowed_lists;
+        self.focus.scroll_holds.retain(|id, hold| {
+            windowed_lists.get(id).is_some_and(|state| {
+                let row = match hold {
+                    super::focus::ScrollHold::Index(target) => target.row(),
+                    super::focus::ScrollHold::End => u32::MAX,
+                };
+                state
+                    .rows
+                    .count()
+                    .checked_sub(1)
+                    .is_some_and(|last| state.binding.slot(LogicalRow(row.min(last))).is_none())
+            })
+        });
+    }
+
+    /// Index-space work of the latest scroll destination on this test thread.
+    #[cfg(test)]
+    pub(crate) fn last_scroll_work() -> ScrollWork {
+        SCROLL_WORK.with(std::cell::Cell::get)
+    }
+
+    /// Requests waiting for layout and holds settling, for tests.
+    #[cfg(test)]
+    pub(crate) fn list_scroll_state(&self, id: NodeId) -> (bool, bool) {
+        (
+            self.list_scrolls.contains_key(&id),
+            self.focus.scroll_holds.contains_key(&id),
+        )
+    }
+}
+
 impl Renderer {
     /// Intercepts traversal out of a mounted edge, and traversal between two mounted
     /// rows of one list whose logical indices are not adjacent (a distant sticky or
@@ -1534,6 +1935,8 @@ impl Renderer {
             self.list_presented.remove(id);
             self.list_restores.remove(id);
         }
+        // After membership, so a request's list and a removed config are both known.
+        self.prepare_list_scrolls(tree, changes);
     }
 
     fn prepare_windowed_lists(
@@ -2544,6 +2947,9 @@ impl Renderer {
             }
         }
         self.list_presented.insert(id, presented);
+        if !self.list_scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
+            self.apply_list_scroll(tree, slot, geometry);
+        }
         self.reveal_list_row(tree, slot, geometry);
         if matches!(presented.configuration.mode, Mode::Measured) {
             self.update_sticky(
@@ -2758,22 +3164,47 @@ impl Renderer {
         };
         let offset = main_axis(self.list_offset(id), axis);
         self.constrain_list(tree, id, geometry, window);
-        // A reveal, pending or settling, overrides the leading-row anchor: corrections
-        // keep its row at the screen position this pass starts with.
-        let held = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
-            let index = self
-                .list_indices
-                .get(&id)
-                .unwrap_or_else(|| unreachable!("list index"));
-            debug_assert!(
-                index.row_info(row).is_some_and(|(visible, _)| visible),
-                "a revealable target's row is shown"
-            );
-            (
-                row,
-                index.start(row, geometry.gap, f64::from(geometry.start)) - offset,
-            )
-        });
+        // A settling programmatic scroll, or else a reveal, pending or settling,
+        // overrides the leading-row anchor: corrections keep its row at the screen
+        // position this pass starts with. An end request keeps the end instead.
+        let scroll_hold = self.focus.scroll_holds.get(&id).copied();
+        let held = match scroll_hold {
+            Some(super::focus::ScrollHold::Index(target)) => {
+                let index = self
+                    .list_indices
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                // Core rows never exceed 2^24, so the conversion is exact.
+                let last = index.row_count().checked_sub(1).map(|last| {
+                    u32::try_from(last).unwrap_or_else(|_| unreachable!("core row cap"))
+                });
+                last.map(|last| {
+                    let row = index
+                        .logical_node(LogicalRow(target.row().min(last)))
+                        .unwrap_or_else(|| unreachable!("mounted lists index every logical row"));
+                    (
+                        row,
+                        index.start(row, geometry.gap, f64::from(geometry.start)) - offset,
+                    )
+                })
+            }
+            Some(super::focus::ScrollHold::End) => None,
+            None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
+                let index = self
+                    .list_indices
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("list index"));
+                debug_assert!(
+                    index.row_info(row).is_some_and(|(visible, _)| visible),
+                    "a revealable target's row is shown"
+                );
+                (
+                    row,
+                    index.start(row, geometry.gap, f64::from(geometry.start)) - offset,
+                )
+            }),
+        };
+        let keeps_end = scroll_hold == Some(super::focus::ScrollHold::End);
         let index = self
             .list_indices
             .get_mut(&id)
@@ -2786,6 +3217,7 @@ impl Renderer {
             .and_then(|row| index.row_info(row))
             .map_or(0.0, |(_, extent)| extent);
         let mut candidates: VecDeque<_> = self.window_candidates(tree, id, geometry, offset).into();
+        let mut measured_any = false;
         let mut processed = HashSet::with_capacity(candidates.len());
         while let Some((row_id, priority)) = candidates.pop_front() {
             if priority != self.row_phase || !processed.insert(row_id) {
@@ -2851,7 +3283,15 @@ impl Renderer {
                     self.release_row(tree, row);
                     continue;
                 }
-                let corrected = if let Some((held_row, screen)) = held {
+                measured_any = true;
+                let length = index.total(
+                    geometry.gap,
+                    f64::from(geometry.start),
+                    f64::from(geometry.end),
+                );
+                let corrected = if keeps_end {
+                    (length - f64::from(geometry.viewport)).max(0.0)
+                } else if let Some((held_row, screen)) = held {
                     // `place_logical` below clamps this into the corrected content.
                     index.start(held_row, geometry.gap, f64::from(geometry.start)) - screen
                 } else if offset == 0.0 {
@@ -2859,11 +3299,6 @@ impl Renderer {
                 } else {
                     position.measured_offset(index, anchor_geometry, old_extent)
                 };
-                let length = index.total(
-                    geometry.gap,
-                    f64::from(geometry.start),
-                    f64::from(geometry.end),
-                );
                 let scroll = self
                     .nodes
                     .get_mut(slot)
@@ -2899,6 +3334,18 @@ impl Renderer {
             if !self.nodes.get(slot).children.contains(&row) {
                 self.nodes.get_mut(slot).children.push(row);
             }
+        }
+        if measured_any && self.focus.scroll_holds.contains_key(&id) {
+            let length = self
+                .list_indices
+                .get(&id)
+                .unwrap_or_else(|| unreachable!("list index"))
+                .total(
+                    geometry.gap,
+                    f64::from(geometry.start),
+                    f64::from(geometry.end),
+                );
+            self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
         }
         self.place_measured_window(tree, slot, geometry, window);
     }
@@ -2999,15 +3446,27 @@ impl Renderer {
             .windowed_lists
             .remove(&id)
             .unwrap_or_else(|| unreachable!("measured windowed list state"));
-        // A reveal, pending or settling, overrides the leading-row anchor.
-        let held = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
-            let logical = bound_row(&state, row);
-            debug_assert!(
-                core_invariant(state.rows.row_info(logical)).visible,
-                "a revealable target's row is shown"
-            );
-            (logical, row_start(&state.rows, logical, geometry) - offset)
-        });
+        // A settling programmatic scroll, mounted or not, or else a reveal, pending or
+        // settling, overrides the leading-row anchor. An end request keeps the end.
+        let scroll_hold = self.focus.scroll_holds.get(&id).copied();
+        let held = match scroll_hold {
+            Some(super::focus::ScrollHold::Index(target)) => {
+                state.rows.count().checked_sub(1).map(|last| {
+                    let logical = LogicalRow(target.row().min(last));
+                    (logical, row_start(&state.rows, logical, geometry) - offset)
+                })
+            }
+            Some(super::focus::ScrollHold::End) => None,
+            None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
+                let logical = bound_row(&state, row);
+                debug_assert!(
+                    core_invariant(state.rows.row_info(logical)).visible,
+                    "a revealable target's row is shown"
+                );
+                (logical, row_start(&state.rows, logical, geometry) - offset)
+            }),
+        };
+        let keeps_end = scroll_hold == Some(super::focus::ScrollHold::End);
         let index = self
             .list_indices
             .get_mut(&id)
@@ -3026,7 +3485,7 @@ impl Renderer {
             &state,
             geometry,
             offset,
-            list_row_of(tree, id, self.focus.reveal),
+            self.measurement_destination(tree, id, Some(&state)),
             self.list_indices
                 .get(&id)
                 .and_then(RowIndex::sticky_placement)
@@ -3126,7 +3585,14 @@ impl Renderer {
             state.leading = leading.unwrap_or(LogicalRow(0));
             state.rows.enforce_cap(state.leading, state.remembered_cap);
             self.enforce_surface_cap(state.rows.remembered_bytes());
-            let corrected = if let Some((held_row, screen)) = held {
+            let corrected = if keeps_end {
+                (state.rows.total(
+                    geometry.gap,
+                    f64::from(geometry.start),
+                    f64::from(geometry.end),
+                ) - f64::from(geometry.viewport))
+                .max(0.0)
+            } else if let Some((held_row, screen)) = held {
                 row_start(&state.rows, held_row, geometry) - screen
             } else if offset == 0.0 {
                 0.0
@@ -3141,6 +3607,9 @@ impl Renderer {
             f64::from(geometry.end),
         );
         self.windowed_lists.insert(id, state);
+        if !measured.is_empty() {
+            self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
+        }
         self.update_sticky(
             tree,
             id,
@@ -3246,7 +3715,7 @@ impl Renderer {
             state,
             geometry,
             offset,
-            list_row_of(tree, id, self.focus.reveal),
+            self.measurement_destination(tree, id, Some(state)),
             self.list_indices
                 .get(&id)
                 .and_then(RowIndex::sticky_placement)
@@ -3307,7 +3776,7 @@ impl Renderer {
             id,
             geometry,
             offset,
-            self.focus.reveal,
+            self.measurement_destination(tree, id, None),
             self.list_indices
                 .get(&id)
                 .and_then(RowIndex::sticky_placement),
@@ -3378,7 +3847,7 @@ impl Renderer {
             index
                 .sticky_placement()
                 .and_then(|placement| placement.node),
-            list_row_of(tree, id, self.focus.reveal),
+            self.measurement_destination(tree, id, None),
             self.row_work.sticky_phase,
         )
     }
@@ -3398,7 +3867,7 @@ impl Renderer {
         }
         let mut candidates = Vec::new();
         let mut selected = HashSet::new();
-        let focus_row = list_row_of(tree, id, self.focus.reveal);
+        let focus_row = self.measurement_destination(tree, id, None);
         let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
         let center = anchor.or_else(|| index.select(bounds.start));
         if let Some(admitted) = self
@@ -3489,7 +3958,7 @@ impl Renderer {
         }
         let mut candidates = Vec::new();
         let mut selected = HashSet::new();
-        let focus_row = list_row_of(tree, id, self.focus.reveal);
+        let focus_row = self.measurement_destination(tree, id, None);
         let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
         let center = anchor.or_else(|| index.select(bounds.start));
         let mut append = |row, priority| {
@@ -5957,6 +6426,103 @@ mod sticky_tests {
                 .unwrap_or_else(|_| unreachable!("test estimate")),
         );
         declaration
+    }
+
+    #[test]
+    fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
+        assert_eq!(size_of::<tansy_core::ListScroll>(), 32);
+        assert_eq!(size_of::<super::super::NodeState>(), 200);
+        for windowed in [false, true] {
+            let mut declaration = measured_config(false, windowed);
+            declaration.row_metadata = ListMetadata::default();
+            with_list(
+                declaration,
+                2_000,
+                &[ListRun {
+                    start: 0,
+                    count: 2_000,
+                }],
+                |cx, entity| {
+                    cx.update(|window, cx| {
+                        entity.update(cx, |surface, cx| -> TestResult {
+                            let target = tansy_core::IndexTarget::new(1_000, 0.5, 0.0)?;
+                            surface.apply(
+                                Batch {
+                                    version: tansy_core::PROTOCOL_VERSION,
+                                    ops: vec![Op::Patch {
+                                        id: id(FIRST + 1_000),
+                                        props: PropsPatch {
+                                            style: Patch::Set(
+                                                Style {
+                                                    height: Some(Length::Points(NonNegative::new(
+                                                        30.0,
+                                                    )?)),
+                                                    ..Style::default()
+                                                }
+                                                .into(),
+                                            ),
+                                            ..PropsPatch::default()
+                                        },
+                                    }],
+                                },
+                                cx,
+                            )?;
+                            let renderer = &mut surface.renderer;
+                            let slot = renderer
+                                .nodes
+                                .slot(id(LIST))
+                                .unwrap_or_else(|| unreachable!("test list"));
+                            let geometry =
+                                renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                            renderer
+                                .focus
+                                .scroll_holds
+                                .insert(id(LIST), super::super::focus::ScrollHold::Index(target));
+                            renderer.row_work.reset();
+                            renderer.row_phase = 0;
+                            renderer.measurement_frame += 1;
+                            renderer.apply_list_scroll(&surface.tree, slot, geometry);
+                            // Stop after one measurement phase: later phases must not
+                            // be needed to repair this phase's target-extent change.
+                            if windowed {
+                                renderer.measure_windowed_phase(
+                                    &surface.tree,
+                                    slot,
+                                    geometry,
+                                    window,
+                                );
+                            } else {
+                                renderer.layout_measured_list(
+                                    &surface.tree,
+                                    slot,
+                                    geometry,
+                                    window,
+                                );
+                            }
+                            assert!(
+                                renderer
+                                    .list_indices
+                                    .get(&id(LIST))
+                                    .is_some_and(|index| index.measured(id(FIRST + 1_000)))
+                            );
+                            let expected = renderer.scroll_destination(
+                                &surface.tree,
+                                slot,
+                                geometry,
+                                tansy_core::ScrollTarget::Index(target),
+                            );
+                            assert_eq!(
+                                main_axis(renderer.list_offset(id(LIST)), geometry.axis),
+                                expected,
+                                "windowed {windowed}"
+                            );
+                            Ok(())
+                        })
+                    })
+                },
+            )?;
+        }
+        Ok(())
     }
 
     fn resize_header(

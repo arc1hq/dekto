@@ -29,6 +29,18 @@ pub(super) struct PendingTraversal {
     pub(super) reverse: bool,
 }
 
+/// A programmatic list scroll that a measured list keeps re-solving while its rows
+/// settle. An absolute offset needs no hold, so it has no variant here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScrollHold {
+    /// Keep this logical row at its requested alignment.
+    Index(tansy_core::IndexTarget),
+    /// Keep the list at its content end.
+    End,
+}
+
+const _: () = assert!(size_of::<ScrollHold>() <= 24);
+
 /// A saved focus identity and its owning modal scope, retained across target destruction.
 #[derive(Clone, Copy)]
 pub(super) struct ReturnTarget {
@@ -103,6 +115,9 @@ pub(super) struct Focus {
     pub(super) space: Option<NodeId>,
     pub(super) pointer_press: Option<NodeId>,
     pub(super) traversal: Option<PendingTraversal>,
+    /// Measured lists settling a programmatic scroll, at most one hold per list. Like
+    /// `revealed`, any newer navigation or user scroll ends every hold.
+    pub(super) scroll_holds: HashMap<NodeId, ScrollHold>,
     pub(super) returns: HashMap<NodeId, ReturnTarget>,
     transition: Option<ModalTransition>,
     keys: HashMap<String, NodeId>,
@@ -123,12 +138,13 @@ impl Focus {
         self.events.push(event);
     }
 
-    /// Newer navigation supersedes an earlier reveal, pending or settling, so it
-    /// cannot scroll the list back later.
+    /// Newer navigation supersedes an earlier reveal, pending or settling, and every
+    /// settling programmatic scroll, so neither can scroll a list back later.
     pub(super) fn cancel_reveal(&mut self) {
         self.reveal = None;
         self.revealed = None;
         self.caret = None;
+        self.scroll_holds.clear();
     }
 
     /// True only for the keyboard-visible target in an active window.

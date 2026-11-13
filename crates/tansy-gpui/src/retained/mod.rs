@@ -349,6 +349,9 @@ pub(crate) struct Renderer {
     /// Anchors captured by commits since the list's last layout, restored by its next
     /// layout against the final geometry of every such commit. Hidden lists keep theirs.
     list_restores: HashMap<NodeId, list::Restore>,
+    /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
+    /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
+    list_scrolls: HashMap<NodeId, tansy_core::ScrollTarget>,
     /// User scroll positions survive eviction of layout and shaped text.
     dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
     interaction: Interaction,
@@ -414,6 +417,7 @@ impl Renderer {
             list_indices: HashMap::new(),
             list_presented: HashMap::new(),
             list_restores: HashMap::new(),
+            list_scrolls: HashMap::new(),
             dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
             tooltip: None,
@@ -1369,6 +1373,7 @@ impl Renderer {
         if !self.measurement_pending {
             // Every window is ready, so nothing can move the revealed row any more.
             self.focus.revealed = None;
+            self.release_settled_list_scrolls();
         }
     }
 

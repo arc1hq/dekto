@@ -2313,3 +2313,62 @@ presses Escape (measured in AL-4). Return still answers the first button.
 Not covered: an `AppKit`-initiated termination that does not go through the runner,
 such as Quit from the Dock or logout, still meets the attached sheet. GPUI exposes no
 `applicationShouldTerminate:` hook to run the teardown first.
+
+## Programmatic list scrolling (SC2, protocol v29)
+
+`Renderer::apply` copies each accepted `ChangeSet::list_scrolls` entry into
+`list_scrolls: HashMap<NodeId, ScrollTarget>`, latest per list, including across
+commits while the list is hidden. A request cancels the older native intents of its
+own list: a pending or settling focus reveal of one of its rows and a Tab waiting on
+one of its rows. It never moves keyboard focus and posts no event. A scroll-only
+change set names no live node, so apply sets `a11y_dirty` itself. Destroying the list,
+or a commit that leaves it without a `list` config, drops its waiting request.
+
+The request is consumed in that list's next `layout_list`, after windowed splice
+restore, keyed anchor restore and the clamp, and before `reveal_list_row`. So the
+request replaces the anchor of its own commit, and only a reveal that native input
+started after the commit can still move the list. A hidden list is not laid out, so
+its request waits. The offset is absolute and `place_logical` clamps it:
+
+- `index`: `start - view_position * (viewport - extent) - view_offset`. Row starts
+  include the leading padding. A hidden row has no extent and starts where the next
+  shown row does. An index that a later commit put past the end aligns the last row.
+  A list with no rows goes to 0.
+- `offset`: as given. `end`: `length - viewport`.
+- Sticky lists (`row_metadata`) use `sticky_aligned`. At `view_position` 0 it is
+  `sticky_reveal`'s leading alignment: a header aligns its own start, an item starts at
+  its section header's trailing edge. A positive `view_position` keeps the natural
+  offset unless the header pinned there covers the row, and then uses the same leading
+  alignment. That is at most two placement evaluations. `view_offset` applies
+  afterwards. A header that fills the viewport leaves the natural row start.
+
+Fixed lists are exact: one `rank` in `LogicalRows` for a windowed list (the 1M-row test
+asserts the same chunk-step count as at 1k rows and no mounted-index walk), and one
+`logical_node` plus one prefix walk for a mounted list. A windowed request clears
+`last_posted`, so the frame's `list_range` posts without travel hysteresis. Unmounted
+rows in the new viewport are placeholders until JS answers. Nothing waits on JS.
+
+Measured lists start a hold for `index` and `end` requests, stored in
+`Focus::scroll_holds` beside `revealed`. While it lasts:
+
+- the two measured correction sites keep the target row's screen position (or the
+  end) instead of the leading row's, whether or not the target is mounted;
+- the mounted held destination joins focus-destination admission, ahead of the
+  sticky pin, anchor, viewport and overscan, under the same 512-admission and
+  32-measurement budgets. An unmounted target consumes no tokens. A list has at
+  most one hold; candidate construction looks up that list's hold once, never
+  scans other lists' holds, and includes the destination in the order cache key;
+- each measurement pass that accepts extents re-solves the target before placing
+  rows, including the final overscan phase. This accounts for the target row's
+  own `view_position * delta_extent` as well as changed prefixes and the end.
+  With no accepted measurements this adds no solve or layout pass.
+
+The hold ends when every window is ready and the target row is mounted (a mounted list
+always is). It also ends on any `cancel_reveal` (wheel movement, a primary press, any
+focus change), a newer request for the list, a splice, a `list` change, a mounted-list
+child change, or destruction. A commit that only mounts rows of a windowed list keeps
+the hold. A hold whose target JS never mounts asks for no frames.
+
+Cost when no request is waiting: layout checks two empty maps per laid-out list.
+`NodeState` is unchanged at 200 B. A waiting request costs 24 B per list
+(`ScrollTarget`) plus the map key, and a hold costs 24 B (`ScrollHold`).
