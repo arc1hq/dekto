@@ -852,11 +852,12 @@ impl Renderer {
     }
 
     /// What the native Edit menu can act on now: the single rule its items' listeners
-    /// are registered by. Only the focused input counts, so nothing focused, a
-    /// non-input focus target and an input hidden in a closed modal all give `None`.
+    /// are registered by. A focused input wins; without one (nothing focused, a
+    /// non-input focus target, an input hidden in a closed modal) the window's text
+    /// selection is the target, and with neither every item is unavailable.
     pub(crate) fn edit_availability(&self, tree: &Tree) -> EditAvailability {
         let Some(id) = self.focused_input(tree) else {
-            return EditAvailability::None;
+            return self.text_edit_availability();
         };
         let Some(tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(input))) =
             tree.get(id).map(tansy_core::NodeRef::kind)
@@ -1381,6 +1382,12 @@ pub(crate) enum EditAvailability {
         /// Whether its selection is non-empty.
         selected: bool,
     },
+    /// The window's selectable-Text selection, with no input focused. It is read-only:
+    /// only Copy and Select All apply.
+    TextSelection {
+        /// Whether its range is not collapsed.
+        selected: bool,
+    },
 }
 
 impl EditAvailability {
@@ -1407,7 +1414,10 @@ impl EditAvailability {
 
     /// Copy needs a non-empty selection, editable or not.
     pub(crate) fn copy(self) -> bool {
-        matches!(self, Self::Input { selected: true, .. })
+        matches!(
+            self,
+            Self::Input { selected: true, .. } | Self::TextSelection { selected: true }
+        )
     }
 
     /// Paste applies to an editable input.
@@ -1415,9 +1425,9 @@ impl EditAvailability {
         matches!(self, Self::Input { editable: true, .. })
     }
 
-    /// Select All applies to any focused input.
+    /// Select All applies to any focused input and to any text selection owner.
     pub(crate) fn select_all(self) -> bool {
-        matches!(self, Self::Input { .. })
+        matches!(self, Self::Input { .. } | Self::TextSelection { .. })
     }
 }
 

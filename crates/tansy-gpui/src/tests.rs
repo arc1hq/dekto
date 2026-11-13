@@ -186,6 +186,8 @@ mod app_menu_edit;
 
 mod text_selection;
 
+mod text_selection_keys;
+
 mod app_menu_js;
 
 mod environment;

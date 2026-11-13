@@ -1859,6 +1859,85 @@ test("gallery Large list card mounts every row once and changes only row 0 or th
   expect(runtime.errors).toEqual([]);
 });
 
+/** Each raw text node's content and parent across `batches`, in emission order. */
+function texts(batches: Batch[]) {
+  const raws = new Map<number, string>();
+  const parents = new Map<number, number>();
+  for (const batch of batches)
+    for (const op of batch.ops) {
+      if (op.op === "create" && "raw" in op.kind) raws.set(op.id, op.kind.raw);
+      if (op.op === "append" || op.op === "insert")
+        parents.set(op.child, op.parent);
+    }
+  /** The parent of the raw node holding exactly `content`. */
+  const owner = (content: string) => {
+    const ids = [...raws].filter(([, raw]) => raw === content);
+    if (ids.length !== 1)
+      throw new Error(`expected one ${content}, got ${ids}`);
+    const parent = parents.get(ids[0]?.[0] ?? -1);
+    if (parent === undefined) throw new Error(`${content} is detached`);
+    return parent;
+  };
+  return { owner, parents };
+}
+
+test("gallery Selectable text card mounts its selectable paragraphs and press targets", async () => {
+  const runtime = await galleryRuntime();
+  expect(runtime.errors).toEqual([]);
+  const mounted = runtime.batches[0];
+  expect(JSON.stringify(mounted)).toContain("25 · Selectable text");
+  const nodes = created(mounted);
+  const { owner, parents } = texts(runtime.batches);
+  const error = owner(
+    "Error E1042: the bundle signature does not match the public key.",
+  );
+  const address = owner("Ship to ");
+  const bold = owner("Ada Lovelace");
+  const link = owner("Open in Maps");
+  const selectable = [...nodes]
+    .filter(([, props]) => props.selectable === true)
+    .map(([id]) => id);
+  // Error, address and the scrolled article; the dialog's paragraph mounts on open.
+  expect(selectable).toHaveLength(3);
+  expect(selectable).toEqual(expect.arrayContaining([error, address]));
+  const article = selectable.find((id) => id !== error && id !== address);
+  expect(
+    nodes.get(parents.get(parents.get(article ?? -1) ?? -1) ?? -1),
+  ).toMatchObject({
+    scroll: expect.anything(),
+  });
+  // Spans sit inside the address and are not selectable themselves.
+  expect(parents.get(bold)).toBe(address);
+  expect(parents.get(link)).toBe(address);
+  expect(nodes.get(bold)).not.toHaveProperty("selectable");
+  expect(nodes.get(link)).toMatchObject({ press: true });
+  expect(nodes.get(link)).not.toHaveProperty("selectable");
+  // The Pressable row's label is plain text inside a press target.
+  const label = owner("This row is a Pressable, so its text never selects");
+  expect(nodes.get(label)).not.toHaveProperty("selectable");
+  const row = parents.get(label) ?? -1;
+  expect(nodes.get(row)).toMatchObject({ press: true });
+  runtime.press(link);
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Map link presses: 1 · row presses: 0",
+  );
+  runtime.press(row);
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Map link presses: 1 · row presses: 1",
+  );
+  const open = find(
+    mounted,
+    (props) =>
+      (props.accessibility as { label?: string } | undefined)?.label ===
+      "Open dialog",
+  );
+  runtime.press(open);
+  const opened = runtime.batches.at(-1);
+  const dialog = texts(runtime.batches).owner("Order 7F3K-22Q9 is confirmed.");
+  expect(created(opened).get(dialog)).toMatchObject({ selectable: true });
+  expect(runtime.errors).toEqual([]);
+});
+
 test("gallery List scrolling card emits one targeted scroll per action and appends chat in that batch", async () => {
   const runtime = await galleryRuntime();
   expect(runtime.errors).toEqual([]);

@@ -2768,3 +2768,35 @@ batch, revision or node event. Writes run in the commit/Alert FIFO, may run whil
 an alert sheet is up, and are cancelled before execution on window close or fatal
 session revocation. Full-queue submission rejects promptly. Native Edit Copy/Paste
 and selection behavior remain independent of these explicit services.
+
+## Selectable Text keys, clipboard and Edit menu (SEL-S5)
+
+With no focused TextInput, `dispatch_key` maps a key-down through the input's own
+`key_action`, so the same chords count: Cmd+C (no Shift, Option, Control or Fn) and
+Cmd+A (no Shift). Cmd+C writes the selection's `content[range]`, across spans and
+LFs, with `cx.write_to_clipboard(ClipboardItem::new_string(..))` (pinned GPUI
+`app.rs:1868`, `platform.rs:3154`) and stops propagation. Cmd+A selects the whole
+owner, ends any drag and stops propagation; a plain click's collapsed selection is
+enough, as in `AppKit`. A collapsed or absent selection writes nothing and leaves
+Cmd+C unconsumed, and so does every other key. A focused input keeps both keys. The
+branch runs after the focused node's `key_down`, so a focused Pressable, or a menu
+item under an open Menu, still gets its key events while the copy runs. A menu
+consumes no platform-modified key, so Cmd+C under an open Menu copies.
+
+`edit_availability` stays the single Edit rule. A focused input wins. Without one,
+it returns `TextSelection { selected }`: Select All is available whenever there is an
+owner, Copy when the range is not collapsed, and Cut, Paste, Undo and Redo never.
+`menu_edit` resolves the target when the item runs (input, else selection) and
+shares `Surface::run_selection_action` with the keys. The alert-sheet gate applies
+unchanged. Menu items post no key events.
+
+SEL-S4 doubted that a press inside a popover box redraws after it clears the
+selection. It does: the mouse-down handler notifies before the popover branch
+(`element.rs`, added by TIP-T2). A test pins that the next frame draws no selection.
+Removing that notify does not fail the test: something else in the test's GPUI
+dispatch still draws a frame (I did not trace what).
+
+The gallery's card 25 has an error message, an address with a bold span and a
+link span, an article in a ScrollView, a selectable line in a modal and a Pressable
+row. It adds about 59 KB to the production gallery heap; the heap test peak is
+32,911,696 bytes against its 33,554,432-byte bound.

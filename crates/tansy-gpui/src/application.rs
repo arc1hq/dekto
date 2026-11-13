@@ -659,6 +659,30 @@ impl Surface {
         true
     }
 
+    /// Runs Copy or Select All on the window's text selection, with no input focused:
+    /// the one path for both a key and an Edit menu item. Copy writes the selected
+    /// text, across spans and LFs, to the clipboard; a collapsed or absent selection
+    /// writes nothing. Returns whether it acted, which is whether a key is consumed.
+    fn run_selection_action(
+        &mut self,
+        action: &crate::retained::KeyAction,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match action {
+            crate::retained::KeyAction::Copy { cut: false } => {
+                let Some(text) = self.renderer.text_to_copy() else {
+                    return false;
+                };
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+                true
+            }
+            crate::retained::KeyAction::Edit(EditCommand::SelectAll) => {
+                self.renderer.select_all_text()
+            }
+            _ => false,
+        }
+    }
+
     /// Runs `action` on focused input `id`: the one path for both a key and an Edit
     /// menu item, so an item does exactly what its key does (minus the key events).
     fn run_input_action(
@@ -993,12 +1017,16 @@ fn menu_edit(
     cx: &mut App,
 ) {
     let delivery = surface.update(cx, |surface, cx| {
-        // No input focused now (destroyed, hidden or blurred since the frame that
-        // offered the item): the item does nothing, as its key would.
-        if !surface.alert_open.get()
-            && let Some(id) = surface.renderer.focused_input(&surface.tree)
-        {
-            surface.run_input_action(id, action, window, cx);
+        // The target is resolved now, not when the item was offered: a focused input
+        // wins, else the text selection; with neither the item does nothing, as its
+        // key would.
+        if !surface.alert_open.get() {
+            match surface.renderer.focused_input(&surface.tree) {
+                Some(id) => surface.run_input_action(id, action, window, cx),
+                None => {
+                    surface.run_selection_action(&action, cx);
+                }
+            }
         }
         surface.settle_composition(cx);
         cx.notify();
@@ -1349,8 +1377,16 @@ fn dispatch_key(
                 .renderer
                 .slider_key(&mut surface.tree, &keystroke.key, modifiers);
         }
-        let consumed =
-            menu_consumed || input.is_some_and(|id| surface.input_key(id, keystroke, window, cx));
+        // Without a focused input, Copy and Select All act on the text selection; a
+        // focused Pressable still received its key events above.
+        let consumed = menu_consumed
+            || match input {
+                Some(id) => surface.input_key(id, keystroke, window, cx),
+                None => {
+                    down && crate::retained::key_action(&keystroke.key, keystroke.modifiers)
+                        .is_some_and(|action| surface.run_selection_action(&action, cx))
+                }
+            };
         surface.settle_composition(cx);
         cx.notify();
         (

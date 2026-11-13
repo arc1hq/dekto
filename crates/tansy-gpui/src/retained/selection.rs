@@ -8,6 +8,7 @@
 //! paint and selection hits share one geometry.
 use super::{
     Counters, Renderer,
+    input::EditAvailability,
     nodes::Content,
     props,
     text::{ParagraphState, TextHit, selection_color},
@@ -353,6 +354,49 @@ impl Renderer {
         if !valid {
             self.clear_text_selection();
         }
+    }
+
+    /// What the Edit menu can do with the selection when no input is focused: Select
+    /// All whenever there is an owner (a plain click makes one), Copy only when the
+    /// range is not collapsed, which is exactly when Cmd+C copies.
+    pub(crate) fn text_edit_availability(&self) -> EditAvailability {
+        self.text_selection
+            .as_ref()
+            .map_or(EditAvailability::None, |selection| {
+                EditAvailability::TextSelection {
+                    selected: !selection.range().is_empty(),
+                }
+            })
+    }
+
+    /// The selected text for Copy: the owner's flattened content in the range, across
+    /// spans and LFs. `None` when there is no selection or it is collapsed, so a copy
+    /// writes nothing and leaves the key unconsumed.
+    pub(crate) fn text_to_copy(&self) -> Option<&str> {
+        let selection = self.text_selection.as_ref()?;
+        let range = selection.range();
+        if range.is_empty() {
+            return None;
+        }
+        // Endpoints are boundaries of this content: content changes clear the
+        // selection. A broken invariant copies nothing rather than panicking.
+        debug_assert!(selection.content.get(range.clone()).is_some());
+        selection.content.get(range)
+    }
+
+    /// Selects the whole owner and ends any drag, as Select All does in `AppKit`.
+    /// Returns whether there was an owner to select.
+    pub(crate) fn select_all_text(&mut self) -> bool {
+        let Some(selection) = &mut self.text_selection else {
+            return false;
+        };
+        let end = selection.content.len();
+        selection.anchor = 0;
+        selection.head = end;
+        selection.unit = Unit::Grapheme;
+        selection.origin = 0..end;
+        selection.dragging = false;
+        true
     }
 
     #[cfg(any(test, feature = "test-support"))]
