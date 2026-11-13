@@ -1,11 +1,18 @@
 //! Window-local paragraph selection; gestures never mutate core or post events.
+//!
+//! Painting: the owner's text op draws the selection quads before its glyphs, inside
+//! the same content mask. Fragments are cached in leaf-local coordinates sorted by y
+//! and recomputed only when the range, the hit geometry (shaping, alignment, line
+//! height, scale) or the leaf width changes; each frame binary-searches the fragments
+//! that meet the clip. That frame also adopts the op's exact leaf bounds for drags, so
+//! paint and selection hits share one geometry.
 use super::{
-    Renderer, layout,
+    Counters, Renderer,
     nodes::Content,
     props,
-    text::{ParagraphState, TextHit},
+    text::{ParagraphState, TextHit, selection_color},
 };
-use gpui::{Bounds, Pixels, Point, SharedString, WindowTextSystem, px};
+use gpui::{Bounds, Pixels, Point, SharedString, Window, WindowTextSystem};
 use std::{ops::Range, rc::Rc};
 use tansy_core::{
     ChangeSet, Kind, NodeId, NodeKind, Tree,
@@ -32,7 +39,70 @@ impl Unit {
 
 struct Geometry {
     hit: Rc<TextHit>,
+    /// The text leaf's bounds exactly as its text op painted them.
     bounds: Bounds<Pixels>,
+}
+
+/// What the cached fragments were computed from. The hit is held strongly, so a freed
+/// geometry's address can never be mistaken for a later one's.
+struct RectKey {
+    hit: Rc<TextHit>,
+    range: Range<usize>,
+    width: Pixels,
+    scale: f32,
+}
+
+/// Selection fragments in leaf-local coordinates, sorted by y and disjoint in y.
+#[derive(Default)]
+struct RectCache {
+    key: Option<RectKey>,
+    rects: Vec<Bounds<Pixels>>,
+    #[cfg(test)]
+    computes: usize,
+}
+
+impl RectCache {
+    /// Recomputes only when an input differs; an unchanged selection costs a few compares.
+    fn update(&mut self, hit: &Rc<TextHit>, range: Range<usize>, width: Pixels, scale: f32) {
+        let current = self.key.as_ref().is_some_and(|key| {
+            Rc::ptr_eq(&key.hit, hit)
+                && key.range == range
+                && key.width == width
+                && key.scale.to_bits() == scale.to_bits()
+        });
+        if current {
+            return;
+        }
+        hit.selection_rects_into(&mut self.rects, width, range.clone());
+        debug_assert!(
+            self.rects
+                .windows(2)
+                .all(|pair| matches!(pair, [above, below] if above.bottom() <= below.top()))
+        );
+        #[cfg(test)]
+        {
+            self.computes += 1;
+        }
+        self.key = Some(RectKey {
+            hit: Rc::clone(hit),
+            range,
+            width,
+            scale,
+        });
+    }
+
+    /// The fragments whose rows meet `top..bottom`, by two binary searches.
+    fn visible(&self, top: Pixels, bottom: Pixels) -> &[Bounds<Pixels>] {
+        let first = self.rects.partition_point(|rect| rect.bottom() <= top);
+        let last = self
+            .rects
+            .partition_point(|rect| rect.top() < bottom)
+            .max(first);
+        // Both partition points are at most the length, and `last` is at least `first`.
+        self.rects
+            .get(first..last)
+            .unwrap_or_else(|| unreachable!("partition points bound a subslice"))
+    }
 }
 
 /// One owner and grapheme-boundary endpoints, allocated only while selected.
@@ -45,11 +115,64 @@ pub(super) struct TextSelection {
     dragging: bool,
     geometry: Geometry,
     content: SharedString,
+    rects: RectCache,
+    /// What the latest paint of the owner drew, moved into `PaintedLines` after it.
+    #[cfg(test)]
+    drawn: Option<super::text::PaintedSelection>,
 }
+
+// The window's single selection; keep painting state inside this box, not per node.
+#[cfg(not(test))]
+const _: () = assert!(size_of::<TextSelection>() == 152);
 
 impl TextSelection {
     fn range(&self) -> Range<usize> {
         self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+
+    /// Draws the selection behind the owner's glyphs inside the current content mask,
+    /// with the selection colour's alpha times `opacity`, and adopts `leaf` (the op's
+    /// exact leaf bounds) and the painted hit geometry for later drags. Allocates only
+    /// when the fragments are recomputed and need more capacity. Out of line and cold:
+    /// it runs for one text op per frame, and the replay loop must not grow.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn paint(
+        &mut self,
+        paragraph: &mut ParagraphState,
+        leaf: Bounds<Pixels>,
+        wrap_width: Pixels,
+        opacity: f32,
+        window: &mut Window,
+        counters: &mut Counters,
+    ) {
+        let scale = window.scale_factor();
+        let text = window.text_system().clone();
+        let hit = paragraph.selection_hit(wrap_width, scale, &text, counters);
+        self.rects
+            .update(&hit, self.range(), leaf.size.width, scale);
+        self.geometry = Geometry { hit, bounds: leaf };
+        let clip = window.content_mask().bounds;
+        let mut color = selection_color();
+        color.a *= opacity;
+        #[cfg(test)]
+        let mut drawn = Vec::new();
+        for rect in self
+            .rects
+            .visible(clip.top() - leaf.top(), clip.bottom() - leaf.top())
+        {
+            let bounds = Bounds::new(rect.origin + leaf.origin, rect.size);
+            window.paint_quad(gpui::fill(bounds, color));
+            #[cfg(test)]
+            drawn.push(bounds);
+        }
+        #[cfg(test)]
+        {
+            self.drawn = Some(super::text::PaintedSelection {
+                rects: drawn,
+                color,
+            });
+        }
     }
 }
 
@@ -73,23 +196,17 @@ impl Renderer {
         }
     }
 
+    /// The geometry `owner`'s text op painted in the latest frame: its exact leaf bounds
+    /// (not rebuilt from the snapped border box, which can differ by a device pixel at
+    /// fractional origins) and the hit at its wrap width. `None` when it was not painted.
     fn text_geometry(&mut self, owner: NodeId, text: &WindowTextSystem) -> Option<Geometry> {
-        let bounds = self.painted_bounds(owner)?;
+        self.painted_bounds(owner)?;
         let slot = self.nodes.slot(owner)?;
-        let paragraph = self.nodes.get_mut(slot).paragraph_mut()?;
+        let (bounds, wrap_width) = self.paint.text_leaf(slot)?;
         let scale = self.scale?;
-        let leaf = self.layout.placement(paragraph.leaf);
-        let leaf_bounds = layout::snapped(
-            f32::from(bounds.origin.x) * scale + leaf.x,
-            f32::from(bounds.origin.y) * scale + leaf.y,
-            leaf,
-            scale,
-        );
-        let hit = paragraph.selection_hit(px(leaf.width / scale), scale, text, &mut self.counters);
-        Some(Geometry {
-            hit,
-            bounds: leaf_bounds,
-        })
+        let paragraph = self.nodes.get_mut(slot).paragraph_mut()?;
+        let hit = paragraph.selection_hit(wrap_width, scale, text, &mut self.counters);
+        Some(Geometry { hit, bounds })
     }
 
     /// Begins a primary gesture after press and focus resolution, without events.
@@ -169,16 +286,15 @@ impl Renderer {
             dragging: true,
             geometry,
             content,
+            rects: RectCache::default(),
+            #[cfg(test)]
+            drawn: None,
         }));
     }
 
-    /// Extends a captured gesture against the latest available paragraph geometry.
-    pub(crate) fn drag_text(
-        &mut self,
-        position: Point<Pixels>,
-        primary: bool,
-        text: &WindowTextSystem,
-    ) -> bool {
+    /// Extends a captured gesture against the owner's latest painted geometry, which
+    /// its text op refreshes every frame it is drawn and keeps while it is culled.
+    pub(crate) fn drag_text(&mut self, position: Point<Pixels>, primary: bool) -> bool {
         if !primary {
             self.end_text_drag();
             return false;
@@ -186,21 +302,13 @@ impl Renderer {
         if !finite(position) {
             return false;
         }
-        let Some(owner) = self
+        let Some(selection) = self
             .text_selection
-            .as_ref()
+            .as_mut()
             .filter(|selection| selection.dragging)
-            .map(|selection| selection.owner)
         else {
             return false;
         };
-        let geometry = self.text_geometry(owner, text);
-        let Some(selection) = &mut self.text_selection else {
-            unreachable!("geometry lookup cannot clear selection");
-        };
-        if let Some(geometry) = geometry {
-            selection.geometry = geometry;
-        }
         let Some(boundary) = selection
             .geometry
             .hit
@@ -258,16 +366,43 @@ impl Renderer {
     }
 }
 
+#[cfg(test)]
+impl Renderer {
+    /// Moves what the owner's text op drew this frame into its `PaintedLines`, which
+    /// the paragraph's own paint replaced after the selection quads were drawn.
+    pub(super) fn record_painted_selection(&mut self) {
+        let Some(selection) = &mut self.text_selection else {
+            return;
+        };
+        let drawn = selection.drawn.take();
+        if let Some(painted) = self
+            .nodes
+            .slot(selection.owner)
+            .and_then(|slot| self.nodes.get_mut(slot).paragraph_mut())
+            .and_then(|paragraph| paragraph.painted.as_mut())
+        {
+            painted.selection = drawn;
+        }
+    }
+
+    /// How many times the selection's fragments were computed since it was created.
+    pub(crate) fn selection_rect_computes(&self) -> Option<usize> {
+        Some(self.text_selection.as_ref()?.rects.computes)
+    }
+}
+
 fn finite(position: Point<Pixels>) -> bool {
     f32::from(position.x).is_finite() && f32::from(position.y).is_finite()
 }
 
 #[cfg(test)]
 mod tests {
+    /// Test builds carry the painted-lines and drawn-selection hooks; production sizes
+    /// (`ParagraphState` 192 B, `TextSelection` 152 B) are compile-time assertions.
     #[test]
     fn selection_record_sizes() {
         assert_eq!(size_of::<super::super::nodes::NodeState>(), 200);
-        assert_eq!(size_of::<super::super::text::ParagraphState>(), 240);
-        assert_eq!(size_of::<super::TextSelection>(), 96);
+        assert_eq!(size_of::<super::super::text::ParagraphState>(), 280);
+        assert_eq!(size_of::<super::TextSelection>(), 200);
     }
 }

@@ -40,6 +40,7 @@ use super::{
     layout::{self, Extent, LayoutTree, Origin},
     nodes::{ChildOrder, Content, Decoration, Nodes, OrderedChild, Painted, Slot},
     scroll,
+    selection::TextSelection,
 };
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, Pixels, Window,
@@ -196,6 +197,22 @@ impl Scratch {
         Visit::Quad(id)
     }
 
+    /// Leaf bounds and wrap width the latest recording placed `slot`'s text at, the
+    /// topmost if it was recorded twice. A linear scan, run once per selection press.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn text_leaf(&self, slot: Slot) -> Option<(Bounds<Pixels>, Pixels)> {
+        self.ops.iter().rev().find_map(|op| match op {
+            PaintOp::Text {
+                slot: painted,
+                bounds,
+                wrap_width,
+                ..
+            } if *painted == slot => Some((*bounds, *wrap_width)),
+            _ => None,
+        })
+    }
+
     // Deferred ids are issued by `defer` in this frame and the vector is cleared only
     // between frames.
     #[allow(clippy::indexing_slicing)]
@@ -348,12 +365,30 @@ impl Renderer {
             nodes,
             paint,
             counters,
+            text_selection,
             ..
         } = self;
-        emit(nodes, counters, paint, window.scale_factor(), window, cx);
+        // One lookup per frame, and only while a selection exists.
+        let selected = text_selection.as_deref_mut().and_then(|selection| {
+            Some(Selected {
+                slot: nodes.slot(selection.owner)?,
+                selection,
+            })
+        });
+        emit(
+            nodes,
+            counters,
+            paint,
+            selected,
+            window.scale_factor(),
+            window,
+            cx,
+        );
         // Not a paint op, so `emit` stays the same code for every frame (see
         // `tooltip.rs`); after it, so the box covers every root child and layer.
         self.paint_tooltip(tree, bounds, &text, window, cx);
+        #[cfg(test)]
+        self.record_painted_selection();
         for id in self.animation.end_frame() {
             if let Some(slot) = self.nodes.slot(id) {
                 self.queue_restyle(slot);
@@ -1455,12 +1490,23 @@ fn record_indicator(traversal: &mut Traversal<'_>, scratch: &mut Scratch, visite
     }
 }
 
+/// The window's text selection and its owner's slot, for one frame's emission.
+struct Selected<'a> {
+    slot: Slot,
+    selection: &'a mut TextSelection,
+}
+
 /// Emits recorded primitives, wrapping each run of two or more consecutive quads in one
-/// layer (see the module documentation for why that preserves GPUI's draw order).
+/// layer (see the module documentation for why that preserves GPUI's draw order). The
+/// selection owner's text op draws its selection first; other text ops pay one slot
+/// compare while a selection exists.
+// One arm per op kind keeps replay a single loop; the selection arm added the last lines.
+#[allow(clippy::too_many_lines)]
 fn emit(
     nodes: &mut Nodes,
     counters: &mut Counters,
     scratch: &mut Scratch,
+    mut selected: Option<Selected<'_>>,
     scale: f32,
     window: &mut Window,
     cx: &mut App,
@@ -1497,7 +1543,20 @@ fn emit(
                     .clips
                     .bounds(*clip)
                     .map(|bounds| ContentMask { bounds });
+                let mut owner = selected.as_mut().filter(|selected| selected.slot == *slot);
                 window.with_content_mask(mask, |window| {
+                    if let Some(owner) = &mut owner {
+                        // Behind the glyphs, in the same mask, alpha already multiplied.
+                        let selection = &mut *owner.selection;
+                        selection.paint(
+                            paragraph,
+                            *bounds,
+                            *wrap_width,
+                            *opacity,
+                            window,
+                            counters,
+                        );
+                    }
                     if *opacity >= 1.0 {
                         paragraph.paint(*bounds, *wrap_width, scale, window, cx, counters);
                         return;

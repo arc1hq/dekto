@@ -10,7 +10,7 @@ use crate::{
     paragraph, style,
 };
 use gpui::{
-    App, Bounds, Pixels, Point, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
+    App, Bounds, Hsla, Pixels, Point, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
     WrappedLine, WrappedLineLayout, px,
 };
 use std::{cell::OnceCell, ops::Range, rc::Rc, sync::Arc};
@@ -60,6 +60,12 @@ impl Metrics {
     pub(super) fn snapped_line_height(self, scale: f32) -> Pixels {
         px(layout::device(f32::from(self.line_height), scale) / scale)
     }
+}
+
+/// Translucent selection fill drawn behind glyphs, shared by `TextInput` and selectable
+/// Text so both kinds of selection look the same.
+pub(super) fn selection_color() -> Hsla {
+    gpui::hsla(0.58, 0.9, 0.55, 0.35)
 }
 
 /// Byte ranges of a paragraph's content and the innermost span of interest for each.
@@ -193,7 +199,6 @@ impl TextHit {
     /// Nearest grapheme boundary, clamped to row ends and paragraph ends. Non-finite
     /// points have no result. The first query indexes hard lines; later queries use
     /// O(log hard lines) lookup plus GPUI's glyph search in the chosen hard line.
-    #[allow(dead_code)] // SEL-S3 consumes this pure selection query.
     pub(super) fn closest_boundary(
         &self,
         bounds: Bounds<Pixels>,
@@ -276,6 +281,24 @@ impl TextHit {
         Some(entry.start + best)
     }
 
+    /// Selection fragments of `selected` for a leaf `width` wide, from exactly the lines,
+    /// snapped line height and alignment this geometry was built from.
+    pub(super) fn selection_rects_into(
+        &self,
+        rectangles: &mut Vec<Bounds<Pixels>>,
+        width: Pixels,
+        selected: Range<usize>,
+    ) {
+        selection_rects_into(
+            rectangles,
+            &self.lines,
+            self.line_height,
+            self.align,
+            width,
+            selected,
+        );
+    }
+
     fn index(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
         if position.y < bounds.top() {
             return None;
@@ -351,29 +374,41 @@ fn wrapped_row(line: &WrappedLineLayout, row: usize) -> Range<usize> {
     row.checked_sub(1).and_then(boundary).unwrap_or(0)..boundary(row).unwrap_or(line.len())
 }
 
-/// Selection fragments in leaf-local coordinates, in y order. Rows use the same
-/// snapped line height as painting. Continuing selections fill to the leaf's right
-/// edge, including selected LF on empty hard lines. Cost is O(glyphs + wrap rows),
-/// with at most two full glyph lookups per hard line, never one per wrap row.
-#[allow(dead_code)] // SEL-S4 consumes these pure cached rectangle calculations.
-pub(super) fn selection_rects(
+/// Selection fragments in leaf-local coordinates, in y order, written into
+/// `rectangles` (cleared first, capacity reused). Hard-line tops accumulate exactly as
+/// `ParagraphState::paint` advances its line origin, and rows step by the same snapped
+/// line height as GPUI's row painter. Continuing selections fill to the leaf's right
+/// edge, including selected LF on empty hard lines. Hard lines before the range cost
+/// one addition each and the walk stops at the range end; inside it the cost is
+/// O(glyphs + wrap rows), with at most two full glyph lookups per hard line.
+pub(super) fn selection_rects_into(
+    rectangles: &mut Vec<Bounds<Pixels>>,
     lines: &[Arc<WrappedLineLayout>],
     line_height: Pixels,
     align: TextAlign,
     width: Pixels,
     selected: Range<usize>,
-) -> Vec<Bounds<Pixels>> {
-    let mut rectangles = Vec::new();
+) {
+    rectangles.clear();
     if selected.is_empty() || line_height <= Pixels::ZERO || width <= Pixels::ZERO {
-        return rectangles;
+        return;
     }
     let mut line_start = 0;
-    let mut top = Pixels::ZERO;
+    let mut line_top = Pixels::ZERO;
     for (line_index, line) in lines.iter().enumerate() {
+        if selected.end <= line_start {
+            break;
+        }
+        if selected.start > line_start + line.len() {
+            line_top += line.size(line_height).height;
+            line_start += line.len() + 1;
+            continue;
+        }
         let local_start = selected.start.saturating_sub(line_start).min(line.len());
         let local_end = selected.end.saturating_sub(line_start).min(line.len());
         let start_x = line.unwrapped_layout.x_for_index(local_start);
         let end_x = line.unwrapped_layout.x_for_index(local_end);
+        let mut top = line_top;
         for row in 0..=line.wrap_boundaries().len() {
             let range = wrapped_row(line, row);
             let start = line_start + range.start;
@@ -411,8 +446,22 @@ pub(super) fn selection_rects(
             }
             top += line_height;
         }
+        line_top += line.size(line_height).height;
         line_start += line.len() + 1;
     }
+}
+
+/// `selection_rects_into` with a fresh vector, for tests that compare whole outputs.
+#[cfg(test)]
+fn selection_rects(
+    lines: &[Arc<WrappedLineLayout>],
+    line_height: Pixels,
+    align: TextAlign,
+    width: Pixels,
+    selected: Range<usize>,
+) -> Vec<Bounds<Pixels>> {
+    let mut rectangles = Vec::new();
+    selection_rects_into(&mut rectangles, lines, line_height, align, width, selected);
     rectangles
 }
 
@@ -471,6 +520,35 @@ pub(crate) struct PaintedLines {
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) line_height: Pixels,
     pub(crate) lines: Vec<Arc<WrappedLineLayout>>,
+    pub(crate) align: TextAlign,
+    /// Selection quads drawn behind these lines in the same frame, if it is the owner.
+    pub(crate) selection: Option<PaintedSelection>,
+}
+
+#[cfg(test)]
+impl PaintedLines {
+    /// SEL-S2's fragments of `selected` in exactly these lines, at the painted leaf
+    /// origin and unculled: what selection paint must agree with.
+    pub(crate) fn expected_selection(&self, selected: Range<usize>) -> Vec<Bounds<Pixels>> {
+        selection_rects(
+            &self.lines,
+            self.line_height,
+            self.align,
+            self.bounds.size.width,
+            selected,
+        )
+        .into_iter()
+        .map(|rect| Bounds::new(rect.origin + self.bounds.origin, rect.size))
+        .collect()
+    }
+}
+
+/// The selection quads one text op drew: window bounds in paint order and their colour.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PaintedSelection {
+    pub(crate) rects: Vec<Bounds<Pixels>>,
+    pub(crate) color: Hsla,
 }
 
 fn props(node: NodeRef<'_>) -> &tansy_core::Props {
@@ -749,6 +827,8 @@ impl ParagraphState {
                 bounds,
                 line_height,
                 lines,
+                align,
+                selection: None,
             });
         }
         let shaped = self.entry(which);

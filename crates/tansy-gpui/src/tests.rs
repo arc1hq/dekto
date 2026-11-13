@@ -189,3 +189,5 @@ mod text_selection;
 mod app_menu_js;
 
 mod environment;
+
+mod selection_paint;

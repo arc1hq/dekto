@@ -2687,3 +2687,39 @@ frame. The helper flushes and draws before returning, outside the timed interval
 Timing is informational, without assertions.
 The default mode and existing `render_timing` shapes are unchanged. Run at least
 five rounds, alternating tooltip/control order and printing `uptime` each round.
+
+## Selectable Text selection paint (SEL-S4)
+
+The selection owner's `PaintOp::Text` draws the selection quads first, inside the
+op's content mask, so the glyphs land on top. Other text ops pay one slot compare
+while a selection exists; the owner's slot is looked up once per frame. The drawing
+is a `#[cold]`, out-of-line `TextSelection::paint`, so the replay loop barely grows.
+TextInput and selectable Text share `text::selection_color()`. The colour's alpha is
+multiplied by the op's opacity, so a fading modal or a translucent ancestor fades the
+selection with its text. Inactive windows keep the same colour.
+
+Fragments come from SEL-S2's `selection_rects` (one per row, filled to the leaf's
+right edge across soft wraps and LF). They are cached in the boxed selection in
+leaf-local coordinates, sorted by y. The key is the hit geometry (held as an `Rc`,
+so a new shaping, alignment, line height or scale replaces it), the range, the leaf
+width and the scale. A frame with an unchanged selection does a few compares and two
+binary searches against the clip and draws only the rows that meet it. A select-all
+on a 20,000-row paragraph in a ScrollView draws the visible rows. Scrolling, sticky
+pinning and modal motion move the leaf, not the cached fragments. The computation
+skips hard lines before the range with one addition each and stops at the range end.
+
+Paint and hits share one geometry. A press reads the owner's exact leaf bounds and
+wrap width from the latest recorded text op. It does a linear scan over that
+frame's ops, once per press. Each painted frame then stores the op's leaf bounds and
+hit in the selection for drags. SEL-S3 rebuilt the leaf origin from the snapped
+border box. That is off by a device pixel when an origin crosses zero at a half
+pixel, for example a 0.25pt scroll at 2x. A test covers that case.
+
+Right-to-left text maps logical byte ranges through GPUI's `x_for_index`. A full
+select of a Hebrew and Latin line draws one fragment from the leaf's left edge to
+the line's width. A partial range inside the Hebrew run draws one fragment between
+the two logical x positions, which may not match the visual extent. No panics.
+
+Production sizes: `NodeState` 200 B and `ParagraphState` 192 B, both unchanged;
+`TextSelection` 152 B, up from 96 B (compile-time assertion). Test builds add
+`PaintedLines::selection`, which records each frame's drawn quads and colour.

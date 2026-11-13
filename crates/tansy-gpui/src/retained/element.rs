@@ -208,7 +208,6 @@ impl Element for SurfaceElement {
                     repaint |= renderer.drag_text(
                         event.position,
                         event.pressed_button == Some(MouseButton::Left),
-                        window.text_system(),
                     );
                     surface.arm_tooltip_timer(cx);
                     if repaint {

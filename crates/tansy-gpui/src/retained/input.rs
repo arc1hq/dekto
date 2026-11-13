@@ -16,7 +16,10 @@
 //! A multiline input scrolls vertically through its node's ordinary scroll state, so
 //! wheel routing and indicators are the containers' own; its extent comes from the
 //! text model, and only rows inside the scrolled viewport are shaped and painted.
-use super::{Counters, Renderer, layout, text::Metrics};
+use super::{
+    Counters, Renderer, layout,
+    text::{Metrics, selection_color},
+};
 use crate::{
     overlay::{self, Activity},
     style,
@@ -45,11 +48,6 @@ const MARK_UNDERLINE: f32 = 1.0;
 
 /// Alpha of placeholder text relative to the text colour: the muted placeholder look.
 const PLACEHOLDER_ALPHA: f32 = 0.5;
-
-/// Translucent selection fill, drawn behind the glyphs.
-fn selection_color() -> Hsla {
-    gpui::hsla(0.58, 0.9, 0.55, 0.35)
-}
 
 /// Everything that decides glyph shapes and colours, apart from text and opacity.
 #[derive(Clone, Debug, PartialEq)]
