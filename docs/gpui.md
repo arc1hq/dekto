@@ -2854,3 +2854,24 @@ surface cache test covers orientation replacement, both and reset, compares
 cached publication with a fresh snapshot, and asserts unchanged layout generation
 and zero derived-work counters. These headless checks validate the data supplied
 to the adapter; VoiceOver and Accessibility Inspector acceptance is SEG-6.
+
+## Native Tab entry into declared focus groups (SEG-2)
+
+A View with `focus_group` is one native Tab stop. Entry selects the first eligible
+stop declaring `checked: true` or `selected: true` in forward tree order. Without
+one, Tab enters the first member and Shift+Tab the last; an empty group is skipped,
+or focuses itself when its own `focusable` is true. Hidden subtrees and unfocusable
+members are skipped. Nested groups are individual stops: their selection is resolved
+only when entry reaches them. Tab from any member leaves its outermost group within
+the current blocking scope. There is no remembered member or JS round trip.
+
+`retained/focus.rs` shares one link walk for nodes and group stops, preserving the
+hidden/closed-layer rules. Modal and tab-popover initial focus and pending List-row
+search use the same group entry rule. Menu navigation keeps its existing node walk;
+pointer and accessibility focus can still target individual members. Entry visits
+mounted nodes only, so it cannot find a checked member in an unmounted List row.
+Selection and fallback each scan a group's stops at most once; nested groups are
+resolved only during fallback, keeping entry linear in the mounted subtree size.
+Start normalization walks ancestors once, and leaving a group skips its subtree.
+Tests in `src/tests/focus_group.rs` cover native entry, scope and List integration,
+the unchanged no-group Tab sequence, and visit counts over 1,000 members.

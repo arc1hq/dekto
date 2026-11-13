@@ -278,10 +278,10 @@ impl Renderer {
             let root = tree.get(self.topmost_blocking?)?;
             let mut cursor = root;
             loop {
-                if can_focus(cursor) {
-                    return Some(cursor.id());
+                if let Some(target) = self.stop_target(cursor, false) {
+                    return Some(target);
                 }
-                cursor = next(cursor, root);
+                cursor = next(cursor, root, Walk::Stops);
                 if cursor.id() == root.id() {
                     return None;
                 }
@@ -318,9 +318,9 @@ impl Renderer {
         let start = cursor.id();
         loop {
             cursor = if reverse {
-                previous(cursor, root)
+                previous(cursor, root, Walk::Nodes)
             } else {
-                next(cursor, root)
+                next(cursor, root, Walk::Nodes)
             };
             if cursor.id() != menu && can_focus(cursor) {
                 return Some(cursor.id());
@@ -403,7 +403,7 @@ impl Renderer {
             return true;
         }
         loop {
-            cursor = next(cursor, root);
+            cursor = next(cursor, root, Walk::Nodes);
             if cursor.id() != menu
                 && can_focus(cursor)
                 && super::a11y::navigation_name_matches(tree, cursor, prefix, &mut search)
@@ -432,13 +432,13 @@ impl Renderer {
         if state.declaration.initial_focus != tansy_core::PopoverInitialFocus::Checked {
             return None;
         }
-        let mut cursor = next(root, root);
+        let mut cursor = next(root, root, Walk::Nodes);
         while cursor.id() != menu {
             if can_focus(cursor) && declares_checked(cursor) {
                 debug_assert!(self.eligible(tree, cursor.id()));
                 return Some(cursor.id());
             }
-            cursor = next(cursor, root);
+            cursor = next(cursor, root, Walk::Nodes);
         }
         None
     }
@@ -576,14 +576,37 @@ impl Renderer {
         let Some(root) = tree.get(root_id) else {
             unreachable!("surface root remains registered");
         };
-        let start = start.and_then(|id| tree.get(id)).unwrap_or(root);
+        // A scope that is itself a group has only one Tab stop. Its initial
+        // entry is settled on open; Tab from a member must not walk its members.
+        if is_group(root) {
+            if self.focus.target.is_none() {
+                let target = self.group_entry(root, reverse);
+                self.change_focus(tree, target, true);
+                self.focus.reveal = target;
+            }
+            return;
+        }
+        let mut start = start.and_then(|id| tree.get(id)).unwrap_or(root);
+        let mut ancestor = start;
+        loop {
+            if is_group(ancestor) {
+                start = ancestor;
+            }
+            if ancestor.id() == root.id() {
+                break;
+            }
+            let Some(parent) = ancestor.parent() else {
+                break;
+            };
+            ancestor = parent;
+        }
         let mut cursor = start;
         loop {
             self.focus.visits += 1;
             let following = if reverse {
-                previous(cursor, root)
+                previous(cursor, root, Walk::Stops)
             } else {
-                next(cursor, root)
+                next(cursor, root, Walk::Stops)
             };
             if let Some(traversal) = self.traversal_at_edge(tree, cursor, following, reverse) {
                 self.focus.cancel_reveal();
@@ -592,15 +615,57 @@ impl Renderer {
                 return;
             }
             cursor = following;
-            if can_focus(cursor) {
-                self.change_focus(tree, Some(cursor.id()), true);
-                self.focus.reveal = Some(cursor.id());
+            if cursor.id() == start.id() && is_group(start) && start.id() != root.id() {
+                return;
+            }
+            if let Some(target) = self.stop_target(cursor, reverse) {
+                self.change_focus(tree, Some(target), true);
+                self.focus.reveal = Some(target);
                 return;
             }
             if cursor.id() == start.id() {
                 return;
             }
         }
+    }
+
+    /// Resolves one stop without retaining group state or consulting JS.
+    fn stop_target(&mut self, node: NodeRef<'_>, reverse: bool) -> Option<NodeId> {
+        if is_group(node) {
+            self.group_entry(node, reverse)
+        } else {
+            can_focus(node).then_some(node.id())
+        }
+    }
+
+    fn group_entry(&mut self, root: NodeRef<'_>, reverse: bool) -> Option<NodeId> {
+        // Selection always uses forward order, including on Shift+Tab. Nested
+        // selections matter only if fallback actually enters that nested group.
+        let mut cursor = next(root, root, Walk::Stops);
+        while cursor.id() != root.id() {
+            self.focus.visits += 1;
+            if can_focus(cursor) && declares_selection(cursor) {
+                return Some(cursor.id());
+            }
+            cursor = next(cursor, root, Walk::Stops);
+        }
+        cursor = if reverse {
+            previous(root, root, Walk::Stops)
+        } else {
+            next(root, root, Walk::Stops)
+        };
+        while cursor.id() != root.id() {
+            self.focus.visits += 1;
+            if let Some(target) = self.stop_target(cursor, reverse) {
+                return Some(target);
+            }
+            cursor = if reverse {
+                previous(cursor, root, Walk::Stops)
+            } else {
+                next(cursor, root, Walk::Stops)
+            };
+        }
+        can_focus(root).then_some(root.id())
     }
 
     fn finish_traversal(&mut self, tree: &Tree) {
@@ -626,11 +691,11 @@ impl Renderer {
         let mut cursor = row;
         let mut target = None;
         loop {
-            if can_focus(cursor) {
-                target = Some(cursor.id());
+            if let Some(destination) = self.stop_target(cursor, traversal.reverse) {
+                target = Some(destination);
                 break;
             }
-            let following = next(cursor, row);
+            let following = next(cursor, row, Walk::Stops);
             if following.id() == row.id() || !descendant_of(following, row.id()) {
                 break;
             }
@@ -955,8 +1020,33 @@ impl Renderer {
     }
 }
 
-fn next<'tree>(mut node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree> {
-    if !props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
+/// Menus visit every node; Tab treats a declared group as one stop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    Nodes,
+    Stops,
+}
+
+fn is_group(node: NodeRef<'_>) -> bool {
+    props(node).is_some_and(|props| {
+        props.focus_group.is_some() && !props.hidden && !super::layer_closed(props)
+    })
+}
+
+fn descends(node: NodeRef<'_>, root: NodeRef<'_>, walk: Walk) -> bool {
+    !props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
+        && (walk == Walk::Nodes || node.id() == root.id() || !is_group(node))
+}
+
+fn declares_selection(node: NodeRef<'_>) -> bool {
+    declares_checked(node)
+        || props(node)
+            .and_then(|props| props.accessibility.as_deref())
+            .is_some_and(|declared| declared.state.selected == Some(true))
+}
+
+fn next<'tree>(mut node: NodeRef<'tree>, root: NodeRef<'tree>, walk: Walk) -> NodeRef<'tree> {
+    if descends(node, root, walk)
         && let Some(child) = node.children().next()
     {
         return child;
@@ -975,7 +1065,7 @@ fn next<'tree>(mut node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree>
     }
 }
 
-fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree> {
+fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>, walk: Walk) -> NodeRef<'tree> {
     let mut cursor = if node.id() == root.id() {
         root
     } else if let Some(sibling) = node.previous_sibling() {
@@ -983,7 +1073,7 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>) -> NodeRef<'tree>
     } else {
         return node.parent().unwrap_or(root);
     };
-    while !props(cursor).is_some_and(|props| props.hidden || super::layer_closed(props)) {
+    while descends(cursor, root, walk) {
         let Some(child) = cursor.children().next_back() else {
             break;
         };
@@ -1021,3 +1111,7 @@ pub(super) fn descendant_of(mut node: NodeRef<'_>, ancestor: NodeId) -> bool {
 #[cfg(test)]
 #[path = "../tests/menu_checked.rs"]
 mod menu_checked_tests;
+
+#[cfg(test)]
+#[path = "../tests/focus_group.rs"]
+mod focus_group_tests;
