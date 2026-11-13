@@ -325,6 +325,91 @@ fn heap_returns_to_baseline_after_each_mount_update_unmount_cycle() -> TestResul
     }
     native_list_memory()?;
     accessibility_memory()?;
+    tooltip_frames()?;
+    Ok(())
+}
+
+/// Allocations of each of `frames` redraws, skipping none: the profiler histograms are
+/// read before and after so a load-dependent histogram growth is reported, not hidden.
+fn frame_allocations(window: &mut Headless, frames: usize) -> (Vec<usize>, bool) {
+    let before = window.read_window(profiler_bins);
+    let mut counts = Vec::with_capacity(frames);
+    for _ in 0..frames {
+        let allocations = ALLOCATOR.stats().allocations;
+        window.render_pass();
+        counts.push(ALLOCATOR.stats().allocations - allocations);
+    }
+    (counts, window.read_window(profiler_bins) != before)
+}
+
+/// Frames that keep a tooltip shown, after the first, allocate exactly what the same
+/// frames allocated with the pointer resting on its owner before it showed: the box
+/// reuses its shaped lines and the frame's scratch buffers.
+fn tooltip_frames() -> TestResult {
+    const FRAMES: usize = 64;
+    let mut window = Headless::new()?;
+    let owner = NodeId::new(65_536)?;
+    let root = window.root();
+    let text = "Bold (⌘B): makes the selection bold";
+    commit(
+        &mut window,
+        Batch {
+            version: PROTOCOL_VERSION,
+            ops: vec![
+                Op::Create {
+                    id: owner,
+                    kind: tansy_core::Kind::View(tansy_core::Props {
+                        style: tansy_core::Style {
+                            width: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                                200.0,
+                            )?)),
+                            height: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                                100.0,
+                            )?)),
+                            ..tansy_core::Style::default()
+                        }
+                        .into(),
+                        accessibility: Some(Box::new(tansy_core::Accessibility {
+                            tooltip: tansy_core::AccessibilityText::new(text.to_owned())?,
+                            ..tansy_core::Accessibility::default()
+                        })),
+                        ..tansy_core::Props::default()
+                    }),
+                },
+                Op::Append {
+                    parent: root,
+                    child: owner,
+                },
+            ],
+        },
+    )?;
+    window.move_pointer((20.0, 20.0));
+    for _ in 0..8 {
+        window.render_pass();
+    }
+    let (resting, resting_profiler) = frame_allocations(&mut window, FRAMES);
+    window.advance_clock(500);
+    if window.tooltip().map(|(shown, _)| shown) != Some(owner) {
+        return Err("the tooltip did not show".into());
+    }
+    window.render_pass();
+    let (shown, shown_profiler) = frame_allocations(&mut window, FRAMES);
+    eprintln!(
+        "tooltip: allocations per frame resting {resting:?} (profiler grew: \
+         {resting_profiler}), shown {shown:?} (profiler grew: {shown_profiler})"
+    );
+    let baseline = resting.iter().copied().min().unwrap_or(0);
+    // The profiler's histograms grow on load-dependent new maxima; only a frame that
+    // grew one may exceed the baseline, and only when the profiler reports growth.
+    let over = shown.iter().filter(|&&count| count > baseline).count();
+    assert!(
+        over == 0 || shown_profiler,
+        "{over} shown frames allocated more than the resting frames' {baseline}"
+    );
+    assert!(
+        shown.iter().filter(|&&count| count == baseline).count() >= FRAMES - 2,
+        "shown frames allocate {shown:?}, resting frames {resting:?}"
+    );
     Ok(())
 }
 

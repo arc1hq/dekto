@@ -538,11 +538,7 @@ impl Renderer {
             .iter()
             .any(|change| change.tooltip && self.interaction.hovered.contains(change.id));
         if tooltip_changed {
-            let old_owner = self.interaction.tooltip_owner;
-            self.resolve_tooltip_owner(tree);
-            if old_owner != self.interaction.tooltip_owner {
-                self.hide_tooltip(false);
-            }
+            self.retarget_tooltip(tree);
         }
         if self
             .interaction
@@ -591,6 +587,27 @@ impl Renderer {
         self.settle(tree, &pending, &mut effect);
     }
 
+    /// Follows a tooltip text change on the hovered chain: a new owner hides the box,
+    /// the same owner keeps it shown and marks its shaping stale. Cold and out of line,
+    /// and it only sets a flag: dropping the memo here put its drop glue on the commit
+    /// path, which measured 20k-row list insert and remove frames 4-15% slower
+    /// (TIP-T3R2). The next frame's paint drops and replaces the stale memo.
+    #[cold]
+    #[inline(never)]
+    fn retarget_tooltip(&mut self, tree: &Tree) {
+        let old_owner = self.interaction.tooltip_owner;
+        self.resolve_tooltip_owner(tree);
+        if old_owner != self.interaction.tooltip_owner {
+            self.hide_tooltip(false);
+        } else if let Some(Tooltip {
+            phase: Some(TooltipPhase::Shown { stale_shape, .. }),
+            ..
+        }) = self.tooltip.as_deref_mut()
+        {
+            *stale_shape = true;
+        }
+    }
+
     /// Whether `id` is live, attached under this surface's root and has no hidden
     /// ancestor, itself included.
     pub(super) fn shown(&self, tree: &Tree, id: NodeId) -> bool {
@@ -631,7 +648,61 @@ pub(super) struct Tooltip {
 
 enum TooltipPhase {
     Pending(std::time::Instant),
-    Shown { point: Point<Pixels> },
+    /// The memo lives in the phase so that every way out of `Shown` drops it: a
+    /// shaping is only ever reused for the same uninterrupted showing.
+    Shown {
+        point: Point<Pixels>,
+        shaped: Memo,
+        /// Set by a commit that changed the owner's text while shown. A freed text
+        /// allocation can be reused at the same address, so a stale memo is never
+        /// reused, whatever its key.
+        stale_shape: bool,
+    },
+}
+
+/// The shown tooltip's shaping, absent until its first frame draws it.
+type Memo = Option<Box<super::tooltip::Shaped>>;
+
+/// The shown tooltip, as the end-of-frame paint reads and updates it.
+pub(super) struct ShownTooltip<'tooltip> {
+    pub(super) owner: NodeId,
+    /// The frozen pointer point the box is placed from.
+    pub(super) point: Point<Pixels>,
+    pub(super) shaped: &'tooltip mut Memo,
+    /// Whether `shaped` must be replaced even if its key matches; the paint that
+    /// replaces it clears this.
+    pub(super) stale_shape: &'tooltip mut bool,
+}
+
+impl Tooltip {
+    /// The shown owner, frozen point and shaping memo, for the end-of-frame paint.
+    pub(super) fn shown_mut(&mut self) -> Option<ShownTooltip<'_>> {
+        match (&mut self.phase, self.owner) {
+            (
+                Some(TooltipPhase::Shown {
+                    point,
+                    shaped,
+                    stale_shape,
+                }),
+                Some(owner),
+            ) => Some(ShownTooltip {
+                owner,
+                point: *point,
+                shaped,
+                stale_shape,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The memo of the shown tooltip, for tests that check what the frame drew.
+    #[cfg(test)]
+    pub(super) fn shown_shape(&self) -> Option<&super::tooltip::Shaped> {
+        match &self.phase {
+            Some(TooltipPhase::Shown { shaped, .. }) => shaped.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
@@ -730,7 +801,11 @@ impl Renderer {
         }
         if owner.is_some() && tooltip.phase.is_none() {
             tooltip.phase = Some(if tooltip.warm_until.is_some_and(|until| now < until) {
-                TooltipPhase::Shown { point }
+                TooltipPhase::Shown {
+                    point,
+                    shaped: None,
+                    stale_shape: false,
+                }
             } else {
                 TooltipPhase::Pending(now + TOOLTIP_DELAY)
             });
@@ -760,14 +835,18 @@ impl Renderer {
             && !self.focus.inactive
             && let Some(point) = self.interaction.pointer
         {
-            tooltip.phase = Some(TooltipPhase::Shown { point });
+            tooltip.phase = Some(TooltipPhase::Shown {
+                point,
+                shaped: None,
+                stale_shape: false,
+            });
         }
     }
 
-    /// The shown owner and frozen pointer point, for the subsequent native paint stage.
+    /// The shown owner and frozen pointer point the box is placed from.
     pub(crate) fn shown_tooltip(&self) -> Option<(NodeId, Point<Pixels>)> {
         let tooltip = self.tooltip.as_ref()?;
-        if let Some(TooltipPhase::Shown { point }) = tooltip.phase {
+        if let Some(TooltipPhase::Shown { point, .. }) = tooltip.phase {
             tooltip.owner.map(|owner| (owner, point))
         } else {
             None

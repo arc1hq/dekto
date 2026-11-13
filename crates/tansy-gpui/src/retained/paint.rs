@@ -351,6 +351,9 @@ impl Renderer {
             ..
         } = self;
         emit(nodes, counters, paint, window.scale_factor(), window, cx);
+        // Not a paint op, so `emit` stays the same code for every frame (see
+        // `tooltip.rs`); after it, so the box covers every root child and layer.
+        self.paint_tooltip(tree, bounds, &text, window, cx);
         for id in self.animation.end_frame() {
             if let Some(slot) = self.nodes.slot(id) {
                 self.queue_restyle(slot);

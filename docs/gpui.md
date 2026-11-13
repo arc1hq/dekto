@@ -2590,3 +2590,56 @@ No sampling occurs in rendering, layout or paint, and native layout is never del
 currently retains only its latest native sample; live JS environment delivery awaits
 the separate engine lane. Startup already uses the actual captured snapshot. Legacy
 `run` keeps its ready callback signature and discards the initial snapshot there.
+
+## Tooltip shaping, placement and paint (TIP-T3)
+
+The shown tooltip draws one box: 12 pt default-family text in near-black, padding
+4 pt vertical and 8 pt horizontal, a 97% white background, a 1 pt 75% grey border
+and radius 4, with no shadow. Its size is the shaped text plus padding, rounded up to
+device pixels and clamped to the window. Text that still overflows is clipped to
+the box.
+
+Shaping uses `WindowTextSystem::shape_text` at wrap width 300 pt with `line_clamp`
+20. At the pin, `line_clamp` limits only wrap boundaries within each hard line
+(`text_system.rs` `shape_text`, `line_layout.rs` `compute_wrap_boundaries`). Every
+`\n`-separated line is still shaped and returned, so a 4,000-newline tooltip
+produced 4,001 lines. The drawn copy therefore ends before the 20th `\n`, and only
+the lines that start within the first 20 rows are kept. The box is at most 20 rows
+tall. Accessibility still publishes the full text.
+
+The memo is held in the `Shown` phase of the surface's tooltip state, so every way out
+of `Shown` drops it. It is keyed by owner, the text allocation's address and length,
+and the display scale. A commit that changes a hovered tooltip while the owner stays
+the same marks it stale, because a freed allocation can come back at the same
+address; the next frame treats a stale memo as a miss and replaces it. The commit
+only sets that flag: dropping the memo there put its drop glue on the commit path,
+which measured 20k-row list insert and remove frames 4–15% slower (TIP-T3R2). A shown tooltip is shaped once per showing, once more per text change, and
+once more per scale change. A shaping failure stores an empty memo: nothing is drawn,
+and it is not retried while the same tooltip stays shown.
+
+Placement goes through `popover::place`, the arithmetic behind popover `placed`
+(MENU-S2/S7b), so the two cannot drift. The anchor is a zero-size rect at the
+frozen show point, with side bottom, align start and offset 18 pt. The box flips above
+on strictly less overflow, snaps right/bottom then left/top, and goes to the window's
+top-left when it fills the window. Its origin rounds to device pixels. A
+zero-area box (a zero-size window) draws nothing.
+
+`Renderer::paint` calls `paint_tooltip` right after `emit` returns, once `rehover`
+has settled ownership. It draws the box quad and then the lines straight from the
+memo; the tooltip is not a `PaintOp`, and `emit` and the op list are the same code
+whether or not a tooltip is shown. Two op encodings were measured and rejected. An op
+holding an `Rc` of the lines gave every `PaintOp` drop glue, which made quiet 5k/20k
+sibling frames about 7% slower. A plain `Copy` op plus an extra `emit` parameter
+still made frames that repaint text about 11% slower, in shapes with no tooltip.
+The box and lines are drawn after every root child and layer, under the window's
+content mask (the text also under the box), and never under a node clip. No hit region is recorded: a point inside the box hits
+what is below. A frame with no tooltip state costs one `Option` test. Frames that
+keep a tooltip shown allocate exactly what the same frames allocated before it
+showed (memory.rs). The `tooltip_timing` example reports the §6 rows: a
+quiet frame over a 10k windowed List, resting versus shown, and cold shows of 40-byte,
+4,096-byte and 4,000-newline tooltips. It also reports raw `shape_text` cost for
+the newline string with only `line_clamp` versus truncated, with the test shaper
+and with platform text.
+It is a binary of its own: compiled into `render_timing`, these shapes made that
+binary's 5k `app` `text_width_update` row bimodal from run to run (0.76 ms in some
+rounds, 0.85–0.89 ms in others) over the same library.

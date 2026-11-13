@@ -46,6 +46,10 @@ stats_alloc.workspace = true
 name = "render_timing"
 required-features = ["test-support"]
 
+[[example]]
+name = "tooltip_timing"
+required-features = ["test-support"]
+
 [[test]]
 name = "memory"
 required-features = ["test-support"]

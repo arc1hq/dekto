@@ -44,6 +44,7 @@ mod scroll;
 mod selection;
 mod slider;
 mod text;
+mod tooltip;
 
 #[cfg(test)]
 mod tests;

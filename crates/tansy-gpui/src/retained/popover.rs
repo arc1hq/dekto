@@ -260,10 +260,42 @@ pub(super) fn placed(
     extent: Size<Pixels>,
     window: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
-    use tansy_core::{PopoverAlign, PopoverSide};
-    let offset = px(declaration.offset.get() as f32);
-    let vertical = matches!(declaration.side, PopoverSide::Top | PopoverSide::Bottom);
-    let align = |start, available, length| match declaration.align {
+    place(
+        Preferred {
+            side: declaration.side,
+            align: declaration.align,
+            offset: px(declaration.offset.get() as f32),
+        },
+        anchor,
+        extent,
+        window,
+    )
+}
+
+/// Which side of its anchor a placed box prefers, how it aligns there, and its gap.
+#[derive(Clone, Copy)]
+pub(super) struct Preferred {
+    pub(super) side: PopoverSide,
+    pub(super) align: tansy_core::PopoverAlign,
+    pub(super) offset: Pixels,
+}
+
+/// The arithmetic of [`placed`] for any box: popover layers and the native tooltip
+/// share it, so the two cannot drift. Not rounded to device pixels.
+pub(super) fn place(
+    preferred: Preferred,
+    anchor: Bounds<Pixels>,
+    extent: Size<Pixels>,
+    window: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    use tansy_core::PopoverAlign;
+    let Preferred {
+        side,
+        align: alignment,
+        offset,
+    } = preferred;
+    let vertical = matches!(side, PopoverSide::Top | PopoverSide::Bottom);
+    let align = |start, available, length| match alignment {
         PopoverAlign::Start => start,
         PopoverAlign::Center => start + (available - length) / 2.0,
         PopoverAlign::End => start + available - length,
@@ -273,13 +305,13 @@ pub(super) fn placed(
     } else {
         align(anchor.top(), anchor.size.height, extent.height)
     };
-    let origin = |side| match side {
+    let origin = |towards| match towards {
         PopoverSide::Top => point(cross, anchor.top() - extent.height - offset),
         PopoverSide::Bottom => point(cross, anchor.bottom() + offset),
         PopoverSide::Left => point(anchor.left() - extent.width - offset, cross),
         PopoverSide::Right => point(anchor.right() + offset, cross),
     };
-    let opposite = match declaration.side {
+    let opposite = match side {
         PopoverSide::Top => PopoverSide::Bottom,
         PopoverSide::Bottom => PopoverSide::Top,
         PopoverSide::Left => PopoverSide::Right,
@@ -295,7 +327,7 @@ pub(super) fn placed(
         }
     };
     let mut desired = Bounds {
-        origin: origin(declaration.side),
+        origin: origin(side),
         size: extent,
     };
     let flipped = Bounds {
