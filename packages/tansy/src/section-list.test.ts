@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { IndexedList, List } from "./list.js";
+import { isValidElement, type ReactNode } from "react";
+import {
+  IndexedList as PublicIndexedList,
+  List as PublicList,
+  renderIndexedList,
+  type ListProps,
+} from "./list.js";
 import { diffRows } from "./list-diff.js";
 import type { Batch, Op } from "./protocol.js";
 import {
@@ -9,6 +15,20 @@ import {
   sectionSource,
 } from "./section-list.js";
 import { expectGolden, runtime } from "./section-list.test-helper.js";
+
+function declaration(boundary: ReactNode): ReactNode {
+  if (!isValidElement<Parameters<typeof renderIndexedList>[0]>(boundary))
+    throw new Error("Missing boundary");
+  return renderIndexedList(boundary.props);
+}
+function List<T>(props: ListProps<T>): ReactNode {
+  return declaration(PublicList(props));
+}
+function IndexedList<T>(
+  props: Parameters<typeof PublicIndexedList<T>>[0],
+): ReactNode {
+  return declaration(PublicIndexedList(props));
+}
 
 const sections = [
   { key: "a", data: ["x", "y"] },

@@ -3,10 +3,17 @@ import {
   createElement,
   Fragment,
   type ReactNode,
+  type Ref,
   useMemo,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { IndexedList, type ListProps, type ListSizing } from "./list.js";
+import {
+  IndexedList,
+  type ListProps,
+  type ListSizing,
+  type SectionListHandle,
+  type ScrollLocation,
+} from "./list.js";
 import type { RowReader, RowSource } from "./list-diff.js";
 import type { ListRowMetadata } from "./protocol.js";
 
@@ -47,6 +54,7 @@ export interface SectionSeparatorProps<T> {
  */
 export type SectionListProps<T> = Omit<
   ListProps<T>,
+  | "ref"
   | "data"
   | "renderItem"
   | "getItemAccessibility"
@@ -55,6 +63,7 @@ export type SectionListProps<T> = Omit<
   | "estimatedItemExtent"
 > &
   ListSizing & {
+    ref?: Ref<SectionListHandle>;
     sections: readonly Section<T>[];
     renderItem: (info: SectionItemInfo<T>) => ReactNode;
     renderSectionHeader?: (info: { section: Section<T> }) => ReactNode;
@@ -311,6 +320,7 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
     ...props,
     source,
     rowMetadata,
+    locationToIndex: (location) => sectionLocation(index, location),
     getItemAccessibility: (row) =>
       row.kind === "header"
         ? { accessibilityRole: "header" }
@@ -361,4 +371,32 @@ function itemInfo<T>(row: SectionRow<T>): SectionItemInfo<T> {
     index: row.index,
     section: row.section,
   };
+}
+
+/** Resolves a validated section/data coordinate in O(1) after section indexing. */
+export function sectionLocation<T>(
+  index: SectionIndex<T>,
+  { sectionIndex, itemIndex = 0 }: ScrollLocation,
+): number {
+  if (
+    !Number.isSafeInteger(sectionIndex) ||
+    sectionIndex < 0 ||
+    !Number.isSafeInteger(itemIndex) ||
+    itemIndex < 0
+  )
+    throw new TypeError(
+      "sectionIndex and itemIndex must be non-negative safe integers",
+    );
+  const section = index.sections[sectionIndex];
+  if (section === undefined) throw new RangeError("sectionIndex out of range");
+  const start = index.start(sectionIndex);
+  if (
+    section.data.length === 0 &&
+    itemIndex === 0 &&
+    index.end(sectionIndex) > start
+  )
+    return start;
+  if (itemIndex >= section.data.length)
+    throw new RangeError("itemIndex out of range");
+  return start + Number(index.separator) + Number(index.header) + itemIndex;
 }

@@ -42,6 +42,8 @@ import {
 interface ListCommonProps<T> {
   /** Imperative native scroll methods; do not call them during render. */
   ref?: Ref<ListHandle>;
+  /** Initial logical row; consumed at the first commit with rows, once per mount. */
+  initialScrollIndex?: number | undefined;
   /** Mount only the requested reservoir of rows. Changing mode remounts the list. */
   windowed?: boolean;
   /**
@@ -83,6 +85,7 @@ type IndexedListProps<T> = Omit<
   "data" | "keyExtractor" | "stickyHeaderIndices"
 > &
   ListSizing & {
+    locationToIndex?: (location: ScrollLocation) => number;
     source: RowSource<T>;
     rowMetadata?: ListRowMetadata[];
     arrayKeyExtractor?: (item: T, index: number) => string;
@@ -150,19 +153,19 @@ export function IndexedList<T>(props: IndexedListProps<T>): ReactNode {
       : props.initialNumToRender;
   if (!Number.isInteger(initial) || initial < 0)
     throw new TypeError("initialNumToRender must be an integer at least 0");
-  if (props.ref !== undefined) return createElement(ScrollableList<T>, props);
-  return renderIndexedList(props);
+  if (props.windowed && props.source.count > MAX_LIST_COUNT)
+    throw new TypeError(
+      `windowed List data must contain at most ${MAX_LIST_COUNT} rows`,
+    );
+  return createElement(ScrollableList<T>, props);
 }
 
-function renderIndexedList<T>(
+/** Internal pure declaration renderer; callers must validate through IndexedList first. */
+export function renderIndexedList<T>(
   props: IndexedListProps<T>,
   mailbox?: ListScrollMailbox,
 ): ReactNode {
   if (props.windowed) {
-    if (props.source.count > MAX_LIST_COUNT)
-      throw new TypeError(
-        `windowed List data must contain at most ${MAX_LIST_COUNT} rows`,
-      );
     // The component boundary makes a mode switch a fresh native list and reservoir.
     return createElement(WindowedList<T>, { ...props, scrollMailbox: mailbox });
   }
@@ -321,8 +324,8 @@ function WindowedList<T>(
   // may exceed MAX_REQUEST_ROWS, as the app asked. After that, mapWindow never lets an
   // edit grow the window past the larger of its current length and that cap.
   const initialWindow = (count: number): ListWindow => ({
-    start: 0,
-    end: Math.min(count, initialNumToRender),
+    start: count === 0 ? 0 : (props.initialScrollIndex ?? 0),
+    end: Math.min(count, (props.initialScrollIndex ?? 0) + initialNumToRender),
     focus: null,
   });
   const [requested, setRequested] = useState(() => ({
@@ -429,29 +432,86 @@ function rejectAnimation(animated: false | undefined): void {
     throw new TypeError("animated scrolling is not supported");
 }
 
-// Keep hooks behind a component boundary: List's declaration-only path is also
-// used directly by schema tests and callers without an imperative ref.
-function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
-  const mailbox = useRef<ListScrollMailbox>({
-    binding: null,
+/** Section-local target; itemIndex is a data index, unlike React Native's header index. */
+export interface ScrollLocation {
+  sectionIndex: number;
+  itemIndex?: number;
+  viewPosition?: number;
+  viewOffset?: number;
+  animated?: false;
+}
+
+/** SectionList adds section-local scrolling to the flattened List methods. */
+export interface SectionListHandle extends ListHandle {
+  /** Targets a data item, or the first decoration of an empty section. */
+  scrollToLocation(params: ScrollLocation): void;
+}
+
+interface ScrollMailbox extends ListScrollMailbox {
+  queueCommitted(command: ListScrollRequest): void;
+}
+
+function createScrollMailbox(): ScrollMailbox {
+  let binding: ListScrollMailbox["binding"] = null;
+  let deferred: ListScrollRequest | null = null;
+  return {
     command: null,
     dispatch: null,
-  }).current;
-  const count = useRef(props.source.count);
-  count.current = props.source.count;
+    get binding() {
+      return binding;
+    },
+    set binding(next) {
+      binding = next;
+      // A descendant insertion effect may precede ancestor placement. The emitter
+      // installs this binding during create, still before this commit's flush.
+      if (next !== null && deferred !== null) {
+        next.queue(deferred);
+        deferred = null;
+      }
+    },
+    queueCommitted(command) {
+      if (binding === null) deferred = command;
+      else binding.queue(command);
+    },
+  };
+}
+
+// This boundary is unconditional so ref and initial-index edits preserve native identity.
+function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
+  const [mailbox] = useState(createScrollMailbox);
+  const initialConsumed = useRef(false);
+  const location = useRef<ScrollLocation | null>(null);
+  const latest = useRef(props);
+  latest.current = props;
+  const initialIndex = props.initialScrollIndex;
+  if (
+    initialIndex !== undefined &&
+    (!Number.isSafeInteger(initialIndex) || initialIndex < 0)
+  )
+    throw new TypeError(
+      "initialScrollIndex must be a non-negative safe integer",
+    );
+  if (
+    !initialConsumed.current &&
+    initialIndex !== undefined &&
+    props.source.count > 0 &&
+    initialIndex >= props.source.count
+  )
+    throw new RangeError("initialScrollIndex out of range");
   useImperativeHandle(props.ref, () => {
     const queue = (command: ListScrollRequest) => {
+      location.current = null;
       mailbox.command = command;
       mailbox.dispatch?.();
     };
-    return {
+    const handle: SectionListHandle = {
       scrollToIndex({ index, viewPosition = 0, viewOffset = 0, animated }) {
         if (mailbox.binding === null) return;
         if (!Number.isSafeInteger(index) || index < 0)
           throw new TypeError("index must be a non-negative safe integer");
-        if (index >= count.current)
+        if (index >= latest.current.source.count)
           throw new RangeError(
-            `scrollToIndex out of range: requested index ${index} but maximum is ${count.current - 1}`,
+            `scrollToIndex out of range: requested index ${index} but maximum is ${latest.current.source.count - 1}`,
           );
         if (
           !Number.isFinite(viewPosition) ||
@@ -467,6 +527,14 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
         rejectAnimation(animated);
         queue({ index, view_position: viewPosition, view_offset: viewOffset });
       },
+      scrollToLocation(params) {
+        if (mailbox.binding === null) return;
+        const resolve = latest.current.locationToIndex;
+        if (resolve === undefined)
+          throw new TypeError("scrollToLocation requires SectionList");
+        handle.scrollToIndex({ ...params, index: resolve(params) });
+        location.current = { ...params };
+      },
       scrollToOffset({ offset, animated }) {
         if (mailbox.binding === null) return;
         if (!Number.isFinite(offset) || offset < 0 || offset > 2 ** 50)
@@ -480,26 +548,62 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
         queue({ end: true });
       },
     };
+    return handle;
   }, [mailbox]);
   return createElement(
     Fragment,
     null,
-    renderIndexedList(props, mailbox),
-    createElement(ScrollCommands, { mailbox, count: props.source.count }),
+    renderIndexedList(
+      {
+        ...props,
+        initialScrollIndex: initialConsumed.current ? undefined : initialIndex,
+      },
+      mailbox,
+    ),
+    createElement(ScrollCommands, {
+      mailbox,
+      count: props.source.count,
+      initial: () => {
+        if (initialConsumed.current || props.source.count === 0) return null;
+        initialConsumed.current = true;
+        return initialIndex === undefined
+          ? null
+          : { index: initialIndex, view_position: 0, view_offset: 0 };
+      },
+      resolve: (command: ListScrollRequest) => {
+        const target = location.current;
+        location.current = null;
+        if (target === null || !("index" in command)) return command;
+        try {
+          return {
+            ...command,
+            index: props.locationToIndex?.(target) ?? props.source.count,
+          };
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error;
+          return { ...command, index: props.source.count };
+        }
+      },
+    }),
   );
 }
 
 function ScrollCommands({
   mailbox,
   count,
+  initial,
+  resolve,
 }: {
-  mailbox: ListScrollMailbox;
+  initial: () => ListScrollRequest | null;
+  resolve: (command: ListScrollRequest) => ListScrollRequest;
+  mailbox: ScrollMailbox;
   count: number;
 }): ReactNode {
   const [, dispatch] = useReducer((value: number) => value + 1, 0);
   useInsertionEffect(() => {
     mailbox.dispatch = dispatch;
-    const command = mailbox.command;
+    const first = initial();
+    const command = mailbox.command === null ? first : resolve(mailbox.command);
     mailbox.command = null;
     if (command !== null) {
       if ("index" in command && command.index >= count) {
@@ -507,7 +611,7 @@ function ScrollCommands({
           console.error(
             `scrollToIndex dropped: index ${command.index}, count ${count}`,
           );
-      } else mailbox.binding?.queue(command);
+      } else mailbox.queueCommitted(command);
     }
   });
   useInsertionEffect(

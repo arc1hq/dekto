@@ -175,6 +175,206 @@
         {
           "op": "destroy",
           "id": 65536
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "view": {
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40,
+                "windowed": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "raw": "b"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "append",
+          "parent": 65547,
+          "child": 65548
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65546
+        },
+        {
+          "op": "list_rows",
+          "id": 65546,
+          "revision": 1,
+          "count": 2,
+          "mounted": [
+            {
+              "start": 1,
+              "count": 1
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 2
+            }
+          ]
+        },
+        {
+          "op": "scroll_list",
+          "id": 65546,
+          "index": 1,
+          "view_position": 0,
+          "view_offset": 0
+        }
+      ]
+    },
+    {
+      "version": 29,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65546
+        },
+        {
+          "op": "destroy",
+          "id": 65546
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "view": {
+              "list": {
+                "axis": "vertical",
+                "item_extent": 40,
+                "windowed": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65550
+        },
+        {
+          "op": "list_rows",
+          "id": 65550,
+          "revision": 0,
+          "count": 0,
+          "mounted": []
+        }
+      ]
+    },
+    {
+      "version": 29,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "raw": "b"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
+        },
+        {
+          "op": "append",
+          "parent": 65551,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65550,
+          "child": 65551
+        },
+        {
+          "op": "list_rows",
+          "id": 65550,
+          "revision": 1,
+          "count": 2,
+          "mounted": [
+            {
+              "start": 1,
+              "count": 1
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 2
+            }
+          ]
+        },
+        {
+          "op": "scroll_list",
+          "id": 65550,
+          "index": 1,
+          "view_position": 0,
+          "view_offset": 0
+        }
+      ]
+    },
+    {
+      "version": 29,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65550
+        },
+        {
+          "op": "destroy",
+          "id": 65550
         }
       ]
     }

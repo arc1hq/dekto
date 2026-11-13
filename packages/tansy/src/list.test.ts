@@ -3,12 +3,21 @@ import { Children, isValidElement, type ReactNode } from "react";
 import { expect, test } from "vitest";
 import {
   governingStickyRow,
-  List,
+  List as PublicList,
+  type ListProps,
+  renderIndexedList,
   listWindowRuns,
   requestedListWindow,
   stickyBoundaries,
 } from "./list.js";
 import type { ListRowMetadata } from "./protocol.js";
+
+function List<T>(props: ListProps<T>): ReactNode {
+  const boundary = PublicList(props);
+  if (!isValidElement<Parameters<typeof renderIndexedList<T>>[0]>(boundary))
+    throw new Error("Missing List boundary");
+  return renderIndexedList(boundary.props);
+}
 
 const props = {
   data: ["a", "b"],

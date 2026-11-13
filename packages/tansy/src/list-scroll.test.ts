@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
 import type { Host } from "./host.js";
-import type { ListHandle } from "./list.js";
+import type { SectionListHandle as ListHandle } from "./list.js";
 import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 
@@ -23,10 +23,10 @@ const compiled = await build({
       }
       globalThis.api={
         show(data=['a','b'],options={}) {
-          const {section,mode='visible',effect,...rest}=options;
+          const {section,sections,header=true,footer=false,separator=false,mode='visible',effect,...rest}=options;
           const props={ref,keyExtractor:String,renderItem,itemExtent:40,...rest};
           root.render(h(Activity,{mode},section
-            ? h(SectionList,{...props,sections:[{key:'section',data}],renderSectionHeader:()=>null})
+            ? h(SectionList,{...props,sections:sections ?? [{key:'section',data}],...(header ? {renderSectionHeader:()=>null}:{}),...(footer ? {renderSectionFooter:()=>null}:{}),...(separator ? {SectionSeparatorComponent:()=>null}:{})})
             : h(List,{...props,data}), h(Effects,{effect})));
         },
         call(method,params){(ref.current ?? saved)[method](params)},
@@ -138,6 +138,31 @@ test("scroll-only commit is one op, unchanged render sends nothing (golden)", ()
   expect(result.batches[3]?.ops).toEqual([
     { op: "scroll_list", id: 65536, offset: 100 },
   ]);
+  result.show(["a", "b"], {
+    key: "initial",
+    initialScrollIndex: 1,
+    windowed: true,
+  });
+  result.drain();
+  expect(result.batches.at(-1)?.ops.at(-1)).toMatchObject({
+    op: "scroll_list",
+    index: 1,
+  });
+  result.show([], { key: "load", initialScrollIndex: 1, windowed: true });
+  result.drain();
+  expect(result.batches.at(-1)?.ops.some((op) => op.op === "scroll_list")).toBe(
+    false,
+  );
+  result.show(["a", "b"], {
+    key: "load",
+    initialScrollIndex: 1,
+    windowed: true,
+  });
+  result.drain();
+  expect(result.batches.at(-1)?.ops.at(-1)).toMatchObject({
+    op: "scroll_list",
+    index: 1,
+  });
   result.save();
   result.unmount();
   result.drain();
@@ -385,4 +410,333 @@ test("accepts inclusive numeric bounds, false animation and ignores extra keys",
     result.drain();
   }
   expect(result.errors).toEqual([]);
+});
+
+for (const windowed of [false, true]) {
+  test(`ref and initial-index toggles preserve the mounted list (${windowed})`, () => {
+    const result = mounted({ windowed, ref: undefined });
+    result.show(undefined, { windowed, initialScrollIndex: 1 });
+    result.drain();
+    expect(result.current()).not.toBeNull();
+    result.call("scrollToEnd");
+    result.drain();
+    result.show(undefined, { windowed, ref: undefined });
+    result.drain();
+    result.show(undefined, { windowed, initialScrollIndex: 999 });
+    result.drain();
+    expect(result.batches.slice(1).flatMap((batch) => batch.ops)).toEqual([
+      { op: "scroll_list", id: 65536, end: true },
+    ]);
+  });
+  for (const section of [false, true]) {
+    test(`initial index creating commit and once-only (${windowed}, section ${section})`, () => {
+      const result = mounted({
+        windowed,
+        section,
+        initialScrollIndex: 1,
+        initialNumToRender: 1,
+      });
+      expect(result.batches).toHaveLength(1);
+      const ops = result.batches[0]?.ops;
+      expect(ops?.at(-1)).toEqual({
+        op: "scroll_list",
+        id: 65536,
+        index: 1,
+        view_position: 0,
+        view_offset: 0,
+      });
+      if (windowed)
+        expect(ops?.find((op) => op.op === "list_rows")).toMatchObject({
+          mounted: [
+            ...(section ? [{ start: 0, count: 1 }] : []),
+            { start: 1, count: 1 },
+          ],
+        });
+      result.show(undefined, { windowed, section, initialScrollIndex: 999 });
+      result.drain();
+      expect(result.batches).toHaveLength(1);
+      result.show([], { windowed, section, initialScrollIndex: 999 });
+      result.drain();
+      result.show(undefined, { windowed, section, initialScrollIndex: 999 });
+      result.drain();
+      expect(
+        result.batches
+          .flatMap((batch) => batch.ops)
+          .filter((op) => op.op === "scroll_list"),
+      ).toHaveLength(1);
+    });
+  }
+  test(`load-then-show consumes latest unconsumed index (${windowed})`, () => {
+    const result = mounted(
+      { windowed, initialScrollIndex: 100, hidden: true },
+      [],
+    );
+    expect(result.batches[0]?.ops.some((op) => op.op === "scroll_list")).toBe(
+      false,
+    );
+    result.show(["a", "b", "c"], {
+      windowed,
+      initialScrollIndex: 2,
+      initialNumToRender: 1,
+    });
+    result.drain();
+    expect(result.batches).toHaveLength(2);
+    expect(result.batches[1]?.ops.at(-1)).toEqual({
+      op: "scroll_list",
+      id: 65536,
+      index: 2,
+      view_position: 0,
+      view_offset: 0,
+    });
+    if (windowed)
+      expect(
+        result.batches[1]?.ops.find((op) => op.op === "list_rows"),
+      ).toMatchObject({ mounted: [{ start: 2, count: 1 }] });
+  });
+}
+for (const initialScrollIndex of [
+  -1,
+  1.5,
+  NaN,
+  Infinity,
+  Number.MAX_SAFE_INTEGER + 1,
+  "1",
+  null,
+])
+  test(`initial index rejects ${initialScrollIndex}`, () => {
+    const result = runtime();
+    expect(() => {
+      result.show(undefined, { initialScrollIndex });
+      result.drain();
+    }).toThrow(/initialScrollIndex must/);
+    expect(result.batches).toEqual([]);
+  });
+test("initial index out of range throws at render with data", () => {
+  const result = runtime();
+  expect(() => {
+    result.show(undefined, { initialScrollIndex: 2 });
+    result.drain();
+  }).toThrow(/initialScrollIndex out of range/);
+  expect(result.batches).toEqual([]);
+});
+for (const header of [false, true])
+  for (const footer of [false, true])
+    for (const separator of [false, true])
+      test(`section location mapping ${header}/${footer}/${separator}`, () => {
+        const result = mounted({
+          section: true,
+          header,
+          footer,
+          separator,
+          sections: [
+            { key: "a", data: ["a", "b"] },
+            { key: "b", data: ["c", "d"] },
+          ],
+        });
+        const renders = result.renders();
+        result.call("scrollToLocation", {
+          sectionIndex: 1,
+          itemIndex: 1,
+          viewPosition: 0.5,
+          viewOffset: -8,
+        });
+        result.drain();
+        expect(result.renders()).toBe(renders);
+        const leading = Number(header) + Number(separator);
+        expect(result.batches.at(-1)?.ops).toEqual([
+          {
+            op: "scroll_list",
+            id: 65536,
+            index:
+              2 + leading + Number(footer) + Number(separator) + leading + 1,
+            view_position: 0.5,
+            view_offset: -8,
+          },
+        ]);
+      });
+for (const options of [
+  { header: true },
+  { header: false, separator: true },
+  { header: false, footer: true },
+])
+  test(`empty section targets its first row ${JSON.stringify(options)}`, () => {
+    const result = mounted({ section: true, ...options }, []);
+    result.call("scrollToLocation", { sectionIndex: 0 });
+    result.drain();
+    expect(result.batches.at(-1)?.ops).toEqual([
+      {
+        op: "scroll_list",
+        id: 65536,
+        index: 0,
+        view_position: 0,
+        view_offset: 0,
+      },
+    ]);
+  });
+for (const params of [
+  { sectionIndex: -1 },
+  { sectionIndex: 0.5 },
+  { sectionIndex: "0" },
+  { sectionIndex: NaN },
+  { sectionIndex: Infinity },
+  { sectionIndex: 2 ** 53 },
+  { sectionIndex: 0, itemIndex: -1 },
+  { sectionIndex: 0, itemIndex: 1.5 },
+  { sectionIndex: 0, itemIndex: null },
+  { sectionIndex: 0, itemIndex: NaN },
+])
+  test(`location rejects noninteger coordinates ${JSON.stringify(params)}`, () => {
+    const result = mounted({ section: true });
+    expect(() => result.call("scrollToLocation", params)).toThrow(
+      /non-negative safe integers/,
+    );
+  });
+for (const params of [{ sectionIndex: 1 }, { sectionIndex: 0, itemIndex: 2 }])
+  test(`location rejects out of range ${JSON.stringify(params)}`, () => {
+    const result = mounted({ section: true });
+    expect(() => result.call("scrollToLocation", params)).toThrow(
+      /out of range/,
+    );
+  });
+test("empty section with no rows rejects location", () => {
+  const result = mounted({ section: true, header: false }, []);
+  expect(() => result.call("scrollToLocation", { sectionIndex: 0 })).toThrow(
+    /out of range/,
+  );
+});
+for (const params of [
+  { viewPosition: 2 },
+  { viewOffset: Infinity },
+  { animated: true },
+])
+  test(`location validates common options ${JSON.stringify(params)}`, () => {
+    const result = mounted({ section: true });
+    expect(() =>
+      result.call("scrollToLocation", { sectionIndex: 0, ...params }),
+    ).toThrow();
+  });
+test("location resolves against the committing section index and coalesces with flat methods", () => {
+  const result = mounted({
+    section: true,
+    sections: [
+      { key: "a", data: ["a"] },
+      { key: "b", data: ["b"] },
+    ],
+  });
+  result.call("scrollToLocation", { sectionIndex: 1 });
+  result.show(undefined, {
+    section: true,
+    sections: [
+      { key: "a", data: ["a", "x"] },
+      { key: "b", data: ["b"] },
+    ],
+  });
+  result.drain();
+  expect(result.batches.at(-1)?.ops.at(-1)).toMatchObject({
+    op: "scroll_list",
+    index: 4,
+  });
+  result.call("scrollToLocation", { sectionIndex: 1 });
+  result.call("scrollToEnd");
+  result.drain();
+  expect(result.batches.at(-1)?.ops).toEqual([
+    { op: "scroll_list", id: 65536, end: true },
+  ]);
+  result.call("scrollToLocation", { sectionIndex: 1 });
+  result.show(undefined, {
+    section: true,
+    sections: [{ key: "a", data: ["a"] }],
+  });
+  result.drain();
+  expect(result.batches.at(-1)?.ops.some((op) => op.op === "scroll_list")).toBe(
+    false,
+  );
+  expect(result.errors).toHaveLength(1);
+  result.save();
+  result.unmount();
+  result.drain();
+  expect(() =>
+    result.call("scrollToLocation", { sectionIndex: -1 }),
+  ).not.toThrow();
+});
+
+test("hidden Activity sends the initial request in its creating batch", () => {
+  const result = mounted({
+    mode: "hidden",
+    initialScrollIndex: 1,
+    windowed: true,
+  });
+  expect(result.batches).toHaveLength(1);
+  expect(result.batches[0]?.ops.at(-1)).toEqual({
+    op: "scroll_list",
+    id: 65536,
+    index: 1,
+    view_position: 0,
+    view_offset: 0,
+  });
+});
+
+test("SectionList waits for its first logical rows and mounts the target reservoir", () => {
+  const result = mounted({
+    section: true,
+    sections: [],
+    windowed: true,
+    initialScrollIndex: 2,
+  });
+  expect(result.batches[0]?.ops.some((op) => op.op === "scroll_list")).toBe(
+    false,
+  );
+  result.show(undefined, {
+    section: true,
+    windowed: true,
+    initialScrollIndex: 2,
+    initialNumToRender: 1,
+  });
+  result.drain();
+  expect(result.batches[1]?.ops.at(-1)).toMatchObject({
+    op: "scroll_list",
+    index: 2,
+  });
+  expect(
+    result.batches[1]?.ops.find((op) => op.op === "list_rows"),
+  ).toMatchObject({
+    mounted: [
+      { start: 0, count: 1 },
+      { start: 2, count: 1 },
+    ],
+  });
+});
+
+function thrown(action: () => void): unknown {
+  try {
+    action();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("Expected action to throw");
+}
+
+test("initial and location validation use the specified error classes", () => {
+  for (const [initialScrollIndex, name] of [
+    [0.5, "TypeError"],
+    [2, "RangeError"],
+  ] as const) {
+    const result = runtime();
+    expect(
+      thrown(() => {
+        result.show(undefined, { initialScrollIndex });
+        result.drain();
+      }),
+    ).toMatchObject({ name });
+  }
+  const result = mounted({ section: true });
+  for (const [params, name] of [
+    [{ sectionIndex: 0.5 }, "TypeError"],
+    [{ sectionIndex: 1 }, "RangeError"],
+    [{ sectionIndex: 0, itemIndex: 2 }, "RangeError"],
+    [{ sectionIndex: 0, animated: true }, "TypeError"],
+  ] as const)
+    expect(thrown(() => result.call("scrollToLocation", params))).toMatchObject(
+      { name },
+    );
 });

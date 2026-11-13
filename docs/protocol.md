@@ -523,7 +523,12 @@ pixels, so sub-point wheel steps move rows at any prefix.
 
 List and SectionList refs expose `scrollToIndex`, `scrollToOffset` and `scrollToEnd`;
 calls during render are unsupported and undetected, and `animated: true` throws
-`TypeError`.
+`TypeError`. SectionList also exposes `scrollToLocation({sectionIndex, itemIndex?})`:
+`itemIndex` defaults to 0 and addresses data items, unlike React Native's header-counting
+coordinate; empty sections target their first decoration row or throw `RangeError` if
+none exists. Both lists accept `initialScrollIndex` in flattened logical rows, consumed
+once at the first nonempty commit (including its creating batch); windowed lists mount
+the initial reservoir at that row. Later prop changes preserve the list and do not scroll.
 
 The JS `List` guarantees: the config it emits is exactly one of the two wire
 shapes; it throws a `TypeError` before rendering when both or neither of
