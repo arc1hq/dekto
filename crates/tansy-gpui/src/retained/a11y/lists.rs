@@ -7,7 +7,7 @@
 //! label or a bounded summary of the row's text, and the actions a request can serve.
 use super::{
     Index, NodeText, Realized, Shape, Snapshot, Work, actions::Actions, declared_role,
-    derived_name, describe, implicit_role, on_slider, physical_bounds,
+    derived_name, describe, implicit_role, physical_bounds, shared_semantics,
 };
 use crate::retained::{
     Renderer,
@@ -481,7 +481,7 @@ fn unrealized_actions(published: &mut gpui::accesskit::Node, node: NodeRef<'_>) 
         true,
     )
     .unpainted();
-    on_slider(published, node, actions)
+    shared_semantics(published, node, actions)
 }
 
 /// A node of `role` for `node` without derived state: a field publishes its value;
