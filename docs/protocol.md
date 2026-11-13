@@ -1924,6 +1924,18 @@ parsed URL subsequently opened. Mailto is address-only, nonempty, without query 
 fragment. The core wire validator is a lexical admission check; final platform URL
 parsing and closed policy enforcement belong to the native URL stage.
 
+The native v1 pure parser accepts ASCII DNS labels (1..63 alphanumeric/hyphen
+bytes, no edge hyphens, at most 253 bytes excluding an optional trailing dot),
+canonical dotted IPv4 or bracketed IPv6 without a zone identifier. Numeric-ending (including hexadecimal)
+hosts must parse as canonical IPv4. An explicit port is decimal in 0..65535 and
+cannot be empty. HTTP(S) tails use RFC 3986 ASCII unreserved/sub-delimiter characters,
+plus `:`, `@`, `/`, `%`, `?` and at most one `#`; escapes remain encoded. Unicode
+hosts/paths must be supplied as ASCII IDNA/percent-encoded URI text. Mailto accepts
+one ASCII dot-atom local part and a DNS/IPv4 domain, with no percent escapes,
+address lists, quoted local parts, headers, query or fragment. Scheme matching is
+ASCII case-insensitive; host case and the exact checked input are preserved. The
+platform adapter must still validate its parsed object before dispatch.
+
 Native HostApiPolicy defaults to read_clipboard=false, write_clipboard=true and HTTPS
 only; HTTP/mailto need explicit native grants. File/javascript/data/custom schemes are
 always denied. Syntactically valid denied can-open resolves false without OS probing;

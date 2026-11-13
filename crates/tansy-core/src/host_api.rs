@@ -1,5 +1,11 @@
 //! Owned host service requests, policy and pure bounded validation.
 
+mod rate_limit;
+mod url_policy;
+
+pub use rate_limit::*;
+pub use url_policy::*;
+
 use crate::NodeId;
 
 /// Maximum explicit clipboard text bytes (UTF-8).
