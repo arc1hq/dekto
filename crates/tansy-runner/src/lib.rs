@@ -458,7 +458,7 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
 fn output_received(
     output: Output,
     handle: &tansy_gpui::Handle,
-    failure: &AtomicBool,
+    failure: &Arc<AtomicBool>,
     sink_measurement: Option<&timings::Timings>,
     development: bool,
 ) {
@@ -503,9 +503,10 @@ fn output_received(
                 }
             }
         }
-        Output::ClipboardRequest { reply, .. } => {
-            // H3b supplies native execution; a missing backend must never imply success.
-            let _ = reply.complete(Err(tansy_core::HostApiError::Unavailable));
+        Output::ClipboardRequest { command, reply } => {
+            handle.clipboard(command, failure.clone(), move |result| {
+                let _ = reply.complete(result);
+            });
         }
         Output::LinkRequest { reply, .. } => {
             let _ = reply.complete(Err(tansy_core::HostApiError::Unavailable));

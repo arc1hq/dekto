@@ -76,7 +76,7 @@ fn alert_output_reaches_the_native_prompt_and_its_answer_survives_a_full_event_q
 #[test]
 fn a_failed_session_submits_no_alert() -> TestResult {
     let mut native = Headless::new()?;
-    let failure = AtomicBool::new(true);
+    let failure = Arc::new(AtomicBool::new(true));
     let request = tansy_core::AlertRequest {
         id: tansy_core::AlertRequestId::FIRST,
         root: native.root(),

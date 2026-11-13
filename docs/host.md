@@ -284,11 +284,12 @@ listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
 Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
 protocol acknowledgement remains the only compatibility handshake. H1a declares the
 contract. The environment cache, live delivery and public environment facades are
-implemented, including the independent Clipboard/Linking engine service slots.
-Native Clipboard/Linking execution and their public JS facades are subsequent work.
-Until those adapters are installed, the runner completes every accepted request through
-its reliable reply endpoint with `HostApiError::Unavailable`; its Promise rejects
-`unavailable` on a later task, including clipboard reads with a native read grant.
+implemented, including the independent Clipboard/Linking engine service slots, native
+clipboard writes and the public `Clipboard`/`Linking` facades. Clipboard reads never reach
+the platform: denied by default, and `unavailable` even with a native read grant. Until a
+native URL adapter is installed, the runner completes every Linking request through its
+reliable reply endpoint with `HostApiError::Unavailable`; its Promise rejects
+`unavailable` on a later task.
 
 Clipboard and Linking each have one independent reliable slot, including decoding,
 submission, native execution and completion awaiting JS. Get/set share Clipboard's

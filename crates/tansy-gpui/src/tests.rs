@@ -191,3 +191,5 @@ mod app_menu_js;
 mod environment;
 
 mod selection_paint;
+
+mod clipboard;

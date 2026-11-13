@@ -2742,3 +2742,29 @@ Correction to TIP-T3 above: pinned GPUI's `text_system.rs:728–791` accumulates
 boundaries across hard lines when applying `line_clamp`; it is not a separate clamp
 per hard line. Hard rows still need counting, and the drawn-copy newline bound and
 20-row height bound remain in place.
+
+## Explicit Clipboard and Linking services (H3b, protocol v31)
+
+`Clipboard.setString(text): Promise<void>` submits one plain-text clipboard item,
+including empty text, embedded NUL and Unicode, up to 1,048,576 UTF-8 bytes. Lone
+surrogates and oversized strings reject before the native payload copy. Success
+means best-effort GPUI submission, not guaranteed pasteboard persistence.
+`Clipboard.getString(): Promise<string>` rejects `permission_denied` by default;
+a native read grant still rejects `unavailable` because H7 did not establish a
+bounded reader. Neither path calls the platform reader.
+
+Packagers control `tansy_gpui::Options::host_api_policy` (`HostApiPolicy`); defaults
+deny reads and permit writes. Bundles cannot change grants. Clipboard calls share
+one busy slot and a native-clock bucket of 10 admissions/second, burst 2. Await
+one call before making the next; even sequential calls can reject `rate_limited`.
+Denied or invalid calls consume no token. Granted reads consume a token even
+though their backend remains unavailable.
+
+`Linking.openURL(url): Promise<void>` and `Linking.canOpenURL(url): Promise<boolean>`
+are exported now; both reject `unavailable` until H4b installs a native adapter.
+All four facades normalize synchronous admission throws into Promise rejections
+and preserve the stable own `Error.code` from the raw host. Calls emit no tree
+batch, revision or node event. Writes run in the commit/Alert FIFO, may run while
+an alert sheet is up, and are cancelled before execution on window close or fatal
+session revocation. Full-queue submission rejects promptly. Native Edit Copy/Paste
+and selection behavior remain independent of these explicit services.

@@ -1,6 +1,7 @@
 //! Main-thread desktop renderer with owned, bounded protocol transport.
 mod app_menu;
 mod application;
+mod clipboard;
 mod image_loading;
 mod input_method;
 mod motion;

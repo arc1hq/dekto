@@ -407,6 +407,14 @@ impl Headless {
             match self.receiver.try_recv() {
                 Ok(Command::Commit(batch)) => return Ok(batch),
                 Ok(Command::Alert(request)) => self.open_alert(request),
+                Ok(Command::Clipboard(pending)) => {
+                    let result = self.context.update(|_, cx| {
+                        self.view.update(cx, |surface, cx| {
+                            surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                        })
+                    });
+                    (pending.complete)(result);
+                }
                 Err(async_channel::TryRecvError::Empty) => return Err(ApplyNextError::Empty),
                 Err(async_channel::TryRecvError::Closed) => return Err(ApplyNextError::Closed),
             }
@@ -554,6 +562,14 @@ impl Headless {
             match command {
                 Command::Commit(batch) => self.apply(batch)?,
                 Command::Alert(request) => self.open_alert(request),
+                Command::Clipboard(pending) => {
+                    let result = self.context.update(|_, cx| {
+                        self.view.update(cx, |surface, cx| {
+                            surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                        })
+                    });
+                    (pending.complete)(result);
+                }
             }
         }
         Ok(())

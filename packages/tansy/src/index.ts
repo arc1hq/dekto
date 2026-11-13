@@ -1,5 +1,8 @@
 /// <reference path="./reconciler.d.ts" />
 
+export { Clipboard } from "./clipboard.js";
+export { Linking } from "./linking.js";
+export type { HostApiErrorCode } from "./host.js";
 export type { AccessibilityProps } from "./accessibility.js";
 export {
   Alert,

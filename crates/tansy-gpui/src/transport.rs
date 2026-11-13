@@ -7,6 +7,8 @@ use tansy_core::{
 /// Initial logical-point window geometry and title.
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// Native authority for host services; bundles cannot change these grants.
+    pub host_api_policy: tansy_core::HostApiPolicy,
     /// Native image authority; absent roots deny bundle/file sources but allow data URIs.
     pub image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     /// Native title bar text.
@@ -37,6 +39,7 @@ impl Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            host_api_policy: tansy_core::HostApiPolicy::default(),
             image_roots: None,
             title: "Tansy".into(),
             app_name: "Tansy".into(),
@@ -124,6 +127,8 @@ pub enum AlertSubmitError {
 pub(crate) enum Command {
     /// One atomic commit.
     Commit(Batch),
+    /// Bounded clipboard work and its reliable owned reply endpoint.
+    Clipboard(crate::clipboard::Pending),
     /// One native alert; never changes the tree or its revision.
     Alert(AlertRequest),
 }
@@ -209,8 +214,39 @@ impl Handle {
             .send_blocking(Command::Alert(request))
             .map_err(|error| match error.0 {
                 Command::Alert(request) => AlertSubmitError::Closed(request),
-                Command::Commit(_) => unreachable!("the alert path sends only alerts"),
+                Command::Commit(_) | Command::Clipboard(_) => {
+                    unreachable!("the alert path sends only alerts")
+                }
             })
+    }
+
+    /// Try-submits clipboard work behind earlier commits without blocking JS.
+    /// Queue refusal completes `submission`; a revoked native session starts no effect.
+    pub fn clipboard(
+        &self,
+        command: tansy_core::ClipboardCommand,
+        stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        complete: impl FnOnce(Result<tansy_core::ClipboardResult, tansy_core::HostApiError>)
+        + Send
+        + 'static,
+    ) {
+        let pending = crate::clipboard::Pending {
+            command,
+            stopped,
+            complete: Box::new(complete),
+        };
+        if let Err(error) = self.commands.try_send(Command::Clipboard(pending)) {
+            let (pending, reason) = match error {
+                async_channel::TrySendError::Full(Command::Clipboard(pending)) => {
+                    (pending, tansy_core::HostApiError::Submission)
+                }
+                async_channel::TrySendError::Closed(Command::Clipboard(pending)) => {
+                    (pending, tansy_core::HostApiError::WindowClosed)
+                }
+                _ => unreachable!("the clipboard path sends only clipboard work"),
+            };
+            (pending.complete)(Err(reason));
+        }
     }
 
     /// Closes command transport and wakes blocked submitters without waiting for them.
@@ -229,7 +265,9 @@ impl Handle {
 fn commit(command: Command) -> Batch {
     match command {
         Command::Commit(batch) => batch,
-        Command::Alert(_) => unreachable!("the commit path sends only commits"),
+        Command::Alert(_) | Command::Clipboard(_) => {
+            unreachable!("the commit path sends only commits")
+        }
     }
 }
 

@@ -18,6 +18,7 @@ pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 
 pub(crate) struct Surface {
+    pub(crate) clipboard: crate::clipboard::Controller,
     pub(crate) environment: Option<environment::Controller>,
     #[cfg(test)]
     pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
@@ -56,6 +57,20 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
+    pub(crate) fn execute_clipboard(
+        &mut self,
+        command: tansy_core::ClipboardCommand,
+        stopped: &std::sync::atomic::AtomicBool,
+        cx: &gpui::App,
+    ) -> Result<tansy_core::ClipboardResult, tansy_core::HostApiError> {
+        if self.failed {
+            return Err(tansy_core::HostApiError::Stopped);
+        }
+        self.clipboard.execute(command, self.root, stopped, |text| {
+            crate::clipboard::write(text, cx)
+        })
+    }
+
     /// A surface drawing `tree` from its registered native root `root`.
     pub(crate) fn new(
         tree: Tree,
@@ -92,6 +107,7 @@ impl Surface {
             event: event.clone(),
         });
         Self {
+            clipboard: crate::clipboard::Controller::default(),
             environment: None,
             #[cfg(test)]
             controlled_images: None,
@@ -1420,6 +1436,7 @@ pub fn run_with_environment(
                 cx.new(|cx| {
                     let mut surface =
                         Surface::new(tree, root, options.background, event, window, cx);
+                    surface.clipboard.policy = options.host_api_policy;
                     surface.launch_title = launch_title;
                     surface.follow_motion(crate::motion::Preference::platform(), cx);
                     surface.retired = callbacks.retired;
@@ -1506,6 +1523,18 @@ pub(crate) fn receive_commands_observed(
                     }
                 }
                 Command::Alert(request) => cx.update(|cx| alerts.open(request, cx)),
+                Command::Clipboard(pending) => {
+                    let result = if receiver.is_closed() {
+                        Err(tansy_core::HostApiError::WindowClosed)
+                    } else {
+                        window
+                            .update(cx, |surface, _, cx| {
+                                surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                            })
+                            .unwrap_or(Err(tansy_core::HostApiError::WindowClosed))
+                    };
+                    (pending.complete)(result);
+                }
             }
         }
         let _ = window.update(cx, |surface, _, _| surface.environment = None);
