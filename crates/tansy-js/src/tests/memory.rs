@@ -770,13 +770,14 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 }
 
 #[test]
-fn production_gallery_retained_heap_stays_below_32_mib() -> TestResult {
-    // The peak is 18,576,688 allocator bytes, with the 250-choice country Picker
-    // open; 32 MiB allows 14,977,744 bytes (44.6%) of headroom for new cards while
-    // rejecting the eager 77 MB mount. Cards 18 to 23 had raised it from 25,962,520
-    // (SEC-14a) to 32,850,200; GALLERY-HEAP cut card 9 to 1,000 eager rows with
-    // shared styles, shared one 100,000-row source and hoisted static rows.
-    gallery_presses("gallery.js", Limits::default(), Some(32 * 1024 * 1024))
+fn production_gallery_retained_heap_stays_below_24_mib() -> TestResult {
+    // The peak is 19,092,408 allocator bytes with cards 24-27, the 250-choice country
+    // Picker open; 24 MiB leaves 6,073,416 bytes (24%) of headroom, enough for a few
+    // more small cards while catching multi-megabyte regressions early. History:
+    // 25,962,520 (SEC-14a) grew to 32,850,200 with cards 18-23 under a 32 MiB gate;
+    // GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000 eager rows with shared styles,
+    // one shared 100,000-row source, hoisted static rows); the bound then tightened.
+    gallery_presses("gallery.js", Limits::default(), Some(24 * 1024 * 1024))
 }
 
 fn gallery_next_batch(receiver: &Receiver<Output>) -> Result<Batch, Box<dyn StdError>> {
