@@ -7,11 +7,12 @@ export interface ListSplice {
   readonly insert: number;
 }
 
-/** A half-open mounted reservoir and an optional logical row pinned for focus. */
+/** A half-open reservoir with focus and drag pins; an omitted drag pin means none. */
 export interface ListWindow {
   readonly start: number;
   readonly end: number;
   readonly focus: number | null;
+  readonly drag?: number | null;
 }
 
 /** Private row access; cursors support monotonic walks without per-row allocation. */
@@ -214,7 +215,7 @@ export function diffRows(
  * Insertions at start shift the window; insertions strictly inside expand it, while
  * insertions at end stay outside. Removed starts collapse after inserted rows;
  * removed ends collapse before them. A completely removed window becomes empty.
- * Focus follows its surviving row, or becomes null on removal (including a move).
+ * Focus and drag pins follow surviving rows, or become null on removal (including a move).
  * The result is never longer than the larger of the input's length and
  * `MAX_REQUEST_ROWS`; otherwise one large insertion strictly inside would mount
  * every inserted row in a single commit. The bound applies once, after all splices,
@@ -227,6 +228,7 @@ export function mapWindow(
   splices: readonly ListSplice[],
 ): ListWindow {
   let { start, end, focus } = window;
+  let drag = window.drag ?? null;
   const bound = Math.max(end - start, MAX_REQUEST_ROWS);
   for (const { at, remove, insert } of splices) {
     const removedEnd = at + remove;
@@ -236,8 +238,15 @@ export function mapWindow(
       start >= removedEnd ? start + delta : start >= at ? at + insert : start;
     end = end > at ? (end >= removedEnd ? end + delta : at) : end;
     end = Math.max(start, end);
+    if (drag !== null && drag >= at)
+      drag = drag < removedEnd ? null : drag + delta;
     if (focus !== null && focus >= at)
       focus = focus < removedEnd ? null : focus + delta;
   }
-  return { start, end: Math.min(end, start + bound), focus };
+  return {
+    start,
+    end: Math.min(end, start + bound),
+    focus,
+    ...(window.drag === undefined ? {} : { drag }),
+  };
 }

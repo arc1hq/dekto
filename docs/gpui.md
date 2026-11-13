@@ -2982,7 +2982,7 @@ start left of the nearest boundary when the pointer is left of it), so the right
 a word's last letter selects that word. Single-click and character drags keep the
 nearest boundary; past a row's end the word lookup uses the row end as before.
 
-### DND-A8: native accessibility live regions (protocol v33)
+## Accessibility live regions (DND-A8, protocol v33)
 
 `accessibility.live` maps `polite` and `assertive` to AccessKit's live priorities;
 absence leaves announcements off. A live View publishes as a Group even without a
@@ -2998,3 +2998,27 @@ slider value ownership remains in force. Consumer tests verify the adapter's
 announcement predicate; actual AppKit notifications and VoiceOver speech require
 the DND-G10 screen check. Custom reorder actions remain unavailable at this adapter
 pin.
+
+## Drag-and-drop declarations (protocol v33)
+
+`View` and `Pressable` accept `onFileDrop` and `dropStyle`. Callback presence declares
+file acceptance; native applies the overlay to the resolved target without JS move
+events. The callback receives window coordinates, capped file metadata and the total
+offered count. Paths are null unless the packager grants `reveal_dropped_paths`.
+Opaque session handles can be passed to `Image` as `source={{ dropped: file.handle }}`;
+unknown or evicted handles report the sanitized image `not_found` error.
+
+`List.onReorder({item, from, to, input})` requests an application data update; `to`
+is the destination index after removal. Stale outcomes whose row no longer has the
+committed `from` index are ignored. Windowed lists mount the drag source alongside
+the range, focus and sticky pins, in at most four runs. Keyboard reordering needs
+focusable row content; rows receive a default Option-arrow hint unless the app
+supplies one. An accepted keyboard move announces the default destination/count,
+or `getReorderAnnouncement(item, to, count)`, through a zero-size polite live node
+after the data commit. Pointer moves announce nothing. SectionList reordering is
+deferred.
+
+The JS API and wire are available at this stage. Native file sessions/payloads,
+dropped-image resolution, reorder gestures/preview/auto-scroll/keyboard handling,
+and live-region publication are delivered by the separate DND-F2/F3/R4/R5/R6/K7/A8
+stages. This JS stage does not add a file reader or per-frame JS work.

@@ -9,6 +9,26 @@ export interface ContextMenuRequestEvent {
   nativeEvent: { pageX: number; pageY: number };
 }
 
+/** Opaque file capability, valid only in the native session that issued it. */
+export type DroppedFileHandle = number & {
+  readonly __droppedFile: unique symbol;
+};
+
+/** Metadata disclosed by native; paths require the packager grant. */
+export interface DroppedFile {
+  readonly name: string;
+  readonly handle: DroppedFileHandle;
+  readonly path: string | null;
+}
+
+/** A completed file drop in window logical points; total includes capped files. */
+export interface FileDropEvent {
+  readonly files: readonly DroppedFile[];
+  readonly total: number;
+  readonly x: number;
+  readonly y: number;
+}
+
 const priorities = {
   discrete: DiscreteEventPriority,
   continuous: ContinuousEventPriority,

@@ -39,7 +39,12 @@ export type {
   EnvironmentErrorCode,
   EnvironmentSubscription,
 } from "./environment.js";
-export type { ContextMenuRequestEvent } from "./events.js";
+export type {
+  ContextMenuRequestEvent,
+  DroppedFileHandle,
+  DroppedFile,
+  FileDropEvent,
+} from "./events.js";
 export type { Fatal, Host, HostApiErrorCode } from "./host.js";
 export { Linking } from "./linking.js";
 export {

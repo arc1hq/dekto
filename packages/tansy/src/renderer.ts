@@ -3,7 +3,11 @@ import { jsx } from "react/jsx-runtime";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
 import type { AccessibilityProps } from "./accessibility.js";
-import { type ContextMenuRequestEvent, dispatchAtPriority } from "./events.js";
+import {
+  type ContextMenuRequestEvent,
+  dispatchAtPriority,
+  type FileDropEvent,
+} from "./events.js";
 import { fatalMessage } from "./fatal.js";
 import type { FocusProps } from "./focus-props.js";
 import type { Host } from "./host.js";
@@ -53,6 +57,10 @@ function hiddenTarget(instance: ChildNode): boolean {
 }
 
 export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
+  /** Presence declares native file acceptance; receives the latest committed callback. */
+  onFileDrop?: (event: FileDropEvent) => void;
+  /** Native overlay on the resolved file target, after every other overlay. */
+  dropStyle?: StyleInput<ViewStyle>;
   /** Declares native group navigation; defaults to both axes, wrapping, manual activation. */
   focusGroup?: import("./protocol.js").FocusGroup;
   children?: ReactNode;
@@ -82,7 +90,9 @@ export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
 }
 /** Uncontrolled single-line native input; later defaultValue changes are ignored. */
 export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
-  source: import("./protocol.js").ImageSource;
+  source:
+    | Exclude<import("./protocol.js").ImageSource, { dropped: number }>
+    | { dropped: import("./events.js").DroppedFileHandle };
   resizeMode?: import("./protocol.js").ResizeMode;
   style?: StyleInput<ViewStyle>;
   hoverStyle?: StyleInput<ViewStyle>;
@@ -263,6 +273,10 @@ export interface PressableProps
     AccessibilityProps {
   children?: ReactNode;
   onPress?: () => void;
+  /** As `ViewProps.onFileDrop`. */
+  onFileDrop?: (event: FileDropEvent) => void;
+  /** As `ViewProps.dropStyle`. */
+  dropStyle?: StyleInput<ViewStyle>;
   /** As `ViewProps.onContextMenu`. */
   onContextMenu?: (event: ContextMenuRequestEvent) => void;
   style?: StyleInput<ViewStyle>;
@@ -487,8 +501,39 @@ function session(host: Host) {
             start: event.start,
             end: event.end,
             focus: event.focus,
+            drag: event.drag,
           };
           handler = () => callback(request);
+          break;
+        }
+        case "drop_files": {
+          const callback = props.onFileDrop;
+          if (instance.type === "View" && callback)
+            handler = () =>
+              callback({
+                x: event.x,
+                y: event.y,
+                total: event.total,
+                files: event.files.map((file) => ({
+                  ...file,
+                  handle:
+                    file.handle as import("./events.js").DroppedFileHandle,
+                })),
+              });
+          break;
+        }
+        case "reorder": {
+          const row = emitter.live.get(event.row);
+          const callback = props.onReorder;
+          if (
+            instance.type === "View" &&
+            callback &&
+            row?.type === "View" &&
+            row.parent === instance &&
+            row.props.reorderIndex === event.from
+          )
+            handler = () =>
+              callback({ from: event.from, to: event.to, input: event.input });
           break;
         }
         case "press":

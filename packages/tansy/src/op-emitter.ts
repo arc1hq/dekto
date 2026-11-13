@@ -250,8 +250,15 @@ export function normalizeFocusGroup(
   };
 }
 
-/** Only View and Text carry the wire `context_menu` interest. */
+/** Rejects context-menu and file-drop declarations on unsupported host kinds. */
 export function validateContextMenu(type: string, props: HostProps): void {
+  if (
+    type !== "View" &&
+    (props.onFileDrop !== undefined || props.dropStyle !== undefined)
+  )
+    throw new TypeError(`${type} does not support file drops`);
+  if (props.onFileDrop !== undefined && typeof props.onFileDrop !== "function")
+    throw new TypeError("onFileDrop must be a function");
   if (props.onContextMenu && type !== "View" && type !== "Text")
     throw new TypeError(`${type} does not support onContextMenu`);
 }
@@ -475,6 +482,11 @@ export function createEmitter(
         if (current.type === "Text" && current.props.selectable)
           props.selectable = true;
         if (current.props.onPress) props.press = true;
+        if (current.type === "View") {
+          if (current.props.onFileDrop) props.drop = { files: true };
+          if (Object.keys(current.dropStyle).length)
+            props.drop_style = current.dropStyle;
+        }
         if (current.props.onContextMenu) props.context_menu = true;
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
@@ -686,6 +698,18 @@ export function createEmitter(
       : instance.style;
     // Overlays complete padding, margin and flex from the base style, so a new base
     // re-normalizes them too.
+    const dropStyle =
+      baseChanged || instance.props.dropStyle !== props.dropStyle
+        ? normalizeOverlay(
+            props.style,
+            props.dropStyle,
+            instance.type,
+            "dropStyle",
+          )
+        : instance.dropStyle;
+    const dropStyleChanged = !stylesEqual(dropStyle, instance.dropStyle);
+    const dropChanged =
+      Boolean(props.onFileDrop) !== Boolean(instance.props.onFileDrop);
     const hoverStyle =
       baseChanged || instance.props.hoverStyle !== props.hoverStyle
         ? normalizeOverlay(
@@ -833,6 +857,7 @@ export function createEmitter(
     }
     if (instance.type === "Image") {
       const source = validateImageProps(props, {
+        dropStyle,
         style,
         hoverStyle,
         focusStyle,
@@ -885,13 +910,16 @@ export function createEmitter(
           : undefined;
     if (request && requestFirst) ops.push(request);
     instance.style = style;
+    instance.dropStyle = dropStyle;
     instance.hoverStyle = hoverStyle;
     instance.focusStyle = focusStyle;
     instance.pressedStyle = pressedStyle;
     instance.accessibility = accessibility;
     if (
       instance.id !== null &&
-      (styleChanged ||
+      (dropChanged ||
+        dropStyleChanged ||
+        styleChanged ||
         hoverChanged ||
         focusChanged ||
         focusableChanged ||
@@ -908,6 +936,12 @@ export function createEmitter(
         Object.keys(inputPatch).length > 0)
     ) {
       const patch: PropsPatch = { ...inputPatch };
+      if (dropChanged)
+        patch.drop = props.onFileDrop ? { set: { files: true } } : "reset";
+      if (dropStyleChanged)
+        patch.drop_style = Object.keys(dropStyle).length
+          ? { set: dropStyle }
+          : "reset";
       if (focusGroupChanged)
         patch.focus_group = focusGroup ? { set: focusGroup } : "reset";
       if (styleChanged)

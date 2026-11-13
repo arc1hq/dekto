@@ -17,6 +17,8 @@ import type {
 export interface AccessibilityProps {
   /** Overrides the implicit role; `"none"` removes the node from the semantic tree. */
   accessibilityRole?: AccessibilityRole;
+  /** Announces value.text changes through native live-region support. */
+  accessibilityLiveRegion?: "polite" | "assertive";
   /** Accessible name, at most 4096 UTF-8 bytes; empty means none. */
   accessibilityLabel?: string;
   /** Alias of `accessibilityLabel` that takes precedence over it. */
@@ -58,6 +60,7 @@ export function accessibilityDeclaration(
   const tooltip = props.tooltip;
   const value = canonicalValue(props.accessibilityValue);
   if (
+    props.accessibilityLiveRegion === undefined &&
     !label &&
     !hidden &&
     !declared &&
@@ -68,6 +71,14 @@ export function accessibilityDeclaration(
   )
     return undefined;
   const result: Accessibility = {};
+  if (props.accessibilityLiveRegion !== undefined) {
+    if (
+      props.accessibilityLiveRegion !== "polite" &&
+      props.accessibilityLiveRegion !== "assertive"
+    )
+      throw new TypeError("Invalid accessibility live region");
+    result.live = props.accessibilityLiveRegion;
+  }
   if (role !== undefined) result.role = role;
   if (label) result.label = label;
   if (hint) result.hint = hint;
@@ -96,6 +107,7 @@ export function accessibilityEqual(
   const leftState = left.state;
   const rightState = right.state;
   return (
+    left.live === right.live &&
     left.role === right.role &&
     left.label === right.label &&
     left.hint === right.hint &&

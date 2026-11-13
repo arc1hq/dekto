@@ -47,6 +47,8 @@ function Controlled({policy,initial,extra,record}){
 }
 function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()=>setCount(count+1)},h(Text,null,count))}
 globalThis.api={
+ dndView(props){root.render(h(View,props))},
+ dndList(data, options={}){root.render(h(List,{data,keyExtractor:String,itemExtent:20,renderItem:({item})=>h(Text,null,item),...options}))},
  selectable(value){root.render(h(Text,{selectable:value},h(Text,{selectable:true},"span")))},
  windowList(values,options={}){const {reconciler,root}=windowRenderer(); reconciler.updateContainer(h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}),root,null,null)},
  sessionList(values,options={},wrap={}){root.render(h(View,{hidden:wrap.hidden ?? false},h(Text,null,wrap.label ?? 'label'),h(Activity,{mode:wrap.mode ?? 'visible'},h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}))))},
@@ -101,6 +103,8 @@ const script = compiled.outputFiles[0]?.text ?? "";
 if (!script) throw new Error("Missing test bundle");
 
 type API = {
+  dndView(props: Record<string, unknown>): void;
+  dndList(data: readonly string[], options?: Record<string, unknown>): void;
   selectable(value?: boolean): void;
   windowList(
     values: (string | { id: string; label: string })[],
@@ -1447,7 +1451,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(52);
+  ).toHaveLength(53);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -2957,4 +2961,331 @@ test("list reorder interest changes once and equal declarations send nothing", (
   expect(runtime.batches[2]?.ops).toEqual([
     { op: "patch", id: 65536, props: { list: { set: list } } },
   ]);
+});
+
+function listDeclaration(runtime: ReturnType<typeof realm>): {
+  list: number;
+  rows: number[];
+} {
+  const batch = runtime.batches.at(-1);
+  const list = batch?.ops.find(
+    (op) => op.op === "create" && "view" in op.kind && op.kind.view.list,
+  );
+  if (list?.op !== "create") throw new Error("Missing list declaration");
+  const rows =
+    batch?.ops.flatMap((op) =>
+      op.op === "append" && op.parent === list.id ? [op.child] : [],
+    ) ?? [];
+  return { list: list.id, rows };
+}
+
+scenario("drag-drop-api", (runtime) => {
+  const dropped: unknown[] = [];
+  runtime.api.dndView({
+    onFileDrop: (event: unknown) => dropped.push(event),
+    dropStyle: { borderColor: "#123456" },
+  });
+  runtime.drain();
+  const target = runtime.batches[0]?.ops.find((op) => op.op === "create");
+  if (target?.op !== "create") throw new Error("Missing drop target");
+  expect("view" in target.kind && target.kind.view).toMatchObject({
+    drop: { files: true },
+    drop_style: { border_color: [18, 52, 86, 255] },
+  });
+  runtime.event({
+    node: target.id,
+    kind: "drop_files",
+    x: 5,
+    y: 6,
+    files: [{ name: "photo.png", handle: 7, path: null }],
+    total: 2,
+    priority: "discrete",
+  });
+  expect(dropped).toEqual([
+    {
+      x: 5,
+      y: 6,
+      files: [{ name: "photo.png", handle: 7, path: null }],
+      total: 2,
+    },
+  ]);
+  runtime.api.image({ source: { dropped: 7 } });
+  runtime.drain();
+  const data = ["a", "b", "c"];
+  runtime.api.dndList(data, {
+    onReorder: () => {},
+    getReorderAnnouncement: (item: string, to: number) =>
+      `${item} at ${to + 1}`,
+  });
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  const row = rows[0];
+  if (row === undefined) throw new Error("Missing row");
+  runtime.event({
+    node: list,
+    kind: "reorder",
+    row,
+    from: 0,
+    to: 2,
+    input: "keyboard",
+    priority: "discrete",
+  });
+  expect(JSON.stringify(runtime.batches.at(-1))).not.toContain("a at 3");
+  runtime.api.dndList(["b", "c", "a"], {
+    onReorder: () => {},
+    getReorderAnnouncement: (item: string, to: number) =>
+      `${item} at ${to + 1}`,
+  });
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain("a at 3");
+});
+
+test("file-drop callbacks use committed handlers, reset interest, and ignore hidden or unmounted targets", () => {
+  const runtime = realm(script);
+  const first: unknown[] = [],
+    latest: unknown[] = [];
+  const props = {
+    onFileDrop: (event: unknown) => first.push(event),
+    dropStyle: { paddingTop: 3 },
+    style: { padding: 2 },
+  };
+  runtime.api.dndView(props);
+  runtime.drain();
+  const before = runtime.batches.length;
+  runtime.api.dndView({
+    ...props,
+    onFileDrop: (event: unknown) => latest.push(event),
+    dropStyle: { paddingTop: 3 },
+    style: { padding: 2 },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(before);
+  const event = {
+    node: 65536,
+    kind: "drop_files" as const,
+    x: 0,
+    y: 0,
+    files: [],
+    total: 1,
+    priority: "discrete" as const,
+  };
+  runtime.event(event);
+  expect(first).toEqual([]);
+  expect(latest).toHaveLength(1);
+  runtime.api.dndView({ ...props, hidden: true });
+  runtime.drain();
+  runtime.event(event);
+  expect(first).toEqual([]);
+  runtime.api.dndView({});
+  runtime.drain();
+  expect(runtime.batches.at(-1)?.ops).toContainEqual({
+    op: "patch",
+    id: 65536,
+    props: {
+      style: "reset",
+      drop: "reset",
+      drop_style: "reset",
+      hidden: { set: false },
+    },
+  });
+  runtime.event(event);
+  expect(latest).toHaveLength(1);
+  runtime.api.unmount();
+  runtime.drain();
+  runtime.event(event);
+  expect(latest).toHaveLength(1);
+});
+
+test("reorder interest is presence-only and stale row identities cannot move a different item", () => {
+  const runtime = realm(script);
+  const calls: unknown[] = [];
+  const data = ["a", "b", "c"];
+  const options = { onReorder: (info: unknown) => calls.push(info) };
+  runtime.api.dndList(data, options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  const row = rows[0];
+  if (row === undefined) throw new Error("Missing row");
+  const before = runtime.batches.length;
+  runtime.api.dndList(data, { ...options });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(before);
+  const event = {
+    node: list,
+    kind: "reorder" as const,
+    row,
+    from: 0,
+    to: 2,
+    input: "pointer" as const,
+    priority: "discrete" as const,
+  };
+  runtime.event(event);
+  expect(calls).toEqual([{ from: 0, to: 2, item: "a", input: "pointer" }]);
+  runtime.api.dndList(["b", "a", "c"], options);
+  runtime.drain();
+  runtime.event(event);
+  expect(calls).toHaveLength(1);
+  runtime.event({ ...event, row: rows[1] ?? 0 });
+  expect(calls).toHaveLength(2);
+  runtime.api.dndList(["b", "c"], options);
+  runtime.drain();
+  runtime.event(event);
+  expect(calls).toHaveLength(2);
+  runtime.api.dndList(["b", "c"]);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.at(-1))).not.toContain(
+    '"reorder":true',
+  );
+});
+
+test("windowed List mounts four ascending runs and deduplicates drag, focus and sticky pins", () => {
+  const runtime = realm(script);
+  const data = Array.from({ length: 30 }, (_, index) => String(index));
+  runtime.api.dndList(data, {
+    windowed: true,
+    initialNumToRender: 2,
+    stickyHeaderIndices: [5],
+  });
+  runtime.drain();
+  const request = (drag: number | null, focus: number | null = 2) => {
+    runtime.event({
+      node: 65536,
+      kind: "list_range",
+      revision: 1,
+      start: 10,
+      end: 12,
+      focus,
+      drag,
+      priority: "continuous",
+    });
+    runtime.drain();
+  };
+  request(20);
+  const runs = () =>
+    runtime.batches.at(-1)?.ops.find((op) => op.op === "list_rows");
+  expect(runs()).toMatchObject({
+    mounted: [
+      { start: 2, count: 1 },
+      { start: 5, count: 1 },
+      { start: 10, count: 2 },
+      { start: 20, count: 1 },
+    ],
+  });
+  request(5);
+  expect(runs()).toMatchObject({
+    mounted: [
+      { start: 2, count: 1 },
+      { start: 5, count: 1 },
+      { start: 10, count: 2 },
+    ],
+  });
+  request(11, 5);
+  expect(runs()).toMatchObject({
+    mounted: [
+      { start: 5, count: 1 },
+      { start: 10, count: 2 },
+    ],
+  });
+  const before = runtime.batches.length;
+  request(30);
+  expect(runtime.batches).toHaveLength(before);
+  request(null);
+  expect(runs()).toMatchObject({
+    mounted: [
+      { start: 2, count: 1 },
+      { start: 5, count: 1 },
+      { start: 10, count: 2 },
+    ],
+  });
+});
+
+test("pointer moves and rejected keyboard moves announce nothing; accepted keyboard moves use default text", () => {
+  const runtime = realm(script);
+  const data = ["a", "b", "c"];
+  const options = { onReorder: () => {} };
+  runtime.api.dndList(data, options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  const row = rows[0];
+  if (row === undefined) throw new Error("Missing row");
+  const event = {
+    node: list,
+    kind: "reorder" as const,
+    row,
+    from: 0,
+    to: 2,
+    input: "pointer" as const,
+    priority: "discrete" as const,
+  };
+  runtime.event(event);
+  runtime.api.dndList(["b", "c", "a"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.at(-1))).not.toContain(
+    "Moved to position",
+  );
+  runtime.event({ ...event, from: 2, to: 0, input: "keyboard" });
+  runtime.api.dndList(["b", "c", "a"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.at(-1))).not.toContain(
+    "Moved to position",
+  );
+  runtime.event({ ...event, from: 2, to: 0, input: "keyboard" });
+  runtime.api.dndList(["a", "b", "c"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Moved to position 1 of 3",
+  );
+});
+
+test("Pressable forwards file declarations and a drop style alone declares no interest", () => {
+  const runtime = realm(script);
+  const files: unknown[] = [];
+  runtime.api.pressable({
+    onFileDrop: (event: unknown) => files.push(event),
+    dropStyle: { opacity: 0.5 },
+  });
+  runtime.drain();
+  const target = runtime.batches[0]?.ops.find((op) => op.op === "create");
+  expect(target?.op === "create" && target.kind).toMatchObject({
+    view: { drop: { files: true }, drop_style: { opacity: 0.5 } },
+  });
+  runtime.event({
+    node: 65536,
+    kind: "drop_files",
+    x: 1,
+    y: 2,
+    files: [],
+    total: 3,
+    priority: "discrete",
+  });
+  expect(files).toHaveLength(1);
+  runtime.api.pressable({ dropStyle: { opacity: 0.5 } });
+  runtime.drain();
+  expect(runtime.batches.at(-1)?.ops).toContainEqual({
+    op: "patch",
+    id: 65536,
+    props: { drop: "reset" },
+  });
+});
+
+test("reorder hints follow the axis and preserve application hints without adding focus", () => {
+  const runtime = realm(script);
+  runtime.api.dndList(["a", "b"], {
+    onReorder: () => {},
+    horizontal: true,
+    getItemAccessibility: (item: string) =>
+      item === "a" ? { accessibilityHint: "Move this entry" } : {},
+  });
+  runtime.drain();
+  const declarations = runtime.batches[0]?.ops.flatMap((op) =>
+    op.op === "create" && "view" in op.kind ? [op.kind.view] : [],
+  );
+  expect(declarations?.[1]).toMatchObject({
+    accessibility: { hint: "Move this entry" },
+  });
+  expect(declarations?.[2]).toMatchObject({
+    accessibility: { hint: "Option-Left or Option-Right to move" },
+  });
+  expect(declarations?.[1]).not.toHaveProperty("focusable");
+  expect(declarations?.[2]).not.toHaveProperty("focusable");
 });

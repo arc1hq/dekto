@@ -11,8 +11,8 @@ import {
   IndexedList,
   type ListProps,
   type ListSizing,
-  type SectionListHandle,
   type ScrollLocation,
+  type SectionListHandle,
 } from "./list.js";
 import type { RowReader, RowSource } from "./list-diff.js";
 import type { ListRowMetadata } from "./protocol.js";
@@ -54,6 +54,8 @@ export interface SectionSeparatorProps<T> {
  */
 export type SectionListProps<T> = Omit<
   ListProps<T>,
+  | "onReorder"
+  | "getReorderAnnouncement"
   | "ref"
   | "data"
   | "renderItem"

@@ -3,7 +3,7 @@ import {
   type AccessibilityProps,
   accessibilityDeclaration,
 } from "./accessibility.js";
-import type { ContextMenuRequestEvent } from "./events.js";
+import type { ContextMenuRequestEvent, FileDropEvent } from "./events.js";
 import type { FocusProps } from "./focus-props.js";
 import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
@@ -56,6 +56,16 @@ export type HostLayer =
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
     AccessibilityProps {
+  onFileDrop?: (event: FileDropEvent) => void;
+  dropStyle?: StyleInput<ViewStyle>;
+  /** Internal committed wrapper position; never serialized. */
+  reorderIndex?: number;
+  /** Called only after the renderer validates the committed wrapper identity. */
+  onReorder?: (event: {
+    from: number;
+    to: number;
+    input: "pointer" | "keyboard";
+  }) => void;
   focusGroup?: import("./protocol.js").FocusGroup;
   slider?: import("./protocol.js").SliderNodeProps;
   onValueChange?: (value: number) => void;
@@ -153,6 +163,7 @@ export interface RootNode extends Children {
 /** Normalized wire styles of an element, kept to diff against the next props. */
 interface Styles {
   style: Style;
+  dropStyle: Style;
   hoverStyle: Style;
   focusStyle: Style;
   pressedStyle: Style;
@@ -285,6 +296,12 @@ export function makeElement(
   const fields = {
     props,
     style: normalizeStyle(props.style, type),
+    dropStyle: normalizeOverlay(
+      props.style,
+      props.dropStyle,
+      type,
+      "dropStyle",
+    ),
     hoverStyle: normalizeOverlay(
       props.style,
       props.hoverStyle,
@@ -420,6 +437,15 @@ export function validateImageProps(
   )
     throw new TypeError("Image source must have exactly one key");
   const key = Object.keys(source)[0];
+  if (key === "dropped") {
+    if (
+      !Number.isInteger(source.dropped) ||
+      (source.dropped ?? 0) < 1 ||
+      (source.dropped ?? 0) > 0xffffffff
+    )
+      throw new TypeError("Dropped Image handle must be a nonzero u32");
+    return { dropped: source.dropped as number };
+  }
   if (key !== "bundle" && key !== "file" && key !== "data")
     throw new TypeError("Invalid Image source key");
   const value = source[key];

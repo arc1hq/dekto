@@ -700,7 +700,12 @@ const edgeKeys = new Set([
 ]);
 const insetKeys = new Set(["inset", "top", "right", "bottom", "left"]);
 /** The props that take a style; errors name the prop that held the bad value. */
-export type StyleProp = "style" | "focusStyle" | "hoverStyle" | "pressedStyle";
+export type StyleProp =
+  | "style"
+  | "focusStyle"
+  | "hoverStyle"
+  | "pressedStyle"
+  | "dropStyle";
 /** Inline objects take one own-key pass; registered objects reuse per-kind results. */
 export function normalizeStyle(
   input: StyleInput<ViewStyle | TextStyle>,
@@ -841,7 +846,7 @@ export function normalizeOverlay(
   base: StyleInput<ViewStyle | TextStyle>,
   overlay: StyleInput<ViewStyle | TextStyle>,
   component: string,
-  prop: "focusStyle" | "hoverStyle" | "pressedStyle",
+  prop: "focusStyle" | "hoverStyle" | "pressedStyle" | "dropStyle",
 ): Style {
   const own = normalizeStyle(overlay, component, prop);
   if (

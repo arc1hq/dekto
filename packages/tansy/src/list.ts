@@ -1,12 +1,12 @@
 import {
   createElement,
   Fragment,
+  type ReactNode,
   type Ref,
   useImperativeHandle,
-  useReducer,
-  type ReactNode,
   useInsertionEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -62,6 +62,15 @@ interface ListCommonProps<T> {
   keyExtractor: (item: T, index: number) => string;
   /** Accessibility declaration applied to each wrapper row, outside renderItem content. */
   getItemAccessibility?: (item: T, index: number) => AccessibilityProps;
+  /** Requests a move; the app commits its own reordered data. Needs focusable content for keyboard input. */
+  onReorder?: (info: {
+    from: number;
+    to: number;
+    item: T;
+    input: "pointer" | "keyboard";
+  }) => void;
+  /** Spoken after a keyboard move commits; defaults to the destination and row count. */
+  getReorderAnnouncement?: (item: T, to: number, count: number) => string;
   /** Scrolls horizontally when true; defaults to vertical. */
   horizontal?: boolean;
   /** Extra layout distance on either side, in points; defaults to one viewport. */
@@ -184,6 +193,7 @@ function renderList<T>(
       ? { item_extent: props.itemExtent }
       : { estimated_item_extent: props.estimatedItemExtent }),
   };
+  if (props.onReorder) list.reorder = true;
   if (props.rowMetadata?.length) list.row_metadata = props.rowMetadata;
   if (props.overscan !== undefined) list.overscan = props.overscan;
   const keys =
@@ -199,7 +209,19 @@ function renderList<T>(
     }
     return createElement(
       "View",
-      { ...rowProps, ...props.getItemAccessibility?.(item, index), key },
+      {
+        ...rowProps,
+        ...(props.onReorder
+          ? {
+              reorderIndex: index,
+              accessibilityHint: props.horizontal
+                ? "Option-Left or Option-Right to move"
+                : "Option-Up or Option-Down to move",
+            }
+          : {}),
+        ...props.getItemAccessibility?.(item, index),
+        key,
+      },
       props.renderItem({ item, index }),
     );
   };
@@ -213,6 +235,25 @@ function renderList<T>(
     {
       list,
       scrollMailbox,
+      ...(props.onReorder
+        ? {
+            onReorder: (event: {
+              from: number;
+              to: number;
+              input: "pointer" | "keyboard";
+            }) => {
+              if (
+                event.from >= props.source.count ||
+                event.to >= props.source.count
+              )
+                return;
+              props.onReorder?.({
+                ...event,
+                item: props.source.itemAt(event.from),
+              });
+            },
+          }
+        : {}),
       scroll: "none",
       style: props.style,
       hidden: props.hidden,
@@ -236,23 +277,29 @@ export function requestedListWindow(
   if (request.revision !== committed.revision) return undefined;
   if (
     request.end > committed.count ||
-    (request.focus !== null && request.focus >= committed.count)
+    (request.focus !== null && request.focus >= committed.count) ||
+    (request.drag != null && request.drag >= committed.count)
   )
     return undefined;
   const previous = committed.window;
   if (
     request.start === previous.start &&
     request.end === previous.end &&
-    request.focus === previous.focus
+    request.focus === previous.focus &&
+    (request.drag ?? null) === (previous.drag ?? null)
   )
     return undefined;
-  return { start: request.start, end: request.end, focus: request.focus };
+  return {
+    start: request.start,
+    end: request.end,
+    focus: request.focus,
+    ...(request.drag === undefined ? {} : { drag: request.drag }),
+  };
 }
 
 /**
- * Produces at most three ascending, nonoverlapping runs: the range, the focus pin and
- * the sticky pin, each pin as its own one-row run unless the range or the other pin
- * already mounts that row.
+ * Produces at most four ascending, nonoverlapping runs: the range plus focus, sticky
+ * and drag pins. Each pin adds one row unless another run already mounts it.
  */
 export function listWindowRuns(
   window: ListWindow,
@@ -261,9 +308,13 @@ export function listWindowRuns(
   const runs: ListRun[] = [];
   if (window.end > window.start)
     runs.push({ start: window.start, count: window.end - window.start });
-  const pins = [window.focus, stickyPin === window.focus ? null : stickyPin];
-  for (const pin of pins)
-    if (pin !== null && (pin < window.start || pin >= window.end))
+  const pins = [window.focus, stickyPin, window.drag ?? null];
+  for (const [position, pin] of pins.entries())
+    if (
+      pin !== null &&
+      !pins.slice(0, position).includes(pin) &&
+      (pin < window.start || pin >= window.end)
+    )
       runs.push({ start: pin, count: 1 });
   return runs.sort((left, right) => left.start - right.start);
 }
@@ -479,6 +530,35 @@ function createScrollMailbox(): ScrollMailbox {
 // This boundary is unconditional so ref and initial-index edits preserve native identity.
 function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
   const [mailbox] = useState(createScrollMailbox);
+  const pendingMove = useRef<{
+    key: string;
+    item: T;
+    to: number;
+    source: unknown;
+  } | null>(null);
+  const spoken = useRef("");
+  const pending = pendingMove.current;
+  const moved =
+    pending !== null &&
+    pending.source !== props.source.snapshot &&
+    pending.to < props.source.count &&
+    props.source.keyAt(pending.to) === pending.key;
+  const announcement = moved
+    ? (props.getReorderAnnouncement?.(
+        pending.item,
+        pending.to,
+        props.source.count,
+      ) ?? `Moved to position ${pending.to + 1} of ${props.source.count}`)
+    : spoken.current;
+  useInsertionEffect(() => {
+    spoken.current = announcement;
+    if (pending !== null && pending.source !== props.source.snapshot)
+      pendingMove.current = null;
+    if (!props.onReorder) {
+      pendingMove.current = null;
+      spoken.current = "";
+    }
+  });
   const initialConsumed = useRef(false);
   const location = useRef<ScrollLocation | null>(null);
   const latest = useRef(props);
@@ -556,10 +636,38 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
     renderIndexedList(
       {
         ...props,
+        ...(props.onReorder
+          ? {
+              onReorder: (info: {
+                from: number;
+                to: number;
+                item: T;
+                input: "pointer" | "keyboard";
+              }) => {
+                pendingMove.current =
+                  info.input === "keyboard"
+                    ? {
+                        key: props.source.keyAt(info.from),
+                        item: info.item,
+                        to: info.to,
+                        source: props.source.snapshot,
+                      }
+                    : null;
+                props.onReorder?.(info);
+              },
+            }
+          : {}),
         initialScrollIndex: initialConsumed.current ? undefined : initialIndex,
       },
       mailbox,
     ),
+    props.onReorder
+      ? createElement("View", {
+          accessibilityLiveRegion: "polite",
+          accessibilityValue: { text: announcement },
+          style: { width: 0, height: 0 },
+        })
+      : null,
     createElement(ScrollCommands, {
       mailbox,
       count: props.source.count,
