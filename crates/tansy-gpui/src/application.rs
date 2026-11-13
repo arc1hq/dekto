@@ -27,6 +27,7 @@ pub(crate) struct Surface {
     #[cfg(test)]
     pub(crate) image_kind_reads: usize,
     pub(crate) images: crate::image_loading::Scheduler,
+    pub(crate) dropped_files: crate::dropped_files::Shared,
     pub(crate) image_roots: Option<std::sync::Arc<tansy_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
     pub(crate) alert_open: Rc<std::cell::Cell<bool>>,
@@ -146,6 +147,7 @@ impl Surface {
             image_kind_reads: 0,
             images: crate::image_loading::Scheduler::default(),
             image_roots: None,
+            dropped_files: std::sync::Arc::default(),
             focus_handle,
             alert_open: Rc::default(),
             alerts: std::cell::RefCell::default(),
@@ -221,9 +223,10 @@ impl Surface {
         }
         let roots = self.image_roots.clone();
         let worker_job = job.clone();
-        let worker = cx
-            .background_executor()
-            .spawn(async move { crate::image_loading::load(&worker_job, roots.as_deref()) });
+        let dropped = self.dropped_files.clone();
+        let worker = cx.background_executor().spawn(async move {
+            crate::image_loading::load_with_dropped(&worker_job, roots.as_deref(), &dropped)
+        });
         cx.spawn(async move |surface, cx| {
             let result = worker.await;
             let _ = surface.update(cx, |surface, cx| surface.finish_image(&job, result, cx));
@@ -351,7 +354,7 @@ impl Surface {
                             && let Some(job) = self.images.changed(change.id, props)
                         {
                             self.renderer.reset_image(change.id);
-                            match self.images.admit(job) {
+                            match self.images.admit_with_dropped(job, &self.dropped_files) {
                                 Ok(crate::image_loading::Admission::Work(job)) => jobs.push(job),
                                 Ok(crate::image_loading::Admission::Waiting) => {}
                                 Ok(crate::image_loading::Admission::Started(job)) => {
@@ -1138,13 +1141,18 @@ impl Render for Surface {
             // GPUI hands a file drop's paths only to a div's drop listener. The surface
             // element ignores the drop's release while GPUI holds the drag, so the
             // outcome does not depend on which listener runs first.
-            .on_drop(move |_: &gpui::ExternalPaths, _, cx| {
-                let _ = drop_surface.update(cx, |surface, cx| {
-                    let Surface { tree, renderer, .. } = surface;
-                    if renderer.end_file_drag(tree) {
+            .on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
+                let delivery = drop_surface.update(cx, |surface, cx| {
+                    let (event, repaint) =
+                        surface.finish_file_drop(paths.paths(), window.mouse_position());
+                    if repaint {
                         cx.notify();
                     }
+                    (event, surface.event.clone())
                 });
+                if let Ok((Some(event), callback)) = delivery {
+                    callback(event);
+                }
             });
         let host = self.window_items(host, cx);
         let host = self

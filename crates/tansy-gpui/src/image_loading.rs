@@ -9,6 +9,8 @@ use tansy_core::{
     Event, EventKind, ImageErrorCode, ImageProps, ImageRequest, Kind, NodeId, NodeKind, Tree,
 };
 
+use crate::dropped_files;
+
 const EXECUTING: usize = 2;
 const PENDING: usize = 64;
 
@@ -59,7 +61,10 @@ impl PartialEq for Key {
 impl Hash for Key {
     fn hash<H: Hasher>(&self, state: &mut H) {
         std::mem::discriminant(&self.0.value).hash(state);
-        self.0.value.as_str().hash(state);
+        match &self.0.value {
+            tansy_core::ImageSource::Dropped(handle) => handle.hash(state),
+            source => source.as_str().hash(state),
+        }
     }
 }
 
@@ -276,6 +281,24 @@ impl Scheduler {
         }
     }
 
+    /// Checks handle membership before cache reuse without resolving a native path.
+    /// Unknown handles never seed negative cache entries for future issued identities.
+    pub(crate) fn admit_with_dropped(
+        &mut self,
+        job: Job,
+        dropped: &dropped_files::Shared,
+    ) -> Result<Admission, Job> {
+        if let tansy_core::ImageSource::Dropped(handle) = job.source.value
+            && !dropped
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(handle)
+        {
+            return Ok(Admission::Hit(job, Err(ImageErrorCode::NotFound)));
+        }
+        self.admit(job)
+    }
+
     pub(crate) fn admit(&mut self, job: Job) -> Result<Admission, Job> {
         let key = Key(job.source.clone());
         if let Some(&index) = self.entries.get(&key) {
@@ -388,9 +411,35 @@ impl Scheduler {
 }
 
 /// All allocation, source copying, disk reads and decoding happen inside the worker.
+/// Resolves native handles on the worker, before any filesystem operation.
+pub(crate) fn load_with_dropped(
+    job: &Job,
+    roots: Option<&Roots>,
+    dropped: &dropped_files::Shared,
+) -> Result<DecodedImage, LoadError> {
+    let tansy_core::ImageSource::Dropped(handle) = job.source.value else {
+        return load(job, roots);
+    };
+    let path = dropped
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .resolve(handle)
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    // Grant only this file's canonical parent; the existing loader retains secure
+    // descriptor-relative opens, nonblocking regular-file checks and decode budgets.
+    let path = path.canonicalize()?;
+    let parent = path.parent().ok_or(LoadError::EmptyPath)?;
+    let name = path.file_name().ok_or(LoadError::EmptyPath)?;
+    let roots = Roots {
+        assets: None,
+        files: Some(tansy_assets::FileRoot::new(parent)?),
+    };
+    tansy_assets::load(&Source::File { path: name.into() }, &roots)
+}
+
 pub(crate) fn load(job: &Job, roots: Option<&Roots>) -> Result<DecodedImage, LoadError> {
     let source = match &job.source.value {
-        // Handle resolution belongs to DND-F3; unavailable handles fail without leaking paths.
+        // This helper has no native session authority; workers use load_with_dropped.
         tansy_core::ImageSource::Dropped(_) => {
             return Err(LoadError::Io(std::io::Error::from(
                 std::io::ErrorKind::NotFound,

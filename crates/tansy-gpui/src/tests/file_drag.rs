@@ -336,9 +336,18 @@ fn the_overlay_ends_with_the_target_on_exit_on_end_and_on_the_drop() -> TestResu
         // The frame the end asks for resolves hover again at the still pointer.
         assert_eq!(window.fill(INNER), Some(hsla(HOVER)), "{finish}");
         assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER), id(LEAF)]);
-        // The drop over a pressable leaf completes no press, and nothing else is
-        // posted: the payload is a later stage's.
-        assert!(window.take().is_empty(), "{finish}");
+        let events = window.take();
+        if finish == "drop" {
+            assert!(matches!(
+                events.as_slice(),
+                [Event {
+                    kind: EventKind::DropFiles(_),
+                    ..
+                }]
+            ));
+        } else {
+            assert!(events.is_empty(), "{finish}");
+        }
     }
     // After the session a click presses again.
     window.click(leaf);
@@ -672,5 +681,71 @@ fn a_move_before_the_next_frame_skips_a_target_hidden_since_the_last_one() -> Te
         })
     })?;
     assert_eq!(target, None);
+    Ok(())
+}
+
+#[test]
+fn drop_payload_resolves_submit_position_and_posts_once_without_a_press() -> TestResult {
+    let mut window = Window::open(page()?)?;
+    let inner = window.at(INNER, 10.0, 10.0)?;
+    let bare = window.at(BARE, 10.0, 10.0)?;
+    window.cx.simulate_event(FileDropEvent::Entered {
+        position: inner,
+        paths: ExternalPaths(vec![std::path::PathBuf::from("/private/photo.png")].into()),
+    });
+    // No Pending move at the submit point: the host must resolve it again.
+    window.submit(bare);
+    let events = window.take();
+    assert_eq!(events.len(), 1);
+    let event = events.first().ok_or("missing drop event")?;
+    assert_eq!(event.node, id(BARE));
+    let EventKind::DropFiles(payload) = &event.kind else {
+        return Err("wrong event kind".into());
+    };
+    assert_eq!(payload.total, 1);
+    let file = payload.files.first().ok_or("missing file")?;
+    assert_eq!(file.name, "photo.png");
+    assert_eq!(file.path, None);
+    assert!((payload.x.get() - f64::from(f32::from(bare.x))).abs() < f64::EPSILON);
+    assert!(!window.dragging());
+    // Drops on regions with no declaring ancestor post nothing and retain no handle.
+    let plain = window.at(PLAIN, 10.0, 10.0)?;
+    window.enter(plain);
+    window.submit(plain);
+    assert!(window.take().is_empty());
+    Ok(())
+}
+
+#[test]
+fn host_drop_and_element_release_produce_the_same_outcome_in_both_orders() -> TestResult {
+    let mut outcomes = Vec::new();
+    for host_first in [false, true] {
+        let mut window = Window::open(page()?)?;
+        let leaf = window.at(LEAF, 10.0, 10.0)?;
+        window.enter(leaf);
+        let outcome = window.cx.update(|_, cx| {
+            window.view.update(cx, |surface, cx| {
+                // Simulate the production element listener's guard while GPUI owns
+                // ExternalPaths, before and after the host has ended Tansy's session.
+                let element_release = |surface: &mut Surface, cx: &mut gpui::Context<Surface>| {
+                    if !cx.has_active_drag() {
+                        assert!(surface.release(leaf, true).0.is_none());
+                    }
+                };
+                if !host_first {
+                    element_release(surface, cx);
+                }
+                let (event, _) = surface.finish_file_drop(&["/private/photo.png".into()], leaf);
+                if host_first {
+                    element_release(surface, cx);
+                }
+                assert!(!surface.renderer.file_dragging());
+                event
+            })
+        });
+        outcomes.push(outcome);
+    }
+    assert!(outcomes.first().is_some_and(Option::is_some));
+    assert_eq!(outcomes.first(), outcomes.get(1));
     Ok(())
 }

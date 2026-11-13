@@ -4,6 +4,7 @@ mod app_menu;
 mod appkit;
 mod application;
 mod clipboard;
+mod dropped_files;
 mod image_loading;
 mod input_method;
 mod linking;

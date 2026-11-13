@@ -778,3 +778,50 @@ fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> Tes
     cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 5002));
     Ok(())
 }
+
+#[test]
+fn production_worker_loads_dropped_image_without_file_roots() -> TestResult {
+    let root = TestRoot::new()?;
+    let path = root.0.join("dropped.png");
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255])).save(&path)?;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        surface(
+            Rc::new(move |event| output.borrow_mut().push(event)),
+            window,
+            cx,
+        )
+    });
+    let handle = cx.update(|_, cx| {
+        view.update(cx, |surface, _| {
+            let payload = surface
+                .dropped_files
+                .write()
+                .unwrap_or_else(|_| unreachable!("test table lock"))
+                .payload(&[path], point(px(0.0), px(0.0)), &surface.clipboard.policy)
+                .unwrap_or_else(|| unreachable!("fixture admitted"));
+            payload
+                .files
+                .first()
+                .unwrap_or_else(|| unreachable!("fixture file"))
+                .handle
+        })
+    });
+    commit(
+        cx,
+        &view,
+        vec![
+            create(65536, ImageSource::Dropped(handle), true),
+            append(0, 65536),
+        ],
+    )?;
+    cx.run_until_parked();
+    assert!(matches!(
+        events.borrow().last().map(|event| &event.kind),
+        Some(EventKind::ImageLoad { .. })
+    ));
+    cx.update(|window, _| assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1));
+    Ok(())
+}

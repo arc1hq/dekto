@@ -3084,3 +3084,25 @@ two-row selection and 77 for 37 rows, against 67 unselected. One added allocatio
 draw fails it. The DESIGN §6 target of zero is therefore unreachable without changing
 the Edit menu registration. A capture-free listener that finds the `Surface`
 through the window would avoid the box but not the `Rc`; that is untested.
+
+## Dropped-file payloads and image authority (DND-F3)
+
+The host drop listener resolves the submit position before ending the native file
+session and posts one ordered `drop_files` event after releasing its surface lease.
+No target or a disabled `file_drops` policy posts nothing. Payload construction
+performs no filesystem I/O: basenames come from the supplied paths. It admits a
+pasteboard prefix within the protocol's count, UTF-8 name/path and combined byte
+caps; `total` includes omitted entries. Paths remain null unless the packager grants
+`reveal_dropped_paths`. Invalid entries stop the prefix, including overlong native
+paths even when disclosure is disabled, bounding retained authority memory.
+
+Each window session retains at most 4,096 handles and evicts entire drops oldest
+first. Handles increase monotonically and are never reused; u32 exhaustion stops
+further admission. An Image `{dropped: handle}` resolves its path only on the
+existing background image worker. That worker creates a file grant for the canonical
+parent and uses the existing bounded, descriptor-relative regular-file PNG/JPEG
+loader. Unknown or evicted handles return sanitized `not_found`. Cache admission checks
+handle membership without resolving a path, so a fresh request cannot reuse an
+evicted handle or cache a failure for a not-yet-issued identity. Loaded images use
+the existing image cache and request lifecycle; evicting a handle does not remove
+already decoded pixels. There is no JavaScript file reader or new host function.
