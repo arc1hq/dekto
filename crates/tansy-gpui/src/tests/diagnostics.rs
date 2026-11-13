@@ -242,6 +242,10 @@ fn a_reentrant_callback_submits_through_the_handle() -> TestResult {
     let handle = Handle {
         commands: sender,
         quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     let (log, sink) = recorder();
     let mut app = TestAppContext::single();

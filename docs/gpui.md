@@ -2800,3 +2800,24 @@ The gallery's card 25 has an error message, an address with a bold span and a
 link span, an article in a ScrollView, a selectable line in a modal and a Pressable
 row. It adds about 59 KB to the production gallery heap; the heap test peak is
 32,911,696 bytes against its 33,554,432-byte bound.
+
+## Native Linking (H4b, protocol v31)
+
+On macOS, explicit Linking requests join the bounded commit/Alert FIFO. Native launch
+policy allows HTTPS by default; HTTP and address-only mailto require native grants.
+Denied queries resolve false without handler discovery. The adapter constructs NSURL
+from the exact core-checked input and requires identical absolute serialization plus
+matching scheme, host and port and absent credentials/base URL. A parsing disagreement
+rejects `invalid_argument`; the same retained object is queried or opened.
+NSWorkspace handler lookup returns a boolean; open resolves only for the real OS BOOL
+acceptance and rejects `open_failed` otherwise. A successful query cannot guarantee a
+later open. Other platforms reject `unavailable`. No URL enters diagnostics.
+
+Native elapsed time drives H4a's limiter: queries allow 10/s with burst 2; opens allow
+1/s with burst 1 and 60 admissions per session, including subsequent OS failures.
+Full or closed transport consumes no rate token. Queued work retains its admission
+ordinal and rechecks policy, root and fatal/window liveness before any OS call. The
+sixtieth admitted open remains executable. Clipboard now uses the same core limiter
+implementation, with its existing shared read/write bucket and read restrictions.
+Unit/fake-platform tests use mock handler/open seams; they never open real apps.
+System-call latency and real browser opening remain on-screen QA work.

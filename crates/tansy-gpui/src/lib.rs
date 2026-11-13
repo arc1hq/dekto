@@ -4,6 +4,7 @@ mod application;
 mod clipboard;
 mod image_loading;
 mod input_method;
+mod linking;
 mod motion;
 mod overlay;
 mod paragraph;

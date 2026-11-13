@@ -7,6 +7,10 @@ fn bounded_transport_preserves_cross_thread_order() -> TestResult {
     let handle = Handle {
         commands: sender,
         quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     let worker = std::thread::spawn(move || -> Result<(), SubmitError> {
         for version in 0..64 {
@@ -41,6 +45,10 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     let handle = Handle {
         commands: sender,
         quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     let failures = Rc::new(RefCell::new(Vec::new()));
     let reported = failures.clone();
@@ -114,6 +122,10 @@ fn blocking_submission_wakes_on_space_and_close() -> TestResult {
         let handle = Handle {
             commands: sender,
             quit,
+            linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+                id(0),
+                tansy_core::HostApiPolicy::default(),
+            ))),
         };
         handle.submit(batch(vec![]))?;
         let (entered, waiting) = std::sync::mpsc::channel();
@@ -143,6 +155,10 @@ fn quit_before_receiver_starts_and_closed_submission() {
     let handle = Handle {
         commands: sender,
         quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     handle.quit();
     handle.quit();
@@ -167,6 +183,10 @@ fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
     let handle = Handle {
         commands: sender,
         quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     assert!(handle.submit(batch(vec![])).is_ok());
     cx.update(|cx| {
@@ -194,6 +214,10 @@ fn queued_quit_closes_transport_when_receiver_starts(cx: &mut TestAppContext) {
     let handle = Handle {
         commands: sender,
         quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     handle.quit();
     cx.update(|cx| crate::application::receive_quit(cx, receiver, batches, quits().0));

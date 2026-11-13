@@ -38,7 +38,14 @@ fn fifo_write_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let (commands, receiver) = async_channel::bounded(4);
     let (quit, _) = async_channel::bounded(1);
-    let handle = Handle { commands, quit };
+    let handle = Handle {
+        commands,
+        quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
+    };
     let revisions = Rc::new(RefCell::new(Vec::new()));
     let observed = revisions.clone();
     let last_applied = Arc::new(AtomicU64::new(0));
@@ -112,7 +119,14 @@ fn queued_write_after_close_or_fatal_never_calls_platform(cx: &mut TestAppContex
         let window = cx.add_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let (commands, receiver) = async_channel::bounded(2);
         let (quit, _) = async_channel::bounded(1);
-        let handle = Handle { commands, quit };
+        let handle = Handle {
+            commands,
+            quit,
+            linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+                id(0),
+                tansy_core::HostApiPolicy::default(),
+            ))),
+        };
         let stopped = Arc::new(AtomicBool::new(false));
         cx.update(|cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
@@ -165,7 +179,14 @@ fn queued_write_after_close_or_fatal_never_calls_platform(cx: &mut TestAppContex
 fn full_queue_completes_without_blocking_and_closed_queue_rejects() {
     let (commands, receiver) = async_channel::bounded(1);
     let (quit, _) = async_channel::bounded(1);
-    let handle = Handle { commands, quit };
+    let handle = Handle {
+        commands,
+        quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
+    };
     handle.submit(batch(vec![])).unwrap();
     for closed in [false, true] {
         if closed {

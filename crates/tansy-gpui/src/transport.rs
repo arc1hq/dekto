@@ -129,6 +129,8 @@ pub(crate) enum Command {
     Commit(Batch),
     /// Bounded clipboard work and its reliable owned reply endpoint.
     Clipboard(crate::clipboard::Pending),
+    /// Policy-checked URL work in the same ordered FIFO.
+    Link(crate::linking::Pending),
     /// One native alert; never changes the tree or its revision.
     Alert(AlertRequest),
 }
@@ -168,9 +170,22 @@ pub enum RunError {
 pub struct Handle {
     pub(crate) commands: async_channel::Sender<Command>,
     pub(crate) quit: async_channel::Sender<()>,
+    pub(crate) linking: crate::linking::SharedAdmission,
 }
 
 impl Handle {
+    pub(crate) fn new(
+        commands: async_channel::Sender<Command>,
+        quit: async_channel::Sender<()>,
+        linking: crate::linking::SharedAdmission,
+    ) -> Self {
+        Self {
+            commands,
+            quit,
+            linking,
+        }
+    }
+
     /// Enqueues one atomic commit in channel order.
     ///
     /// # Errors
@@ -214,7 +229,7 @@ impl Handle {
             .send_blocking(Command::Alert(request))
             .map_err(|error| match error.0 {
                 Command::Alert(request) => AlertSubmitError::Closed(request),
-                Command::Commit(_) | Command::Clipboard(_) => {
+                Command::Commit(_) | Command::Clipboard(_) | Command::Link(_) => {
                     unreachable!("the alert path sends only alerts")
                 }
             })
@@ -249,6 +264,54 @@ impl Handle {
         }
     }
 
+    /// Try-submits Linking behind earlier commits and Alerts without waiting for queue space.
+    /// Full/closed queues complete immediately and consume no rate admission.
+    pub fn linking(
+        &self,
+        command: tansy_core::LinkCommand,
+        stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        complete: impl FnOnce(Result<tansy_core::LinkResult, tansy_core::HostApiError>) + Send + 'static,
+    ) {
+        use tansy_core::HostApiError;
+        let mut session = self
+            .linking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let admission = std::sync::Arc::new(std::sync::Mutex::new(Err(HostApiError::Submission)));
+        // Execution takes this short lease outside render/layout/paint. It cannot see
+        // a partially admitted request if the main thread receives immediately.
+        let mut admitted = admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let command = std::sync::Arc::new(command);
+        let admission_stopped = stopped.clone();
+        let pending = crate::linking::Pending {
+            command: command.clone(),
+            admission: admission.clone(),
+            stopped,
+            complete: Box::new(complete),
+        };
+        match self.commands.try_send(Command::Link(pending)) {
+            Ok(()) => {
+                *admitted = session.admit(&command, &admission_stopped);
+            }
+            Err(error) => {
+                let (pending, reason) = match error {
+                    async_channel::TrySendError::Full(Command::Link(pending)) => {
+                        (pending, HostApiError::Submission)
+                    }
+                    async_channel::TrySendError::Closed(Command::Link(pending)) => {
+                        (pending, HostApiError::WindowClosed)
+                    }
+                    _ => unreachable!("the linking path sends only linking work"),
+                };
+                drop(admitted);
+                drop(session);
+                (pending.complete)(Err(reason));
+            }
+        }
+    }
+
     /// Closes command transport and wakes blocked submitters without waiting for them.
     /// The last published frame is preserved until the window closes.
     pub fn close_submissions(&self) {
@@ -265,7 +328,7 @@ impl Handle {
 fn commit(command: Command) -> Batch {
     match command {
         Command::Commit(batch) => batch,
-        Command::Alert(_) | Command::Clipboard(_) => {
+        Command::Alert(_) | Command::Clipboard(_) | Command::Link(_) => {
             unreachable!("the commit path sends only commits")
         }
     }

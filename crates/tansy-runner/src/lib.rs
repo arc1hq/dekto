@@ -508,8 +508,10 @@ fn output_received(
                 let _ = reply.complete(result);
             });
         }
-        Output::LinkRequest { reply, .. } => {
-            let _ = reply.complete(Err(tansy_core::HostApiError::Unavailable));
+        Output::LinkRequest { command, reply } => {
+            handle.linking(command, failure.clone(), move |result| {
+                let _ = reply.complete(result);
+            });
         }
         Output::Acknowledged(_) | Output::Stopped(_) => {}
     }

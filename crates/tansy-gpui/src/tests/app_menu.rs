@@ -374,7 +374,14 @@ fn quit_runs_the_existing_teardown_and_releases_a_blocked_submitter() -> TestRes
     let cx = TestAppContext::single();
     let (commands, receiver) = async_channel::bounded(1);
     let (quit, _quit_receiver) = async_channel::bounded(1);
-    let handle = Handle { commands, quit };
+    let handle = Handle {
+        commands,
+        quit,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
+    };
     handle.submit(batch(vec![]))?;
     let blocked = std::thread::spawn({
         let handle = handle.clone();

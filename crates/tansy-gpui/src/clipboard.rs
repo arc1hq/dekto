@@ -2,14 +2,14 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 use tansy_core::{
-    ClipboardCommand, ClipboardOperation, ClipboardResult, HOST_API_QUERY_BURST,
-    HOST_API_QUERY_RATE, HostApiError, HostApiPolicy, NodeId,
+    ClipboardCommand, ClipboardOperation, ClipboardResult, HostApiError, HostApiPolicy,
+    HostApiRateKind, HostApiRateLimiter, NodeId,
 };
 
 pub(crate) type Completion = Box<dyn FnOnce(Result<ClipboardResult, HostApiError>) + Send>;
@@ -23,8 +23,7 @@ pub(crate) struct Pending {
 pub(crate) struct Controller {
     pub(crate) policy: HostApiPolicy,
     epoch: Instant,
-    last: Duration,
-    credit: u128,
+    pub(crate) limiter: Arc<Mutex<HostApiRateLimiter>>,
 }
 
 impl Default for Controller {
@@ -32,8 +31,7 @@ impl Default for Controller {
         Self {
             policy: HostApiPolicy::default(),
             epoch: Instant::now(),
-            last: Duration::ZERO,
-            credit: u128::from(HOST_API_QUERY_BURST) * 1_000_000_000,
+            limiter: Arc::new(Mutex::new(HostApiRateLimiter::new(Duration::ZERO))),
         }
     }
 }
@@ -68,19 +66,10 @@ impl Controller {
         if !permitted {
             return Err(HostApiError::PermissionDenied);
         }
-        self.credit = self
-            .credit
-            .saturating_add(
-                now.saturating_sub(self.last)
-                    .as_nanos()
-                    .saturating_mul(u128::from(HOST_API_QUERY_RATE)),
-            )
-            .min(u128::from(HOST_API_QUERY_BURST) * 1_000_000_000);
-        self.last = self.last.max(now);
-        if self.credit < 1_000_000_000 {
-            return Err(HostApiError::RateLimited);
-        }
-        self.credit -= 1_000_000_000;
+        self.limiter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .admit(HostApiRateKind::Clipboard, now, Ok(()))?;
         match command.request.operation {
             ClipboardOperation::GetString => Err(HostApiError::Unavailable),
             ClipboardOperation::SetString { text } => {

@@ -138,7 +138,17 @@ fn close(cx: &mut TestAppContext, window: WindowHandle<Surface>) {
 fn handle(capacity: usize) -> (Handle, async_channel::Receiver<crate::Command>) {
     let (commands, receiver) = async_channel::bounded(capacity);
     let (quit, _) = async_channel::bounded(1);
-    (Handle { commands, quit }, receiver)
+    (
+        Handle {
+            commands,
+            quit,
+            linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+                id(0),
+                tansy_core::HostApiPolicy::default(),
+            ))),
+        },
+        receiver,
+    )
 }
 
 #[gpui::test]
@@ -697,6 +707,10 @@ fn a_js_quit_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
     let native = Handle {
         commands: sender,
         quit: quit_sender,
+        linking: std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            id(0),
+            tansy_core::HostApiPolicy::default(),
+        ))),
     };
     let exit = torn.exit.clone();
     cx.update(|cx| crate::application::receive_quit(cx, quit_receiver, batches, exit));

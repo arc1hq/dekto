@@ -18,6 +18,8 @@ pub(crate) type EventCallback = Rc<dyn Fn(Event)>;
 pub(crate) type DiagnosticCallback = Rc<dyn Fn(crate::RenderDiagnostic)>;
 
 pub(crate) struct Surface {
+    #[cfg(test)]
+    pub(crate) linking_adapter: Option<crate::linking::TestAdapter>,
     pub(crate) clipboard: crate::clipboard::Controller,
     pub(crate) environment: Option<environment::Controller>,
     #[cfg(test)]
@@ -71,6 +73,33 @@ impl Surface {
         })
     }
 
+    pub(crate) fn execute_linking(
+        &self,
+        pending: &crate::linking::Pending,
+    ) -> Result<tansy_core::LinkResult, tansy_core::HostApiError> {
+        if self.failed {
+            return Err(tansy_core::HostApiError::Stopped);
+        }
+        let ordinal = (*pending
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))?;
+        crate::linking::execute(
+            &pending.command,
+            ordinal,
+            self.root,
+            &self.clipboard.policy,
+            &pending.stopped,
+            |checked, operation| {
+                #[cfg(test)]
+                if let Some(adapter) = self.linking_adapter {
+                    return adapter(checked, operation);
+                }
+                crate::linking::native(checked, operation)
+            },
+        )
+    }
+
     /// A surface drawing `tree` from its registered native root `root`.
     pub(crate) fn new(
         tree: Tree,
@@ -107,6 +136,8 @@ impl Surface {
             event: event.clone(),
         });
         Self {
+            #[cfg(test)]
+            linking_adapter: None,
             clipboard: crate::clipboard::Controller::default(),
             environment: None,
             #[cfg(test)]
@@ -1458,6 +1489,8 @@ pub fn run_with_environment(
         let event: Rc<dyn Fn(Event)> = Rc::from(callbacks.event);
         let completion: crate::prompt::Completion = Rc::from(callbacks.alert);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
+        let linking = crate::linking::Admission::shared(root, options.host_api_policy.clone());
+        let limiter = crate::linking::Admission::shared_limiter(&linking);
         let launch_title = options.title.clone();
         let window = cx.open_window(
             WindowOptions {
@@ -1473,6 +1506,7 @@ pub fn run_with_environment(
                     let mut surface =
                         Surface::new(tree, root, options.background, event, window, cx);
                     surface.clipboard.policy = options.host_api_policy;
+                    surface.clipboard.limiter = limiter;
                     surface.launch_title = launch_title;
                     surface.follow_motion(crate::motion::Preference::platform(), cx);
                     surface.retired = callbacks.retired;
@@ -1524,7 +1558,7 @@ pub fn run_with_environment(
             hooks.applied,
         );
         receive_quit(cx, quit_receiver, receiver.clone(), exit);
-        ready(root, Handle { commands, quit }, initial);
+        ready(root, Handle::new(commands, quit, linking), initial);
         cx.activate(true);
         if let Some(mark) = hooks.startup {
             cx.spawn(async move |_| mark("foreground task entered"))
@@ -1559,6 +1593,16 @@ pub(crate) fn receive_commands_observed(
                     }
                 }
                 Command::Alert(request) => cx.update(|cx| alerts.open(request, cx)),
+                Command::Link(pending) => {
+                    let result = if receiver.is_closed() {
+                        Err(tansy_core::HostApiError::WindowClosed)
+                    } else {
+                        window
+                            .update(cx, |surface, _, _| surface.execute_linking(&pending))
+                            .unwrap_or(Err(tansy_core::HostApiError::WindowClosed))
+                    };
+                    (pending.complete)(result);
+                }
                 Command::Clipboard(pending) => {
                     let result = if receiver.is_closed() {
                         Err(tansy_core::HostApiError::WindowClosed)

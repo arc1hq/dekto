@@ -195,3 +195,5 @@ mod environment;
 mod selection_paint;
 
 mod clipboard;
+
+mod linking;

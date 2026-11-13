@@ -342,6 +342,18 @@ impl Headless {
                 }),
             )
         });
+        let linking = std::sync::Arc::new(std::sync::Mutex::new(crate::linking::Admission::new(
+            root,
+            tansy_core::HostApiPolicy::default(),
+        )));
+        let limiter = linking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .limiter
+            .clone();
+        view.update(&mut context, |surface, _| {
+            surface.clipboard.limiter = limiter;
+        });
         let context = VisualTestContext::from_window(window.into(), &context);
         let (commands, receiver) = async_channel::bounded(64);
         let (quit, _) = async_channel::bounded(1);
@@ -349,7 +361,11 @@ impl Headless {
             context,
             view,
             receiver,
-            handle: Handle { commands, quit },
+            handle: Handle {
+                commands,
+                quit,
+                linking,
+            },
             alerts,
             alert_results,
             root,
@@ -407,6 +423,13 @@ impl Headless {
             match self.receiver.try_recv() {
                 Ok(Command::Commit(batch)) => return Ok(batch),
                 Ok(Command::Alert(request)) => self.open_alert(request),
+                Ok(Command::Link(pending)) => {
+                    let result = self.context.update(|_, cx| {
+                        self.view
+                            .update(cx, |surface, _| surface.execute_linking(&pending))
+                    });
+                    (pending.complete)(result);
+                }
                 Ok(Command::Clipboard(pending)) => {
                     let result = self.context.update(|_, cx| {
                         self.view.update(cx, |surface, cx| {
@@ -562,6 +585,13 @@ impl Headless {
             match command {
                 Command::Commit(batch) => self.apply(batch)?,
                 Command::Alert(request) => self.open_alert(request),
+                Command::Link(pending) => {
+                    let result = self.context.update(|_, cx| {
+                        self.view
+                            .update(cx, |surface, _| surface.execute_linking(&pending))
+                    });
+                    (pending.complete)(result);
+                }
                 Command::Clipboard(pending) => {
                     let result = self.context.update(|_, cx| {
                         self.view.update(cx, |surface, cx| {

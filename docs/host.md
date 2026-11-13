@@ -285,10 +285,9 @@ Its nested snapshot/window are frozen own data. Host 3 is a documentation revisi
 protocol acknowledgement remains the only compatibility handshake. H1a declares the
 contract. The environment cache, live delivery and public environment facades are
 implemented, including the independent Clipboard/Linking engine service slots, native
-clipboard writes and the public `Clipboard`/`Linking` facades. Clipboard reads never reach
-the platform: denied by default, and `unavailable` even with a native read grant. Until a
-native URL adapter is installed, the runner completes every Linking request through its
-reliable reply endpoint with `HostApiError::Unavailable`; its Promise rejects
+clipboard writes, the macOS Linking adapter and the public `Clipboard`/`Linking` facades.
+Clipboard reads never reach the platform: denied by default, and `unavailable` even with a
+native read grant. On platforms without a Linking adapter, Linking requests reject
 `unavailable` on a later task.
 
 Clipboard and Linking each have one independent reliable slot, including decoding,
