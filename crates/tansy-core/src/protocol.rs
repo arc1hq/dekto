@@ -46,6 +46,189 @@ impl Scroll {
     }
 }
 
+/// Axes accepted by a declared native focus group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FocusGroupOrientation {
+    /// Accept horizontal arrow keys.
+    Horizontal,
+    /// Accept vertical arrow keys.
+    Vertical,
+    /// Accept arrows on either axis.
+    #[default]
+    Both,
+}
+
+/// Whether moving focus within a group also requests a press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FocusGroupActivation {
+    /// Selection requires an explicit activation.
+    #[default]
+    Manual,
+    /// Moving focus requests activation of the destination.
+    Automatic,
+}
+
+/// View-only declaration of native group navigation; contains no live focus state.
+/// Packed into one byte with spare discriminants so an optional declaration fits existing node padding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "MapOnly<focus_group::Wire>", into = "focus_group::Wire")
+)]
+pub struct FocusGroup(FocusGroupConfig);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Axis occupies bits 2–3, non-wrapping bit 1, automatic activation bit 0.
+// Unused discriminants let Option and Patch also occupy one byte.
+#[repr(u8)]
+enum FocusGroupConfig {
+    BothWrapManual,
+    BothWrapAutomatic,
+    BothStopManual,
+    BothStopAutomatic,
+    HorizontalWrapManual,
+    HorizontalWrapAutomatic,
+    HorizontalStopManual,
+    HorizontalStopAutomatic,
+    VerticalWrapManual,
+    VerticalWrapAutomatic,
+    VerticalStopManual,
+    VerticalStopAutomatic,
+}
+
+impl FocusGroup {
+    /// Constructs a complete declaration with no allocation.
+    #[must_use]
+    pub const fn new(
+        orientation: FocusGroupOrientation,
+        wrap: bool,
+        activation: FocusGroupActivation,
+    ) -> Self {
+        Self(match (orientation, wrap, activation) {
+            (FocusGroupOrientation::Both, true, FocusGroupActivation::Manual) => {
+                FocusGroupConfig::BothWrapManual
+            }
+            (FocusGroupOrientation::Both, true, FocusGroupActivation::Automatic) => {
+                FocusGroupConfig::BothWrapAutomatic
+            }
+            (FocusGroupOrientation::Both, false, FocusGroupActivation::Manual) => {
+                FocusGroupConfig::BothStopManual
+            }
+            (FocusGroupOrientation::Both, false, FocusGroupActivation::Automatic) => {
+                FocusGroupConfig::BothStopAutomatic
+            }
+            (FocusGroupOrientation::Horizontal, true, FocusGroupActivation::Manual) => {
+                FocusGroupConfig::HorizontalWrapManual
+            }
+            (FocusGroupOrientation::Horizontal, true, FocusGroupActivation::Automatic) => {
+                FocusGroupConfig::HorizontalWrapAutomatic
+            }
+            (FocusGroupOrientation::Horizontal, false, FocusGroupActivation::Manual) => {
+                FocusGroupConfig::HorizontalStopManual
+            }
+            (FocusGroupOrientation::Horizontal, false, FocusGroupActivation::Automatic) => {
+                FocusGroupConfig::HorizontalStopAutomatic
+            }
+            (FocusGroupOrientation::Vertical, true, FocusGroupActivation::Manual) => {
+                FocusGroupConfig::VerticalWrapManual
+            }
+            (FocusGroupOrientation::Vertical, true, FocusGroupActivation::Automatic) => {
+                FocusGroupConfig::VerticalWrapAutomatic
+            }
+            (FocusGroupOrientation::Vertical, false, FocusGroupActivation::Manual) => {
+                FocusGroupConfig::VerticalStopManual
+            }
+            (FocusGroupOrientation::Vertical, false, FocusGroupActivation::Automatic) => {
+                FocusGroupConfig::VerticalStopAutomatic
+            }
+        })
+    }
+
+    /// Returns the declared arrow-key axes.
+    #[must_use]
+    pub const fn orientation(self) -> FocusGroupOrientation {
+        match self.0 as u8 / 4 {
+            1 => FocusGroupOrientation::Horizontal,
+            2 => FocusGroupOrientation::Vertical,
+            _ => FocusGroupOrientation::Both,
+        }
+    }
+
+    /// Returns whether navigation wraps at either end.
+    #[must_use]
+    pub const fn wrap(self) -> bool {
+        self.0 as u8 & 2 == 0
+    }
+
+    /// Returns the declaration's activation policy.
+    #[must_use]
+    pub const fn activation(self) -> FocusGroupActivation {
+        if self.0 as u8 & 1 == 0 {
+            FocusGroupActivation::Manual
+        } else {
+            FocusGroupActivation::Automatic
+        }
+    }
+}
+
+impl Default for FocusGroup {
+    fn default() -> Self {
+        Self::new(
+            FocusGroupOrientation::Both,
+            true,
+            FocusGroupActivation::Manual,
+        )
+    }
+}
+
+#[cfg(feature = "serde")]
+mod focus_group {
+    use super::{FocusGroup, FocusGroupActivation, FocusGroupOrientation};
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub(super) struct Wire {
+        #[serde(default)]
+        orientation: FocusGroupOrientation,
+        #[serde(default = "wrap_default")]
+        wrap: bool,
+        #[serde(default)]
+        activation: FocusGroupActivation,
+    }
+
+    const fn wrap_default() -> bool {
+        true
+    }
+
+    impl From<super::MapOnly<Wire>> for FocusGroup {
+        fn from(super::MapOnly(wire): super::MapOnly<Wire>) -> Self {
+            Self::new(wire.orientation, wire.wrap, wire.activation)
+        }
+    }
+
+    impl From<FocusGroup> for Wire {
+        fn from(group: FocusGroup) -> Self {
+            Self {
+                orientation: group.orientation(),
+                wrap: group.wrap(),
+                activation: group.activation(),
+            }
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn decode_focus_group<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<FocusGroup>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
 /// Initial view or paragraph properties. Raw text has no properties.
 ///
 /// The effective style is `style`, then `focus_style` while focus-visible, then
@@ -143,6 +326,16 @@ pub struct Props {
         )
     )]
     pub layer: Option<Box<Layer>>,
+    /// Native focus-group declaration, valid only on View; absence is not a group.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "decode_focus_group"
+        )
+    )]
+    pub focus_group: Option<FocusGroup>,
 }
 
 // Every mount moves these records by value. Style lives behind one pointer so
@@ -241,6 +434,8 @@ pub struct PropsPatch {
     /// Keep, reset or replace the View-only layer declaration. The complete patch is
     /// boxed so absence and explicit keep allocate nothing.
     pub layer: Option<Box<Patch<Layer>>>,
+    /// Keep, remove or replace the View-only native focus-group declaration.
+    pub focus_group: Patch<FocusGroup>,
 }
 
 /// Leaf input declaration. Live text belongs to the node's `EditState`; `value` selects
@@ -639,9 +834,13 @@ mod text_props {
         props: &Props,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        if props.scroll != Scroll::None || props.list.is_some() || props.layer.is_some() {
+        if props.scroll != Scroll::None
+            || props.list.is_some()
+            || props.layer.is_some()
+            || props.focus_group.is_some()
+        {
             return Err(serde::ser::Error::custom(
-                "text has no scroll, list or layer prop",
+                "text has no scroll, list, layer or focus_group prop",
             ));
         }
         serde::Serialize::serialize(
@@ -690,6 +889,7 @@ mod text_props {
             list: None,
             accessibility,
             layer: None,
+            focus_group: None,
         })
     }
 }
@@ -1793,7 +1993,7 @@ fn decode_overscan<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(feature = "serde")]
 mod props_patch {
-    use super::{Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
+    use super::{FocusGroup, Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
     use crate::Overlay;
 
     /// The flat wire record. Field order matches the order before the input fields
@@ -1875,6 +2075,8 @@ mod props_patch {
         accessibility: Patch<crate::Accessibility>,
         #[serde(default)]
         layer: Patch<Layer>,
+        #[serde(default)]
+        focus_group: Patch<FocusGroup>,
     }
 
     impl From<Wire> for PropsPatch {
@@ -1949,6 +2151,7 @@ mod props_patch {
                 },
                 accessibility: (wire.accessibility != Patch::Keep)
                     .then(|| Box::new(wire.accessibility)),
+                focus_group: wire.focus_group,
                 // Explicit keep normalises to absence, as `list` does.
                 layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
             }
@@ -2023,6 +2226,7 @@ mod props_patch {
                     .accessibility
                     .map(|accessibility| *accessibility)
                     .unwrap_or_default(),
+                focus_group: patch.focus_group,
                 layer: patch.layer.map(|layer| *layer).unwrap_or_default(),
             }
         }

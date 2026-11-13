@@ -343,7 +343,7 @@ impl Renderer {
             && !changes
                 .live
                 .iter()
-                .any(|change| change.parent || change.hidden || change.press || change.layer)
+                .any(|change| change.parent || change.hidden || change.press || change.layer())
         {
             return;
         }

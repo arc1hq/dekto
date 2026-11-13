@@ -262,7 +262,7 @@ fn keep_reset_and_set_patch_the_prop_and_flag_only_real_changes() {
                     && !change.hidden
                     && !change.focusable
                     && !change.accessibility
-                    && !change.layer),
+                    && !change.layer()),
                 "{shape}: {value}"
             );
             assert_eq!(report.live.is_empty(), !changed, "{shape}: {value}");

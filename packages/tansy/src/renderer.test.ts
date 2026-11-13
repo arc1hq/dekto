@@ -2852,3 +2852,80 @@ scenario("selectable", (runtime) => {
   runtime.drain();
   expect(runtime.batches).toHaveLength(3);
 });
+
+test("focusGroup emits canonical declarations, equal props send nothing, removal resets", () => {
+  const runtime = realm(script);
+  runtime.api.accessible({ view: { focusGroup: {} } });
+  runtime.drain();
+  expect(runtime.batches[0]?.ops[0]).toMatchObject({
+    kind: {
+      view: {
+        focus_group: { orientation: "both", wrap: true, activation: "manual" },
+      },
+    },
+  });
+  runtime.api.accessible({
+    view: {
+      focusGroup: { orientation: "both", wrap: true, activation: "manual" },
+    },
+  });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.accessible({
+    view: {
+      focusGroup: {
+        orientation: "horizontal",
+        wrap: false,
+        activation: "automatic",
+      },
+    },
+  });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: {
+        focus_group: {
+          set: {
+            orientation: "horizontal",
+            wrap: false,
+            activation: "automatic",
+          },
+        },
+      },
+    },
+  ]);
+  runtime.api.accessible({ view: {} });
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { focus_group: "reset" } },
+  ]);
+});
+
+test("focusGroup rejects Text before a batch is submitted", () => {
+  const runtime = realm(script);
+  runtime.api.accessible({ text: { focusGroup: {} } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(0);
+  expect(runtime.errors.flat().join(" ")).toContain(
+    "Text does not support focusGroup",
+  );
+});
+
+test.each([
+  null,
+  [],
+  { extra: true },
+  { orientation: "diagonal" },
+  { wrap: 1 },
+  { activation: "AUTO" },
+])("invalid focusGroup %j fails before a batch", (focusGroup) => {
+  const runtime = realm(script);
+  runtime.api.accessible({ view: { focusGroup } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(0);
+  expect(runtime.errors.flat().join(" ")).toContain(
+    "Invalid focusGroup declaration",
+  );
+});

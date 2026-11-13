@@ -11,6 +11,10 @@ import type {
 type Reject<T extends false> = T;
 // These constraints make weakened discriminants fail the package's type check.
 export type ContractTypeChecks = [
+  Reject<"focus_group" extends keyof TextNodeProps ? true : false>,
+  Reject<
+    "focusGroup" extends keyof import("./renderer.js").TextProps ? true : false
+  >,
   Reject<{ op: "scroll_list"; id: number } extends Op ? true : false>,
   Reject<
     { op: "scroll_list"; id: number; end: false } extends Op ? true : false

@@ -53,6 +53,8 @@ function hiddenTarget(instance: ChildNode): boolean {
 }
 
 export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
+  /** Declares native group navigation; defaults to both axes, wrapping, manual activation. */
+  focusGroup?: import("./protocol.js").FocusGroup;
   children?: ReactNode;
   style?: StyleInput<ViewStyle>;
   /**

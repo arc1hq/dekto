@@ -2,7 +2,11 @@ import { createContext } from "react";
 import { DefaultEventPriority } from "react-reconciler/constants.js";
 import { disabledHostConfig } from "./disabled-host-config.js";
 import type { SupportedHostConfig } from "./host-config-types.js";
-import { type createEmitter, validateContextMenu } from "./op-emitter.js";
+import {
+  type createEmitter,
+  validateContextMenu,
+  normalizeFocusGroup,
+} from "./op-emitter.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -85,6 +89,7 @@ export function createHostConfig(
           "Text cannot contain View; use nested Text for spans",
         );
       validateContextMenu(type, props);
+      normalizeFocusGroup(type, props.focusGroup);
       if (type === "Text" && props.scroll !== undefined)
         throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
       return makeElement(type, props);

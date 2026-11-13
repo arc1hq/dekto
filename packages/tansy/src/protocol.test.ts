@@ -922,7 +922,7 @@ describe("host interface 3", () => {
       expect(isStartup(entry.value)).toBe(entry.valid);
   });
   test("exact startup and version", () => {
-    const startup = { version: 31, roots: [0], environment };
+    const startup = { version: PROTOCOL_VERSION, roots: [0], environment };
     expect(isStartup(startup)).toBe(true);
     for (const invalid of [
       { ...startup, version: 30 },

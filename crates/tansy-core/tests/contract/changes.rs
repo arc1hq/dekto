@@ -86,7 +86,8 @@ impl Mirror {
                 || change.scroll
                 || change.list
                 || change.accessibility
-                || change.layer
+                || change.focus_group()
+                || change.layer()
             {
                 let old = match &mut target.kind {
                     NodeKind::Element(Kind::View(props) | Kind::Text(props)) => props,
@@ -102,6 +103,9 @@ impl Mirror {
                     NodeKind::Element(Kind::ActivityIndicator(indicator)) => &indicator.props,
                     _ => unreachable!(),
                 };
+                if change.focus_group() {
+                    old.focus_group = new.focus_group;
+                }
                 if change.style {
                     old.style.clone_from(&new.style);
                 }
@@ -135,7 +139,7 @@ impl Mirror {
                 if change.accessibility {
                     old.accessibility.clone_from(&new.accessibility);
                 }
-                if change.layer {
+                if change.layer() {
                     old.layer.clone_from(&new.layer);
                 }
             }

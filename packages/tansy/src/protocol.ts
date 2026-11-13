@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 31 as const;
+export const PROTOCOL_VERSION = 32 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -180,12 +180,20 @@ export interface Style {
   overflow?: Overflow;
   cursor?: Cursor;
 }
+/** View-only native focus navigation declaration; omitted fields use native defaults. */
+export interface FocusGroup {
+  orientation?: "horizontal" | "vertical" | "both";
+  wrap?: boolean;
+  activation?: "manual" | "automatic";
+}
 /**
  * View props. `scroll` is View-only. The effective style is `style`, then
  * `focus_style` while focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed, each field
  * overriding the one before; native evaluates both states, JS is never told.
  */
 export interface Props {
+  /** View-only native focus-group declaration. */
+  focus_group?: FocusGroup;
   style?: Style;
   hover_style?: Style;
   focus_style?: Style;
@@ -201,8 +209,11 @@ export interface Props {
   /** View-only; the View must be a direct child of a root. */
   layer?: Layer;
 }
-/** Text props: common fields plus selection; no View-only `scroll`, `list` or `layer`. */
-export type TextNodeProps = Omit<Props, "scroll" | "list" | "layer"> & {
+/** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer` or `focus_group`. */
+export type TextNodeProps = Omit<
+  Props,
+  "scroll" | "list" | "layer" | "focus_group"
+> & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
 };
@@ -271,6 +282,7 @@ export interface PropsPatch {
   accessibility?: Patch<Accessibility>;
   /** Anything but "keep" on a non-View target is an apply `kind` error. */
   layer?: Patch<Layer>;
+  focus_group?: Patch<FocusGroup>;
 }
 export type ImageSource =
   | { bundle: string; file?: never; data?: never }

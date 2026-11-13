@@ -89,7 +89,6 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         scroll,
         list,
         list_rows,
-        layer,
         input,
         image,
         indicator,
@@ -99,6 +98,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
         text,
         parent,
         children,
+        ..
     } = *change;
     accessibility
         && input_reply.is_none()
@@ -116,7 +116,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || scroll
             || list
             || list_rows
-            || layer
+            || change.layer()
             || input
             || image
             || indicator
@@ -607,7 +607,7 @@ impl Renderer {
         let root_id = self.nodes.get(self.root).id;
         if changes.live.iter().any(|change| {
             (change.id == root_id && change.children)
-                || ((change.layer || change.hidden || change.parent)
+                || ((change.layer() || change.hidden || change.parent)
                     && (live(tree, change.id)
                         .parent()
                         .is_some_and(|parent| parent.id() == root_id)
@@ -714,7 +714,7 @@ impl Renderer {
                 || change.press
                 || change.tooltip
                 || change.hidden
-                || change.layer
+                || change.layer()
                 || change.scroll
                 || change.list
                 // An input's placeholder is part of its look.
@@ -725,11 +725,11 @@ impl Renderer {
                 self.refresh_props(
                     slot,
                     node,
-                    restyled || change.scroll || change.list || change.layer,
+                    restyled || change.scroll || change.list || change.layer(),
                     &mut pending,
                 );
             }
-            if restyled || change.parent || change.layer {
+            if restyled || change.parent || change.layer() {
                 self.queue_growth(slot, &mut pending);
             }
             let paragraph = matches!(self.nodes.get(slot).content, Content::Paragraph(_));

@@ -1,4 +1,4 @@
-# Tansy protocol version 31
+# Tansy protocol version 32
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":31}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":32}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -64,16 +64,16 @@
 A View carrying `layer` (see Layers) is the one exception to the View row: only a Root
 may parent it.
 
-| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                 |
-| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                  |
-| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                          |
-| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                             |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`                                |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list` or `layer`, plus `selectable?: boolean`; View-only fields fail decode |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                         |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                        |
+| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                |
+| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                 |
+| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                                         |
+| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                            |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list`, `layer` or `focus_group`, plus `selectable?: boolean`; View-only fields fail decode |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                                        |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                                       |
 
 - `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -1025,7 +1025,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":31,"ops":[]}`. Both fields are required.
+A Batch is `{"version":32,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1051,7 +1051,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 31,
+  "version": 32,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1687,7 +1687,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":31}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":32}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1736,7 +1736,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - set_slider_value: target existence → Slider kind → controlled (`slider_mode`) → one request per slider (`slider_revision`) → ahead (`slider_revision`) → stale (resync, done) → clamp/snap → exact echo (done) → revision exhaustion (`slider_revision`) → replace (ack).
 - scroll_list: target existence → second request for the target in the batch (`scroll_request`) → record. Batch end, after touched list row and metadata totals: live target → View with list → index below the final count (`scroll_request`, smallest ID).
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
-- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer patch on a non-View (values already valid) → apply all fields → list with non-none scroll (`conflict`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
+- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group patch on a non-View (values already valid) → apply all fields → list with non-none scroll (`conflict`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix, including a layer View under a non-root → cycle → insertion anchor → depth.
 - Remove: child existence → child's parent matches supplied parent.
@@ -1880,7 +1880,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 31,
+  "version": 32,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -1951,3 +1951,23 @@ precede native copies/OS work. Clipboard and can-open each allow 10 admissions/s
 burst 2; open allows 1/second, burst 1, at most 60 accepted opens/session. Busy and
 invalid requests consume no admission tokens; admitted OS failures do. Native clocks
 own token buckets; open session caps are rechecked at execution.
+
+Version 32 adds the retained, patchable View-only `focus_group` declaration. Host
+interface remains 3. Its exact object has optional `orientation` (`horizontal`,
+`vertical`, `both`; default `both`), `wrap` (boolean; default true), and `activation`
+(`manual`, `automatic`; default `manual`). `{}` declares a group with all defaults;
+absence declares no group. Null, arrays, unknown keys, wrong types and unknown enum
+values fail decode. Non-View create shapes have no such key; Rust-built non-Views
+carrying a declaration fail with `kind`. Non-keep patches on non-Views, roots or Raw
+also fail with `kind`. Patches use `keep`, `reset` or `{"set":FOCUS_GROUP}`; reset
+removes the group. Real changes set `NodeChange::focus_group`, with no layout or
+paint invalidation; equal values and net-zero changes leave it clear. Consumers of
+orientation must rebuild their accessibility snapshot on this flag. Atomic rollback
+restores the previous declaration and flags.
+
+JS `View.focusGroup` (also forwarded by Pressable) accepts the same optional fields.
+The emitter fills all defaults before comparing and sending; removal sends reset,
+and an equal canonical declaration sends nothing. Text rejects this prop at both
+the type and runtime boundaries. This wire stage stores declarations only; native
+Tab entry, arrow traversal, automatic activation and accessibility orientation are
+implemented in subsequent stages.

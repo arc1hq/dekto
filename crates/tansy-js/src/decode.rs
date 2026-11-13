@@ -1,13 +1,14 @@
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 use tansy_core::{
     Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, AccessibilityValue,
-    Acknowledgement, Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FontWeight,
-    ItemExtent, Justify, Kind, Layer, LayerAnimation, Length, ListAxis, ListConfig,
-    MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
-    NodeId, NonNegative, Op, Opacity, Overflow, Overlay, Overscan, Patch, PopoverAlign,
-    PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Position,
-    Props, PropsPatch, Scroll, SignedLength, Style, TextAlign, TextInputPatch, TextSelection,
-    TransitionDuration, TransitionEasing, ValueError, editing::Utf16Offset,
+    Acknowledgement, Align, Batch, Checked, Color, Cursor, Direction, Edges, Finite, FocusGroup,
+    FocusGroupActivation, FocusGroupOrientation, FontWeight, ItemExtent, Justify, Kind, Layer,
+    LayerAnimation, Length, ListAxis, ListConfig, MAX_ACCESSIBILITY_TEXT_BYTES,
+    MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer, NodeId, NonNegative, Op, Opacity,
+    Overflow, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
+    PopoverLayer, PopoverNavigation, PopoverSide, Position, Props, PropsPatch, Scroll,
+    SignedLength, Style, TextAlign, TextInputPatch, TextSelection, TransitionDuration,
+    TransitionEasing, ValueError, editing::Utf16Offset,
 };
 
 /// One presence bit per key of a scan list, in list order. The props patch list has
@@ -253,6 +254,10 @@ pub(crate) struct Keys {
     context_menu: Persistent<Atom<'static>>,
     selectable: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
+    focus_group: Persistent<Atom<'static>>,
+    orientation: Persistent<Atom<'static>>,
+    wrap: Persistent<Atom<'static>>,
+    activation: Persistent<Atom<'static>>,
     layer: Persistent<Atom<'static>>,
     popover: Persistent<Atom<'static>>,
     point: Persistent<Atom<'static>>,
@@ -435,6 +440,10 @@ impl Keys {
             context_menu: key("context_menu")?,
             selectable: key("selectable")?,
             list: key("list")?,
+            focus_group: key("focus_group")?,
+            orientation: key("orientation")?,
+            wrap: key("wrap")?,
+            activation: key("activation")?,
             layer: key("layer")?,
             popover: key("popover")?,
             point: key("point")?,
@@ -1286,6 +1295,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.accessibility,
             &self.keys.layer,
             &self.keys.context_menu,
+            &self.keys.focus_group,
         ];
         let text_keys = [
             &self.keys.style,
@@ -1328,7 +1338,52 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("layer")?,
             ));
         }
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 12) != 0 {
+            props.focus_group = Some(
+                self.focus_group(
+                    self.get(&object, &self.keys.focus_group)
+                        .field("focus_group")?,
+                )
+                .field("focus_group")?,
+            );
+        }
         Ok(props)
+    }
+
+    fn focus_group(&self, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.orientation,
+                &self.keys.wrap,
+                &self.keys.activation,
+            ],
+        )?;
+        let mut orientation = FocusGroupOrientation::default();
+        let mut wrap = true;
+        let mut activation = FocusGroupActivation::default();
+        if present & 1 != 0 {
+            orientation =
+                (|| match text(self.get(&object, &self.keys.orientation)?, 32)?.as_str() {
+                    "horizontal" => Ok(FocusGroupOrientation::Horizontal),
+                    "vertical" => Ok(FocusGroupOrientation::Vertical),
+                    "both" => Ok(FocusGroupOrientation::Both),
+                    _ => Err(fail(Reason::UnknownVariant)),
+                })()
+                .field("orientation")?;
+        }
+        if present & 2 != 0 {
+            wrap = boolean(self.get(&object, &self.keys.wrap).field("wrap")?).field("wrap")?;
+        }
+        if present & 4 != 0 {
+            activation = (|| match text(self.get(&object, &self.keys.activation)?, 32)?.as_str() {
+                "manual" => Ok(FocusGroupActivation::Manual),
+                "automatic" => Ok(FocusGroupActivation::Automatic),
+                _ => Err(fail(Reason::UnknownVariant)),
+            })()
+            .field("activation")?;
+        }
+        Ok(FocusGroup::new(orientation, wrap, activation))
     }
 
     /// Decodes the `accessibility` field at presence bit `bit` of a props shape into
@@ -2173,6 +2228,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.multiline,
                 &self.keys.context_menu,
                 &self.keys.selectable,
+                &self.keys.focus_group,
             ],
         )
     }
@@ -2183,6 +2239,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         self.slider_patch(&object, present, &mut result)?;
         result.image = self.image_patch(&object, present)?;
         result.layer = self.layer_patch(&object, present)?;
+        if present & (1 << 36) != 0 {
+            result.focus_group = self
+                .patch(
+                    self.get(&object, &self.keys.focus_group)
+                        .field("focus_group")?,
+                    |decoder, value| decoder.focus_group(value),
+                )
+                .field("focus_group")?;
+        }
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present & (1 << 35) != 0 {
             result.selectable = self

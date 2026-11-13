@@ -473,8 +473,8 @@ pub struct NodeChange {
     /// `accessibility`; unlike the rest of the declaration it decides whether the node
     /// takes hover, so it is a separate flag.
     pub tooltip: bool,
-    /// The overlay layer declaration changed, including `open` and `animation`.
-    pub layer: bool,
+    // Layer and focus-group changes share a byte to preserve the 32-byte record.
+    declaration_changes: u8,
     /// A `set_input_state` on this controlled input needs a reply snapshot. Unlike the
     /// other flags it is reported for created nodes too, because JS cannot know the
     /// revision an accepted request produced.
@@ -490,6 +490,21 @@ pub struct NodeChange {
 }
 
 impl NodeChange {
+    const LAYER_CHANGED: u8 = 1;
+    const FOCUS_GROUP_CHANGED: u8 = 2;
+
+    /// Whether the overlay layer declaration changed, including open and animation.
+    #[must_use]
+    pub const fn layer(self) -> bool {
+        self.declaration_changes & Self::LAYER_CHANGED != 0
+    }
+
+    /// Whether the native focus-group declaration changed, without layout or paint invalidation.
+    #[must_use]
+    pub const fn focus_group(self) -> bool {
+        self.declaration_changes & Self::FOCUS_GROUP_CHANGED != 0
+    }
+
     fn new(id: NodeId) -> Self {
         Self {
             id,
@@ -511,7 +526,7 @@ impl NodeChange {
             slider: false,
             accessibility: false,
             tooltip: false,
-            layer: false,
+            declaration_changes: 0,
             input_reply: None,
             slider_reply: None,
             text: false,
@@ -1686,6 +1701,7 @@ impl Tree {
             Patch::Reset => current.list = None,
             Patch::Set(value) => current.list = Some(Box::new(value)),
         }
+        patch_optional(&mut current.focus_group, props.focus_group);
         match props.layer.map(|update| *update).unwrap_or_default() {
             Patch::Keep => {}
             Patch::Reset => current.layer = None,
@@ -2660,7 +2676,9 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.accessibility = props.accessibility != current.accessibility;
     // Implies `accessibility`: equal declarations have equal tooltips.
     change.tooltip = change.accessibility && tooltip(props) != tooltip(current);
-    change.layer = props.layer != current.layer;
+    change.declaration_changes = (u8::from(props.layer != current.layer)
+        * NodeChange::LAYER_CHANGED)
+        | (u8::from(props.focus_group != current.focus_group) * NodeChange::FOCUS_GROUP_CHANGED);
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
@@ -2834,7 +2852,9 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     if !matches!(kind, Kind::Text(_)) && kind_props(kind).is_some_and(|props| props.selectable) {
         return Err(Reason::Kind { id });
     }
-    if !matches!(kind, Kind::View(_)) && kind_props(kind).is_some_and(|props| props.layer.is_some())
+    if !matches!(kind, Kind::View(_))
+        && kind_props(kind)
+            .is_some_and(|props| props.layer.is_some() || props.focus_group.is_some())
     {
         return Err(Reason::Kind { id });
     }
@@ -2873,10 +2893,19 @@ fn owns_latest_channel(kind: &NodeKind) -> bool {
     }
 }
 
-/// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`) unchanged,
+fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
+    match update {
+        Patch::Keep => {}
+        Patch::Reset => *target = None,
+        Patch::Set(value) => *target = Some(value),
+    }
+}
+
+/// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`) unchanged,
 /// as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
-    props.scroll == Patch::Keep
+    props.focus_group == Patch::Keep
+        && props.scroll == Patch::Keep
         && props
             .list
             .as_deref()
@@ -2918,7 +2947,8 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.image
         || change.accessibility
         || change.tooltip
-        || change.layer
+        || change.focus_group()
+        || change.layer()
         || change.input_reply.is_some()
         || change.slider_reply.is_some()
         || change.text

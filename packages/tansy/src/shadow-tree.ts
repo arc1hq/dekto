@@ -56,6 +56,7 @@ export type HostLayer =
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
     AccessibilityProps {
+  focusGroup?: import("./protocol.js").FocusGroup;
   slider?: import("./protocol.js").SliderNodeProps;
   onValueChange?: (value: number) => void;
   onSlidingStart?: (value: number) => void;

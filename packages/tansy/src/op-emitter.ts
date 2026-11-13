@@ -4,6 +4,7 @@ import {
 } from "./accessibility.js";
 import type { Host } from "./host.js";
 import {
+  type FocusGroup,
   type Kind,
   type Layer,
   type Multiline,
@@ -220,6 +221,35 @@ function warnSlider(instance: SliderNode, props: HostProps): void {
   }
 }
 
+/** Canonical declaration used for equality and wire emission. */
+export function normalizeFocusGroup(
+  type: string,
+  group: FocusGroup | undefined,
+): Required<FocusGroup> | undefined {
+  if (group === undefined) return undefined;
+  if (type !== "View")
+    throw new TypeError(`${type} does not support focusGroup`);
+  if (
+    group === null ||
+    typeof group !== "object" ||
+    Array.isArray(group) ||
+    Object.keys(group).some(
+      (key) => !["orientation", "wrap", "activation"].includes(key),
+    ) ||
+    (group.orientation !== undefined &&
+      !["horizontal", "vertical", "both"].includes(group.orientation)) ||
+    (group.wrap !== undefined && typeof group.wrap !== "boolean") ||
+    (group.activation !== undefined &&
+      !["manual", "automatic"].includes(group.activation))
+  )
+    throw new TypeError("Invalid focusGroup declaration");
+  return {
+    orientation: group.orientation ?? "both",
+    wrap: group.wrap ?? true,
+    activation: group.activation ?? "manual",
+  };
+}
+
 /** Only View and Text carry the wire `context_menu` interest. */
 export function validateContextMenu(type: string, props: HostProps): void {
   if (props.onContextMenu && type !== "View" && type !== "Text")
@@ -397,6 +427,11 @@ export function createEmitter(
       liveNodes.set(String(nativeId(current)), current);
       const props: TextInputNodeProps & Props & { selectable?: boolean } = {};
       if (current.type !== "Raw") {
+        const focusGroup = normalizeFocusGroup(
+          current.type,
+          current.props.focusGroup,
+        );
+        if (focusGroup) props.focus_group = focusGroup;
         if (current.props.anchor) current.props.anchor.target = current;
         if (Object.keys(current.style).length) props.style = current.style;
         if (Object.keys(current.hoverStyle).length)
@@ -635,6 +670,15 @@ export function createEmitter(
       throw new TypeError(
         `${instance.type} cannot carry layer; render a Modal instead`,
       );
+    const focusGroup = normalizeFocusGroup(instance.type, props.focusGroup);
+    const oldFocusGroup = normalizeFocusGroup(
+      instance.type,
+      instance.props.focusGroup,
+    );
+    const focusGroupChanged =
+      focusGroup?.orientation !== oldFocusGroup?.orientation ||
+      focusGroup?.wrap !== oldFocusGroup?.wrap ||
+      focusGroup?.activation !== oldFocusGroup?.activation;
     const layerChanged = !equalLayer(props.layer, instance.props.layer);
     const baseChanged = instance.props.style !== props.style;
     const style = baseChanged
@@ -856,11 +900,14 @@ export function createEmitter(
         hiddenChanged ||
         scrollChanged ||
         listChanged ||
+        focusGroupChanged ||
         layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
     ) {
       const patch: PropsPatch = { ...inputPatch };
+      if (focusGroupChanged)
+        patch.focus_group = focusGroup ? { set: focusGroup } : "reset";
       if (styleChanged)
         patch.style = Object.keys(style).length ? { set: style } : "reset";
       if (hoverChanged)

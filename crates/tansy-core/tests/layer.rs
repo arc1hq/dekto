@@ -348,7 +348,7 @@ fn the_change_flag_is_set_only_on_a_real_change() {
         ]),
     )
     .unwrap();
-    assert!(created.live.iter().all(|change| !change.layer));
+    assert!(created.live.iter().all(|change| !change.layer()));
     for (value, changed, expected) in [
         (json!("reset"), false, None),
         (
@@ -385,7 +385,7 @@ fn the_change_flag_is_set_only_on_a_real_change() {
         )
         .unwrap();
         assert_eq!(
-            report.live.iter().any(|change| change.layer),
+            report.live.iter().any(|change| change.layer()),
             changed,
             "{value}"
         );
@@ -402,7 +402,7 @@ fn the_change_flag_is_set_only_on_a_real_change() {
         ]),
     )
     .unwrap();
-    assert!(report.live.iter().all(|change| !change.layer));
+    assert!(report.live.iter().all(|change| !change.layer()));
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn popover_defaults_round_trip_and_each_field_marks_only_real_changes() {
             )
             .unwrap();
             assert_eq!(
-                changes.live.iter().any(|change| change.layer),
+                changes.live.iter().any(|change| change.layer()),
                 changed,
                 "{value}"
             );

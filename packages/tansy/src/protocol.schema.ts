@@ -271,6 +271,16 @@ export const styleSchema = z
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
+export const focusGroup = z
+  .strictObject({
+    orientation: z.enum(["horizontal", "vertical", "both"]),
+    wrap: z.boolean(),
+    activation: z.enum(["manual", "automatic"]),
+  })
+  .partial()
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const props = z
   .strictObject({
     style: styleSchema,
@@ -285,6 +295,7 @@ export const props = z
     list,
     accessibility,
     layer,
+    focus_group: focusGroup,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -457,6 +468,7 @@ export const propsPatch = z
     list: patch(list),
     accessibility: patch(accessibility),
     layer: patch(layer),
+    focus_group: patch(focusGroup),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));

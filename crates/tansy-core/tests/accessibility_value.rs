@@ -424,7 +424,7 @@ fn change_of(tree: &mut Tree, node: u64, ops: Vec<Op>) -> Option<NodeChange> {
                     || change.input
                     || change.image
                     || change.text
-                    || change.layer
+                    || change.layer()
                     || change.parent
                     || change.children
                     || change.created),
@@ -566,7 +566,7 @@ fn only_a_real_initial_focus_change_sets_the_layer_flag() {
             [] => false,
             [change] => {
                 assert_eq!(change.id, id(65537));
-                change.layer
+                change.layer()
             }
             more => panic!("{more:?}"),
         }

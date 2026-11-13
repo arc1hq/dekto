@@ -495,12 +495,12 @@ mod tests {
                 .is_ok_and(|value| value.validate(&roots).is_ok());
             assert_eq!(valid, entry["valid"].as_bool().unwrap(), "{entry}");
         }
-        let valid = serde_json::json!({"version":31,"roots":[0],"environment": fixture["environment_cases"][0]["value"]});
+        let valid = serde_json::json!({"version":crate::PROTOCOL_VERSION,"roots":[0],"environment": fixture["environment_cases"][0]["value"]});
         assert!(serde_json::from_value::<crate::Startup>(valid.clone()).is_ok());
         for invalid in [
             serde_json::json!({"version":30,"roots":[0],"environment":valid["environment"]}),
-            serde_json::json!({"version":31,"roots":[1],"environment":valid["environment"]}),
-            serde_json::json!({"version":31,"roots":[0],"environment":valid["environment"],"extra":0}),
+            serde_json::json!({"version":crate::PROTOCOL_VERSION,"roots":[1],"environment":valid["environment"]}),
+            serde_json::json!({"version":crate::PROTOCOL_VERSION,"roots":[0],"environment":valid["environment"],"extra":0}),
         ] {
             assert!(serde_json::from_value::<crate::Startup>(invalid).is_err());
         }
