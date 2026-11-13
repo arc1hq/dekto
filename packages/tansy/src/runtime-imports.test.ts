@@ -69,3 +69,9 @@ test("Button controls reach only React and the reconciler at runtime", () => {
     runtimeDependencies(new URL("./controls.ts", import.meta.url)),
   ).toEqual(new Set(["react", "react-reconciler"]));
 });
+
+test("window hooks reach only React at runtime", () => {
+  expect(
+    runtimeDependencies(new URL("./menu-bar.ts", import.meta.url)),
+  ).toEqual(new Set(["react"]));
+});

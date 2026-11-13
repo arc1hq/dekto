@@ -330,6 +330,24 @@ pub enum Kind {
     serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Op {
+    /// Replace the menu declaration for a registered native root; null restores defaults.
+    MenuBar {
+        /// Native root identity.
+        root: NodeId,
+        /// Whole declaration, boxed to preserve the operation record size.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "decode_menu"))]
+        menu: Option<Box<crate::MenuBar>>,
+    },
+    /// Replace a native root's title and edited indicator.
+    Window {
+        /// Native root identity.
+        root: NodeId,
+        /// UTF-8 title without controls, or null to restore the launch title.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "decode_window_title"))]
+        title: Option<String>,
+        /// Unsaved-work indicator; must be false when title is null.
+        edited: bool,
+    },
     /// Request one main-axis list movement, validated against the final tree.
     ScrollList(crate::ListScroll),
     /// Declare logical rows and the mounted child binding of a windowed list.
@@ -736,6 +754,11 @@ pub struct Modifiers {
     serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum EventKind {
+    /// Ordered selection of a custom command, targeted at its native root.
+    MenuSelect {
+        /// Session-unique JS handler token.
+        item: crate::MenuItemToken,
+    },
     /// Coarse native request for logical rows of a windowed list.
     ListRange(crate::ListRange),
     /// Native numeric snapshot.
@@ -830,7 +853,8 @@ impl EventKind {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Priority::Default
             }
-            Self::SlideStart
+            Self::MenuSelect { .. }
+            | Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
             | Self::RequestClose
@@ -856,7 +880,8 @@ impl EventKind {
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
-            Self::SlideStart
+            Self::MenuSelect { .. }
+            | Self::SlideStart
             | Self::SlideEnd
             | Self::Submit
             | Self::RequestClose
@@ -880,7 +905,8 @@ impl EventKind {
     #[must_use]
     pub fn payload_bytes(&self) -> usize {
         match self {
-            Self::ListRange(_)
+            Self::MenuSelect { .. }
+            | Self::ListRange(_)
             | Self::ImageLoadStart { .. }
             | Self::ImageLoad { .. }
             | Self::ImageError { .. }
@@ -1274,6 +1300,9 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         #[derive(serde::Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Input {
+            MenuSelect {
+                item: crate::MenuItemToken,
+            },
             ListRange(crate::ListRange),
             /// A committed image request began loading.
             ImageLoadStart {
@@ -1320,6 +1349,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             ChangeText(TextChange),
         }
         Ok(match Input::deserialize(deserializer)? {
+            Input::MenuSelect { item } => Self::MenuSelect { item },
             Input::ListRange(range) => Self::ListRange(range),
             Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
             Input::ImageLoad {
@@ -2661,4 +2691,19 @@ fn decode_batch_ops<'de, D: serde::Deserializer<'de>>(
         }
     }
     deserializer.deserialize_seq(Visitor)
+}
+
+#[cfg(feature = "serde")]
+fn decode_menu<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<Box<crate::MenuBar>>, D::Error> {
+    serde::Deserialize::deserialize(decoder)
+}
+
+// Keep title required: serde otherwise treats a missing Option field as null.
+#[cfg(feature = "serde")]
+fn decode_window_title<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    serde::Deserialize::deserialize(deserializer)
 }

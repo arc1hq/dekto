@@ -274,6 +274,7 @@ export function createEmitter(
   host: Host,
   fatal: (error: unknown) => void,
   isStopped: () => boolean,
+  emitDeclarations: (ops: Op[]) => void = () => {},
 ) {
   let nextId = 65536;
   let ops: Op[] = [];
@@ -895,6 +896,7 @@ export function createEmitter(
     if (request && !requestFirst) ops.push(request);
   }
   function flush(): void {
+    emitDeclarations(ops);
     resolveAnchors();
     emitRows();
     for (const [instance, command] of pendingScrolls) {

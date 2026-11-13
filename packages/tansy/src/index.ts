@@ -1,5 +1,6 @@
 /// <reference path="./reconciler.d.ts" />
 
+export type { AccessibilityProps } from "./accessibility.js";
 export {
   Alert,
   type AlertButton,
@@ -7,7 +8,6 @@ export {
   type AlertResult,
   type AlertServiceErrorCode,
 } from "./alert.js";
-export type { AccessibilityProps } from "./accessibility.js";
 export {
   ActivityIndicator,
   type ActivityIndicatorProps,
@@ -40,6 +40,12 @@ export {
   type MenuSeparatorProps,
   type MenuSide,
 } from "./menu.js";
+export {
+  type MenuBarItem,
+  type MenuBarSpec,
+  useMenuBar,
+  useWindowTitle,
+} from "./menu-bar.js";
 export { Modal, type ModalProps } from "./modal.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export * from "./protocol.js";

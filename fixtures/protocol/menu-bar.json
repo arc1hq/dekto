@@ -1,0 +1,173 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "menu_bar",
+            "root": 0,
+            "menu": {
+              "app_items": [
+                {
+                  "item": 17,
+                  "label": "Settings…",
+                  "shortcut": {
+                    "key": ",",
+                    "mods": ["cmd"]
+                  }
+                }
+              ],
+              "menus": [
+                {
+                  "label": "File",
+                  "items": [
+                    {
+                      "separator": true
+                    },
+                    {
+                      "role": "close"
+                    },
+                    {
+                      "label": "More",
+                      "items": []
+                    }
+                  ]
+                },
+                {
+                  "standard": "edit"
+                },
+                {
+                  "standard": "window"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "window",
+            "root": 0,
+            "title": "Notes — Draft",
+            "edited": true
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "menu_bar",
+            "root": 0,
+            "menu": null
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "window",
+            "root": 0,
+            "title": null,
+            "edited": false
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "window",
+            "root": 0,
+            "title": null,
+            "edited": false
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 30,
+        "ops": [
+          {
+            "op": "window",
+            "root": 0,
+            "title": "",
+            "edited": false
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "event": {
+        "node": 0,
+        "kind": "menu_select",
+        "item": 17,
+        "priority": "discrete"
+      }
+    }
+  ]
+}

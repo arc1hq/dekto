@@ -463,6 +463,7 @@ fn delivery_and_priority_tables_cover_every_kind() {
         | EventKind::Submit
         | EventKind::RequestClose
         | EventKind::Show
+        | EventKind::MenuSelect { .. }
         | EventKind::Dismiss
         | EventKind::ContextMenu(_)
         | EventKind::Press

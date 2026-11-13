@@ -1,3 +1,4 @@
+import type { MenuBar, MenuItem, MenuModifier } from "./protocol.js";
 import { z } from "zod";
 /** Every wire change requires a matching native version. */
 import {
@@ -529,10 +530,220 @@ const scrollList = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+const menuLabel = z.string().refine(
+  (value) =>
+    value.length <= 256 &&
+    wellFormed(value) &&
+    new TextEncoder().encode(value).length >= 1 &&
+    new TextEncoder().encode(value).length <= 256 &&
+    Array.from(value).every((character) => {
+      const code = character.charCodeAt(0);
+      return code > 31 && (code < 127 || code > 159);
+    }),
+);
+const windowTitle = z.string().refine(
+  (value) =>
+    value.length <= 1024 &&
+    wellFormed(value) &&
+    new TextEncoder().encode(value).length <= 1024 &&
+    Array.from(value).every((character) => {
+      const code = character.charCodeAt(0);
+      return code > 31 && (code < 127 || code > 159);
+    }),
+);
+const menuModifier = z.enum(["cmd", "ctrl", "alt", "shift"]);
+const menuShortcut = z
+  .strictObject({ key: z.string(), mods: z.array(menuModifier).max(4) })
+  .refine(({ key, mods }) => {
+    const order: MenuModifier[] = ["cmd", "ctrl", "alt", "shift"];
+    const printable = /^[a-z0-9\-=[\]\\;',./`]$/u.test(key);
+    const validKey =
+      printable ||
+      /^(?:f(?:[1-9]|1[0-9]|20)|up|down|left|right|home|end|pageup|pagedown|enter|escape|tab|space|backspace|delete)$/u.test(
+        key,
+      );
+    return (
+      validKey &&
+      mods.every(
+        (mod, index) =>
+          index === 0 ||
+          order.indexOf(mod) > order.indexOf(mods[index - 1] ?? mod),
+      ) &&
+      (!(printable || key === "space") ||
+        mods.includes("cmd") ||
+        mods.includes("ctrl"))
+    );
+  });
+// Build exactly four schema levels; cyclic or deeper input cannot extend traversal.
+function menuItems(depth: number): z.ZodType<MenuItem[]> {
+  const command = z
+    .strictObject({
+      item: id,
+      label: menuLabel,
+      shortcut: menuShortcut.optional(),
+      checked: z.boolean().optional(),
+      disabled: z.boolean().optional(),
+    })
+    .refine((value) =>
+      Object.values(value).every((field) => field !== undefined),
+    );
+  const role = z.strictObject({
+    role: z.enum([
+      "about",
+      "hide",
+      "hideOthers",
+      "showAll",
+      "quit",
+      "undo",
+      "redo",
+      "cut",
+      "copy",
+      "paste",
+      "selectAll",
+      "minimize",
+      "zoom",
+      "close",
+      "services",
+    ]),
+  });
+  const separator = z.strictObject({ separator: z.literal(true) });
+  const leaf = z.union([command, role, separator]);
+  return z
+    .array(
+      depth === 4
+        ? leaf
+        : z.union([
+            leaf,
+            z.strictObject({ label: menuLabel, items: menuItems(depth + 1) }),
+          ]),
+    )
+    .max(1000) as z.ZodType<MenuItem[]>;
+}
+const menuEntries = menuItems(1);
+const menuBarShape = z
+  .strictObject({
+    app_items: menuEntries,
+    menus: z
+      .array(
+        z.union([
+          z.strictObject({ standard: z.enum(["edit", "window"]) }),
+          z.strictObject({ label: menuLabel, items: menuEntries }),
+        ]),
+      )
+      .max(16),
+  })
+  .refine((menu) => {
+    let count = 0;
+    let bytes = 0;
+    const tokens = new Set<number>();
+    const shortcuts = new Set([
+      "q:cmd",
+      "h:cmd",
+      "h:cmd,alt",
+      "m:cmd",
+      "w:cmd",
+      "z:cmd",
+      "z:cmd,shift",
+      "x:cmd",
+      "c:cmd",
+      "v:cmd",
+      "a:cmd",
+    ]);
+    const pending = [menu.app_items];
+    const label = (value: string) => {
+      bytes += new TextEncoder().encode(value).length;
+    };
+    for (const entry of menu.menus)
+      if ("label" in entry) {
+        label(entry.label);
+        pending.push(entry.items);
+      }
+    while (pending.length > 0) {
+      const entries = pending.pop();
+      if (entries === undefined) throw new Error("pending length invariant");
+      count += entries.length;
+      if (count > 1000) return false;
+      for (const entry of entries) {
+        if ("label" in entry) label(entry.label);
+        if ("items" in entry) pending.push(entry.items);
+        if ("item" in entry) {
+          if (tokens.has(entry.item)) return false;
+          tokens.add(entry.item);
+          if (entry.shortcut) {
+            const shortcut = `${entry.shortcut.key}:${entry.shortcut.mods.join(",")}`;
+            if (shortcuts.has(shortcut)) return false;
+            shortcuts.add(shortcut);
+          }
+        }
+      }
+    }
+    return bytes <= 65536;
+  });
+
+// Reject broad/deep graphs before Zod allocates output or explores union branches.
+function boundedMenuGraph(value: unknown): boolean {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("app_items" in value) ||
+    !("menus" in value) ||
+    !Array.isArray(value.menus) ||
+    value.menus.length > 16
+  )
+    return false;
+  const pending: { items: unknown; depth: number }[] = [
+    { items: value.app_items, depth: 1 },
+  ];
+  for (const menu of value.menus) {
+    if (typeof menu === "object" && menu !== null && "items" in menu)
+      pending.push({ items: menu.items, depth: 1 });
+  }
+  let count = 0;
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined) throw new Error("pending length invariant");
+    if (
+      current.depth > 4 ||
+      !Array.isArray(current.items) ||
+      current.items.length > 1000 - count
+    )
+      return false;
+    count += current.items.length;
+    for (const item of current.items) {
+      if (typeof item === "object" && item !== null && "items" in item)
+        pending.push({ items: item.items, depth: current.depth + 1 });
+    }
+  }
+  return true;
+}
+export const menuBarSchema: z.ZodType<MenuBar> = z
+  .unknown()
+  .transform((value, context) => {
+    if (!boundedMenuGraph(value)) {
+      context.addIssue({ code: "custom", message: "menu count or depth" });
+      return z.NEVER;
+    }
+    return value;
+  })
+  .pipe(menuBarShape);
+
 /** Multishape ops sit beside the union of operations with a single tagged shape. */
 export const op = z.union([
   scrollList,
   z.discriminatedUnion("op", [
+    z.strictObject({
+      op: z.literal("menu_bar"),
+      root: id,
+      menu: menuBarSchema.nullable(),
+    }),
+    z
+      .strictObject({
+        op: z.literal("window"),
+        root: id,
+        title: windowTitle.nullable(),
+        edited: z.boolean(),
+      })
+      .refine((value) => value.title !== null || value.edited === false),
     z
       .strictObject({
         op: z.literal("list_rows"),
@@ -654,6 +865,7 @@ const scalarBoundary = (text: string, offset: number) =>
 const eventBase = { node: id, priority: z.literal("discrete") };
 const imageBase = { node: id, priority: z.literal("default"), request: id };
 export const eventSchema = z.union([
+  z.strictObject({ ...eventBase, kind: z.literal("menu_select"), item: id }),
   z
     .strictObject({
       node: id,
@@ -755,6 +967,20 @@ export const eventSchema = z.union([
     ),
 ]);
 export const reasonSchema = z.union([
+  z.strictObject({
+    code: z.literal("menu_bar"),
+    root: id,
+    reason: z.enum([
+      "count",
+      "depth",
+      "label",
+      "label_budget",
+      "shortcut",
+      "duplicate_shortcut",
+      "duplicate_item",
+    ]),
+  }),
+  z.strictObject({ code: z.literal("window_title"), root: id }),
   z.strictObject({
     code: z.literal("version"),
     actual: z.int().nonnegative(),

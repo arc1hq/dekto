@@ -8,6 +8,10 @@ import { fatalMessage } from "./fatal.js";
 import type { FocusProps } from "./focus-props.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
+import {
+  createWindowDeclarations,
+  WindowDeclarationsContext,
+} from "./menu-bar.js";
 import { type RootPortal, RootPortalContext } from "./modal.js";
 import { createEmitter, owesInputRequest } from "./op-emitter.js";
 import {
@@ -343,7 +347,19 @@ function session(host: Host) {
   host.acknowledge({ version: PROTOCOL_VERSION });
   let stopped = false;
   const priority = { current: NoEventPriority };
-  const emitter = createEmitter(host, fatal, () => stopped);
+  let nextMenuToken = 0;
+  const declarations = new Map<
+    number,
+    ReturnType<typeof createWindowDeclarations>
+  >();
+  const emitter = createEmitter(
+    host,
+    fatal,
+    () => stopped,
+    (ops) => {
+      for (const declaration of declarations.values()) declaration.flush(ops);
+    },
+  );
   const { live } = emitter;
   const roots = new Map<number, ReturnType<typeof makeRoot>>();
   function fatal(error: unknown): void {
@@ -378,6 +394,14 @@ function session(host: Host) {
     fatal,
     event(event) {
       if (stopped) return;
+      if (event.kind === "menu_select") {
+        const handler = declarations.get(event.node)?.handler(event.item);
+        if (handler)
+          dispatchAtPriority(event.priority, priority, handler, (callback) =>
+            reconciler.flushSyncFromReconciler(callback),
+          );
+        return;
+      }
       const instance = live.get(event.node);
       if (!instance) return;
       // Snapshots synchronize retained edit state even after a hide, and a range
@@ -549,6 +573,12 @@ function session(host: Host) {
   function makeRoot(rootId: number) {
     if (!host.startup.roots.includes(rootId))
       throw new Error(`Unknown native root ${rootId}`);
+    const declaration = createWindowDeclarations(rootId, () => {
+      if (!Number.isSafeInteger(nextMenuToken))
+        throw new Error("Menu token space exhausted; restart runtime");
+      return nextMenuToken++;
+    });
+    declarations.set(rootId, declaration);
     const container: RootNode = {
       type: "Root",
       id: rootId,
@@ -582,7 +612,15 @@ function session(host: Host) {
       render(element: ReactNode): void {
         if (stopped) throw new Error("Tansy session stopped; restart runtime");
         reconciler.updateContainer(
-          createElement(RootPortalContext.Provider, { value: portal }, element),
+          createElement(
+            WindowDeclarationsContext.Provider,
+            { value: declaration },
+            createElement(
+              RootPortalContext.Provider,
+              { value: portal },
+              element,
+            ),
+          ),
           root,
           null,
           null,

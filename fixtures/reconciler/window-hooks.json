@@ -1,0 +1,123 @@
+{
+  "scenario": "window-hooks",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 30,
+      "ops": [
+        {
+          "op": "menu_bar",
+          "root": 0,
+          "menu": {
+            "app_items": [],
+            "menus": [
+              {
+                "label": "File",
+                "items": [
+                  {
+                    "item": 0,
+                    "label": "A",
+                    "checked": false,
+                    "disabled": false,
+                    "shortcut": {
+                      "key": "n",
+                      "mods": ["cmd", "shift"]
+                    }
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "role": "close"
+                  },
+                  {
+                    "label": "More",
+                    "items": []
+                  }
+                ]
+              },
+              {
+                "standard": "edit"
+              },
+              {
+                "standard": "window"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "version": 30,
+      "ops": [
+        {
+          "op": "menu_bar",
+          "root": 0,
+          "menu": {
+            "app_items": [],
+            "menus": [
+              {
+                "label": "File",
+                "items": [
+                  {
+                    "item": 1,
+                    "label": "A",
+                    "checked": true,
+                    "disabled": false,
+                    "shortcut": {
+                      "key": "n",
+                      "mods": ["cmd", "shift"]
+                    }
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "role": "close"
+                  },
+                  {
+                    "label": "More",
+                    "items": []
+                  }
+                ]
+              },
+              {
+                "standard": "edit"
+              },
+              {
+                "standard": "window"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "version": 30,
+      "ops": [
+        {
+          "op": "menu_bar",
+          "root": 0,
+          "menu": null
+        },
+        {
+          "op": "window",
+          "root": 0,
+          "title": "A",
+          "edited": false
+        }
+      ]
+    },
+    {
+      "version": 30,
+      "ops": [
+        {
+          "op": "window",
+          "root": 0,
+          "title": null,
+          "edited": false
+        }
+      ]
+    }
+  ]
+}

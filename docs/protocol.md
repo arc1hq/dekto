@@ -1,4 +1,4 @@
-# Tansy protocol version 29
+# Tansy protocol version 30
 
 ## Ownership and transport
 
@@ -6,7 +6,7 @@
 - GPUI owns the main thread; JS executes on a dedicated thread.
 - Render, layout and paint never call JS or wait for its thread.
 - Channels carry owned data; no engine handles, closures or borrowed values.
-- A React commit that mutates host nodes or requests a native effect (`scroll_list`) sends exactly one batch. A commit with neither sends nothing.
+- A React commit that mutates host nodes or window-level declarations or requests a native effect (`scroll_list`) sends exactly one batch. A commit with neither sends nothing.
 - An empty batch is still legal on the wire and advances the revision; senders have no reason to produce one.
 - The engine adapter decodes live values directly; JSON here is a fixture/debug representation, not a JSON bridge.
 - Apply errors are fatal to the mounted app: stop commits until runtime restart so host state cannot diverge.
@@ -16,7 +16,7 @@
 ## Decode rules
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
-- Reject null everywhere; optional fields may be absent, never null.
+- Reject null except `menu_bar.menu`; optional fields may be absent, never null.
 - Exact objects have only the fields shown below; tuples have exactly the declared number of entries.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
@@ -29,8 +29,8 @@
 
 | Message                                | Required fields           | Example                      |
 | -------------------------------------- | ------------------------- | ---------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":29,"roots":[0]}` |
-| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":29}`             |
+| Native startup (`Startup`)             | version: u32; roots: ID[] | `{"version":30,"roots":[0]}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32              | `{"version":30}`             |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -1025,7 +1025,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":29,"ops":[]}`. Both fields are required.
+A Batch is `{"version":30,"ops":[]}`. Both fields are required.
 
 | Op               | Exact example                                                                                              | Semantics                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1036,6 +1036,8 @@ A Batch is `{"version":29,"ops":[]}`. Both fields are required.
 | insert           | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
 | remove           | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
 | destroy          | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
+| menu_bar         | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see Menu bars)                         |
+| window           | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration                                                           |
 | scroll_list      | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see Lists)                                                  |
 | list_rows        | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed list (see Windowed lists)              |
 | set_slider_value | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
@@ -1049,7 +1051,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 27,
+  "version": 30,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1058,6 +1060,79 @@ Initial mount example:
   ]
 }
 ```
+
+## Menu bars and window declarations (v30)
+
+```json
+{"op":"menu_bar","root":0,"menu":null}
+{"op":"menu_bar","root":0,"menu":{"app_items":[],"menus":[{"label":"File","items":[{"item":17,"label":"New","shortcut":{"key":"n","mods":["cmd"]},"checked":true,"disabled":false},{"separator":true},{"role":"close"},{"label":"More","items":[]}]},{"standard":"edit"},{"standard":"window"}]}}
+{"op":"window","root":0,"title":"Notes — Draft","edited":true}
+{"op":"window","root":0,"title":null,"edited":false}
+```
+
+Both targets must exist and be native roots (`missing` or `kind`, with `id`).
+Declarations replace whole values atomically with host changes; null restores the
+native default menu. `title: null` removes the retained window declaration and restores
+the native launch title and unedited indicator; `edited` is required and must be false
+with null. A string title also requires boolean `edited`. An explicitly empty title
+`""` declares an empty title. An absent window declaration preserves the native initial title.
+Storage is root-scoped; node records do not grow. Flags compare the final declaration
+to its pre-commit value, so equal sets or changes reverted in a batch set no flag.
+Rollback restores declarations and their budgets.
+
+All objects are exact. `app_items` and `menus` are required arrays. Commands require
+safe-integer `item` and string `label`; `shortcut`, `checked` and `disabled` are optional
+(absence means no binding/false). Roles accept only `about`, `hide`, `hideOthers`,
+`showAll`, `quit`, `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`, `minimize`,
+`zoom`, `close`, `services`, with no overrides. Standard names are `edit` or `window`.
+A separator is exactly `{"separator":true}`; submenus have only `label` and `items`.
+
+There are at most 16 top-level menus and 1000 total items, including separators and
+submenus. Top-level menus (including the App menu) have depth 1; depth is at most 4.
+Labels have 1–256 UTF-8 bytes, no C0/C1 controls, and at most 65536 total bytes.
+Title has 0–1024 bytes and the same control rules. Strings reject lone surrogates.
+Decoders check depth before nested traversal; core validation walks iteratively.
+
+Shortcuts have exact `key` and `mods` fields. Keys are lowercase `a`–`z`, `0`–`9`,
+`-=[]\\;',./` and backtick, `f1`–`f20`, or `up down left right home end pageup
+pagedown enter escape tab space backspace delete`. Mods are a unique sorted subset
+in `cmd ctrl alt shift` order. Printable keys, including `space`, require cmd or ctrl. Bindings must be
+unique across the declaration and the reserved native set: cmd-q, cmd-h, cmd-alt-h,
+cmd-m, cmd-w, cmd-z, cmd-shift-z, cmd-x, cmd-c, cmd-v, cmd-a.
+
+Typed op errors are `{"code":"menu_bar","root":ID,"reason":REASON}` where reason is
+`count`, `depth`, `label`, `label_budget`, `shortcut`, `duplicate_shortcut` or
+`duplicate_item`, and `{"code":"window_title","root":ID}`. Unknown names, keys and
+wrong types fail decode. A null title with `edited: true` is invalid (`window_title`).
+Bounded decoders may reject budget violations before apply.
+
+Selection is `{"node":0,"kind":"menu_select","item":17,"priority":"discrete"}`:
+ordered, targeted at the root, no JS on the native frame path. Tokens are safe integers,
+unique within each declaration and never reused during the session by JS. Each new
+send assigns fresh tokens; JS discards selections of stale tokens. Core does not
+retain a session history of tokens.
+
+### Menu bar from JS
+
+`useMenuBar({ appItems?, menus? })` accepts custom commands
+`{ id?, label, shortcut?, checked?, disabled?, onSelect }`, native `{ role }`
+items, `{ type: "separator" }`, and `{ label, items }` submenus. Top-level
+`"edit"` and `"window"` entries position standard native menus. Shortcuts use
+strings such as `"cmd+shift+n"`; modifiers are canonicalized to wire order.
+Application IDs are metadata and never cross the wire.
+
+The most recently mounted hook owns the declaration for its root. Updating an
+older owner does not promote it. Unmount restores the previous owner, then
+`menu: null`. Development builds warn about simultaneous owners. Insertion
+effects publish only committed declarations, before the commit's single batch
+flush. Equal canonical data sends nothing; callback-only changes install the
+latest committed handlers without changing tokens. A changed declaration assigns
+fresh session-wide tokens to every command and drops all previous handlers.
+
+`useWindowTitle(title, { edited? })` follows the same ownership and equality
+rules, with `edited` defaulting to false. Before any title owner mounts, the
+launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
+to restore the launch title and clear the edited dot.
 
 ## Style values
 
@@ -1530,6 +1605,10 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 - Wheel and trackpad input scrolls on the main thread with no JS involvement: the innermost scroll container under the pointer that can still move along an axis takes the delta on that axis and passes the remainder to the next one out. Axes are independent. Line deltas are converted with GPUI's own `Window::line_height()`. Offsets stop at the edges; there is no rubber-banding (it needs animation, a later stage). A static indicator bar is drawn along each scroll axis whose content overflows; it does not fade and cannot be dragged yet.
 - Future measure APIs read a published layout snapshot on JS, never synchronously enter the main thread.
 
+`menu_select` (v30) is `{node:ROOT,kind:"menu_select",item:TOKEN,priority:"discrete"}`,
+an ordered custom-menu selection. Root and token are safe integers; stale tokens are
+ignored by JS. There is no native frame callback into JS.
+
 ### Event delivery
 
 `EventKind::delivery()` in `tansy-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
@@ -1538,6 +1617,7 @@ A controlled input's live text is still native: Rust edits it, echoes keystrokes
 | -------------------------------------------- | ---------------- | ---------- |
 | press, focus, blur, key_down, key_up, submit | ordered          | discrete   |
 | change_text                                  | latest (`text`)  | discrete   |
+| menu_select                                  | ordered          | discrete   |
 | list_range                                   | latest (`range`) | continuous |
 | value_change                                 | latest (`value`) | discrete   |
 | slide_start, slide_end                       | ordered          | discrete   |
@@ -1603,7 +1683,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":27}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":30}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1631,6 +1711,10 @@ Native root registration returns a Reason directly.
 | child_kind      | op              | parent:ID, child:ID                                                                                                                                                                                                           | Matrix violation, or a layer View attached or patched under a non-root                                             |
 | cycle           | op              | parent:ID, child:ID                                                                                                                                                                                                           | Attachment creates cycle                                                                                           |
 | not_child       | op              | parent:ID, child:ID                                                                                                                                                                                                           | Wrong removal parent or missing insertion anchor (child is anchor here)                                            |
+
+Menu declaration failures use `menu_bar` (op, `root:ID`, `reason` from `count`,
+`depth`, `label`, `label_budget`, `shortcut`, `duplicate_shortcut`, `duplicate_item`).
+Invalid titles use `window_title` (op, `root:ID`). See Menu bars for all bounds.
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 `input_mode` (op, id) rejects mixed or changed input modes; `input_text` (op, id) rejects line-separator, UTF-16 length or selection-boundary constraints; `input_revision` (op, id) rejects a `set_input_state` revision JS cannot have observed. Per-string/aggregate byte excesses retain the standard `limit` code.
@@ -1781,3 +1865,8 @@ the `scroll_request` error. Invariant 2 now counts a requested native effect as 
 to send a batch. JS adds `List` and `SectionList` refs (`scrollToIndex`,
 `scrollToOffset`, `scrollToEnd`, `scrollToLocation`) and `initialScrollIndex`. There is
 no animation.
+
+Version 30 adds root-scoped `menu_bar` and `window` replacement declarations,
+`ChangeSet::menu_bar` and `ChangeSet::window`, and ordered discrete `menu_select`.
+A declaration-only change sends one commit batch. Native mapping and JS hooks follow
+in M2/M3; Quit always quits without a JS veto or notification.

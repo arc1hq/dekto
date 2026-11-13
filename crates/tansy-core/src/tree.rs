@@ -305,6 +305,14 @@ impl ListChildCounts {
 // Large payloads are boxed so a structural inverse stays small for wide lists.
 #[derive(Debug, Clone, PartialEq)]
 enum Undo {
+    MenuBar {
+        root: NodeId,
+        previous: Option<Box<crate::MenuBar>>,
+    },
+    Window {
+        root: NodeId,
+        previous: Option<Box<crate::WindowDeclaration>>,
+    },
     Rows {
         id: NodeId,
         slot: Slot,
@@ -387,6 +395,10 @@ enum Undo {
 /// Native root registration is separate: initialize roots when registering them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeSet {
+    /// At least one root's final menu differs from its pre-commit declaration.
+    pub menu_bar: bool,
+    /// At least one root's final window declaration differs from its pre-commit state.
+    pub window: bool,
     /// Accepted one-shot scroll requests in op order, at most one per list.
     /// Consumers act on each once and never treat it as retained state.
     pub list_scrolls: Vec<crate::ListScroll>,
@@ -552,6 +564,7 @@ impl ReportMarks {
 /// Flat slot arena. Hashing is confined to commit processing and explicit ID lookup.
 #[derive(Debug, Clone, Default)]
 pub struct Tree {
+    declarations: crate::menu_bar::RootDeclarations,
     slots: Storage,
     marks: ReportMarks,
     // Empty outside apply; retain the allocation so tiny commits avoid journal malloc.
@@ -589,7 +602,8 @@ struct Totals {
 impl PartialEq for Tree {
     fn eq(&self, other: &Self) -> bool {
         // Reusable scratch allocations and marks are not retained application state.
-        self.child_counts == other.child_counts
+        self.declarations == other.declarations
+            && self.child_counts == other.child_counts
             && self.list_metadata_entries == other.list_metadata_entries
             && self.rows == other.rows
             && self.slots == other.slots
@@ -795,6 +809,18 @@ impl Tree {
     #[must_use]
     pub fn text_bytes(&self) -> usize {
         self.text_bytes
+    }
+
+    /// Retained custom menu for a native root; absence means native defaults.
+    #[must_use]
+    pub fn menu_bar(&self, root: NodeId) -> Option<&crate::MenuBar> {
+        self.declarations.menu(root)
+    }
+
+    /// Retained title and edited state; absence preserves the native initial title.
+    #[must_use]
+    pub fn window_declaration(&self, root: NodeId) -> Option<&crate::WindowDeclaration> {
+        self.declarations.window(root)
     }
 
     /// Applies atomically and returns owned final-state invalidations.
@@ -1050,6 +1076,8 @@ impl Tree {
                 unreachable!("text journal target changed kind");
             };
             return Some(ChangeSet {
+                menu_bar: false,
+                window: false,
                 live: if text == current {
                     Vec::new()
                 } else {
@@ -1068,13 +1096,31 @@ impl Tree {
         None
     }
 
+    fn declaration_changes(&self, journal: &[Undo]) -> ChangeSet {
+        let mut changes = ChangeSet::default();
+        let mut menu_roots = HashSet::new();
+        let mut window_roots = HashSet::new();
+        for undo in journal {
+            match undo {
+                Undo::MenuBar { root, previous } if menu_roots.insert(*root) => {
+                    changes.menu_bar |= previous.as_deref() != self.declarations.menu(*root);
+                }
+                Undo::Window { root, previous } if window_roots.insert(*root) => {
+                    changes.window |= previous.as_deref() != self.declarations.window(*root);
+                }
+                _ => {}
+            }
+        }
+        changes
+    }
+
     fn changes(&mut self, journal: &[Undo], previous_high_water: Option<NodeId>) -> ChangeSet {
         // Text-only commits are common and need neither deduplication nor identity
         // reconstruction. Avoid scratch bookkeeping and allocate exactly one result.
         if let Some(changes) = self.text_only_changes(journal) {
             return changes;
         }
-        let mut changes = ChangeSet::default();
+        let mut changes = self.declaration_changes(journal);
         self.marks
             .0
             .resize(self.slots.0.len(), ReportMark::default());
@@ -1112,7 +1158,7 @@ impl Tree {
                 Undo::InputResync { slot } => {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
-                Undo::SliderApplied { .. } => {}
+                Undo::MenuBar { .. } | Undo::Window { .. } | Undo::SliderApplied { .. } => {}
                 Undo::SliderReply { slot, reply } => {
                     self.slider_reply_change(*slot, &mut changes, *reply);
                 }
@@ -1970,6 +2016,40 @@ impl Tree {
 
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
+            Op::MenuBar { root, menu } => {
+                let slot = self.slot(root)?;
+                if !matches!(self.node(slot).kind, NodeKind::Root) {
+                    return Err(Reason::Kind { id: root });
+                }
+                if let Some(menu) = &menu {
+                    menu.validate()
+                        .map_err(|reason| Reason::MenuBar { root, reason })?;
+                }
+                let previous = self.declarations.replace_menu(root, menu);
+                journal.push(Undo::MenuBar { root, previous });
+            }
+            Op::Window {
+                root,
+                title,
+                edited,
+            } => {
+                let slot = self.slot(root)?;
+                if !matches!(self.node(slot).kind, NodeKind::Root) {
+                    return Err(Reason::Kind { id: root });
+                }
+                if title
+                    .as_ref()
+                    .is_some_and(|title| !crate::menu_bar::valid_title(title))
+                    || (title.is_none() && edited)
+                {
+                    return Err(Reason::WindowTitle { root });
+                }
+                let previous = self.declarations.replace_window(
+                    root,
+                    title.map(|title| Box::new(crate::WindowDeclaration { title, edited })),
+                );
+                journal.push(Undo::Window { root, previous });
+            }
             Op::ScrollList(request) => {
                 if !self.ids.contains_key(&request.id) {
                     return Err(Reason::Missing { id: request.id });
@@ -2449,6 +2529,12 @@ impl Tree {
     fn rollback(&mut self, journal: &mut Vec<Undo>) {
         for undo in journal.drain(..).rev() {
             match undo {
+                Undo::MenuBar { root, previous } => {
+                    self.declarations.replace_menu(root, previous);
+                }
+                Undo::Window { root, previous } => {
+                    self.declarations.replace_window(root, previous);
+                }
                 Undo::Rows { id, previous, .. } => {
                     self.rows.remove(&id);
                     if let Some(previous) = previous {

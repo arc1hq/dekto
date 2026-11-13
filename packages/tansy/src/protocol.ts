@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 29 as const;
+export const PROTOCOL_VERSION = 30 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -413,7 +413,65 @@ export type ScrollListOp = { op: "scroll_list"; id: NodeId } & (
       offset?: never;
     }
 );
+/** Native commands keep their fixed labels, bindings and availability. */
+export type MenuRole =
+  | "about"
+  | "hide"
+  | "hideOthers"
+  | "showAll"
+  | "quit"
+  | "undo"
+  | "redo"
+  | "cut"
+  | "copy"
+  | "paste"
+  | "selectAll"
+  | "minimize"
+  | "zoom"
+  | "close"
+  | "services";
+export type MenuModifier = "cmd" | "ctrl" | "alt" | "shift";
+export interface MenuShortcut {
+  key: string;
+  mods: MenuModifier[];
+}
+export type MenuItem =
+  | {
+      item: number;
+      label: string;
+      shortcut?: MenuShortcut;
+      checked?: boolean;
+      disabled?: boolean;
+    }
+  | { role: MenuRole }
+  | { separator: true }
+  | { label: string; items: MenuItem[] };
+export type Menu =
+  | { standard: "edit" | "window" }
+  | { label: string; items: MenuItem[] };
+export interface MenuBar {
+  app_items: MenuItem[];
+  menus: Menu[];
+}
+export interface WindowDeclaration {
+  title: string;
+  edited: boolean;
+}
+export type MenuBarError =
+  | "count"
+  | "depth"
+  | "label"
+  | "label_budget"
+  | "shortcut"
+  | "duplicate_shortcut"
+  | "duplicate_item";
+
 export type Op =
+  | { op: "menu_bar"; root: NodeId; menu: MenuBar | null }
+  | ({ op: "window"; root: NodeId } & (
+      | WindowDeclaration
+      | { title: null; edited: boolean }
+    ))
   | ScrollListOp
   | {
       op: "list_rows";
@@ -510,6 +568,7 @@ export interface ListRangeEvent {
   focus: number | null;
 }
 export type Event =
+  | { node: NodeId; kind: "menu_select"; item: number; priority: "discrete" }
   | ({
       node: NodeId;
       kind: "list_range";
@@ -545,6 +604,8 @@ export interface ContextMenuEvent {
   y: number;
 }
 export type Reason =
+  | { code: "menu_bar"; root: NodeId; reason: MenuBarError }
+  | { code: "window_title"; root: NodeId }
   | { code: "version"; actual: number; expected: number }
   | {
       code: "limit";

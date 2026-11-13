@@ -16,8 +16,8 @@ working around it.
 2. **At most one op batch per React commit.** Render-phase host instances are plain JS
    objects. Native ops are emitted only at commit and sent as a single batch, which Rust
    applies atomically: either the whole batch applies or none of it does. A commit that
-   changes no host node and requests no native effect (such as a list scroll) sends
-   nothing.
+   changes no host node or window-level declaration and requests no native effect (such
+   as a list scroll) sends nothing.
 3. **Rust owns the node tree.** `tansy-core` holds it and knows nothing about GPUI or any
    JS engine.
 4. **GPUI is named in exactly one crate, `tansy-gpui`.** No GPUI type appears in another

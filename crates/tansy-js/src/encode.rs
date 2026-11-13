@@ -27,6 +27,10 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
         &object,
         "kind",
         match &event.kind {
+            EventKind::MenuSelect { item } => {
+                define_own(&object, "item", item.get())?;
+                "menu_select"
+            }
             EventKind::ListRange(range) => {
                 list_range(ctx, &object, *range)?;
                 "list_range"
@@ -129,18 +133,18 @@ fn window_point(
 fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     let code = match reason {
-        Reason::ListMetadata { id } => {
-            define_own(&object, "id", id.get())?;
-            "list_metadata"
+        Reason::MenuBar { root, reason } => {
+            define_own(&object, "root", root.get())?;
+            define_own(&object, "reason", reason.to_string())?;
+            "menu_bar"
         }
-        Reason::ScrollRequest { id } => {
-            define_own(&object, "id", id.get())?;
-            "scroll_request"
+        Reason::WindowTitle { root } => {
+            define_own(&object, "root", root.get())?;
+            "window_title"
         }
-        Reason::ListRows { id } => {
-            define_own(&object, "id", id.get())?;
-            "list_rows"
-        }
+        Reason::ListMetadata { id } => node_reason(&object, *id, "list_metadata")?,
+        Reason::ScrollRequest { id } => node_reason(&object, *id, "scroll_request")?,
+        Reason::ListRows { id } => node_reason(&object, *id, "list_rows")?,
         Reason::Version { actual, expected } => {
             define_own(&object, "actual", *actual)?;
             define_own(&object, "expected", *expected)?;
@@ -322,5 +326,28 @@ fn image_error_code(code: tansy_core::ImageErrorCode) -> &'static str {
         tansy_core::ImageErrorCode::UnsupportedFormat => "unsupported_format",
         tansy_core::ImageErrorCode::Decode => "decode",
         tansy_core::ImageErrorCode::ResourceLimit => "resource_limit",
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    #[test]
+    fn selection_and_declaration_errors_encode() -> Result<(), Box<dyn std::error::Error>> {
+        use tansy_core::{Event, EventKind, MenuBarError, NodeId, Reason};
+        let runtime = rquickjs::Runtime::new()?;
+        let context = rquickjs::Context::full(&runtime)?;
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let root = NodeId::new(0)?;
+            let event = Event {node:root, kind:EventKind::MenuSelect {item:tansy_core::MenuItemToken::new(17)?}};
+            let encoded = super::event(&ctx, &event)?;
+            ctx.globals().set("selected", encoded)?;
+            assert!(ctx.eval::<bool, _>("selected.node === 0 && selected.kind === 'menu_select' && selected.item === 17 && selected.priority === 'discrete'")?);
+            let encoded = super::reason(&ctx, &Reason::MenuBar {root, reason:MenuBarError::DuplicateShortcut})?;
+            assert_eq!(encoded.get::<_, String>("code")?, "menu_bar");
+            assert_eq!(encoded.get::<_, String>("reason")?, "duplicate_shortcut");
+            let encoded = super::reason(&ctx, &Reason::WindowTitle {root})?;
+            assert_eq!(encoded.get::<_, String>("code")?, "window_title");
+            Ok(())
+        })
     }
 }

@@ -58,6 +58,20 @@ impl std::fmt::Display for Resource {
     serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Reason {
+    /// Menu declaration constraint violation.
+    #[error("menu bar at {root:?}: {reason}")]
+    MenuBar {
+        /// Native root identity.
+        root: NodeId,
+        /// Stable declaration constraint.
+        reason: crate::MenuBarError,
+    },
+    /// Window title is oversized, contains controls, or resets with an edited indicator.
+    #[error("invalid window title at {root:?}")]
+    WindowTitle {
+        /// Native root identity.
+        root: NodeId,
+    },
     /// Duplicate request or invalid final list target or row.
     #[error("invalid scroll request at {id:?}")]
     ScrollRequest {

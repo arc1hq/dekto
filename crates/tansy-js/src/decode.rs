@@ -48,6 +48,8 @@ impl std::fmt::Display for Budget {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Reason {
     #[error(transparent)]
+    Menu(#[from] tansy_core::MenuBarError),
+    #[error(transparent)]
     Alert(#[from] tansy_core::AlertValidationError),
     #[error(transparent)]
     Scroll(#[from] tansy_core::ScrollError),
@@ -178,6 +180,19 @@ pub(crate) struct Keys {
     row_metadata: Persistent<Atom<'static>>,
     sticky: Persistent<Atom<'static>>,
     index: Persistent<Atom<'static>>,
+    menu_bar: Persistent<Atom<'static>>,
+    window: Persistent<Atom<'static>>,
+    menu: Persistent<Atom<'static>>,
+    edited: Persistent<Atom<'static>>,
+    app_items: Persistent<Atom<'static>>,
+    menus: Persistent<Atom<'static>>,
+    standard: Persistent<Atom<'static>>,
+    items: Persistent<Atom<'static>>,
+    item: Persistent<Atom<'static>>,
+    shortcut: Persistent<Atom<'static>>,
+    key: Persistent<Atom<'static>>,
+    mods: Persistent<Atom<'static>>,
+    separator: Persistent<Atom<'static>>,
     scroll_list: Persistent<Atom<'static>>,
     view_position: Persistent<Atom<'static>>,
     view_offset: Persistent<Atom<'static>>,
@@ -347,6 +362,19 @@ impl Keys {
             row_metadata: key("row_metadata")?,
             sticky: key("sticky")?,
             index: key("index")?,
+            menu_bar: key("menu_bar")?,
+            window: key("window")?,
+            menu: key("menu")?,
+            edited: key("edited")?,
+            app_items: key("app_items")?,
+            menus: key("menus")?,
+            standard: key("standard")?,
+            items: key("items")?,
+            item: key("item")?,
+            shortcut: key("shortcut")?,
+            key: key("key")?,
+            mods: key("mods")?,
+            separator: key("separator")?,
             scroll_list: key("scroll_list")?,
             view_position: key("view_position")?,
             view_offset: key("view_offset")?,
@@ -740,12 +768,215 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     id: id(self.get(&object, &self.keys.id).field("id")?).field("id")?,
                 })
             }
+            tag if tag == self.keys.menu_bar => self.menu_bar(object),
+            tag if tag == self.keys.window => self.window(object),
             tag if tag == self.keys.scroll_list => self.scroll_list(object),
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
+    }
+
+    fn window(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let object = self.fields_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.root,
+                &self.keys.title,
+                &self.keys.edited,
+            ],
+        )?;
+        Ok(Op::Window {
+            root: id(self.get(&object, &self.keys.root)?)?,
+            title: {
+                let title = self.get(&object, &self.keys.title)?;
+                if title.is_null() {
+                    None
+                } else {
+                    Some(text(title, 1024)?)
+                }
+            },
+            edited: boolean(self.get(&object, &self.keys.edited)?)?,
+        })
+    }
+
+    fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        use tansy_core::{Menu, MenuBar, StandardMenu};
+        let object =
+            self.fields_object(object, &[&self.keys.op, &self.keys.root, &self.keys.menu])?;
+        let root = id(self.get(&object, &self.keys.root)?)?;
+        let menu = self.get(&object, &self.keys.menu)?;
+        if menu.is_null() {
+            return Ok(Op::MenuBar { root, menu: None });
+        }
+        let menu = self.fields(menu, &[&self.keys.app_items, &self.keys.menus])?;
+        let mut count = 0;
+        let mut label_bytes = 0;
+        let app_items = self.menu_items(
+            self.get(&menu, &self.keys.app_items)?,
+            1,
+            &mut count,
+            &mut label_bytes,
+        )?;
+        let (menus, length) = self.array(self.get(&menu, &self.keys.menus)?, 16)?;
+        let mut decoded = Vec::with_capacity(length);
+        for index in 0..length {
+            let value: Value<'_> = menus
+                .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
+                .map_err(engine)?;
+            let (object, present) = self.scan(
+                value,
+                &[&self.keys.standard, &self.keys.label, &self.keys.items],
+            )?;
+            decoded.push(if present == 1 {
+                let standard = text(self.get(&object, &self.keys.standard)?, 16)?;
+                Menu::Standard {
+                    standard: match standard.as_str() {
+                        "edit" => StandardMenu::Edit,
+                        "window" => StandardMenu::Window,
+                        _ => return Err(fail(Reason::UnknownVariant)),
+                    },
+                }
+            } else if present == 6 {
+                Menu::Custom {
+                    label: menu_label(self.get(&object, &self.keys.label)?, &mut label_bytes)?,
+                    items: self.menu_items(
+                        self.get(&object, &self.keys.items)?,
+                        1,
+                        &mut count,
+                        &mut label_bytes,
+                    )?,
+                }
+            } else {
+                return Err(fail(Reason::VariantCount));
+            });
+        }
+        let menu = MenuBar {
+            app_items,
+            menus: decoded,
+        };
+        menu.validate().map_err(|error| fail(Reason::Menu(error)))?;
+        Ok(Op::MenuBar {
+            root,
+            menu: Some(Box::new(menu)),
+        })
+    }
+
+    fn menu_items(
+        &self,
+        value: Value<'_>,
+        depth: usize,
+        count: &mut usize,
+        label_bytes: &mut usize,
+    ) -> Result<Vec<tansy_core::MenuItem>, DecodeError> {
+        use tansy_core::{MenuBarError, MenuItem, MenuRole};
+        if depth > 4 {
+            return Err(fail(Reason::Menu(MenuBarError::Depth)));
+        }
+        let (array, length) = self.array(value, 1000usize.saturating_sub(*count))?;
+        *count += length;
+        let mut items = Vec::with_capacity(length);
+        for index in 0..length {
+            let value: Value<'_> = array
+                .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
+                .map_err(engine)?;
+            let (object, present) = self.scan(
+                value,
+                &[
+                    &self.keys.item,
+                    &self.keys.label,
+                    &self.keys.shortcut,
+                    &self.keys.checked,
+                    &self.keys.disabled,
+                    &self.keys.role,
+                    &self.keys.separator,
+                    &self.keys.items,
+                ],
+            )?;
+            let decoded = if present == 32 {
+                let role = text(self.get(&object, &self.keys.role)?, 16)?;
+                MenuItem::Role {
+                    role: match role.as_str() {
+                        "about" => MenuRole::About,
+                        "hide" => MenuRole::Hide,
+                        "hideOthers" => MenuRole::HideOthers,
+                        "showAll" => MenuRole::ShowAll,
+                        "quit" => MenuRole::Quit,
+                        "undo" => MenuRole::Undo,
+                        "redo" => MenuRole::Redo,
+                        "cut" => MenuRole::Cut,
+                        "copy" => MenuRole::Copy,
+                        "paste" => MenuRole::Paste,
+                        "selectAll" => MenuRole::SelectAll,
+                        "minimize" => MenuRole::Minimize,
+                        "zoom" => MenuRole::Zoom,
+                        "close" => MenuRole::Close,
+                        "services" => MenuRole::Services,
+                        _ => return Err(fail(Reason::UnknownVariant)),
+                    },
+                }
+            } else if present == 64 {
+                if !boolean(self.get(&object, &self.keys.separator)?)? {
+                    return Err(fail(Reason::UnknownVariant));
+                }
+                MenuItem::Separator {
+                    separator: tansy_core::MenuSeparator,
+                }
+            } else if present == 130 {
+                MenuItem::Submenu {
+                    label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)?,
+                    items: self.menu_items(
+                        self.get(&object, &self.keys.items)?,
+                        depth + 1,
+                        count,
+                        label_bytes,
+                    )?,
+                }
+            } else if present & 3 == 3 && present & !31 == 0 {
+                MenuItem::Command {
+                    item: tansy_core::MenuItemToken::new(integer(
+                        self.get(&object, &self.keys.item)?,
+                    )?)
+                    .map_err(|error| fail(error.into()))?,
+                    label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)?,
+                    shortcut: if present & 4 != 0 {
+                        Some(self.menu_shortcut(self.get(&object, &self.keys.shortcut)?)?)
+                    } else {
+                        None
+                    },
+                    checked: present & 8 != 0 && boolean(self.get(&object, &self.keys.checked)?)?,
+                    disabled: present & 16 != 0
+                        && boolean(self.get(&object, &self.keys.disabled)?)?,
+                }
+            } else {
+                return Err(fail(Reason::VariantCount));
+            };
+            items.push(decoded);
+        }
+        Ok(items)
+    }
+
+    fn menu_shortcut(&self, value: Value<'_>) -> Result<tansy_core::MenuShortcut, DecodeError> {
+        use tansy_core::{MenuModifier, MenuShortcut};
+        let object = self.fields(value, &[&self.keys.key, &self.keys.mods])?;
+        let key = text(self.get(&object, &self.keys.key)?, 16)?;
+        let (array, length) = self.array(self.get(&object, &self.keys.mods)?, 4)?;
+        let mut mods = Vec::with_capacity(length);
+        for index in 0..length {
+            let value: Value<'_> = array
+                .get(u32::try_from(index).map_err(|_| fail(Reason::Integer))?)
+                .map_err(engine)?;
+            mods.push(match text(value, 8)?.as_str() {
+                "cmd" => MenuModifier::Cmd,
+                "ctrl" => MenuModifier::Ctrl,
+                "alt" => MenuModifier::Alt,
+                "shift" => MenuModifier::Shift,
+                _ => return Err(fail(Reason::UnknownVariant)),
+            });
+        }
+        Ok(MenuShortcut { key, mods })
     }
 
     /// Decodes `scroll_list`: an identity and exactly one of `index` (with optional
@@ -3223,4 +3454,47 @@ mod scroll_tests {
             Ok(())
         })
     }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    #[test]
+    fn menu_live_bounds_and_hostile_values() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Keys, batch};
+        let runtime = rquickjs::Runtime::new()?;
+        let context = rquickjs::Context::full(&runtime)?;
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let keys = Keys::new(&ctx)?;
+            for (menu, accepted) in [
+                ("null", true),
+                ("{app_items:[],menus:[]}", true),
+                ("{app_items:[{item:17,label:'New',shortcut:{key:'n',mods:['cmd']}}],menus:[{standard:'edit'}]}", true),
+                ("{app_items:Array.from({length:1000},(_,item)=>({item,label:'x'})),menus:[]}", true),
+                ("{app_items:Array.from({length:1001},(_,item)=>({item,label:'x'})),menus:[]}", false),
+                ("{app_items:Array.from({length:10000},(_,item)=>({item,label:'x'})),menus:[]}", false),
+                ("{app_items:[],menus:Array.from({length:16},()=>({standard:'edit'}))}", true),
+                ("{app_items:[],menus:Array.from({length:17},()=>({standard:'edit'}))}", false),
+                ("{app_items:[{item:1,label:'x'.repeat(256)}],menus:[]}", true),
+                ("{app_items:[{item:1,label:'x'.repeat(257)}],menus:[]}", false),
+                ("{app_items:[{item:1,label:'x'.repeat(1000000)}],menus:[]}", false),
+                ("{app_items:[{item:1,label:'x',shortcut:{key:'q',mods:['cmd']}}],menus:[]}", false),
+                ("{app_items:[{item:1,label:'x'},{item:1,label:'y'}],menus:[]}", false),
+                ("{app_items:[{item:1,label:'x',checked:undefined}],menus:[]}", false),
+                ("{app_items:[{role:'stale'}],menus:[]}", false),
+                ("{app_items:[{item:9007199254740992,label:'x'}],menus:[]}", false),
+                ("(()=>{let item={item:1,label:'x'};for(let depth=0;depth<50;depth++)item={label:'sub',items:[item]};return {app_items:[item],menus:[]}})()", false),
+                ("(()=>{let item={label:'cycle',items:[]};item.items.push(item);return {app_items:[item],menus:[]}})()", false),
+            ] {
+                let source = format!("({{version:{},ops:[{{op:'menu_bar',root:0,menu:{menu}}}]}})", tansy_core::PROTOCOL_VERSION);
+                assert_eq!(batch(ctx.eval(source)?, &keys).is_ok(), accepted, "{menu}");
+            }
+            Ok(())
+        })
+    }
+}
+
+fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError> {
+    let label = text(value, 256usize.min(65_536usize.saturating_sub(*bytes)))?;
+    *bytes += label.len();
+    Ok(label)
 }
