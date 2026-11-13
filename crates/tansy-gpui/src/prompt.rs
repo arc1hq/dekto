@@ -438,10 +438,9 @@ impl Controller {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::EndSheet;
+    use crate::appkit::native_window;
     use gpui::Window;
-    use objc2::{MainThreadMarker, rc::Retained};
-    use objc2_app_kit::{NSApplication, NSModalResponse, NSWindow};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use objc2_app_kit::NSModalResponse;
 
     /// The code a teardown ends the sheet with. GPUI's completion converts the answer
     /// with `try_into::<usize>().unwrap()` (`gpui_macos/src/window.rs:1791`), so a
@@ -458,7 +457,7 @@ mod macos {
     /// GPUI removes the window and closes it. `None` for a window without an `AppKit`
     /// view, such as GPUI's test window.
     pub(super) fn end_sheet(window: &Window) -> Option<EndSheet> {
-        let native = native_window(window)?;
+        let native = native_window(window)?.window;
         Some(Box::new(move || {
             // Both calls are safe in objc2-app-kit 0.3.2 (NSWindow.rs:1609, 1619); a
             // `Retained<NSWindow>` is not `Send`, so this runs on the main thread.
@@ -466,34 +465,6 @@ mod macos {
                 native.endSheet_returnCode(&sheet, TEARDOWN_RESPONSE);
             }
         }))
-    }
-
-    /// The `NSWindow` hosting `window`'s GPUI view, found by identity among the
-    /// application's windows instead of from the raw handle's pointer, so no `unsafe`
-    /// is needed. Matches the lookup in `input_method.rs`: GPUI adds its view as a
-    /// subview of the content view, and the content view itself is also checked.
-    fn native_window(window: &Window) -> Option<Retained<NSWindow>> {
-        // Fully qualified: the inherent `Window::window_handle` returns GPUI's own handle.
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let target = appkit.ns_view.as_ptr().cast_const();
-        let main_thread = MainThreadMarker::new()?;
-        NSApplication::sharedApplication(main_thread)
-            .windows()
-            .to_vec()
-            .into_iter()
-            .find(|native| {
-                native.contentView().is_some_and(|content| {
-                    Retained::as_ptr(&content).cast::<std::ffi::c_void>() == target
-                        || content
-                            .subviews()
-                            .to_vec()
-                            .iter()
-                            .any(|view| Retained::as_ptr(view).cast::<std::ffi::c_void>() == target)
-                })
-            })
     }
 }
 

@@ -1,5 +1,7 @@
 //! Main-thread desktop renderer with owned, bounded protocol transport.
 mod app_menu;
+#[cfg(target_os = "macos")]
+mod appkit;
 mod application;
 mod clipboard;
 mod image_loading;

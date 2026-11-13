@@ -103,16 +103,14 @@ impl Session {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::Discard;
+    use crate::appkit::native_window;
     use gpui::Window;
-    use objc2::{MainThreadMarker, rc::Retained};
-    use objc2_app_kit::{NSApplication, NSView};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     /// Finds this window's GPUI view now, and discards its input context's marked text
     /// when the returned work runs. `None` for a window without an `AppKit` view, such as
     /// GPUI's test window: then there is no session to end.
     pub(super) fn prepare(window: &Window) -> Option<Discard> {
-        let view = gpui_view(window)?;
+        let view = native_window(window)?.view;
         Some(Box::new(move || {
             // Both calls are safe in objc2-app-kit 0.3.2 (NSView.rs:1057,
             // NSTextInputContext.rs:89); a `Retained<NSView>` is not `Send`, so this
@@ -121,31 +119,5 @@ mod macos {
                 context.discardMarkedText();
             }
         }))
-    }
-
-    /// The `GPUIView` behind `window`, found by identity among the application's
-    /// windows instead of retaining the raw handle's pointer, so no `unsafe` is needed.
-    /// GPUI adds that view as a subview of its window's content view
-    /// (`gpui_macos/src/window.rs`, `addSubview: native_view`); the content view itself
-    /// is also checked in case a later GPUI installs it directly.
-    fn gpui_view(window: &Window) -> Option<Retained<NSView>> {
-        // Fully qualified: the inherent `Window::window_handle` returns GPUI's own handle.
-        let handle = HasWindowHandle::window_handle(window).ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        let target = appkit.ns_view.as_ptr().cast_const();
-        let main_thread = MainThreadMarker::new()?;
-        NSApplication::sharedApplication(main_thread)
-            .windows()
-            .to_vec()
-            .into_iter()
-            .filter_map(|native| native.contentView())
-            .flat_map(|content| {
-                let mut views = content.subviews().to_vec();
-                views.push(content);
-                views
-            })
-            .find(|view| Retained::as_ptr(view).cast::<std::ffi::c_void>() == target)
     }
 }
