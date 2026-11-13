@@ -2257,3 +2257,83 @@ test("gallery Menu bar card declares the menu and title once and patches only wh
   expect(runtime.errors).toEqual([]);
   expect(runtime.warnings).toEqual([]);
 });
+
+test("gallery Tooltips card declares every tooltip once and re-renders without a batch", async () => {
+  const runtime = await galleryRuntime();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(1);
+  const mounted = runtime.batches[0];
+  expect(JSON.stringify(mounted)).toContain("26 · Tooltips");
+  const tooltipOf = (props: Props) =>
+    (props.accessibility as { tooltip?: string } | undefined)?.tooltip;
+  const withTooltip = (batch: Batch | undefined, tooltip: string) =>
+    find(batch, (props) => tooltipOf(props) === tooltip);
+  const labelled = (batch: Batch | undefined, label: string) =>
+    find(
+      batch,
+      (props) =>
+        (props.accessibility as { label?: string } | undefined)?.label ===
+        label,
+    );
+  const nodes = created(mounted);
+
+  const toolbar = [
+    ["Bold", "Bold (⌘B)"],
+    ["Italic", "Italic (⌘I)"],
+    ["Underline", "Underline (⌘U)"],
+    ["Strikethrough", "Strikethrough (⇧⌘X)"],
+    ["Paragraph marks", "Show paragraph marks"],
+  ] as const;
+  for (const [label, tooltip] of toolbar)
+    expect(tooltipOf(nodes.get(labelled(mounted, label)) ?? {})).toBe(tooltip);
+
+  const long = tooltipOf(nodes.get(labelled(mounted, "Long tooltip")) ?? {});
+  expect(long?.split("\n")).toHaveLength(4);
+  expect(long).toContain("Explicit line breaks start a new line.\n\n");
+  expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(4096);
+
+  // The Text keeps its implicit role; only the tooltip is declared.
+  expect(
+    nodes.get(withTooltip(mounted, "Plain text can carry a tooltip too.")),
+  ).toMatchObject({
+    accessibility: { tooltip: "Plain text can carry a tooltip too." },
+  });
+  // Every one of the 20 rows mounts with its own tooltip.
+  for (const row of [1, 7, 20]) withTooltip(mounted, `Row ${row} of 20`);
+  expect(
+    [...nodes.values()].filter((props) =>
+      /^Row \d+ of 20$/.test(tooltipOf(props) ?? ""),
+    ),
+  ).toHaveLength(20);
+  withTooltip(
+    mounted,
+    "This tooltip stays inside the window near its right edge.",
+  );
+  // The dialog is closed at mount.
+  expect(JSON.stringify(mounted)).not.toContain("Closes this dialog");
+
+  // Pressing a tool changes only the status text; pressing it again re-renders
+  // the card with equal declarations and sends nothing.
+  const bold = labelled(mounted, "Bold");
+  runtime.press(bold);
+  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches[1]?.ops).toEqual([
+    expect.objectContaining({ op: "text", text: "Last tool: Bold" }),
+  ]);
+  runtime.press(bold);
+  expect(runtime.batches).toHaveLength(2);
+
+  runtime.press(labelled(mounted, "Open tooltip dialog"));
+  expect(runtime.batches).toHaveLength(3);
+  const opened = runtime.batches[2];
+  expect(JSON.stringify(opened)).toContain("Tooltip dialog");
+  withTooltip(opened, "Keeps the dialog open");
+  const close = withTooltip(opened, "Closes this dialog");
+  runtime.press(close);
+  expect(runtime.batches).toHaveLength(4);
+  expect(
+    runtime.batches[3]?.ops.some((operation) => operation.op === "remove"),
+  ).toBe(true);
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.warnings).toEqual([]);
+});
