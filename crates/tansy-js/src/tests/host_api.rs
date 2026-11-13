@@ -523,3 +523,33 @@ fn service_endpoints_wake_an_idle_runtime() -> TestResult {
     handle.join()?;
     Ok(())
 }
+
+#[test]
+fn service_request_outputs_never_debug_print_url_or_text() -> TestResult {
+    let outputs = evaluate(&format!(
+        r#"
+      {ACK}
+      __tansy.clipboard({{root:0,op:"set_string",text:"secret clipboard text"}});
+      __tansy.linking({{root:0,op:"open_url",url:"https://private.example/secret-token"}});
+    "#
+    ))?;
+    let requests: Vec<String> = outputs
+        .iter()
+        .filter(|output| {
+            matches!(
+                output,
+                Output::ClipboardRequest { .. } | Output::LinkRequest { .. }
+            )
+        })
+        .flat_map(|output| [format!("{output:?}"), format!("{output:#?}")])
+        .collect();
+    assert_eq!(requests.len(), 4);
+    for debug in requests {
+        assert!(
+            !debug.contains("secret") && !debug.contains("private"),
+            "{debug}"
+        );
+        assert!(debug.contains("text_bytes: 21") || debug.contains("url_bytes: 36"));
+    }
+    Ok(())
+}

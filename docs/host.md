@@ -323,8 +323,10 @@ continue immediately. Same-size movement sends nothing; scale-only or appearance
 changes publish. Stale/equal revisions are ignored; invalid values retain the last good
 snapshot. Native admission validates the sole root and all snapshot bounds before
 encoding: invalid startup data fails with the typed `StartupEnvironment` error and an
-invalid live sample with `Environment`. Fatal/close cancels observers and pending work.
-The engine closes and clears its dedicated slot on fatal, shutdown and runtime exit;
+invalid live sample with `Environment`. A native apply failure or window close cancels
+the observers and pending work. A JS-side stop (decode, version, heap or engine fatal)
+does not cancel them: the runner stops forwarding, dropping each later sample without a
+warning, because the stop itself is the reported failure. The engine closes and clears its dedicated slot on fatal, shutdown and runtime exit;
 ordered node events never seal environment samples.
 
 getEnvironment reads a frozen JS-thread cache synchronously, without a main-thread
@@ -366,7 +368,10 @@ Engine admission throws synchronously with the documented own enumerable Error c
 It checks acknowledgement, stop/reentrancy, family Busy, sole-root availability and
 token exhaustion before inspecting request fields. Exact own keys include symbols and
 nonenumerable fields. Captured intrinsics check proxy arrays and well-formed UTF-16;
-UTF-8 byte bounds and lone surrogates are checked before Rust-owned payload copying.
+a string with more UTF-16 code units than its UTF-8 byte cap is `too_large` before any
+conversion (each unit needs at least one byte), so the bounded UTF-8 copy is at most
+three bytes per unit; the exact byte bound and lone surrogates are checked before the
+Rust-owned payload exists.
 Getters execute without holding session or slot borrows. Ordinary decode failure
 restores admission, while OOM follows the fatal heap policy. Tokens advance only for
 admitted requests and never wrap. There is no hidden queue of service requests.

@@ -149,6 +149,7 @@ pub enum Output {
     /// Owned service request; emits no commit or tree mutation.
     AlertRequest(tansy_core::AlertRequest),
     /// Owned clipboard command and its reliable completion endpoint; emits no batch.
+    /// `Debug` shows the text's byte length only, never its contents.
     ClipboardRequest {
         /// Validated native-owned command.
         command: tansy_core::ClipboardCommand,
@@ -156,6 +157,7 @@ pub enum Output {
         reply: ClipboardReply,
     },
     /// Owned linking command and its reliable completion endpoint; emits no batch.
+    /// `Debug` shows the URL's byte length only, never its contents.
     LinkRequest {
         /// Validated native-owned command.
         command: tansy_core::LinkCommand,

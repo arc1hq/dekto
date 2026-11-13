@@ -57,7 +57,8 @@ impl ParsedUrl<'_> {
 ///
 /// HTTP(S) accepts ASCII DNS names, canonical dotted IPv4, or bracketed IPv6,
 /// optional decimal u16 ports, and RFC 3986 ASCII path/query/fragment characters.
-/// Mailto accepts one ASCII dot-atom addr-spec with a DNS/IPv4 domain, no escapes.
+/// Mailto accepts one ASCII dot-atom addr-spec whose local part uses only letters, digits
+/// and `` !$&'*+-/=_~. `` (never a leading `//`), with a DNS/IPv4 domain and no escapes.
 /// Unsupported schemes need only pass the wire lexical grammar and are denied.
 ///
 /// # Errors
@@ -190,13 +191,17 @@ fn validate_mailto(address: &str) -> Result<(), HostApiError> {
     let (local, domain) = address
         .split_once('@')
         .ok_or(HostApiError::InvalidArgument)?;
+    // The local-part set is the RFC 5322 atext subset that Foundation keeps unchanged:
+    // it percent-encodes `` ` { | } ^ ``, and reads a leading `//` as an authority.
+    // Accepting either would admit, and charge, a request the adapter must refuse.
     if local.is_empty()
         || local.starts_with('.')
+        || local.starts_with("//")
         || local.ends_with('.')
         || local.contains("..")
         || !local
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"!$&'*+-/=_`{|}~.^".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!$&'*+-/=_~.".contains(&byte))
     {
         return Err(HostApiError::InvalidArgument);
     }

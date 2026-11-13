@@ -65,6 +65,12 @@ fn schemes_grants_and_exact_input() {
             None,
             None,
         ),
+        (
+            "mailto:/a!$&'*+-/=_~.b@example.com",
+            UrlScheme::Mailto,
+            None,
+            None,
+        ),
     ] {
         let parsed = check_url(url, &granted).unwrap();
         assert_eq!(parsed.as_str(), url);
@@ -178,6 +184,15 @@ fn invalid_url_table() {
         "mailto:alice@host:25",
         "mailto:alice@host/path",
         "mailto:\"alice\"@host",
+        // Foundation percent-encodes these atext characters, so core rejects them too.
+        "mailto:a`b@host",
+        "mailto:a{b@host",
+        "mailto:a|b@host",
+        "mailto:a}b@host",
+        "mailto:a^b@host",
+        // Foundation reads a leading `//` as an authority, not a local part.
+        "mailto://x@host",
+        "MAILTO://x@host",
     ] {
         assert_eq!(
             check_url(url, &policy),

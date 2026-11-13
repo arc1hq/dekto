@@ -768,3 +768,77 @@ fn a_non_utf8_bundle_folder_falls_back_to_the_title() {
     path.push("Contents/MacOS/notes");
     assert_eq!(app_name(Some(&path), "Window"), "Window");
 }
+
+#[test]
+fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestResult {
+    let native = Headless::new()?;
+    let root = native.root();
+    let sample = |revision| tansy_core::EnvironmentSnapshot {
+        revision,
+        ..crate::initial_environment(root, 800.0, 600.0)
+    };
+    let mut warnings = Vec::new();
+    let mut session = Session::new(None, false);
+    assert_eq!(
+        session
+            .environment(sample(1), |error| warnings.push(error.to_string()))
+            .map(|retained| retained.revision),
+        Some(1)
+    );
+    // `latched` forwards outputs to the real handler; `silent` drops them, so the
+    // session stays Running after the engine has closed its environment slot.
+    for latched in [true, false] {
+        let mut session = Session::new(None, false);
+        let handler = session.output_handler(native.handle());
+        let (sender, stops) = mpsc::channel();
+        session.start_with_output(
+            options(
+                "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({bad:true})",
+            ),
+            native.handle(),
+            move |output| {
+                let stopped = matches!(output, Output::Stopped(_));
+                if latched {
+                    handler(output);
+                }
+                if stopped {
+                    let _ = sender.send(());
+                }
+            },
+        );
+        stops.recv()?;
+        for revision in 1..=20 {
+            assert!(
+                session
+                    .environment(sample(revision), |error| warnings.push(error.to_string()))
+                    .is_none()
+            );
+        }
+        assert_eq!(warnings, Vec::<String>::new(), "latched={latched}");
+        assert_eq!(matches!(session.phase, Phase::Failed(Some(_))), latched);
+        let outcome = if latched {
+            Outcome::Failed
+        } else {
+            Outcome::Success
+        };
+        assert_eq!(session.finish(Ok(())), outcome);
+    }
+    // A sample a running engine refuses for a reason other than a stop still warns.
+    let mut session = Session::new(None, false);
+    session.start(
+        options("__tansy.acknowledge({version:__tansy.startup.version})"),
+        native.handle(),
+    );
+    let foreign = tansy_core::EnvironmentSnapshot {
+        revision: 1,
+        ..crate::initial_environment(tansy_core::NodeId::new(1)?, 800.0, 600.0)
+    };
+    assert!(
+        session
+            .environment(foreign, |error| warnings.push(error.to_string()))
+            .is_none()
+    );
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(session.finish(Ok(())), Outcome::Success);
+    Ok(())
+}

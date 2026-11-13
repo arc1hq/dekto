@@ -478,6 +478,7 @@ mod tests {
 /// Captured before bundle evaluation so proxy checks and string preflight use trusted intrinsics.
 pub(super) struct ServiceKeys {
     array: super::Persistent<super::Function<'static>>,
+    length: super::Persistent<super::Function<'static>>,
     well_formed: super::Persistent<super::Function<'static>>,
     root: super::Persistent<rquickjs::Atom<'static>>,
     op: super::Persistent<rquickjs::Atom<'static>>,
@@ -489,6 +490,12 @@ impl ServiceKeys {
     pub(super) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
         Ok(Self {
             array: super::Persistent::save(ctx, ctx.eval::<super::Function, _>("Array.isArray")?),
+            // `length` of a string primitive is an own, non-writable property that no
+            // bundle can redefine, and reading it copies nothing.
+            length: super::Persistent::save(
+                ctx,
+                ctx.eval::<super::Function, _>("(value) => value.length")?,
+            ),
             well_formed: super::Persistent::save(
                 ctx,
                 ctx.eval::<super::Function, _>(
@@ -528,12 +535,17 @@ fn service_string(
 ) -> Result<String, tansy_core::HostApiError> {
     use tansy_core::HostApiError;
     let string = value.into_string().ok_or(HostApiError::InvalidArgument)?;
-    let length = string
+    // Every UTF-16 code unit needs at least one UTF-8 byte, so a string with more code
+    // units than the byte cap is oversized before any conversion. Converting first would
+    // copy up to three bytes per unit into the JS heap, and an oversized wide string can
+    // exhaust it and stop the session instead of rejecting `too_large`.
+    let units: u32 = keys
+        .length
         .clone()
-        .to_cstring()
-        .map_err(|_| HostApiError::InvalidArgument)?
-        .len();
-    if length > cap {
+        .restore(string.ctx())
+        .and_then(|function| function.call((string.clone(),)))
+        .map_err(|_| HostApiError::InvalidArgument)?;
+    if usize::try_from(units).map_or(true, |units| units > cap) {
         return Err(HostApiError::TooLarge);
     }
     let valid: bool = keys
@@ -545,9 +557,14 @@ fn service_string(
     if !valid {
         return Err(HostApiError::InvalidArgument);
     }
-    string
+    // At most three bytes per code unit: the copy is bounded by three times the cap.
+    let text = string
         .to_string()
-        .map_err(|_| HostApiError::InvalidArgument)
+        .map_err(|_| HostApiError::InvalidArgument)?;
+    if text.len() > cap {
+        return Err(HostApiError::TooLarge);
+    }
+    Ok(text)
 }
 
 enum ServiceRequest {
@@ -803,6 +820,69 @@ impl Session {
 #[cfg(test)]
 mod service_tests {
     use super::*;
+
+    /// A wide string that fits the production heap but whose UTF-8 copy would not must
+    /// reject `too_large` without converting, and leave the session running.
+    #[test]
+    fn oversized_wide_text_rejects_too_large_before_any_copy()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = super::super::Runtime::new()?;
+        let limits = super::super::Limits::default();
+        runtime.set_memory_limit(limits.memory_bytes);
+        let context = super::super::Context::full(&runtime)?;
+        let reserve = Rc::new(Reserve::arm(&context, limits.memory_bytes)?);
+        let _guard = super::super::ReserveGuard(&reserve);
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let state = Session::new(
+                limits.memory_bytes,
+                Arc::default(),
+                reserve.clone(),
+                Arc::default(),
+            );
+            *state.phase.borrow_mut() = Phase::Running;
+            let keys = ServiceKeys::new(&ctx)?;
+            let roots = [tansy_core::NodeId::new(0)?];
+            // 27,000,000 CJK code units: a 54 MB string whose UTF-8 copy needs 81 MB more.
+            for (text, expected) in [
+                ("'\\u4e00'.repeat(27000000)", "too_large"),
+                // Within the unit bound but over the byte cap: the exact check still runs.
+                ("'\\u4e00'.repeat(349526)", "too_large"),
+                ("'\\ud800'", "invalid_argument"),
+            ] {
+                let request =
+                    ctx.eval::<Value, _>(format!("({{root:0, op:'set_string', text:{text}}})"))?;
+                let result = state.service(&ctx, request, true, &roots, &|_| {}, &keys);
+                assert!(result.is_err());
+                let thrown = ctx.catch();
+                let code = thrown
+                    .as_object()
+                    .and_then(|object| object.get::<_, String>("code").ok());
+                assert_eq!(code.as_deref(), Some(expected), "{text}");
+                assert!(!state.stopped() && !state.exhausted(), "{text}");
+                assert!(matches!(*state.phase.borrow(), Phase::Running), "{text}");
+            }
+            let sent = std::cell::Cell::new(0);
+            let request =
+                ctx.eval::<Value, _>("({root:0, op:'set_string', text:'\\u4e00'.repeat(349525)})")?;
+            state.service(
+                &ctx,
+                request,
+                true,
+                &roots,
+                &|output| {
+                    if let Output::ClipboardRequest { command, .. } = output
+                        && let tansy_core::ClipboardOperation::SetString { text } =
+                            command.request.operation
+                    {
+                        sent.set(text.len());
+                    }
+                },
+                &keys,
+            )?;
+            assert_eq!(sent.get(), 349_525 * 3);
+            Ok(())
+        })
+    }
 
     #[test]
     fn service_token_exhaustion_precedes_payload_reads() -> Result<(), Box<dyn std::error::Error>> {

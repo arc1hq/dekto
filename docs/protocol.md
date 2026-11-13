@@ -1932,7 +1932,9 @@ cannot be empty. HTTP(S) tails use RFC 3986 ASCII unreserved/sub-delimiter chara
 plus `:`, `@`, `/`, `%`, `?` and at most one `#`; escapes remain encoded. Unicode
 hosts/paths must be supplied as ASCII IDNA/percent-encoded URI text. Mailto accepts
 one ASCII dot-atom local part and a DNS/IPv4 domain, with no percent escapes,
-address lists, quoted local parts, headers, query or fragment. Scheme matching is
+address lists, quoted local parts, headers, query or fragment. The local part uses
+ASCII letters, digits and `!$&'*+-/=_~.` only (no `` ` { | } ^ ``) and cannot
+start with `//`, so the platform URL parser never rewrites an accepted address. Scheme matching is
 ASCII case-insensitive; host case and the exact checked input are preserved. The
 platform adapter must still validate its parsed object before dispatch.
 

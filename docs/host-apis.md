@@ -106,7 +106,10 @@ Unicode paths as percent-encoded URI text. Hosts accept ASCII DNS, canonical IPv
 or bracketed IPv6 without zone identifiers; ports must be decimal in 0–65535.
 Whitespace, controls, backslashes, lone surrogates, malformed percent escapes and
 encoded C0/DEL controls reject. Mailto accepts one ASCII dot-atom address with a
-DNS/IPv4 domain, without headers, query, fragment or percent escapes. See the
+DNS/IPv4 domain, without headers, query, fragment or percent escapes. Its local part
+uses letters, digits and `!$&'*+-/=_~.` only, and cannot start with `//`; the
+other RFC 5322 characters (`` ` { | } ^ ``) reject `invalid_argument` because macOS
+would rewrite them. See the
 [protocol URL grammar](protocol.md#read-api-and-evolution) for the full contract.
 There are no incoming-link subscriptions, initial-URL, settings or intent methods.
 

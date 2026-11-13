@@ -189,6 +189,30 @@ impl Session {
         }
     }
 
+    /// Forwards one environment sample to a running engine and returns `Some` only for a
+    /// sample captured before the engine starts, which the caller retains. Once JS has
+    /// stopped, samples are dropped without a warning: the stop is the reported failure.
+    /// Between the engine closing its environment slot and its `Stopped` output setting
+    /// the failure latch, the engine refuses with `Stopped`, which is dropped the same way.
+    fn environment(
+        &mut self,
+        snapshot: tansy_core::EnvironmentSnapshot,
+        warn: impl FnOnce(&tansy_js::Error),
+    ) -> Option<tansy_core::EnvironmentSnapshot> {
+        self.refresh_failure();
+        match &self.phase {
+            Phase::Starting => Some(snapshot),
+            Phase::Running(live) => {
+                match live.runtime.environment(snapshot) {
+                    Ok(()) | Err(tansy_js::Error::Stopped) => {}
+                    Err(error) => warn(&error),
+                }
+                None
+            }
+            Phase::Failed(_) | Phase::ShuttingDown | Phase::Finished(_) => None,
+        }
+    }
+
     fn apply_error(&mut self, error: tansy_core::ApplyError) {
         self.failed.store(true, Ordering::Release);
         eprintln!("[fatal] {error}");
@@ -421,21 +445,19 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
                 },
                 renderer,
             );
-            if let Phase::Running(live) = &session.phase
-                && let Some(snapshot) = latest_environment.borrow_mut().take()
-                && let Err(error) = live.runtime.environment(snapshot)
-            {
-                eprintln!("[warn] environment discarded: {error}");
+            let retained = latest_environment.borrow_mut().take();
+            if let Some(snapshot) = retained {
+                // `start` left the phase Running or Failed, so nothing is retained again.
+                let _ = session.environment(snapshot, environment_discarded);
             }
         },
         tansy_gpui::RunHooks {
             environment_error: Some(Box::new(|error| eprintln!("[warn] environment: {error}"))),
             environment: Some(Box::new(move |snapshot| {
-                if let Phase::Running(live) = &environment_session.borrow().phase {
-                    if let Err(error) = live.runtime.environment(snapshot) {
-                        eprintln!("[warn] environment discarded: {error}");
-                    }
-                } else {
+                let retained = environment_session
+                    .borrow_mut()
+                    .environment(snapshot, environment_discarded);
+                if let Some(snapshot) = retained {
                     *environment_updates.borrow_mut() = Some(snapshot);
                 }
             })),
@@ -453,6 +475,10 @@ pub fn run(mut arguments: Arguments, started: Option<Instant>) -> Result<Outcome
         },
     );
     Ok(session.borrow_mut().finish(result))
+}
+
+fn environment_discarded(error: &tansy_js::Error) {
+    eprintln!("[warn] environment discarded: {error}");
 }
 
 fn output_received(

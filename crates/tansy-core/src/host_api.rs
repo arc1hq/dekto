@@ -44,8 +44,9 @@ impl LinkRequestId {
     }
 }
 
-/// Exact clipboard operation; get cannot carry text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Exact clipboard operation; get cannot carry text. `Debug` shows the text's byte
+/// length only, never its contents.
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -59,6 +60,18 @@ pub enum ClipboardOperation {
         /// Exact text, including embedded NUL and line separators.
         text: String,
     },
+}
+
+impl std::fmt::Debug for ClipboardOperation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::GetString => formatter.write_str("GetString"),
+            Self::SetString { text } => formatter
+                .debug_struct("SetString")
+                .field("text_bytes", &text.len())
+                .finish(),
+        }
+    }
 }
 
 /// Exact JS clipboard request, without a native routing identity.
@@ -86,8 +99,9 @@ pub enum LinkOperation {
     CanOpenUrl,
 }
 
-/// Owned URL request; validation precedes OS submission.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Owned URL request; validation precedes OS submission. `Debug` shows the URL's byte
+/// length only, never its contents.
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct LinkRequest {
@@ -99,13 +113,37 @@ pub struct LinkRequest {
     pub url: String,
 }
 
-/// Successful clipboard completion; shape must match the admitted operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl std::fmt::Debug for LinkRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LinkRequest")
+            .field("root", &self.root)
+            .field("op", &self.op)
+            .field("url_bytes", &self.url.len())
+            .finish()
+    }
+}
+
+/// Successful clipboard completion; shape must match the admitted operation. `Debug`
+/// shows the text's byte length only, never its contents.
+#[derive(Clone, PartialEq, Eq)]
 pub enum ClipboardResult {
     /// Exact bounded text, including empty text.
     String(String),
     /// Write submitted, without guaranteeing pasteboard persistence.
     Written,
+}
+
+impl std::fmt::Debug for ClipboardResult {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::String(text) => formatter
+                .debug_struct("String")
+                .field("text_bytes", &text.len())
+                .finish(),
+            Self::Written => formatter.write_str("Written"),
+        }
+    }
 }
 
 /// Successful linking completion; shape must match the admitted operation.
@@ -417,6 +455,47 @@ impl LinkRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_lengths_and_kinds_never_contents() -> Result<(), crate::ValueError> {
+        let root = NodeId::new(0)?;
+        let url = "https://private.example/secret-token";
+        let text = "secret clipboard text";
+        let link = LinkCommand {
+            id: LinkRequestId::FIRST,
+            request: LinkRequest {
+                root,
+                op: LinkOperation::OpenUrl,
+                url: url.into(),
+            },
+        };
+        let clipboard = ClipboardCommand {
+            id: ClipboardRequestId::FIRST,
+            request: ClipboardRequest {
+                root,
+                operation: ClipboardOperation::SetString { text: text.into() },
+            },
+        };
+        let result = ClipboardResult::String(text.into());
+        for debug in [
+            format!("{link:?}"),
+            format!("{link:#?}"),
+            format!("{clipboard:?}"),
+            format!("{clipboard:#?}"),
+            format!("{result:?}"),
+        ] {
+            assert!(
+                !debug.contains("secret") && !debug.contains("private"),
+                "{debug}"
+            );
+        }
+        assert!(format!("{link:?}").contains(&format!("url_bytes: {}", url.len())));
+        assert!(format!("{clipboard:?}").contains(&format!("text_bytes: {}", text.len())));
+        assert!(format!("{result:?}").contains(&format!("text_bytes: {}", text.len())));
+        assert_eq!(format!("{:?}", ClipboardOperation::GetString), "GetString");
+        assert_eq!(format!("{:?}", ClipboardResult::Written), "Written");
+        Ok(())
+    }
 
     #[test]
     fn bounds_tokens_policy_and_reply_kinds() {
