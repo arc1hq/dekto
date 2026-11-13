@@ -174,6 +174,11 @@ fn none_is_transparent_and_nested_none_reparents_to_the_nearest_published_ancest
     ops.extend(create(65_543, view(pressable(None)), 65_538));
     // A clipping container keeps its boundary but none of its declared semantics.
     let clip = Props {
+        focus_group: Some(tansy_core::FocusGroup::new(
+            tansy_core::FocusGroupOrientation::Vertical,
+            true,
+            tansy_core::FocusGroupActivation::Manual,
+        )),
         style: Style {
             overflow: Some(Overflow::Hidden),
             ..Style::default()
@@ -207,6 +212,7 @@ fn none_is_transparent_and_nested_none_reparents_to_the_nearest_published_ancest
     assert!(clip.clips_children());
     assert_eq!(clip.label(), None);
     assert_eq!(clip.description(), None);
+    assert_eq!(clip.orientation(), None);
     assert!(!clip.is_disabled());
     assert_eq!(children(&consumer, 65_544), [65_546]);
     // A focused transparent node is not published; focus falls back to the host.
@@ -1298,4 +1304,98 @@ fn heading_names_are_derived_once_per_tree_revision() {
         }],
     );
     assert_eq!(name(&tree, &renderer).as_deref(), Some("Declared"));
+}
+
+// accesskit_macos 0.26.3 src/node.rs:57,147,165-166,276 maps these roles;
+// :324-331 reads radio toggled and tab selected for AXValue; :610-619 reads orientation.
+#[test]
+fn focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer() {
+    use tansy_core::{FocusGroup, FocusGroupActivation, FocusGroupOrientation};
+
+    for (group_role, item_role, native_group, native_item) in [
+        (
+            AccessibilityRole::RadioGroup,
+            AccessibilityRole::Radio,
+            Role::RadioGroup,
+            Role::RadioButton,
+        ),
+        (
+            AccessibilityRole::TabList,
+            AccessibilityRole::Tab,
+            Role::TabList,
+            Role::Tab,
+        ),
+    ] {
+        for (orientation, expected) in [
+            (
+                FocusGroupOrientation::Horizontal,
+                Some(accesskit::Orientation::Horizontal),
+            ),
+            (
+                FocusGroupOrientation::Vertical,
+                Some(accesskit::Orientation::Vertical),
+            ),
+            (FocusGroupOrientation::Both, None),
+        ] {
+            let mut group = with(declared(Some(group_role), Some("Options")));
+            group.focus_group = Some(FocusGroup::new(
+                orientation,
+                true,
+                FocusGroupActivation::Manual,
+            ));
+            let mut ops = create(65_536, view(group), 0);
+            for (offset, value) in [(1, Some(false)), (2, Some(true)), (3, None)] {
+                let mut item = with(declared(Some(item_role), Some("Option")));
+                item.press = true;
+                item.focusable = true;
+                let declaration = item
+                    .accessibility
+                    .as_mut()
+                    .unwrap_or_else(|| unreachable!("item has a declaration"));
+                if item_role == AccessibilityRole::Radio {
+                    declaration.state.checked = value.map(|checked| {
+                        if checked {
+                            Checked::True
+                        } else {
+                            Checked::False
+                        }
+                    });
+                } else {
+                    declaration.state.selected = value;
+                }
+                ops.extend(create(65_536 + offset, view(item), 65_536));
+            }
+            let tree = tree(ops);
+            let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+            let group = node(&consumer, 65_536);
+            assert_eq!(group.role(), native_group);
+            assert_eq!(group.data().orientation(), expected);
+            // The consumer supplies horizontal for a TabList when the raw field is absent.
+            let effective_orientation = expected.or_else(|| {
+                (native_group == Role::TabList).then_some(accesskit::Orientation::Horizontal)
+            });
+            assert_eq!(group.orientation(), effective_orientation);
+            assert_eq!(children(&consumer, 65_536), vec![65_537, 65_538, 65_539]);
+            for (offset, value) in [(1, Some(false)), (2, Some(true)), (3, None)] {
+                let item = node(&consumer, 65_536 + offset);
+                assert_eq!(item.role(), native_item);
+                assert_eq!(item.label().as_deref(), Some("Option"));
+                assert_eq!(item.orientation(), None);
+                if item_role == AccessibilityRole::Radio {
+                    assert_eq!(
+                        item.toggled(),
+                        value.map(|checked| if checked {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                    );
+                    assert_eq!(item.is_selected(), None);
+                } else {
+                    assert_eq!(item.is_selected(), value);
+                    assert_eq!(item.toggled(), None);
+                }
+            }
+        }
+    }
 }

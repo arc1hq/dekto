@@ -2822,3 +2822,35 @@ sixtieth admitted open remains executable. Clipboard now uses the same core limi
 implementation, with its existing shared read/write bucket and read restrictions.
 Unit/fake-platform tests use mock handler/open seams; they never open real apps.
 System-call latency and real browser opening remain on-screen QA work.
+
+## Focus group accessibility (SEG-4, protocol v32)
+
+A published node with `focus_group.orientation: "horizontal"` or `"vertical"`
+carries the corresponding AccessKit orientation; `"both"` and an absent group
+leave orientation unset. This uses the common realized/estimated-node semantics
+path, including groups in list rows outside the layout window. Existing role and
+transparency rules still apply: the focus declaration does not infer an
+accessibility role. A focus-group-only patch invalidates the snapshot through
+`NodeChange::focus_group` in the renderer's existing live-change invalidation;
+it performs no style conversion, paint, layout writes or text work. Replacing the
+orientation or resetting the declaration rebuilds the snapshot, so no old
+orientation survives in the quiet-frame cache.
+
+The pinned `accesskit_macos-0.26.3/src/node.rs` maps RadioGroup to AXRadioGroup
+(line 147), RadioButton to AXRadioButton (57), TabList to AXTabGroup (166), and
+Tab to AXRadioButton (165) with AXTabButton subrole (276). AXValue reads `toggled`
+for radio checked state (324–326) and `selected` for tabs (327–331). Orientation
+maps to AXOrientation (610–619). Although `both` leaves the raw orientation
+unset, `accesskit_consumer-0.38.0/src/node.rs:570–578` supplies horizontal for a
+TabList with no orientation; macOS therefore receives horizontal for that role.
+Other roles without a default map absence to unknown. The adapter
+reads neither `position_in_set`, `size_of_set` nor the `radio_group` relation;
+this stage adds none of those fields. Radio and tab items must declare their
+accessible labels, since the consumer does not derive them from contents.
+
+Consumer tests cover both group/item role pairs, horizontal/vertical/both,
+true/false/absent checked or selected state, and child order. The production
+surface cache test covers orientation replacement, both and reset, compares
+cached publication with a fresh snapshot, and asserts unchanged layout generation
+and zero derived-work counters. These headless checks validate the data supplied
+to the adapter; VoiceOver and Accessibility Inspector acceptance is SEG-6.

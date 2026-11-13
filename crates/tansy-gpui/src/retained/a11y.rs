@@ -799,15 +799,17 @@ fn realized_actions(
         super::focus::can_focus(core),
         scrolled,
     );
-    on_slider(node, core, actions)
+    shared_semantics(node, core, actions)
 }
 
-/// Shares numeric semantics and action policy between realized and estimated nodes.
-fn on_slider(
+/// Shares focus-group orientation, numeric semantics and action policy between realized
+/// and estimated nodes.
+fn shared_semantics(
     node: &mut Node,
     core: tansy_core::NodeRef<'_>,
     mut actions: actions::Actions,
 ) -> (actions::Actions, bool) {
+    group_orientation(node, core);
     let slider = match core.kind() {
         tansy_core::NodeKind::Element(tansy_core::Kind::Slider(slider)) => Some(slider),
         _ => None,
@@ -818,6 +820,32 @@ fn on_slider(
     }
     actions.advertise(node);
     (actions, slider.is_some())
+}
+
+/// Publishes a focus group's declared axis; `both` publishes none. Estimated list rows and
+/// realized nodes must expose the same group declaration.
+fn group_orientation(node: &mut Node, core: tansy_core::NodeRef<'_>) {
+    if let Some(group) = props(core)
+        .filter(|props| {
+            // A declared `none` keeps only a clip boundary, with no semantics.
+            props
+                .accessibility
+                .as_deref()
+                .and_then(|declaration| declaration.role)
+                != Some(AccessibilityRole::None)
+        })
+        .and_then(|props| props.focus_group)
+    {
+        match group.orientation() {
+            tansy_core::FocusGroupOrientation::Horizontal => {
+                node.set_orientation(accesskit::Orientation::Horizontal);
+            }
+            tansy_core::FocusGroupOrientation::Vertical => {
+                node.set_orientation(accesskit::Orientation::Vertical);
+            }
+            tansy_core::FocusGroupOrientation::Both => {}
+        }
+    }
 }
 
 /// A Slider's range, step, page jump, orientation and live value, and `disabled` from
@@ -3035,6 +3063,69 @@ pub mod measurement {
                 check(&mut harness, 1);
                 check(&mut harness, 0);
                 assert_eq!(published_node(&harness, 65_536).label(), tooltip);
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn focus_group_only_patches_rebuild_only_the_cached_snapshot() -> TestResult {
+            use tansy_core::{FocusGroup, FocusGroupActivation, FocusGroupOrientation, Patch};
+
+            let mut harness = Harness::new()?;
+            harness.apply(native_fixture()?)?;
+            check(&mut harness, 1);
+            check(&mut harness, 1);
+            check(&mut harness, 0);
+            for (orientation, expected) in [
+                (
+                    Some(FocusGroupOrientation::Horizontal),
+                    Some(accesskit::Orientation::Horizontal),
+                ),
+                (
+                    Some(FocusGroupOrientation::Vertical),
+                    Some(accesskit::Orientation::Vertical),
+                ),
+                (Some(FocusGroupOrientation::Both), None),
+                (
+                    Some(FocusGroupOrientation::Horizontal),
+                    Some(accesskit::Orientation::Horizontal),
+                ),
+                (None, None),
+            ] {
+                let patch = batch(vec![Op::Patch {
+                    id: id(65_536),
+                    props: tansy_core::PropsPatch {
+                        focus_group: orientation.map_or(Patch::Reset, |orientation| {
+                            Patch::Set(FocusGroup::new(
+                                orientation,
+                                true,
+                                FocusGroupActivation::Manual,
+                            ))
+                        }),
+                        ..Default::default()
+                    },
+                }]);
+                harness.context.update(|_, cx| -> TestResult {
+                    harness.view.update(cx, |surface, cx| -> TestResult {
+                        let before = surface.renderer.counters();
+                        let generation = surface.renderer.layout.generation();
+                        assert!(!surface.renderer.layout_dirty());
+                        surface.apply(patch, cx)?;
+                        assert!(surface.renderer.a11y_dirty);
+                        assert!(!surface.renderer.layout_dirty());
+                        assert_eq!(surface.renderer.layout.generation(), generation);
+                        assert_eq!(
+                            surface.renderer.counters() - before,
+                            super::super::super::Counters::default()
+                        );
+                        Ok(())
+                    })
+                })?;
+                check(&mut harness, 1);
+                assert_eq!(published_node(&harness, 65_536).orientation(), expected);
+                check(&mut harness, 1);
+                check(&mut harness, 0);
+                assert_eq!(published_node(&harness, 65_536).orientation(), expected);
             }
             Ok(())
         }
