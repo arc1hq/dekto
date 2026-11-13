@@ -810,6 +810,14 @@ fn place_popover(
 /// `context.parent` as its absolute origin instead of placing itself relative to it.
 /// Keep this the only call site: a second one (such as a pinned copy) stops its
 /// single-caller helpers inlining into the loop, which every node then pays for.
+///
+/// Forced inline: left to LLVM's cost model, whether this inlined depended on which
+/// codegen unit rustc grouped the module into, and an unrelated new module once made
+/// every frame about 30% slower by turning it into a call per node. Moving the rare
+/// per-kind branches out of line as well made the loop slower still, so they stay.
+// The single call site is `record`'s per-node loop; the doc comment above says why.
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn record_node(
     traversal: &mut Traversal<'_>,
     scratch: &mut Scratch,

@@ -385,10 +385,20 @@ impl Animations {
     /// flight at its eased value. Marks it drawn and, while any field is in flight,
     /// the frame as needing a successor; a node whose fields all ended is forgotten.
     /// Costs one emptiness test per painted node while nothing transitions.
+    // The test inlines into the paint loop in whatever codegen unit it lands in; the
+    // rest stays out of line so it cannot change how that loop compiles.
+    #[inline]
     pub(super) fn displayed(&mut self, id: NodeId, target: &Decoration) -> Decoration {
         if self.transitions.is_empty() {
             return *target;
         }
+        self.transitioning(id, target)
+    }
+
+    /// `displayed` while some node transitions.
+    #[cold]
+    #[inline(never)]
+    fn transitioning(&mut self, id: NodeId, target: &Decoration) -> Decoration {
         let Some(transition) = self.transitions.get_mut(&id) else {
             return *target;
         };
@@ -657,15 +667,23 @@ impl Animations {
     /// Returns opacity and downward translation fraction, or no visible lifetime.
     /// Layers are root children only, so a node whose parent is not `root` skips the
     /// motion lookup.
+    // Called once per painted node: inlined for the reason on `displayed`.
+    #[inline]
     pub(super) fn modal_sample(
         &mut self,
         state: &super::nodes::NodeState,
         root: super::nodes::Slot,
     ) -> Option<ModalSample> {
-        let id = state.id;
         if state.parent != Some(root) || self.modals.is_empty() {
             return Some(ModalSample::NONE);
         }
+        self.layer_sample(state.id)
+    }
+
+    /// `modal_sample` for a root child while some layer has motion state.
+    #[cold]
+    #[inline(never)]
+    fn layer_sample(&mut self, id: NodeId) -> Option<ModalSample> {
         let Some(motion) = self.modals.get_mut(&id) else {
             return Some(ModalSample::NONE);
         };
