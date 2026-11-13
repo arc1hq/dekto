@@ -1013,7 +1013,8 @@ Native focus and keyboard behavior follows these rules.
 - **Off the JS thread:** all focus, navigation, activation and style resolution
   runs on the main thread and keeps working while JS is blocked.
 - **Out of scope:** imperative focus()/blur(), autoFocus, tab order props, focus
-  scopes beyond blocking layers, non-menu arrow navigation and window-level shortcuts.
+  scopes beyond blocking layers and declared focus groups, and window-level shortcuts.
+  Arrow navigation exists in menus and in declared `focus_group`s (below).
 
 `Modifiers` is exactly `{control, alt, shift, platform, function}`, with every field
 required and boolean. Key names are native strings such as `a`, `enter`, `tab`,
@@ -1970,6 +1971,8 @@ restores the previous declaration and flags.
 JS `View.focusGroup` (also forwarded by Pressable) accepts the same optional fields.
 The emitter fills all defaults before comparing and sending; removal sends reset,
 and an equal canonical declaration sends nothing. Text rejects this prop at both
-the type and runtime boundaries. This wire stage stores declarations only; native
-Tab entry, arrow traversal, automatic activation and accessibility orientation are
-implemented in subsequent stages.
+the type and runtime boundaries. Natively, a group is one Tab stop entered on its
+checked, then selected, member (else first/last); arrow keys along its orientation,
+Home and End move within it (wrapping when declared); `activation: "automatic"`
+presses the newly focused member; its orientation is published to accessibility.
+See docs/gpui.md (SEG-2, SEG-3, SEG-4).

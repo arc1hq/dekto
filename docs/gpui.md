@@ -2875,3 +2875,32 @@ resolved only during fallback, keeping entry linear in the mounted subtree size.
 Start normalization walks ancestors once, and leaving a group skips its subtree.
 Tests in `src/tests/focus_group.rs` cover native entry, scope and List integration,
 the unchanged no-group Tab sequence, and visit counts over 1,000 members.
+
+## Native focus-group arrows and automatic activation (SEG-3)
+
+Declared groups handle Left/Right for horizontal orientation, Up/Down for vertical,
+and all four for both. Home/End select the first/last eligible stop in every
+orientation. Repeated key-downs navigate; Shift participates, while Control, Alt,
+platform and function modifiers bypass group navigation. An unaccepted axis bubbles
+to the first accepting ancestor group within the blocking scope. Nested groups are
+one stop and resolve their own declared selection on entry. TextInput and Slider
+keep their editing keys. Menu type-ahead and menu navigation run first.
+
+The shared stop walk skips hidden and closed subtrees and unfocusable members.
+Arrows wrap only when declared; a no-wrap edge consumes the key without moving or
+activating. Movement sets focus-visible and requests scroll reveal. Automatic
+activation posts exactly key_down(old), blur(old), focus(new), press(new), with press
+only when the destination is pressable and is not an editing control. Tab never
+activates. Key-up retains the original key-down target. The existing production
+consumed-key branch skips Slider and input defaults and stops GPUI propagation.
+All navigation works without a JS responder, over mounted nodes only; no unmounted
+List rows are requested. No group state, maps or per-key member vectors are added.
+One ancestor walk and one stop scan, including disjoint nested entry scans, keep
+per-key work linear; deterministic tests bound visits across 1,000 members.
+
+`render_timing --group-keys-only` alternates Home/End and `--group-tab-only`
+alternates group entry/exit, at 10, 100 and 1,000 members. Each row keeps 100 samples
+after 20 warm-ups and measures production dispatch alone, excluding the resulting
+frame; timing is informational. These flags add independent shapes and leave the
+existing rows unchanged. Tests also dispatch through Headless to prove menu keys
+win and a group key landing on a Slider cannot adjust its value on that same key.

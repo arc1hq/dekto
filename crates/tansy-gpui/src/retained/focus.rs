@@ -3,7 +3,10 @@ use super::nodes::Slot;
 use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
 use std::collections::HashMap;
-use tansy_core::{Event, EventKind, Key, Modifiers, NodeId, NodeRef, Tree};
+use tansy_core::{
+    Event, EventKind, FocusGroup, FocusGroupActivation, FocusGroupOrientation, Key, Modifiers,
+    NodeId, NodeRef, Tree,
+};
 
 /// Separates the JS key name from the text used only by native type-ahead.
 #[derive(Clone, Copy)]
@@ -324,6 +327,100 @@ impl Renderer {
             };
             if cursor.id() != menu && can_focus(cursor) {
                 return Some(cursor.id());
+            }
+            if cursor.id() == start {
+                return None;
+            }
+        }
+    }
+
+    /// Resolves orientation bubbling with one ancestor walk, bounded by the layer scope.
+    fn group_key(&mut self, tree: &Tree, key: &str, modifiers: Modifiers) -> bool {
+        if modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || !matches!(key, "left" | "right" | "up" | "down" | "home" | "end")
+        {
+            return false;
+        }
+        let Some(target) = self.focus.target.and_then(|id| tree.get(id)) else {
+            return false;
+        };
+        if is_editing_control(target) {
+            return false;
+        }
+        let scope = self
+            .topmost_blocking
+            .unwrap_or(self.nodes.get(self.root).id);
+        let mut ancestor = target;
+        let mut stop = target;
+        loop {
+            self.focus.visits += 1;
+            if is_group(ancestor) {
+                let declaration = props(ancestor)
+                    .and_then(|props| props.focus_group)
+                    .unwrap_or_else(|| unreachable!("is_group requires a declaration"));
+                let accepts = matches!(key, "home" | "end")
+                    || match declaration.orientation() {
+                        FocusGroupOrientation::Both => true,
+                        FocusGroupOrientation::Horizontal => matches!(key, "left" | "right"),
+                        FocusGroupOrientation::Vertical => matches!(key, "up" | "down"),
+                    };
+                if accepts {
+                    if let Some(destination) =
+                        self.group_destination(ancestor, stop, key, declaration)
+                        && destination != target.id()
+                    {
+                        self.change_focus(tree, Some(destination), true);
+                        self.focus.reveal = Some(destination);
+                        if declaration.activation() == FocusGroupActivation::Automatic
+                            && tree.get(destination).is_some_and(activates)
+                        {
+                            self.focus.events.push(Event {
+                                node: destination,
+                                kind: EventKind::Press,
+                            });
+                        }
+                    }
+                    return true;
+                }
+                stop = ancestor;
+            }
+            if ancestor.id() == scope {
+                return false;
+            }
+            let Some(parent) = ancestor.parent() else {
+                return false;
+            };
+            ancestor = parent;
+        }
+    }
+
+    fn group_destination(
+        &mut self,
+        root: NodeRef<'_>,
+        stop: NodeRef<'_>,
+        key: &str,
+        declaration: FocusGroup,
+    ) -> Option<NodeId> {
+        let reverse = matches!(key, "left" | "up" | "end");
+        let endpoint = matches!(key, "home" | "end");
+        let mut cursor = if endpoint { root } else { stop };
+        let start = cursor.id();
+        loop {
+            cursor = if reverse {
+                previous(cursor, root, Walk::Stops)
+            } else {
+                next(cursor, root, Walk::Stops)
+            };
+            self.focus.visits += 1;
+            if cursor.id() == root.id() {
+                if endpoint || !declaration.wrap() || start == root.id() {
+                    return None;
+                }
+            } else if let Some(destination) = self.stop_target(cursor, reverse) {
+                return Some(destination);
             }
             if cursor.id() == start {
                 return None;
@@ -844,7 +941,7 @@ impl Renderer {
         moved_lists
     }
 
-    /// Processes a native keystroke; returns whether menu handling consumed it.
+    /// Processes a native keystroke; returns whether native navigation consumed it.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn key(
         &mut self,
@@ -943,6 +1040,8 @@ impl Renderer {
                     self.change_focus(tree, Some(destination), true);
                     self.focus.reveal = Some(destination);
                 }
+                return true;
+            } else if self.group_key(tree, name, modifiers) {
                 return true;
             } else if name == "tab" {
                 if self.menu_scope().is_none() {

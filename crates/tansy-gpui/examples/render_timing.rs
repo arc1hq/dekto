@@ -1021,6 +1021,12 @@ fn report_multiline_navigation(navigation: Navigation) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--group-keys-only") {
+        return report_group_navigation(false);
+    }
+    if std::env::args().any(|argument| argument == "--group-tab-only") {
+        return report_group_navigation(true);
+    }
     if std::env::args().any(|argument| argument == "--list-scroll-only") {
         return report_list_scroll();
     }
@@ -6153,4 +6159,90 @@ fn scroll_settle(bench: &mut WindowedBench, metrics: &mut WindowedMetrics) -> Re
         }
         bench.record(metrics, "continuation_frame", elapsed);
     }
+}
+
+/// Isolated native focus-group dispatch with no JS responder; existing shapes stay unchanged.
+fn report_group_navigation(tab: bool) -> Result<()> {
+    use tansy_core::{Batch, FocusGroup, Kind, Modifiers, NodeId, Op, Props};
+    println!("shape,members,metric,median_ms,p95_ms,samples");
+    for members in [10_u64, 100, 1_000] {
+        let mut window = Headless::new()?;
+        let group = NodeId::new(65536)?;
+        let mut ops = vec![
+            Op::Create {
+                id: group,
+                kind: Kind::View(Props {
+                    focus_group: Some(FocusGroup::default()),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: window.root(),
+                child: group,
+            },
+        ];
+        for offset in 1..=members + 1 {
+            let id = NodeId::new(65536 + offset)?;
+            ops.extend([
+                Op::Create {
+                    id,
+                    kind: Kind::View(Props {
+                        focusable: true,
+                        press: true,
+                        ..Props::default()
+                    }),
+                },
+                Op::Append {
+                    parent: if offset <= members {
+                        group
+                    } else {
+                        window.root()
+                    },
+                    child: id,
+                },
+            ]);
+        }
+        window.handle().submit(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops,
+        })?;
+        window.apply_next()?;
+        window.key("tab", Modifiers::default(), true, false);
+        window.take_events();
+        let mut samples = Vec::new();
+        for sample in 0..120 {
+            let elapsed = window.timed_key_down(
+                if tab {
+                    "tab"
+                } else if sample % 2 == 0 {
+                    "end"
+                } else {
+                    "home"
+                },
+                Modifiers::default(),
+            );
+            let events = window.take_events();
+            let destination = if sample % 2 == 0 {
+                65536 + members + u64::from(tab)
+            } else {
+                65537
+            };
+            let destination = NodeId::new(destination)?;
+            if !events.iter().any(|event| {
+                event.node == destination && event.kind == tansy_core::EventKind::Focus
+            }) {
+                return Err("focus group benchmark failed to move focus".into());
+            }
+            if sample >= 20 {
+                samples.push(elapsed);
+            }
+        }
+        let (median, p95) = quantiles(&mut samples)?;
+        let shape = if tab { "group_tab" } else { "group_keys" };
+        println!(
+            "{shape},{members},dispatch,{median:.6},{p95:.6},{}",
+            samples.len()
+        );
+    }
+    Ok(())
 }
