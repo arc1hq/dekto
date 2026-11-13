@@ -1,5 +1,9 @@
 import {
   createElement,
+  Fragment,
+  type Ref,
+  useImperativeHandle,
+  useReducer,
   type ReactNode,
   useInsertionEffect,
   useMemo,
@@ -20,7 +24,13 @@ import {
   type ListRun,
   MAX_LIST_COUNT,
 } from "./protocol.js";
-import type { HostProps, ListRangeRequest, ListRows } from "./shadow-tree.js";
+import type {
+  HostProps,
+  ListRangeRequest,
+  ListRows,
+  ListScrollMailbox,
+  ListScrollRequest,
+} from "./shadow-tree.js";
 import {
   MAX_LAYOUT_POINTS,
   type StyleInput,
@@ -30,6 +40,8 @@ import {
 
 /** FlatList-shaped API with opt-in bounded React mounting. */
 interface ListCommonProps<T> {
+  /** Imperative native scroll methods; do not call them during render. */
+  ref?: Ref<ListHandle>;
   /** Mount only the requested reservoir of rows. Changing mode remounts the list. */
   windowed?: boolean;
   /**
@@ -138,21 +150,30 @@ export function IndexedList<T>(props: IndexedListProps<T>): ReactNode {
       : props.initialNumToRender;
   if (!Number.isInteger(initial) || initial < 0)
     throw new TypeError("initialNumToRender must be an integer at least 0");
+  if (props.ref !== undefined) return createElement(ScrollableList<T>, props);
+  return renderIndexedList(props);
+}
+
+function renderIndexedList<T>(
+  props: IndexedListProps<T>,
+  mailbox?: ListScrollMailbox,
+): ReactNode {
   if (props.windowed) {
     if (props.source.count > MAX_LIST_COUNT)
       throw new TypeError(
         `windowed List data must contain at most ${MAX_LIST_COUNT} rows`,
       );
     // The component boundary makes a mode switch a fresh native list and reservoir.
-    return createElement(WindowedList<T>, props);
+    return createElement(WindowedList<T>, { ...props, scrollMailbox: mailbox });
   }
-  return renderList(props);
+  return renderList(props, undefined, undefined, mailbox);
 }
 
 function renderList<T>(
   props: IndexedListProps<T>,
   rowsState?: ListRows,
   onListRange?: HostProps["onListRange"],
+  scrollMailbox?: ListScrollMailbox,
 ): ReactNode {
   const list: ListConfig = {
     axis: props.horizontal ? "horizontal" : "vertical",
@@ -188,6 +209,7 @@ function renderList<T>(
     "View",
     {
       list,
+      scrollMailbox,
       scroll: "none",
       style: props.style,
       hidden: props.hidden,
@@ -287,7 +309,11 @@ interface CommittedList<T> {
   window: ListWindow;
 }
 
-function WindowedList<T>(props: IndexedListProps<T>): ReactNode {
+function WindowedList<T>(
+  props: IndexedListProps<T> & {
+    scrollMailbox?: ListScrollMailbox | undefined;
+  },
+): ReactNode {
   const committed = useRef<CommittedList<T> | null>(null);
   const initialNumToRender =
     props.initialNumToRender ?? DEFAULT_INITIAL_NUM_TO_RENDER;
@@ -379,5 +405,117 @@ function WindowedList<T>(props: IndexedListProps<T>): ReactNode {
           : previousRequest;
       });
     },
+    props.scrollMailbox,
   );
+}
+
+/** Native list scrolling without re-rendering rows. Calls during render are unsupported. */
+export interface ListHandle {
+  /** Targets a logical row, including decorations on SectionList. */
+  scrollToIndex(params: {
+    index: number;
+    viewPosition?: number;
+    viewOffset?: number;
+    animated?: false;
+  }): void;
+  /** Targets a main-axis offset in points, clamped natively. */
+  scrollToOffset(params: { offset: number; animated?: false }): void;
+  /** Targets the end of this commit's content. */
+  scrollToEnd(params?: { animated?: false }): void;
+}
+
+function rejectAnimation(animated: false | undefined): void {
+  if ((animated as boolean | undefined) === true)
+    throw new TypeError("animated scrolling is not supported");
+}
+
+// Keep hooks behind a component boundary: List's declaration-only path is also
+// used directly by schema tests and callers without an imperative ref.
+function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
+  const mailbox = useRef<ListScrollMailbox>({
+    binding: null,
+    command: null,
+    dispatch: null,
+  }).current;
+  const count = useRef(props.source.count);
+  count.current = props.source.count;
+  useImperativeHandle(props.ref, () => {
+    const queue = (command: ListScrollRequest) => {
+      mailbox.command = command;
+      mailbox.dispatch?.();
+    };
+    return {
+      scrollToIndex({ index, viewPosition = 0, viewOffset = 0, animated }) {
+        if (mailbox.binding === null) return;
+        if (!Number.isSafeInteger(index) || index < 0)
+          throw new TypeError("index must be a non-negative safe integer");
+        if (index >= count.current)
+          throw new RangeError(
+            `scrollToIndex out of range: requested index ${index} but maximum is ${count.current - 1}`,
+          );
+        if (
+          !Number.isFinite(viewPosition) ||
+          viewPosition < 0 ||
+          viewPosition > 1
+        )
+          throw new TypeError("viewPosition must be finite in [0, 1]");
+        if (
+          !Number.isFinite(viewOffset) ||
+          Math.abs(viewOffset) > MAX_LAYOUT_POINTS
+        )
+          throw new TypeError("viewOffset exceeds finite layout range");
+        rejectAnimation(animated);
+        queue({ index, view_position: viewPosition, view_offset: viewOffset });
+      },
+      scrollToOffset({ offset, animated }) {
+        if (mailbox.binding === null) return;
+        if (!Number.isFinite(offset) || offset < 0 || offset > 2 ** 50)
+          throw new TypeError("offset must be finite in [0, 2^50]");
+        rejectAnimation(animated);
+        queue({ offset });
+      },
+      scrollToEnd({ animated } = {}) {
+        if (mailbox.binding === null) return;
+        rejectAnimation(animated);
+        queue({ end: true });
+      },
+    };
+  }, [mailbox]);
+  return createElement(
+    Fragment,
+    null,
+    renderIndexedList(props, mailbox),
+    createElement(ScrollCommands, { mailbox, count: props.source.count }),
+  );
+}
+
+function ScrollCommands({
+  mailbox,
+  count,
+}: {
+  mailbox: ListScrollMailbox;
+  count: number;
+}): ReactNode {
+  const [, dispatch] = useReducer((value: number) => value + 1, 0);
+  useInsertionEffect(() => {
+    mailbox.dispatch = dispatch;
+    const command = mailbox.command;
+    mailbox.command = null;
+    if (command !== null) {
+      if ("index" in command && command.index >= count) {
+        if (process.env.NODE_ENV !== "production")
+          console.error(
+            `scrollToIndex dropped: index ${command.index}, count ${count}`,
+          );
+      } else mailbox.binding?.queue(command);
+    }
+  });
+  useInsertionEffect(
+    () => () => {
+      mailbox.dispatch = null;
+      mailbox.command = null;
+    },
+    [mailbox],
+  );
+  return null;
 }

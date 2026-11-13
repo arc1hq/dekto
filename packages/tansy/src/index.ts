@@ -24,7 +24,7 @@ export {
 } from "./controls.js";
 export type { ContextMenuRequestEvent } from "./events.js";
 export type { Fatal, Host } from "./host.js";
-export { List, type ListProps } from "./list.js";
+export { List, type ListHandle, type ListProps } from "./list.js";
 export {
   Menu,
   type MenuAlign,

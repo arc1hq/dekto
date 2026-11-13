@@ -84,6 +84,8 @@ export interface HostProps
   scroll?: Scroll;
   list?: ListConfig;
   rows?: ListRows;
+  /** Internal commit-only native scroll bridge, never serialized. */
+  scrollMailbox?: ListScrollMailbox | undefined;
   /**
    * Set by a windowed List. The renderer calls it for each native `list_range` at
    * continuous priority, including while the View or an ancestor is hidden.
@@ -443,4 +445,17 @@ export function validateImageProps(
     : key === "file"
       ? { file: value }
       : { data: value };
+}
+
+/** Owned wire intent; never contains React state or callbacks. */
+export type ListScrollRequest =
+  | { index: number; view_position: number; view_offset: number }
+  | { offset: number }
+  | { end: true };
+
+/** Commit-only bridge between a list sentinel and its current native instance. */
+export interface ListScrollMailbox {
+  binding: { queue(command: ListScrollRequest): void } | null;
+  command: ListScrollRequest | null;
+  dispatch: (() => void) | null;
 }

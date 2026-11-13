@@ -521,6 +521,10 @@ remainders are f64 logical points; a row's viewport-relative position is
 `(start - offset) * scale`, computed in f64 and only then narrowed to f32 device
 pixels, so sub-point wheel steps move rows at any prefix.
 
+List and SectionList refs expose `scrollToIndex`, `scrollToOffset` and `scrollToEnd`;
+calls during render are unsupported and undetected, and `animated: true` throws
+`TypeError`.
+
 The JS `List` guarantees: the config it emits is exactly one of the two wire
 shapes; it throws a `TypeError` before rendering when both or neither of
 `itemExtent` and `estimatedItemExtent` are present (an explicitly undefined

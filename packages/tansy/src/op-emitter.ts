@@ -20,6 +20,7 @@ import type {
   HostLayer,
   HostProps,
   ListRows,
+  ListScrollRequest,
 } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -288,6 +289,7 @@ export function createEmitter(
     has: (id: number) => liveNodes.has(String(id)),
     values: () => liveNodes.values(),
   };
+  const pendingScrolls = new Map<ElementNode, ListScrollRequest>();
   const pendingRows = new Set<ElementNode>();
   const committedRows = new Map<ElementNode, ListRows>();
   // Visited at every flush: one entry per open token-anchored menu, never per child.
@@ -531,6 +533,11 @@ export function createEmitter(
       });
       if (current.type === "View" && current.props.rows)
         pendingRows.add(current);
+      if (current.type === "View" && current.props.scrollMailbox) {
+        current.props.scrollMailbox.binding = {
+          queue: (command) => pendingScrolls.set(current, command),
+        };
+      }
       // An explicit stack keeps deep declarative trees off the interpreter stack.
       if (current.type === "Raw") continue;
       for (let child = current.last; child; child = child.previous) {
@@ -575,6 +582,9 @@ export function createEmitter(
         throw new Error("Tansy internal invariant: empty traversal");
       if (current.id !== null) liveNodes.delete(String(current.id));
       if (current.type !== "Raw") {
+        if (current.props.scrollMailbox)
+          current.props.scrollMailbox.binding = null;
+        pendingScrolls.delete(current);
         anchored.delete(current);
         pendingRows.delete(current);
         committedRows.delete(current);
@@ -887,6 +897,11 @@ export function createEmitter(
   function flush(): void {
     resolveAnchors();
     emitRows();
+    for (const [instance, command] of pendingScrolls) {
+      if (instance.id !== null && live.has(instance.id) && instance.attached)
+        ops.push({ op: "scroll_list", id: nativeId(instance), ...command });
+    }
+    pendingScrolls.clear();
     const batch = ops;
     ops = [];
     if (!isStopped() && batch.length) {
