@@ -1263,8 +1263,8 @@ function SectionListSection(): ReactNode {
     >
       <Text style={styles.caption}>
         Estimated extents, sticky headers on by default. Rows and header buttons
-        count their presses; Section 2's header has a text field. No imperative
-        scrolling exists yet, so reach far sections by wheel.
+        count their presses; Section 2's header has a text field. Card 23 shows
+        jumping to a section from code.
       </Text>
       <View style={{ gap: 2 }}>
         <Switch value={transparent} onValueChange={setTransparent}>
