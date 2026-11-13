@@ -162,6 +162,10 @@ impl Renderer {
             return;
         }
         self.focus.inactive = !active;
+        if !active {
+            // The release may go to another window; the drag ends with no event.
+            self.cancel_reorder();
+        }
         if !active
             && let Some(node) = self
                 .topmost_blocking
@@ -985,6 +989,41 @@ impl Renderer {
     }
 
     fn key_input(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
+        if self.reorder.is_none() {
+            return self.route_key(tree, input, down, repeat);
+        }
+        self.reorder_key(tree, input, down, repeat)
+    }
+
+    /// A key during a reorder press. A plain Escape key-down ends a drag before the
+    /// modal `request_close` rule sees it, and the key events still reach the focused
+    /// node as for every consumed key; a key that moves focus ends the gesture.
+    #[cold]
+    #[inline(never)]
+    fn reorder_key(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
+        let focused = self.focus.target;
+        let modifiers = input.modifiers;
+        let escape = down
+            && input.name == "escape"
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !modifiers.function
+            && self.reorder_dragging();
+        if escape {
+            // Routed while the drag still runs, so the modal rule skips this Escape.
+            self.route_key(tree, input, down, repeat);
+            self.cancel_reorder();
+            return true;
+        }
+        let consumed = self.route_key(tree, input, down, repeat);
+        if self.focus.target != focused {
+            self.cancel_reorder();
+        }
+        consumed
+    }
+
+    fn route_key(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
         let KeyInput {
             name,
             text,
@@ -1019,6 +1058,7 @@ impl Renderer {
                 && !modifiers.alt
                 && !modifiers.platform
                 && !modifiers.function
+                && !self.reorder_dragging()
                 && let Some(node) = self.topmost_blocking
             {
                 self.focus.post(Event {

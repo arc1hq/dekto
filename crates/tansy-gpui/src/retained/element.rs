@@ -212,6 +212,8 @@ impl Element for SurfaceElement {
                             ..
                         } = surface;
                         let repaint = if external {
+                            // A file drag over the window ends any reorder gesture.
+                            renderer.cancel_reorder();
                             // The packager's policy lives with the other host grants.
                             renderer.file_drag_moved(
                                 tree,
@@ -232,7 +234,15 @@ impl Element for SurfaceElement {
                     let Surface { tree, renderer, .. } = surface;
                     let hidden = renderer.tooltip_button_held(event.pressed_button.is_some());
                     let mut repaint = renderer.pointer_moved(tree, event.position) || hidden;
-                    if event.pressed_button == Some(MouseButton::Left) {
+                    if renderer.reordering() {
+                        // A reorder press claimed the gesture, so no input, slider or
+                        // text drag is running.
+                        repaint |= renderer.reorder_moved(
+                            tree,
+                            event.position,
+                            event.pressed_button == Some(MouseButton::Left),
+                        );
+                    } else if event.pressed_button == Some(MouseButton::Left) {
                         if renderer.drag_input(tree, event.position, window.text_system()) {
                             repaint = true;
                             window.invalidate_character_coordinates();
@@ -300,6 +310,9 @@ impl Element for SurfaceElement {
                         // even if its end never reached this surface.
                         let Surface { tree, renderer, .. } = surface;
                         renderer.end_file_drag(tree);
+                        // Any press ends a reorder gesture: a secondary press cancels a
+                        // drag, and a primary one means its release never arrived.
+                        renderer.cancel_reorder();
                         surface.renderer.tooltip_press();
                         surface.arm_tooltip_timer(cx);
                         cx.notify();
@@ -349,6 +362,8 @@ impl Element for SurfaceElement {
                         );
                         // After focus moved, so `slide_start` follows the focus events.
                         renderer.press_slider(tree, event.position);
+                        // Last, so an input, slider or text selection keeps its drag.
+                        renderer.arm_reorder(tree, event.position);
                         cx.notify();
                         (surface.renderer.focus_events(), surface.event.clone())
                     });
@@ -373,8 +388,14 @@ impl Element for SurfaceElement {
             }
             // Resolve inside the lease, deliver after it ends: the callback may re-enter.
             let Ok((press, ended, callback)) = surface.update(cx, |surface, cx| {
+                // A drag cancelled its press at its start, so this release completes
+                // none; an armed press completes as usual.
+                let dropped =
+                    surface
+                        .renderer
+                        .reorder_released(&surface.tree, event.position, primary);
                 let (press, repaint) = surface.release(event.position, primary);
-                if repaint {
+                if repaint || dropped {
                     cx.notify();
                 }
                 (

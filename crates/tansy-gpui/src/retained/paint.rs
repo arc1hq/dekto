@@ -345,6 +345,10 @@ impl Renderer {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.reorder.is_some() {
+            // Before the frame counter moves, while the latest frame's boxes are current.
+            self.reorder_frame(tree);
+        }
         self.frame += 1;
         let text = window.text_system().clone();
         // A recording that meets anything animating needs this frame's clock, and
@@ -429,6 +433,11 @@ impl Renderer {
         text: &WindowTextSystem,
     ) {
         let scale = window.scale_factor();
+        let reorder = if self.reorder.is_some() {
+            self.reorder_paint()
+        } else {
+            None
+        };
         let Self {
             nodes,
             layout,
@@ -455,6 +464,12 @@ impl Renderer {
         if let Some(quad) = background(&window_fill, bounds, 1.0) {
             paint.quad(ClippedQuad { quad, clip: None });
         }
+        // The dragged source paints dimmed with its subtree; restored right after, so no
+        // restyle ever reads the dimmed factor.
+        let dimmed = reorder
+            .as_ref()
+            .and_then(|reorder| reorder.source)
+            .map(|slot| dim_source(nodes, slot));
         record(
             &mut Traversal {
                 nodes,
@@ -472,6 +487,7 @@ impl Renderer {
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
                 frame: *frame,
                 scale,
+                reorder_line: reorder.and_then(|reorder| reorder.line),
             },
             paint,
             *root,
@@ -480,6 +496,9 @@ impl Renderer {
                 y: f32::from(bounds.origin.y) * scale,
             },
         );
+        if let Some((slot, opacity)) = dimmed {
+            nodes.get_mut(slot).decoration.opacity = opacity;
+        }
         self.pending_show.retain(|id| {
             let drawn = self.nodes.slot(*id).is_some_and(|slot| {
                 self.nodes
@@ -520,6 +539,69 @@ struct Traversal<'a> {
     ring: Option<tansy_core::NodeId>,
     frame: u64,
     scale: f32,
+    /// The list a reorder drag marks a gap in, and the gap.
+    reorder_line: Option<(Slot, super::list::ReorderGap)>,
+}
+
+/// Multiplies the dragged row's own opacity factor, which the painter carries down
+/// its subtree, and returns the slot and the factor to restore.
+#[cold]
+#[inline(never)]
+fn dim_source(nodes: &mut Nodes, slot: Slot) -> (Slot, f32) {
+    let decoration = &mut nodes.get_mut(slot).decoration;
+    let opacity = decoration.opacity;
+    decoration.opacity = opacity * super::drag::REORDER_SOURCE_OPACITY;
+    (slot, opacity)
+}
+
+/// Queues the reorder indicator of `gap` above a list's rows and sticky header,
+/// inside the list's clip: a line in the accent colour across the content box.
+#[cold]
+#[inline(never)]
+fn queue_reorder_line(
+    stack: &mut Vec<Visit>,
+    scratch: &mut Scratch,
+    padding: Bounds<Pixels>,
+    gap: super::list::ReorderGap,
+    opacity: f32,
+    clip: ClipId,
+) {
+    let (cross_start, cross_length) = gap.cross;
+    // Logical offsets inside one list's viewport; f32 is what GPUI's points hold.
+    #[allow(clippy::cast_possible_truncation)]
+    let (line, cross_start, cross_length, thickness) = (
+        gap.line as f32,
+        cross_start as f32,
+        cross_length as f32,
+        px(super::list::REORDER_LINE as f32),
+    );
+    let bounds = if gap.horizontal {
+        Bounds {
+            origin: padding.origin + gpui::point(px(line), px(cross_start)),
+            size: gpui::size(thickness, px(cross_length)),
+        }
+    } else {
+        Bounds {
+            origin: padding.origin + gpui::point(px(cross_start), px(line)),
+            size: gpui::size(px(cross_length), thickness),
+        }
+    };
+    let mut color = super::text::selection_color();
+    // The selection hue, opaque: a 2-point line at the selection's alpha is too faint.
+    color.a = opacity;
+    let mut clear = color;
+    clear.a = 0.0;
+    stack.push(scratch.defer(ClippedQuad {
+        quad: quad(
+            bounds,
+            Corners::default(),
+            color,
+            Edges::default(),
+            clear,
+            BorderStyle::default(),
+        ),
+        clip: Some(clip),
+    }));
 }
 
 /// A device-pixel rectangle in absolute coordinates.
@@ -1248,6 +1330,11 @@ fn visit_clipping(
         }
     }
     let header = if children.row_root {
+        if let Some((list, gap)) = traversal.reorder_line
+            && list == slot
+        {
+            queue_reorder_line(stack, scratch, own, gap, opacity, inner_id);
+        }
         queue_sticky(traversal, stack, slot, children)
     } else {
         None

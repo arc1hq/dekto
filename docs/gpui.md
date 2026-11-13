@@ -3119,3 +3119,71 @@ with a value, satisfying accesskit_macos 0.26.3's `node_added` announcement pred
 one created/appended; row identities stay intact. Pointer moves and idle renders
 preserve the status node, and no per-frame work is added. Actual VoiceOver speech
 still requires the DND-G10 screen check.
+
+## Reordering list rows by pointer (DND-R4, protocol v33)
+
+A list declaring `reorder` lets the user drag a row to a new place. Everything runs
+on the main thread; JS sees only the outcome, one ordered `reorder` event.
+`retained/drag.rs` keeps one `Option<Box<ReorderSession>>` on the renderer beside
+the file-drag session, with two states. With no session, every hook (pointer move,
+release, key, frame) is one `Option` check; arming adds one `lists.is_empty()` check
+to each primary press-down.
+
+**Arm.** A primary press-down without Control arms the session after it did
+everything a press does (pressed state, focus, press marks, caret), when no input,
+slider or text selection took the drag and the press landed in a row: the nearest
+list around the topmost hit region, or, for rows with no region of their own, the
+innermost scroll container under the pointer when it is a list that the region (if
+any) encloses, with the row found from list geometry. Occluders apply, so a modal
+or popover above the list hides it. TextInput, Slider and selectable Text on the
+path arm nothing; nor do placeholders, header and decoration rows (`row_metadata`),
+hidden rows, or a list without `reorder`.
+
+**Drag.** A held move at least 4 logical points (Euclidean) from the press-down
+starts the drag through `cancel_press`, so the pressed overlay ends and the release
+completes no press. A release inside the threshold is an ordinary press. While
+dragging, moves skip the input, slider and text drags; hover keeps following the
+pointer, as during any held press.
+
+**Gap.** Each move and each frame resolve the insertion gap under the pointer from
+the list index in O(log n): the content coordinate under the pointer, clamped to the
+viewport on the main axis (so beyond either edge the first or last visible gap
+applies), the positive visible row there (rank arithmetic and select in fixed mode,
+the prefix-sum seek in estimated mode, `LogicalRows` in a windowed list, so
+unmounted placeholders count), then before or after its midpoint. Hidden and
+zero-extent rows never bound a gap. Outside the list's cross extent there is no
+gap. The list's box is the latest frame's.
+
+**Drop.** A primary release over a gap posts `reorder` to the list when the order
+changes: `row` is the source's node, `from` its current logical index (recomputed
+from identity, so commits that insert above it during the drag do not confuse it),
+`to` follows the protocol convention. Of the logical boundaries a gap stands for
+(hidden rows between its two rows), the one nearest the source is used, so moving
+down lands right after the upper row and moving up right before the lower one, and a
+gap next to the source changes nothing. Any other release ends the drag silently.
+Native never moves the row; it returns undimmed to its place until JS commits.
+
+**Cancel**, with no event: a plain Escape key-down (consumed before the modal
+`request_close` rule; key-down and key-up still reach the focused node), window
+deactivation, a key that moves focus, any mouse-down (a secondary press during a
+drag), a file drag entering the window, a held move with the button no longer down,
+and, checked at each move, frame and release, a destroyed, detached or hidden
+source or list, a list that stopped declaring `reorder`, a source that became a
+header or decoration, and a topmost blocking layer other than the one at press-down.
+
+**Paint.** The source and its subtree paint at 0.4 times their opacity: its own
+opacity factor is scaled around the recording, so the per-node paint loop is
+unchanged. A 2-point line in the selection hue, opaque, crosses the list's content
+box at the gap (centred between rows; inside the content at either end). The list
+queues it from its own clipping visit, above its rows and sticky header and inside
+its clip, so it costs one comparison per painted list, not per node. The preview
+that follows the pointer is DND-R5; auto-scroll is DND-R6.
+
+**Range requests.** While a drag runs, a windowed list's `list_range` names the
+source as `drag` when its range leaves it out, so JS keeps it mounted; a singleton
+run at the pin does not count as needing a trim, and a request whose `drag` differs
+from the last posted one skips the travel rule, as a new `focus` pin does.
+
+`render_timing -- --drag-only` times one held move's dispatch during a drag over a
+fixed 20,000-row list and a windowed 100,000-row list with 64 rows mounted and no
+responder (`drag,<shape>,reorder_move_dispatch,...`). Tests: `tests/reorder.rs`.

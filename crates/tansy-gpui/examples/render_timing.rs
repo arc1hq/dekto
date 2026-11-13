@@ -25,6 +25,13 @@
 //! Cmd+C of a 1 MiB selection. Rows are `selection,<shape>,<metric>,<median ms>,<p95
 //! ms>,<samples>`; each sample includes the one frame it draws. Timing is never asserted.
 //!
+//! `-- --drag-only` runs the reorder move dispatch shapes (DND-R4): one held pointer
+//! move while a row of a reorderable fixed 20,000-row list, or of a windowed
+//! 100,000-row list with 64 rows mounted and no responder, is dragged, alternating
+//! between two insertion gaps. Rows are `drag,<shape>,<metric>,<median ms>,<p95 ms>,
+//! <samples>`; a sample is `Window::dispatch_event` alone, without the frame it causes.
+//! The run fails when the press does not become a drag. Timing is never asserted.
+//!
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
 //! optionally followed by `-- --platform-text`.
@@ -1029,6 +1036,9 @@ fn report_multiline_navigation(navigation: Navigation) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().any(|argument| argument == "--drag-only") {
+        return report_drag();
+    }
     if std::env::args().any(|argument| argument == "--selection-only") {
         return report_selection();
     }
@@ -6469,4 +6479,113 @@ fn report_selection() -> Result<()> {
         "double_click_with_frame",
         &mut samples,
     )
+}
+
+/// A 400 × 400 reorderable list of 20-point rows: `count` mounted pressable rows, or
+/// a windowed list of `count` logical rows with the first 64 mounted.
+fn drag_list(window: &mut Headless, count: u32, windowed: bool) -> Result<tansy_core::NodeId> {
+    let list = shapes::node(0)?;
+    let mounted = if windowed { 64 } else { count };
+    let mut ops = vec![
+        tansy_core::Op::Create {
+            id: list,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                list: Some(Box::new(tansy_core::ListConfig {
+                    reorder: true,
+                    row_metadata: tansy_core::ListMetadata::default(),
+                    windowed,
+                    axis: tansy_core::ListAxis::Vertical,
+                    extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
+                    overscan: None,
+                })),
+                style: tansy_core::Style {
+                    width: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                        400.0,
+                    )?)),
+                    height: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                        400.0,
+                    )?)),
+                    ..tansy_core::Style::default()
+                }
+                .into(),
+                ..tansy_core::Props::default()
+            }),
+        },
+        tansy_core::Op::Append {
+            parent: window.root(),
+            child: list,
+        },
+    ];
+    for row in 0..mounted {
+        let node = shapes::node(usize::try_from(row)? + 1)?;
+        ops.push(tansy_core::Op::Create {
+            id: node,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                press: true,
+                ..tansy_core::Props::default()
+            }),
+        });
+        ops.push(tansy_core::Op::Append {
+            parent: list,
+            child: node,
+        });
+    }
+    if windowed {
+        ops.push(tansy_core::Op::ListRows(Box::new(
+            tansy_core::ListRowsRequest::new(
+                list,
+                1,
+                count,
+                vec![tansy_core::ListRun {
+                    start: 0,
+                    count: mounted,
+                }]
+                .into(),
+                vec![tansy_core::ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: count,
+                }]
+                .into(),
+            )?,
+        )));
+    }
+    selection_commit(window, ops)?;
+    Ok(list)
+}
+
+/// The DND-R4 reorder move dispatch shapes; see the module documentation.
+fn report_drag() -> Result<()> {
+    println!("bench,shape,metric,median_ms,p95_ms,samples");
+    for (shape, count, windowed) in [
+        ("fixed_20000", 20_000, false),
+        ("windowed_100000", 100_000, true),
+    ] {
+        let mut window = Headless::new()?;
+        let list = drag_list(&mut window, count, windowed)?;
+        window.render_pass();
+        let bounds = window.painted_bounds(list).ok_or("list was not painted")?;
+        let (x, y) = (bounds.x + 20.0, bounds.y + 30.0);
+        window.press_down((x, y));
+        if window.pressed().is_empty() {
+            return Err(format!("{shape}: the row press did not land").into());
+        }
+        window.timed_drag((x, y + 6.0));
+        if !window.pressed().is_empty() {
+            return Err(format!("{shape}: the press did not become a drag").into());
+        }
+        let mut samples = Vec::with_capacity(SELECTION_WARMUP + SELECTION_SAMPLES);
+        for step in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+            let gap = if step % 2 == 0 { 101.0 } else { 251.0 };
+            samples.push(window.timed_drag((x, bounds.y + gap)));
+        }
+        samples.drain(..SELECTION_WARMUP);
+        let (median, p95) = quantiles(&mut samples)?;
+        println!(
+            "drag,{shape},reorder_move_dispatch,{median:.4},{p95:.4},{}",
+            samples.len()
+        );
+        window.release((x, bounds.y + 251.0));
+    }
+    Ok(())
 }

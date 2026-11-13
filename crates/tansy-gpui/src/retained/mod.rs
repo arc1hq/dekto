@@ -377,6 +377,8 @@ pub(crate) struct Renderer {
     text_selection: Option<Box<selection::TextSelection>>,
     /// The file drag from another app over this window, while one is.
     file_drag: Option<drag::FileDrag>,
+    /// The reorder press or drag in a list, while one is.
+    reorder: Option<Box<drag::ReorderSession>>,
     tooltip_clock: Option<gpui::BackgroundExecutor>,
     counters: Counters,
     focus: focus::Focus,
@@ -444,6 +446,7 @@ impl Renderer {
             tooltip: None,
             text_selection: None,
             file_drag: None,
+            reorder: None,
             tooltip_clock: None,
             counters: Counters::default(),
             focus: focus::Focus::default(),
