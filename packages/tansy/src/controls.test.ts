@@ -2683,3 +2683,194 @@ test("gallery Segments & radios card declares each focus group and patches only 
   expect(runtime.errors).toEqual([]);
   expect(runtime.warnings).toEqual([]);
 });
+
+test("gallery File drop targets update independently, preview handles and report load failures", async () => {
+  const runtime = await galleryRuntime();
+  const mounted = runtime.batches[0];
+  const labelled = (label: string) =>
+    find(
+      mounted,
+      (props) =>
+        (props.accessibility as { label?: string } | undefined)?.label ===
+        label,
+    );
+  const outer = labelled("Outer file drop zone");
+  const inner = labelled("Inner file drop zone");
+  const nodes = created(mounted);
+  for (const node of [outer, inner]) {
+    expect(nodes.get(node)).toMatchObject({
+      drop: { files: true },
+      drop_style: { border_color: [230, 119, 0, 255] },
+    });
+    expect(
+      ((nodes.get(node)?.drop_style ?? {}) as Props).background,
+    ).toBeDefined();
+  }
+  const drop = {
+    node: inner,
+    kind: "drop_files" as const,
+    priority: "discrete" as const,
+    x: 10,
+    y: 20,
+    total: 4,
+    files: [
+      { name: "photo.png", handle: 7, path: null },
+      { name: "notes.txt", handle: 8, path: null },
+    ],
+  };
+  runtime.event(drop);
+  expect(runtime.batches).toHaveLength(2);
+  const dropped = runtime.batches[1];
+  expect(JSON.stringify(dropped)).toContain(
+    "Inner: photo.png, notes.txt · total: 4 · 2 more not shown",
+  );
+  expect(JSON.stringify(dropped)).not.toContain("Outer:");
+  const image = find(
+    dropped,
+    (props) =>
+      (props.source as { value?: { dropped?: number } } | undefined)?.value
+        ?.dropped === 7,
+  );
+  const request = (
+    created(dropped).get(image)?.source as { request?: number } | undefined
+  )?.request;
+  if (request === undefined) throw new Error("Missing image request");
+  runtime.event({
+    node: image,
+    kind: "image_error",
+    request,
+    code: "unsupported_format",
+    priority: "default",
+  });
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Preview error: unsupported_format",
+  );
+  runtime.event({
+    ...drop,
+    node: outer,
+    files: [{ name: "next.jpg", handle: 9, path: null }],
+    total: 1,
+  });
+  const next = runtime.batches.at(-1);
+  expect(JSON.stringify(next)).toContain("Outer: next.jpg · total: 1");
+  expect(JSON.stringify(next)).not.toContain("Inner:");
+  expect(JSON.stringify(next)).toContain('"dropped":9');
+  expect(JSON.stringify(next)).toContain(
+    "Preview: first file in the last drop",
+  );
+  // A fresh event record re-renders the card with identical declarations.
+  const count = runtime.batches.length;
+  runtime.event({
+    ...drop,
+    node: outer,
+    files: [{ name: "next.jpg", handle: 9, path: null }],
+    total: 1,
+  });
+  expect(runtime.batches).toHaveLength(count);
+  runtime.event({ ...drop, node: inner, files: [], total: 0 });
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+    "Inner: none · total: 0",
+  );
+  expect(runtime.batches.at(-1)?.ops).toContainEqual(
+    expect.objectContaining({
+      op: "remove",
+      child: find(
+        next,
+        (props) =>
+          (props.source as { value?: { dropped?: number } } | undefined)?.value
+            ?.dropped === 9,
+      ),
+    }),
+  );
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.warnings).toEqual([]);
+});
+
+test("gallery Reorder applies pointer and keyboard moves and unchanged rendering sends nothing", async () => {
+  const runtime = await galleryRuntime();
+  const mounted = runtime.batches[0];
+  const nodes = created(mounted);
+  const lists = [...nodes].filter(
+    ([, props]) => (props.list as { reorder?: boolean } | undefined)?.reorder,
+  );
+  expect(lists).toHaveLength(2);
+  for (const [list, props] of lists) {
+    expect(props.list).toMatchObject({ reorder: true });
+    const reservoir = mounted?.ops.find(
+      (op) => op.op === "list_rows" && op.id === list,
+    );
+    const windowed = reservoir?.op === "list_rows";
+    if (windowed) expect(reservoir.count).toBe(10_000);
+    const rows =
+      mounted?.ops.flatMap((op) =>
+        (op.op === "append" || op.op === "insert") && op.parent === list
+          ? [op.child]
+          : [],
+      ) ?? [];
+    expect(rows).toHaveLength(windowed ? 12 : 8);
+    const row = rows[0];
+    if (row === undefined) throw new Error("Missing gallery reorder row");
+    const content = mounted?.ops.find(
+      (op) => op.op === "append" && op.parent === row,
+    );
+    if (content?.op !== "append") throw new Error("Missing focusable content");
+    expect(nodes.get(content.child)).toMatchObject({ focusable: true });
+    const before = runtime.batches.length;
+    const event = {
+      node: list,
+      row,
+      kind: "reorder" as const,
+      from: 0,
+      to: 2,
+      input: "pointer" as const,
+      priority: "discrete" as const,
+    };
+    runtime.event(event);
+    expect(runtime.batches).toHaveLength(before + 1);
+    const moved = runtime.batches.at(-1);
+    const structural = moved?.ops.filter(
+      (op) => op.op === "insert" || op.op === "remove",
+    );
+    expect(structural).toEqual([
+      { op: "remove", parent: list, child: row },
+      { op: "insert", parent: list, child: row, before: rows[3] },
+    ]);
+    expect(JSON.stringify(moved)).toContain(
+      `Last reorder: ${windowed ? "windowed" : "short"} {from: 0, to: 2, input: pointer}`,
+    );
+    expect(
+      moved?.ops.some((op) => op.op === "create" || op.op === "destroy"),
+    ).toBe(false);
+    // Identity at the old index is stale after the committed move.
+    runtime.event(event);
+    expect(runtime.batches).toHaveLength(before + 1);
+    if (windowed) continue;
+    // Keyboard moves are always one step (Option+Up here): row goes from 2 to 1.
+    runtime.event({ ...event, from: 2, to: 1, input: "keyboard" });
+    expect(JSON.stringify(runtime.batches.at(-1))).toContain(
+      "Moved to position 2 of",
+    );
+    // React may place the intervening sibling on a backward move. Apply its
+    // structural operations to verify the committed application order.
+    const order = [...rows.slice(1, 3), row, ...rows.slice(3)];
+    for (const op of runtime.batches.at(-1)?.ops ?? []) {
+      if (op.op === "remove" && op.parent === list)
+        order.splice(order.indexOf(op.child), 1);
+      if (op.op === "insert" && op.parent === list)
+        order.splice(order.indexOf(op.before), 0, op.child);
+    }
+    expect(order).toEqual([rows[1], row, rows[2], ...rows.slice(3)]);
+  }
+  const rerender = find(
+    mounted,
+    (props) =>
+      (props.accessibility as { label?: string } | undefined)?.label ===
+      "Re-render reorder",
+  );
+  const count = runtime.batches.length;
+  runtime.press(rerender);
+  runtime.press(rerender);
+  expect(runtime.batches).toHaveLength(count);
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.warnings).toEqual([]);
+});

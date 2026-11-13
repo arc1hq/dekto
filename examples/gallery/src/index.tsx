@@ -5,6 +5,8 @@ import {
   Button as NativeButton,
   Checkbox,
   Clipboard,
+  type FileDropEvent,
+  Image,
   Linking,
   List,
   type ListHandle,
@@ -2847,6 +2849,156 @@ function SegmentsSection(): ReactNode {
   );
 }
 
+function FileDropSection(): ReactNode {
+  const [outer, setOuter] = useState<FileDropEvent | null>(null);
+  const [inner, setInner] = useState<FileDropEvent | null>(null);
+  const [latest, setLatest] = useState<FileDropEvent | null>(null);
+  const [error, setError] = useState("");
+  const describe = (zone: string, drop: FileDropEvent | null) =>
+    drop === null
+      ? `${zone}: no files dropped`
+      : `${zone}: ${drop.files.map((file) => file.name).join(", ") || "none"} · total: ${drop.total}${drop.total > drop.files.length ? ` · ${drop.total - drop.files.length} more not shown` : ""}`;
+  const first = latest?.files[0];
+  return (
+    <Card number={29} title="File drop" accent={accents.hover}>
+      <Text style={styles.caption}>
+        Drag image files from Finder onto either zone. The innermost target
+        wins. PNG and JPEG previews are supported; other files show a load
+        error.
+      </Text>
+      <View
+        accessibilityLabel="Outer file drop zone"
+        style={{
+          padding: 10,
+          gap: 6,
+          borderWidth: 2,
+          borderColor: "#1098ad",
+          backgroundColor: "#e3fafc",
+        }}
+        dropStyle={{ borderColor: "#e67700", backgroundColor: "#fff3bf" }}
+        onFileDrop={(event) => {
+          setOuter(event);
+          setLatest(event);
+          setError("");
+        }}
+      >
+        <Text style={styles.caption}>{describe("Outer", outer)}</Text>
+        <View
+          accessibilityLabel="Inner file drop zone"
+          style={{
+            padding: 10,
+            borderWidth: 2,
+            borderColor: "#4263eb",
+            backgroundColor: "#edf2ff",
+          }}
+          dropStyle={{ borderColor: "#e67700", backgroundColor: "#ffe066" }}
+          onFileDrop={(event) => {
+            setInner(event);
+            setLatest(event);
+            setError("");
+          }}
+        >
+          <Text style={styles.caption}>{describe("Inner", inner)}</Text>
+        </View>
+      </View>
+      {first ? (
+        <Image
+          key={first.handle}
+          source={{ dropped: first.handle }}
+          resizeMode="contain"
+          style={{ width: 160, height: 100 }}
+          onError={(event) => setError(`Preview error: ${event.code}`)}
+        />
+      ) : null}
+      <Text style={styles.caption}>
+        {error || "Preview: first file in the last drop"}
+      </Text>
+    </Card>
+  );
+}
+
+function ReorderSection(): ReactNode {
+  const [shortRows, setShortRows] = useState(() =>
+    Array.from({ length: 8 }, (_, index) => index),
+  );
+  const [longRows, setLongRows] = useState(() =>
+    Array.from({ length: 10_000 }, (_, index) => index),
+  );
+  const [status, setStatus] = useState("Last reorder: none");
+  const [, rerender] = useState(0);
+  const move = (
+    rows: readonly number[],
+    from: number,
+    to: number,
+    item: number,
+  ) => {
+    const next = rows.slice();
+    next.splice(from, 1);
+    next.splice(to, 0, item);
+    return next;
+  };
+  const row = (item: number, label: string) => (
+    <View
+      focusable
+      accessibilityLabel={`${label} row ${item + 1}`}
+      style={{
+        height: 28,
+        paddingHorizontal: 6,
+        justifyContent: "center",
+        borderWidth: 2,
+        borderColor: "transparent",
+      }}
+      focusStyle={{ borderColor: "#4263eb" }}
+    >
+      <Text style={styles.listText}>{`${label} row ${item + 1}`}</Text>
+    </View>
+  );
+  return (
+    <Card number={30} title="Reorder" accent={accents.sections}>
+      <Text style={styles.caption}>
+        Drag a row to move it, Escape cancels, Option+Up/Down moves the focused
+        row. Hold near the edge of the 10,000-row list to auto-scroll.
+      </Text>
+      <Text style={styles.caption}>{status}</Text>
+      <List
+        data={shortRows}
+        itemExtent={28}
+        keyExtractor={String}
+        style={{ height: 224 }}
+        onReorder={({ from, to, item, input }) => {
+          setShortRows((rows) => move(rows, from, to, item));
+          setStatus(
+            `Last reorder: short {from: ${from}, to: ${to}, input: ${input}}`,
+          );
+        }}
+        renderItem={({ item }) => row(item, "Short")}
+      />
+      <Text style={styles.caption}>
+        10,000 rows · windowed auto-scroll check
+      </Text>
+      <List
+        data={longRows}
+        windowed
+        initialNumToRender={12}
+        itemExtent={28}
+        keyExtractor={String}
+        style={{ height: 168 }}
+        onReorder={({ from, to, item, input }) => {
+          setLongRows((rows) => move(rows, from, to, item));
+          setStatus(
+            `Last reorder: windowed {from: ${from}, to: ${to}, input: ${input}}`,
+          );
+        }}
+        renderItem={({ item }) => row(item, "Windowed")}
+      />
+      <NativeButton
+        title="Re-render reorder"
+        onPress={() => rerender((value) => value + 1)}
+      />
+    </Card>
+  );
+}
+
 function Gallery(): ReactNode {
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
@@ -2867,6 +3019,7 @@ function Gallery(): ReactNode {
           <MultilineSection />
           <SelectableTextSection />
           <SegmentsSection />
+          <FileDropSection />
         </View>
         <View style={styles.column}>
           <PaintSection />
@@ -2879,6 +3032,7 @@ function Gallery(): ReactNode {
           <AlertSection />
           <ButtonSection />
           <HostApisSection />
+          <ReorderSection />
         </View>
         <View style={styles.column}>
           <PressSection />
