@@ -20,6 +20,7 @@
 //! frame only when hover changes.
 pub(crate) mod a11y;
 mod animation;
+mod autoscroll;
 mod context_menu;
 mod drag;
 mod element;

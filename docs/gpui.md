@@ -3261,3 +3261,40 @@ the frame's own ops. `render_timing -- --drag-only` adds
 `drag,fixed_20000_row_50,{quiet_frame,frame_with_preview}`: quiet frames of a fixed
 20,000-row list whose dragged row is a 50-node subtree, before the drag and with the
 pointer still during it. Tests: `tests/reorder.rs`.
+
+## Reorder auto-scroll (DND-R6)
+
+Auto-scroll has one mechanism with two clients, in `retained/autoscroll.rs`: the
+text-selection drag of SEL-S6 and the reorder drag of DND-R4. Both use the same
+speed (10 points per second per point of overshoot, from 40 to 2,400), the same
+100 ms cap on one step, the same walk (innermost scroll container first, each axis
+to the first container that can still move towards the pointer, stopping after the
+nearest layer) and the same wheel path through `ScrollState::consume` and
+`windowed_scrolled`. They differ only in the trigger zone. A selection triggers
+beyond a viewport's edges (`Trigger::Beyond`), and its behaviour and tests are
+unchanged. A reorder drop must land over the list, so its zone starts inside the
+viewport (`Trigger::Band`): `min(32 pt, viewport / 4)` from each edge, with
+overshoot measured from the band's inner edge, so it keeps growing past the edge.
+The reorder walk starts at the list itself, because the list scrolls its own rows.
+A selection's walk starts at its owner's parent.
+
+A held move during a drag, and each frame's `reorder_frame`, run a dry pass that
+starts or stops the drag's auto-scroll. Element prepaint advances it before layout
+by the executor time since its previous frame, after checking that the session is
+still valid, so the frame draws the new offsets. The same frame's `reorder_frame`
+then finds the gap under the still pointer against those offsets and decides
+whether auto-scroll goes on. Element paint requests the next animation frame while
+it does. It stops when the pointer leaves the band, at the extent (the frame that
+reaches it), and when the session ends: release, Escape, deactivation, any press,
+and every commit-driven cancel. A windowed list asks JS for rows only through its
+existing range requests, which the travel rule keeps coarse (one per five rows in
+the test) and which pin the source as `drag`. Unmounted rows stay placeholders and
+keep their space, and the gap and the drop come from logical geometry, so nothing
+waits on JS.
+
+With no session, a frame costs one more `Option` check in prepaint and one in paint
+than before. The step and the dry pass stay out of line. `render_timing -- --drag-only`
+adds `drag_frame` (a drawn frame of a drag with the pointer mid-list) and
+`autoscroll_frame` (the same 16 ms later with the pointer 31 points into the bottom
+band) for the fixed 20,000-row and windowed 100,000-row shapes. Tests:
+`tests/reorder_autoscroll.rs`.

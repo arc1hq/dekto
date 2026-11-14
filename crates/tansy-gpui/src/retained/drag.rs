@@ -171,7 +171,22 @@ pub(super) enum ReorderSession {
         /// The gap under `pointer`, at the latest move or frame.
         gap: Option<super::list::ReorderGap>,
         preview: ReorderPreview,
+        scroll: ReorderScroll,
     },
+}
+
+/// Auto-scroll of a reorder drag: while the pointer rests in a scroll container's
+/// trigger band (`autoscroll::Trigger::Band`, starting inside the viewport because
+/// the drop must land over the list) and that container can move, the list or its
+/// nearest movable ancestor scrolls once per animation frame, and the frame finds
+/// the gap again under the still pointer.
+#[derive(Default)]
+pub(super) struct ReorderScroll {
+    /// Present while autoscrolling.
+    clock: Option<super::autoscroll::Clock>,
+    /// Frames that stepped this drag's autoscroll.
+    #[cfg(test)]
+    steps: usize,
 }
 
 /// Where the preview of a dragged row paints and what it paints with.
@@ -406,7 +421,9 @@ impl Renderer {
                 size: painted.size,
                 buffers: Box::default(),
             },
+            scroll: ReorderScroll::default(),
         }));
+        self.track_reorder_autoscroll(tree, source.list, position);
         true
     }
 
@@ -431,7 +448,89 @@ impl Renderer {
             unreachable!("drag_reorder runs for a dragging session");
         };
         *pointer = position;
-        std::mem::replace(current, gap) != gap
+        let changed = std::mem::replace(current, gap) != gap;
+        self.track_reorder_autoscroll(tree, source.list, position) || changed
+    }
+
+    /// Starts autoscroll when the dragging pointer lies in a trigger band of the list
+    /// or an ancestor that can move towards it, and stops it otherwise. Returns
+    /// whether it started, which needs a frame.
+    fn track_reorder_autoscroll(
+        &mut self,
+        tree: &Tree,
+        list: NodeId,
+        pointer: Point<Pixels>,
+    ) -> bool {
+        use super::autoscroll::{Clock, Trigger};
+        let wanted = self.autoscroll_pass(tree.get(list), pointer, Trigger::Band, None);
+        let Some(ReorderSession::Dragging { scroll, .. }) = self.reorder.as_deref_mut() else {
+            unreachable!("autoscroll is tracked for a dragging session");
+        };
+        let started = wanted && scroll.clock.is_none();
+        if !wanted {
+            scroll.clock = None;
+        } else if started {
+            scroll.clock = Some(Clock::default());
+        }
+        started
+    }
+
+    /// Advances a reorder drag's autoscroll by the executor time since its previous
+    /// frame, before layout so the frame draws the new offsets; the frame's paint then
+    /// finds the gap under the still pointer. One `Option` check without a session.
+    #[inline]
+    pub(crate) fn autoscroll_reorder(&mut self, tree: &Tree, cx: &gpui::App) {
+        if self.reorder.is_some() {
+            self.reorder_autoscroll_step(tree, cx);
+        }
+    }
+
+    // Steps only a dragging session that autoscrolls and is still valid; the same
+    // frame's `reorder_frame` cancels a session a commit invalidated.
+    #[cold]
+    #[inline(never)]
+    fn reorder_autoscroll_step(&mut self, tree: &Tree, cx: &gpui::App) {
+        let Some(ReorderSession::Dragging {
+            source, pointer, ..
+        }) = self.reorder.as_deref()
+        else {
+            return;
+        };
+        let (source, pointer) = (*source, *pointer);
+        if self.reorder_from(tree, source).is_none() {
+            return;
+        }
+        let Some(ReorderSession::Dragging { scroll, .. }) = self.reorder.as_deref_mut() else {
+            unreachable!("validation keeps the session");
+        };
+        let Some(clock) = scroll.clock.as_mut() else {
+            return;
+        };
+        let elapsed = clock.tick(cx.background_executor().now());
+        #[cfg(test)]
+        {
+            scroll.steps += 1;
+        }
+        // Whether autoscroll goes on is the frame's `reorder_frame` to decide, from the
+        // offsets this step reached: past the extent nothing can move and it stops.
+        self.autoscroll_pass(
+            tree.get(source.list),
+            pointer,
+            super::autoscroll::Trigger::Band,
+            Some(elapsed),
+        );
+    }
+
+    /// Whether a reorder drag autoscrolls, so its frame must request the next one.
+    #[inline]
+    pub(crate) fn reorder_autoscrolling(&self) -> bool {
+        matches!(
+            self.reorder.as_deref(),
+            Some(ReorderSession::Dragging {
+                scroll: ReorderScroll { clock: Some(_), .. },
+                ..
+            })
+        )
     }
 
     /// A button release at `position`. An armed press ends and the release completes
@@ -573,5 +672,13 @@ impl Renderer {
             ReorderSession::Armed { .. } => (false, None),
             ReorderSession::Dragging { gap, .. } => (true, gap.map(|gap| (gap.before, gap.after))),
         })
+    }
+
+    /// Frames that stepped the running drag's autoscroll; `None` without a drag.
+    pub(crate) fn reorder_autoscroll_steps(&self) -> Option<usize> {
+        match self.reorder.as_deref()? {
+            ReorderSession::Dragging { scroll, .. } => Some(scroll.steps),
+            ReorderSession::Armed { .. } => None,
+        }
     }
 }

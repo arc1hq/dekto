@@ -9,72 +9,30 @@
 //!
 //! Autoscroll: while a drag's pointer is beyond the viewport of one of the owner's
 //! scroll ancestors along an axis that ancestor can still move, the nearest such
-//! ancestor scrolls towards the pointer once per animation frame, by a speed
-//! proportional to the overshoot times the executor time since the previous frame.
-//! The owner's paint then moves the head to the content under the still pointer.
-//! Nothing runs per frame unless a drag is autoscrolling.
+//! ancestor scrolls towards the pointer once per animation frame (`autoscroll.rs`,
+//! `Trigger::Beyond`). The owner's paint then moves the head to the content under the
+//! still pointer. Nothing runs per frame unless a drag is autoscrolling.
 use super::{
     Counters, Renderer,
+    autoscroll::{Clock, Trigger},
     input::EditAvailability,
-    nodes::{Content, Slot},
-    paint::padding_box,
+    nodes::Content,
     props,
-    scroll::LogicalAxes,
     text::{ParagraphState, TextHit, selection_color},
 };
 use gpui::{App, Bounds, Pixels, Point, SharedString, Window, WindowTextSystem};
-use std::{
-    ops::Range,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, rc::Rc};
 use tansy_core::{
     ChangeSet, Kind, NodeId, NodeKind, NodeRef, Tree,
     editing::{self, ByteOffset},
 };
-
-/// Autoscroll speed in points per second for each point the pointer is beyond the
-/// viewport edge, before the floor and cap below.
-const AUTOSCROLL_GAIN: f64 = 10.0;
-
-/// Slowest autoscroll, so a pointer just past the edge still visibly moves content.
-const AUTOSCROLL_MIN_SPEED: f64 = 40.0;
-
-/// Fastest autoscroll, reached 240 points beyond the edge.
-const AUTOSCROLL_MAX_SPEED: f64 = 2_400.0;
-
-/// Longest time one frame accounts for, so a stalled main thread does not jump.
-const AUTOSCROLL_MAX_STEP: Duration = Duration::from_millis(100);
 
 /// A held drag whose pointer is beyond a scroll ancestor's viewport.
 #[derive(Clone, Copy)]
 struct Autoscroll {
     /// Where the pointer rests; the head follows the content under it.
     pointer: Point<Pixels>,
-    /// Executor time of the previous step; `None` before the first frame.
-    last: Option<Instant>,
-}
-
-/// How far `position` lies beyond `start..end` along one axis: negative before it,
-/// positive after it, zero inside.
-fn overshoot(position: Pixels, start: Pixels, end: Pixels) -> f64 {
-    let position = f64::from(f32::from(position));
-    let start = f64::from(f32::from(start));
-    let end = f64::from(f32::from(end));
-    if position < start {
-        position - start
-    } else if position > end {
-        position - end
-    } else {
-        0.0
-    }
-}
-
-/// The wheel-convention delta (positive reveals content above or to the left) that
-/// moves towards an overshoot of `over` points within `seconds`.
-fn autoscroll_delta(over: f64, seconds: f64) -> f64 {
-    let speed = (over.abs() * AUTOSCROLL_GAIN).clamp(AUTOSCROLL_MIN_SPEED, AUTOSCROLL_MAX_SPEED);
-    -over.signum() * speed * seconds
+    clock: Clock,
 }
 
 #[derive(Clone, Copy)]
@@ -434,20 +392,27 @@ impl Renderer {
             .hit
             .closest_boundary(selection.geometry.bounds, position)
             .is_some_and(|boundary| selection.extend_to(boundary));
-        let wanted = self.autoscroll_pass(tree, owner, position, None);
+        let wanted = self.autoscroll_pass(
+            tree.get(owner).and_then(NodeRef::parent),
+            position,
+            Trigger::Beyond,
+            None,
+        );
         let Some(selection) = self.text_selection.as_mut() else {
             unreachable!("a dry autoscroll pass keeps the selection");
         };
         let started = wanted && selection.autoscroll.is_none();
         selection.autoscroll = wanted.then(|| Autoscroll {
             pointer: position,
-            last: selection.autoscroll.and_then(|autoscroll| autoscroll.last),
+            clock: selection
+                .autoscroll
+                .map_or_else(Clock::default, |autoscroll| autoscroll.clock),
         });
         changed || started
     }
 
     /// Advances a held drag's autoscroll by the executor time since its previous frame
-    /// (none on its first frame, at most `AUTOSCROLL_MAX_STEP`), before layout so the
+    /// (none on its first frame, at most 100 ms), before layout so the
     /// frame draws the new offsets. Ends it when no ancestor can move towards the
     /// pointer any more. Two branches inline when no drag autoscrolls; the step, which
     /// alone reads the clock, stays out of line so every frame's prepaint keeps its
@@ -468,17 +433,14 @@ impl Renderer {
         let Some(autoscroll) = selection.autoscroll.as_mut() else {
             return;
         };
-        let now = cx.background_executor().now();
-        let elapsed = autoscroll.last.map_or(Duration::ZERO, |last| {
-            now.saturating_duration_since(last).min(AUTOSCROLL_MAX_STEP)
-        });
-        autoscroll.last = Some(now);
+        let elapsed = autoscroll.clock.tick(cx.background_executor().now());
         let (owner, pointer) = (selection.owner, autoscroll.pointer);
         #[cfg(test)]
         {
             selection.autoscroll_steps += 1;
         }
-        if !self.autoscroll_pass(tree, owner, pointer, Some(elapsed)) {
+        let first = tree.get(owner).and_then(NodeRef::parent);
+        if !self.autoscroll_pass(first, pointer, Trigger::Beyond, Some(elapsed)) {
             let Some(selection) = &mut self.text_selection else {
                 unreachable!("an autoscroll pass keeps the selection");
             };
@@ -491,99 +453,6 @@ impl Renderer {
         self.text_selection
             .as_ref()
             .is_some_and(|selection| selection.autoscroll.is_some())
-    }
-
-    /// The visible padding box `slot` scrolls its children in, as the latest frame
-    /// painted it; `None` when it does not scroll or was not painted.
-    fn scroll_viewport(&self, slot: Slot) -> Option<Bounds<Pixels>> {
-        let state = self.nodes.get(slot);
-        state.scroll.as_ref()?;
-        let bounds = self.painted_bounds(state.id)?;
-        let viewport = padding_box(bounds, self.layout.border(state.layout), self.scale?);
-        Some(viewport.intersect(&self.hits.viewport()))
-    }
-
-    /// Walks `owner`'s scroll ancestors, innermost first, up to and including the
-    /// nearest layer. Along each axis the first ancestor whose viewport the pointer
-    /// is beyond and that can still move towards it takes that axis. With `elapsed` it
-    /// moves those ancestors, as a wheel would; without, it only looks. Returns whether
-    /// any ancestor took an axis, which keeps autoscroll going. O(ancestors).
-    fn autoscroll_pass(
-        &mut self,
-        tree: &Tree,
-        owner: NodeId,
-        pointer: Point<Pixels>,
-        elapsed: Option<Duration>,
-    ) -> bool {
-        let mut free = (true, true);
-        let mut active = false;
-        let mut moved = false;
-        let mut cursor = tree.get(owner).and_then(NodeRef::parent);
-        while let Some(node) = cursor {
-            if !free.0 && !free.1 {
-                break;
-            }
-            if let Some(slot) = self.nodes.slot(node.id())
-                && let Some(viewport) = self.scroll_viewport(slot)
-                && let Some(&state) = self.nodes.get(slot).scroll.as_deref()
-            {
-                let over_x = overshoot(pointer.x, viewport.left(), viewport.right());
-                let over_y = overshoot(pointer.y, viewport.top(), viewport.bottom());
-                // A copy probes whether the container can move one point that way.
-                // `signum` of zero is one, so only nonzero overshoots get a direction.
-                let towards = |over: f64| if over == 0.0 { 0.0 } else { -over.signum() };
-                let reaches = |x: f64, y: f64| {
-                    let mut probe = state;
-                    probe.consume(&mut LogicalAxes {
-                        x: towards(x),
-                        y: towards(y),
-                    })
-                };
-                let take_x = free.0 && over_x != 0.0 && reaches(over_x, 0.0);
-                let take_y = free.1 && over_y != 0.0 && reaches(0.0, over_y);
-                free.0 &= !take_x;
-                free.1 &= !take_y;
-                active |= take_x || take_y;
-                if let Some(elapsed) = elapsed
-                    && (take_x || take_y)
-                {
-                    let seconds = elapsed.as_secs_f64();
-                    let input = LogicalAxes {
-                        x: if take_x {
-                            autoscroll_delta(over_x, seconds)
-                        } else {
-                            0.0
-                        },
-                        y: if take_y {
-                            autoscroll_delta(over_y, seconds)
-                        } else {
-                            0.0
-                        },
-                    };
-                    let mut remaining = input;
-                    let state = self
-                        .nodes
-                        .get_mut(slot)
-                        .scroll
-                        .as_deref_mut()
-                        .unwrap_or_else(|| unreachable!("the viewport came from its scroll"));
-                    if state.consume(&mut remaining) {
-                        moved = true;
-                        self.windowed_scrolled(node.id(), input);
-                    }
-                }
-            }
-            if props(node).is_some_and(|props| props.layer.is_some()) {
-                break;
-            }
-            cursor = node.parent();
-        }
-        if moved {
-            self.a11y_dirty = true;
-            // As a wheel does: the user's newest position wins over a pending reveal.
-            self.focus.cancel_reveal();
-        }
-        active
     }
 
     /// No work when absent; validates attachment and visibility after atomic commits.

@@ -79,9 +79,11 @@ impl Element for SurfaceElement {
             surface.arm_modal_timer(cx);
             let Surface { tree, renderer, .. } = surface;
             renderer.animation.begin_frame(cx);
-            // Offsets move before layout, so this frame draws them and the owner's
-            // paint moves the head to the content now under the still pointer.
+            // Offsets move before layout, so this frame draws them, the owner's paint
+            // moves the head to the content now under the still pointer and a reorder
+            // drag finds its gap there.
             renderer.autoscroll_text(tree, cx);
+            renderer.autoscroll_reorder(tree, cx);
             renderer.layout(tree, bounds, window);
             if window.is_a11y_active()
                 && let Some(snapshot) = &self.snapshot
@@ -116,7 +118,7 @@ impl Element for SurfaceElement {
             let fill = crate::style::color(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
-            if renderer.text_autoscrolling() {
+            if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {
                 window.request_animation_frame();
             }
             renderer.painted_blocking = renderer.topmost_blocking;

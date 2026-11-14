@@ -32,8 +32,11 @@
 //! <samples>`; a sample is `Window::dispatch_event` alone, without the frame it causes.
 //! Then (DND-R5) a quiet frame of a fixed 20,000-row list whose dragged row is a
 //! 50-node subtree, without a session (`quiet_frame`) and with the pointer still during
-//! the drag (`frame_with_preview`). The run fails when the press does not become a
-//! drag. Timing is never asserted.
+//! the drag (`frame_with_preview`). Then (DND-R6) one drawn frame of the first drag
+//! after 16 ms of executor time, with the pointer still mid-list (`drag_frame`) and 31
+//! points into the bottom auto-scroll band (`autoscroll_frame`). The run fails when the
+//! press does not become a drag or a frame scrolls other than as named. Timing is never
+//! asserted.
 //!
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
@@ -6647,6 +6650,34 @@ fn report_drag() -> Result<()> {
             "drag,{shape},reorder_move_dispatch,{median:.4},{p95:.4},{}",
             samples.len()
         );
+        // The same drag's frame with the pointer still mid-list, then 31 points into
+        // the bottom auto-scroll band (310 points a second).
+        for (metric, at) in [("drag_frame", 200.0), ("autoscroll_frame", 399.0)] {
+            window.timed_drag((x, bounds.y + at));
+            let before = window
+                .precise_scroll_offset(list)
+                .ok_or("the list does not scroll")?;
+            let mut samples = Vec::with_capacity(SELECTION_WARMUP + SELECTION_SAMPLES);
+            for _ in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+                // A display link's interval of executor time, then one drawn frame.
+                window.advance_clock(16);
+                samples.push(window.render_pass());
+            }
+            let after = window
+                .precise_scroll_offset(list)
+                .ok_or("the list does not scroll")?;
+            #[allow(clippy::float_cmp)] // A still list keeps its exact offset.
+            let scrolled = after.y != before.y;
+            if scrolled != (metric == "autoscroll_frame") {
+                return Err(format!("{shape}: {metric} scrolled {scrolled}").into());
+            }
+            samples.drain(..SELECTION_WARMUP);
+            let (median, p95) = quantiles(&mut samples)?;
+            println!(
+                "drag,{shape},{metric},{median:.4},{p95:.4},{}",
+                samples.len()
+            );
+        }
         window.release((x, bounds.y + 251.0));
     }
     report_preview_frame()

@@ -203,3 +203,4 @@ mod linking;
 mod file_drag;
 
 mod reorder;
+mod reorder_autoscroll;
