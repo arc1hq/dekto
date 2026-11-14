@@ -381,3 +381,55 @@ fn menu_navigation_wins_inside_a_reorderable_row() -> TestResult {
     assert!(moves(&mut renderer).is_empty());
     Ok(())
 }
+
+#[test]
+fn review_focus_navigation_cancels_pending_reorder_reveal() -> TestResult {
+    let (mut tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
+    option_key(&mut renderer, &tree, "down", false);
+    assert_eq!(moves(&mut renderer).len(), 1);
+    renderer.key(&tree, "tab", Modifiers::default(), true, false);
+    assert_eq!(renderer.focus.target, Some(id(LAST)));
+    renderer.key(
+        &tree,
+        "tab",
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        true,
+        false,
+    );
+    assert_eq!(renderer.focus.target, Some(id(MIDDLE)));
+    renderer.focus.reveal = None;
+    let changes = tree.apply(batch(vec![
+        Op::Remove {
+            parent: id(LIST),
+            child: id(MIDDLE),
+        },
+        append(LIST, MIDDLE),
+    ]))?;
+    renderer.apply(&tree, &changes);
+    assert_eq!(
+        renderer.focus.reveal, None,
+        "focus navigation must supersede the old reorder request"
+    );
+    Ok(())
+}
+
+#[test]
+fn review_other_focus_navigation_cancels_pending_reorder_reveal() -> TestResult {
+    for navigation in ["click", "programmatic", "loss", "deactivation"] {
+        let (tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
+        option_key(&mut renderer, &tree, "down", false);
+        assert!(renderer.focus.reorder_reveal.is_some());
+        match navigation {
+            "click" => renderer.pointer_focus(&tree, Some(id(LAST))),
+            "programmatic" => renderer.change_focus(&tree, Some(id(LAST)), false),
+            "loss" => renderer.change_focus(&tree, None, false),
+            "deactivation" => renderer.window_active(&tree, false),
+            _ => unreachable!("navigation is one of the cases above"),
+        }
+        assert!(renderer.focus.reorder_reveal.is_none(), "{navigation}");
+    }
+    Ok(())
+}

@@ -155,6 +155,7 @@ impl Focus {
     /// settling programmatic scroll, so neither can scroll a list back later.
     pub(super) fn cancel_reveal(&mut self) {
         self.reveal = None;
+        self.reorder_reveal = None;
         self.revealed = None;
         self.caret = None;
         self.scroll_holds.clear();
@@ -175,6 +176,7 @@ impl Renderer {
         if !active {
             // The release may go to another window; the drag ends with no event.
             self.cancel_reorder();
+            self.focus.reorder_reveal = None;
         }
         if !active
             && let Some(node) = self
@@ -1008,7 +1010,7 @@ impl Renderer {
         self.reorder_key(tree, input, down, repeat)
     }
 
-    /// A key during a reorder press. A plain Escape key-down ends a drag before the
+    /// A key during a reorder press. A plain Escape key-down ends the session before the
     /// modal `request_close` rule sees it, and the key events still reach the focused
     /// node as for every consumed key; a key that moves focus ends the gesture.
     #[cold]
@@ -1021,10 +1023,9 @@ impl Renderer {
             && !modifiers.control
             && !modifiers.alt
             && !modifiers.platform
-            && !modifiers.function
-            && self.reorder_dragging();
+            && !modifiers.function;
         if escape {
-            // Routed while the drag still runs, so the modal rule skips this Escape.
+            // Route before cancelling, so the modal rule skips this session's Escape.
             self.route_key(tree, input, down, repeat);
             self.cancel_reorder();
             return true;
@@ -1071,7 +1072,7 @@ impl Renderer {
                 && !modifiers.alt
                 && !modifiers.platform
                 && !modifiers.function
-                && !self.reorder_dragging()
+                && self.reorder.is_none()
                 && let Some(node) = self.topmost_blocking
             {
                 self.focus.post(Event {

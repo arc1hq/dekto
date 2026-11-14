@@ -345,10 +345,6 @@ impl Renderer {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.reorder.is_some() {
-            // Before the frame counter moves, while the latest frame's boxes are current.
-            self.reorder_frame(tree);
-        }
         self.frame += 1;
         let text = window.text_system().clone();
         // A recording that meets anything animating needs this frame's clock, and
@@ -364,6 +360,9 @@ impl Renderer {
             // Rehover can start a transition in a frame that had nothing animating.
             self.animation.ensure_clock(cx);
             self.record_frame(tree, fill, bounds, window, &text);
+        }
+        if self.reorder.is_some() {
+            self.refresh_reorder_frame(tree, fill, bounds, window, &text);
         }
         let Self {
             nodes,
@@ -412,6 +411,26 @@ impl Renderer {
         let published_behind = self.a11y_popover_moved();
         if retry_width || published_behind {
             window.request_animation_frame();
+        }
+    }
+
+    /// Resolve against this recording's placements, including a rehover relayout. If
+    /// feedback changed, replace the recording before emitting any primitives, keeping
+    /// the line in the list's clip and paint order without another per-node hook.
+    #[cold]
+    #[inline(never)]
+    fn refresh_reorder_frame(
+        &mut self,
+        tree: &Tree,
+        fill: Hsla,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        text: &WindowTextSystem,
+    ) {
+        let previous = self.reorder_paint();
+        self.reorder_frame(tree);
+        if self.reorder_paint() != previous {
+            self.record_frame(tree, fill, bounds, window, text);
         }
     }
 

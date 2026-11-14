@@ -217,6 +217,7 @@ pub(super) fn reorder_to(from: u32, gap: super::list::ReorderGap) -> Option<u32>
 }
 
 /// What one frame paints for a reorder drag.
+#[derive(PartialEq)]
 pub(super) struct ReorderPaint {
     /// The source row, painted at `REORDER_SOURCE_OPACITY` of its opacity.
     pub(super) source: Option<super::nodes::Slot>,
@@ -593,17 +594,9 @@ impl Renderer {
             .is_some_and(|session| matches!(*session, ReorderSession::Dragging { .. }))
     }
 
-    /// Whether a reorder drag (past the threshold) is running.
-    pub(super) fn reorder_dragging(&self) -> bool {
-        matches!(
-            self.reorder.as_deref(),
-            Some(ReorderSession::Dragging { .. })
-        )
-    }
-
     /// Revalidates the session against the tree a commit may have changed and finds
-    /// the gap under the still pointer for content that scrolled or moved, before a
-    /// frame records. The list's bounds are the latest frame's.
+    /// the gap under the still pointer for content that scrolled or moved. Runs after
+    /// recording this frame's placements, before emitting its primitives.
     #[cold]
     #[inline(never)]
     pub(super) fn reorder_frame(&mut self, tree: &Tree) {

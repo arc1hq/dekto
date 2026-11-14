@@ -3298,3 +3298,14 @@ adds `drag_frame` (a drawn frame of a drag with the pointer mid-list) and
 `autoscroll_frame` (the same 16 ms later with the pointer 31 points into the bottom
 band) for the fixed 20,000-row and windowed 100,000-row shapes. Tests:
 `tests/reorder_autoscroll.rs`.
+
+## Reorder review fixes (DND-FIX-K)
+
+Plain Escape also cancels an armed press, before modal close handling, with both key
+events still delivered. The shared reveal cancellation path clears a pending keyboard
+reorder reveal on newer navigation, and window deactivation drops it too. A frame
+refreshes the gap against its own recorded placements, after any rehover relayout and
+before emitting. Changed feedback replaces the recording, so the clipped line and the
+release agree after a commit relocates the list. The no-session frame keeps its check
+count and per-node traversal; a drag pays one more recording only when a still drag's
+feedback changes or cancels.

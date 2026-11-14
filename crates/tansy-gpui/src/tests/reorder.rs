@@ -618,6 +618,10 @@ fn every_cancel_posts_nothing() -> TestResult {
 
 #[test]
 fn escape_ends_a_drag_without_requesting_close_and_still_reaches_js() -> TestResult {
+    escape_in_modal(true)
+}
+
+fn escape_in_modal(dragging: bool) -> TestResult {
     // The list lives in a modal, so a plain Escape would ask it to close.
     let mut ops = vec![
         view(
@@ -642,8 +646,10 @@ fn escape_ends_a_drag_without_requesting_close_and_still_reaches_js() -> TestRes
     let start = window.list(30.0)?;
     window.press(start);
     // Focus the source row, so the key events have a target.
-    window.drag(start + point(px(0.0), px(10.0)));
-    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    if dragging {
+        window.drag(start + point(px(0.0), px(10.0)));
+    }
+    assert_eq!(window.probe().map(|(active, _)| active), Some(dragging));
     window.take();
     window.key("escape", true);
     window.key("escape", false);
@@ -674,6 +680,7 @@ fn escape_ends_a_drag_without_requesting_close_and_still_reaches_js() -> TestRes
             .any(|event| event.node == id(OUTER_LAYER) && event.kind == EventKind::RequestClose)
     );
     let end = window.list(95.0)?;
+    window.drag(end);
     window.release(end);
     assert!(reorders(&window.take()).is_empty());
     Ok(())
@@ -1314,5 +1321,86 @@ fn the_preview_leaves_the_source_in_place() -> TestResult {
     );
     assert_eq!(input(&mut window), Some(placed));
     window.release(end);
+    Ok(())
+}
+
+#[test]
+fn review_escape_cancels_an_armed_reorder() -> TestResult {
+    let mut window = Window::fixed(5, true)?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    assert_eq!(window.probe(), Some((false, None)));
+    window.key("escape", true);
+    window.key("escape", false);
+    let end = window.list(95.0)?;
+    window.drag(end);
+    window.release(end);
+    let events = window.take();
+    assert!(
+        reorders(&events).is_empty(),
+        "Escape must cancel before the threshold too: {events:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn review_escape_cancels_an_armed_reorder_in_a_modal() -> TestResult {
+    escape_in_modal(false)
+}
+
+#[test]
+fn review_gap_follows_list_relocation_at_still_pointer() -> TestResult {
+    let mut window = Window::fixed(5, false)?;
+    let start = window.list(5.0)?;
+    window.press(start);
+    let end = window.list(55.0)?;
+    window.drag(end);
+    assert_eq!(window.probe(), Some((true, Some((Some(2), Some(3))))));
+    window.commit(vec![patch(
+        SPACER,
+        PropsPatch {
+            style: Patch::Set(sized(200.0, 120.0).into()),
+            ..PropsPatch::default()
+        },
+    )])?;
+    let relocated = painted(&mut window.cx, &window.view, id(LIST)).ok_or("list not painted")?;
+    assert_eq!(
+        relocated.origin.y,
+        start.y + px(15.0),
+        "the new list placement is already painted"
+    );
+    assert_eq!(
+        window.probe(),
+        Some((true, Some((Some(1), Some(2))))),
+        "the list moved 20 points down under the still pointer"
+    );
+    let accent = gpui::hsla(0.58, 0.9, 0.55, 1.0);
+    let lines: Vec<_> = window
+        .quads()
+        .into_iter()
+        .filter(|(_, fill)| *fill == Some(accent))
+        .map(|(bounds, _)| bounds)
+        .collect();
+    assert_eq!(
+        lines,
+        vec![Bounds {
+            origin: relocated.origin + point(px(0.0), px(39.0)),
+            size: size(px(200.0), px(2.0)),
+        }]
+    );
+    window.release(end);
+    let events = window.take();
+    assert_eq!(
+        reorders(&events),
+        vec![(
+            id(LIST),
+            Reorder {
+                row: id(row(0)),
+                from: 0,
+                to: 1,
+                input: ReorderInput::Pointer
+            }
+        )]
+    );
     Ok(())
 }
