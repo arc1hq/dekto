@@ -3360,10 +3360,9 @@ only calls `onRequestClose`. Menu and Popover share `withAnchor` (the anchor Vie
 point) and `usePopoverLayer` (validation, declaration, root portal) in `menu.ts`; errors
 name the component (`Popover placement must be …`). A Popover inside an open Popover
 anchors inside the outer layer and is appended after it when it opens in a later
-commit. Opening both in one commit appends the inner layer first, which native treats
-as an invalid anchor (this holds for nested Menus too). Gallery card 31 shows a rename
-form. The production package grows by 1,007 minified bytes (236 gzip); the gallery heap
-peak grew from 19,864,584 to 19,917,544 allocator bytes.
+commit. Gallery card 31 shows a rename form. The production package grows by 1,007
+minified bytes (236 gzip); the gallery heap peak grew from 19,864,584 to 19,917,544
+allocator bytes.
 
 ## DisclosureGroup component (DISC-1)
 

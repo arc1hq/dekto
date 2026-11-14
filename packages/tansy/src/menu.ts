@@ -230,7 +230,14 @@ export function usePopoverLayer(spec: PopoverLayerSpec): ReactNode {
   if (spec.accessibilityLabel !== undefined)
     host.accessibilityLabel = spec.accessibilityLabel;
   if (onRequestClose) host.onRequestClose = onRequestClose;
-  return portal(createElement("Popover", host, spec.children));
+  // Each component has its own host type, so errors inside the layer name it.
+  return portal(
+    createElement(
+      component === "Menu" ? "Popover" : "PopoverLayer",
+      host,
+      spec.children,
+    ),
+  );
 }
 
 /** Present inside a menu; `close` is the menu's `onRequestClose`. */

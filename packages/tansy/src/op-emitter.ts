@@ -332,6 +332,14 @@ export function createEmitter(
   const committedRows = new Map<ElementNode, ListRows>();
   // Visited at every flush: one entry per open token-anchored menu, never per child.
   const anchored = new Map<ElementNode, AnchoredLayer>();
+  // Token-anchored layers appended to a root in this commit, with their append order.
+  // React places a portal nested in a new layer before that layer, so the outer layer
+  // finds here, by token, the layers anchored inside it and is inserted before them.
+  const placedLayers = new Map<
+    AnchorToken,
+    { layer: ElementNode; order: number }
+  >();
+  let placedOrder = 0;
   function resolveAnchors(): void {
     for (const [instance, entry] of anchored) {
       const layer = instance.props.layer;
@@ -405,8 +413,13 @@ export function createEmitter(
       child.attached = false;
     }
   }
-  function create(instance: ChildNode): void {
-    if (instance.id !== null) return;
+  /**
+   * Creates `instance` and its subtree. Returns the earliest layer appended to a root
+   * in this commit whose anchor is created inside that subtree, or null.
+   */
+  function create(instance: ChildNode): ElementNode | null {
+    if (instance.id !== null) return null;
+    let enclosed: { layer: ElementNode; order: number } | undefined;
     type Work =
       | { kind: "create"; instance: ChildNode }
       | { kind: "attach"; parent: ParentNode; child: ChildNode };
@@ -439,7 +452,13 @@ export function createEmitter(
           current.props.focusGroup,
         );
         if (focusGroup) props.focus_group = focusGroup;
-        if (current.props.anchor) current.props.anchor.target = current;
+        const token = current.props.anchor;
+        if (token) {
+          token.target = current;
+          const placed = placedLayers.get(token);
+          if (placed && (!enclosed || placed.order < enclosed.order))
+            enclosed = placed;
+        }
         if (Object.keys(current.style).length) props.style = current.style;
         if (Object.keys(current.hoverStyle).length)
           props.hover_style = current.hoverStyle;
@@ -505,9 +524,12 @@ export function createEmitter(
             !current.accessibility?.label
           )
             console.warn(
-              "popover" in layer
-                ? "Menu: set accessibilityLabel so assistive technology can name the menu"
-                : "Modal: set accessibilityLabel so assistive technology can name the dialog",
+              !("popover" in layer)
+                ? "Modal: set accessibilityLabel so assistive technology can name the dialog"
+                : // Menu declares menu navigation and Popover tab navigation.
+                  layer.popover.navigation === "tab"
+                  ? "Popover: set accessibilityLabel so assistive technology can name the popover"
+                  : "Menu: set accessibilityLabel so assistive technology can name the menu",
             );
         }
         const scroll = current.props.scroll ?? "none";
@@ -593,6 +615,7 @@ export function createEmitter(
         pending.push({ kind: "create", instance: child });
       }
     }
+    return enclosed?.layer ?? null;
   }
   function place(
     parent: ParentNode,
@@ -606,18 +629,34 @@ export function createEmitter(
     detach(child);
     link(parent, child, before);
     // Render-phase parents are assembled by appendInitialChild, never emitted.
-    create(child);
+    const enclosed = create(child);
+    const layer =
+      parent.type === "Root" && child.type === "View"
+        ? child.props.layer
+        : undefined;
+    // A new layer holding the anchor of a layer appended earlier in this commit goes
+    // before it: native rejects an anchor inside a later layer. A single layer, or one
+    // opened in a later commit than its anchor's layer, is appended as React asks.
+    const at =
+      before ??
+      (layer && enclosed?.parent === parent && enclosed.attached
+        ? enclosed
+        : null);
+    if (at !== before) link(parent, child, at);
     ops.push(
-      before
+      at
         ? {
             op: "insert",
             parent: nativeId(parent),
             child: nativeId(child),
-            before: nativeId(before),
+            before: nativeId(at),
           }
         : { op: "append", parent: nativeId(parent), child: nativeId(child) },
     );
     child.attached = true;
+    const token = anchorToken(layer);
+    if (token && child.type === "View")
+      placedLayers.set(token, { layer: child, order: placedOrder++ });
   }
   function remove(_parent: ParentNode, child: ChildNode): void {
     detach(child);
@@ -634,6 +673,9 @@ export function createEmitter(
           current.props.scrollMailbox.binding = null;
         pendingScrolls.delete(current);
         anchored.delete(current);
+        const token = anchorToken(current.props.layer);
+        if (token && placedLayers.get(token)?.layer === current)
+          placedLayers.delete(token);
         pendingRows.delete(current);
         committedRows.delete(current);
       }
@@ -979,6 +1021,8 @@ export function createEmitter(
     if (request && !requestFirst) ops.push(request);
   }
   function flush(): void {
+    placedLayers.clear();
+    placedOrder = 0;
     emitDeclarations(ops);
     resolveAnchors();
     emitRows();

@@ -1,0 +1,351 @@
+{
+  "scenario": "popover-nested-open",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "page"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "border_width": 1,
+                "border_color": [198, 198, 200, 255],
+                "border_radius": 8,
+                "padding": [12, 12, 12, 12]
+              },
+              "accessibility": {
+                "label": "Inner"
+              },
+              "layer": {
+                "popover": {
+                  "anchor": {
+                    "node": 65547
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 0,
+                  "match_width": false,
+                  "navigation": "tab"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Inner action"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "Inner action"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "border_width": 1,
+                "border_color": [198, 198, 200, 255],
+                "border_radius": 8,
+                "padding": [12, 12, 12, 12]
+              },
+              "accessibility": {
+                "label": "Outer"
+              },
+              "layer": {
+                "popover": {
+                  "anchor": {
+                    "node": 65551
+                  },
+                  "side": "bottom",
+                  "align": "start",
+                  "offset": 0,
+                  "match_width": false,
+                  "navigation": "tab"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Outer action"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "raw": "Outer action"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65545,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Inner trigger"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "raw": "Inner trigger"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "append",
+          "parent": 65547,
+          "child": 65548
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65547
+        },
+        {
+          "op": "insert",
+          "parent": 0,
+          "child": 65543,
+          "before": 65539
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Outer trigger"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "raw": "Outer trigger"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65553,
+          "child": 65554
+        },
+        {
+          "op": "append",
+          "parent": 65552,
+          "child": 65553
+        },
+        {
+          "op": "append",
+          "parent": 65551,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65551
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65551
+        },
+        {
+          "op": "destroy",
+          "id": 65551
+        },
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65539
+        },
+        {
+          "op": "destroy",
+          "id": 65539
+        },
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65543
+        },
+        {
+          "op": "destroy",
+          "id": 65543
+        }
+      ]
+    }
+  ]
+}

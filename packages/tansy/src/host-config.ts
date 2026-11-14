@@ -17,6 +17,16 @@ import {
   type RawNode,
   type RootNode,
 } from "./shadow-tree.js";
+/**
+ * The internal layer host types and the public component that portals each to a root.
+ * "Popover" predates the public Popover and is Menu's; Popover renders "PopoverLayer".
+ */
+const LAYER_COMPONENTS: ReadonlyMap<string, string> = new Map([
+  ["Layer", "Modal"],
+  ["Popover", "Menu"],
+  ["PopoverLayer", "Popover"],
+]);
+
 export function createHostConfig(
   emitter: ReturnType<typeof createEmitter>,
   priority: { current: number },
@@ -39,7 +49,7 @@ export function createHostConfig(
     getRootHostContext: () => "Root",
     // Children of a layer report the public component name in their errors.
     getChildHostContext: (_context: string, type: string) =>
-      type === "Layer" ? "Modal" : type === "Popover" ? "Menu" : type,
+      LAYER_COMPONENTS.get(type) ?? type,
     getPublicInstance: () => null,
     createInstance: (
       type: string,
@@ -47,21 +57,20 @@ export function createHostConfig(
       _root: RootNode,
       context: string,
     ) => {
-      if (type === "Layer" || type === "Popover") {
-        const component = type === "Layer" ? "Modal" : "Menu";
-        // Only a portal into the root container (Modal's or Menu's) has the root
-        // context; native would reject the batch with `child_kind` anyway.
+      const component = LAYER_COMPONENTS.get(type);
+      if (component !== undefined) {
+        // Only a portal into the root container (Modal's, Menu's or Popover's) has the
+        // root context; native would reject the batch with `child_kind` anyway.
         if (context !== "Root")
           throw new TypeError(
             `${type} must be a direct child of a root; render a ${component} instead`,
           );
+        const declaration = type === "Layer" ? "layer" : "popover";
         if (
           props.layer === undefined ||
-          (type === "Popover" && !("popover" in props.layer))
+          (declaration === "popover" && !("popover" in props.layer))
         )
-          throw new TypeError(
-            `${type} needs a ${type.toLowerCase()} declaration`,
-          );
+          throw new TypeError(`${type} needs a ${declaration} declaration`);
         return makeElement("View", props);
       }
       if (props.layer !== undefined)

@@ -11,28 +11,44 @@ import {
   type Props,
 } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
+import { createEmitter } from "./op-emitter.js";
+import { createHostConfig } from "./host-config.js";
+import type { AnchorToken, RootNode } from "./shadow-tree.js";
 
 // The real reconciler and emitter run in a bare realm, as in menu.test.ts, so these
 // tests see exactly the batches native would receive. The tests post `request_close`
 // themselves, standing in for Escape, an outside press, deactivation or a lost anchor.
 const source = `import React from 'react';
-import {createRoot, Popover, Pressable, Text, TextInput, View} from './src/index.ts';
+import {createRoot, Menu, Modal, Popover, Pressable, Text, TextInput, View} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 const button = (label) => h(Pressable, {key: label, accessibilityLabel: label, onPress() {}}, h(Text, null, label));
 // A popover with a short form; \`nested\` renders another Popover inside its content.
-function popover({point, trigger = 'Open', nested, ...props}) {
+function popover({point, trigger = 'Open', nested, raw, ...props}) {
   const anchor = point ?? button(trigger);
   return h(Popover, {...props, anchor},
     h(TextInput, {accessibilityLabel: 'Name'}),
     button('Cancel'),
+    raw ?? null,
     nested ? popover(nested) : null);
+}
+// One open layer of a nested tree, holding \`inner\` layers; anchored ones open from a
+// Pressable labelled "<label> trigger".
+function layer({kind, label, inner = []}) {
+  const children = inner.map(layer);
+  if (kind === 'modal')
+    return h(Modal, {key: label, accessibilityLabel: label}, ...children);
+  const props = {key: label, visible: true, accessibilityLabel: label, anchor: button(label + ' trigger')};
+  return kind === 'menu'
+    ? h(Menu, props, h(Menu.Item, {title: label + ' item'}), ...children)
+    : h(Popover, props, button(label + ' action'), ...children);
 }
 globalThis.api = {
   page(spec) { root.render(h(View, null, h(Text, null, 'page'), spec ? popover(spec) : null)) },
+  nest(spec) { root.render(h(View, null, h(Text, null, 'page'), spec ? layer(spec) : null)) },
 };`;
 
-async function compile(contents: string) {
+async function compile(contents: string, production = false) {
   const compiled = await build({
     stdin: {
       contents,
@@ -43,7 +59,7 @@ async function compile(contents: string) {
     format: "iife",
     platform: "neutral",
     target: "es2023",
-    define: hostDefines(false),
+    define: hostDefines(production),
     plugins: hostPlugins(),
   });
   const code = compiled.outputFiles[0]?.text ?? "";
@@ -65,14 +81,24 @@ interface PopoverSpec {
   accessibilityLabel?: string;
   style?: Record<string, unknown>;
   nested?: PopoverSpec;
+  /** A raw string placed directly in the popover's content, which is an error. */
+  raw?: string;
+}
+/** An open Popover, Menu or Modal holding `inner` layers, as `api.nest` renders it. */
+interface LayerSpec {
+  kind: "popover" | "menu" | "modal";
+  label: string;
+  inner?: LayerSpec[];
 }
 interface Api {
   page(spec: PopoverSpec | null): void;
+  nest(spec: LayerSpec | null): void;
 }
 
-function realm() {
+function realm(code = script) {
   const batches: Batch[] = [];
   const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let receivers: Parameters<Host["listen"]>[0] | undefined;
@@ -110,7 +136,9 @@ function realm() {
     console: {
       log() {},
       info() {},
-      warn() {},
+      warn(...args: unknown[]) {
+        warnings.push(args);
+      },
       debug() {},
       error(...args: unknown[]) {
         errors.push(args);
@@ -126,7 +154,7 @@ function realm() {
     queueMicrotask: schedule,
   };
   globals.globalThis = globals;
-  runInContext(script, createContext(globals));
+  runInContext(code, createContext(globals));
   const api = globals.api as Api;
   /** Runs every queued task: one render becomes at most one committed batch. */
   function drain() {
@@ -141,8 +169,13 @@ function realm() {
   return {
     batches,
     errors,
+    warnings,
     page(spec: PopoverSpec | null) {
       api.page(spec);
+      drain();
+    },
+    nest(spec: LayerSpec | null) {
+      api.nest(spec);
       drain();
     },
     requestClose(node: number) {
@@ -463,6 +496,425 @@ test("a Popover inside a Popover anchors inside the outer layer and paints after
   expect(runtime.errors).toEqual([]);
 });
 
+/** Root 0's children after `batches`, in order, as native applies the ops. */
+function rootOrder(batches: (Batch | undefined)[]): number[] {
+  const order: number[] = [];
+  const drop = (id: number) => {
+    const at = order.indexOf(id);
+    if (at >= 0) order.splice(at, 1);
+  };
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op === "destroy") drop(op.id);
+      else if (op.op === "remove" && op.parent === 0) drop(op.child);
+      else if (op.op === "append" && op.parent === 0) order.push(op.child);
+      else if (op.op === "insert" && op.parent === 0) {
+        const at = order.indexOf(op.before);
+        if (at < 0) throw new Error(`insert before detached ${op.before}`);
+        order.splice(at, 0, op.child);
+      }
+    }
+  return order;
+}
+
+/** The root ops of `batch`: appends, inserts and removes whose parent is root 0. */
+function rootOps(batch: Batch | undefined) {
+  return (batch?.ops ?? []).filter(
+    (op) =>
+      (op.op === "append" || op.op === "insert" || op.op === "remove") &&
+      op.parent === 0,
+  );
+}
+
+/** The root child that holds `node`. */
+function rootChildOf(batches: (Batch | undefined)[], node: number): number {
+  let current = node;
+  for (let parent = parentOf(batches, current); parent !== 0; )
+    [current, parent] = [parent, parentOf(batches, parent)];
+  return current;
+}
+
+/**
+ * Native's ordering rule for every open node-anchored popover: its anchor lives in an
+ * ordinary root child, or in a layer earlier in root order. Also checks that every
+ * attached node was created first, as the Rust tree requires.
+ */
+function expectValidLayerOrder(batches: (Batch | undefined)[]): void {
+  const created = new Set<number>([0]);
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op === "create") created.add(op.id);
+      if (op.op === "append" || op.op === "insert") {
+        expect(created.has(op.parent)).toBe(true);
+        expect(created.has(op.child)).toBe(true);
+      }
+    }
+  const order = rootOrder(batches);
+  const isLayer = new Set(layers(batches).map((node) => node.id));
+  for (const node of layers(batches)) {
+    if (!order.includes(node.id)) continue;
+    const layer = node.props.layer;
+    if (!layer || !("popover" in layer) || !("node" in layer.popover.anchor))
+      continue;
+    const holder = rootChildOf(batches, layer.popover.anchor.node);
+    if (isLayer.has(holder))
+      expect(order.indexOf(holder)).toBeLessThan(order.indexOf(node.id));
+  }
+}
+
+/** The created layer labelled `label`. */
+function layerNamed(batches: (Batch | undefined)[], label: string): number {
+  const found = layers(batches).filter(
+    (node) => node.props.accessibility?.label === label,
+  );
+  const [node, ...rest] = found;
+  if (!node || rest.length) throw new Error(`expected one ${label} layer`);
+  return node.id;
+}
+
+/** Opens `spec` in one commit after a page without it; returns that commit's batch. */
+function openNested(runtime: ReturnType<typeof realm>, spec: LayerSpec) {
+  runtime.nest(null);
+  const before = runtime.batches.length;
+  runtime.nest(spec);
+  expect(runtime.batches).toHaveLength(before + 1);
+  return runtime.batches[before];
+}
+
+test("an outer and an inner Popover opened in one commit put the outer layer first", () => {
+  const runtime = realm();
+  const opening = openNested(runtime, {
+    kind: "popover",
+    label: "Outer",
+    inner: [{ kind: "popover", label: "Inner" }],
+  });
+  const outer = layerNamed(runtime.batches, "Outer");
+  const inner = layerNamed(runtime.batches, "Inner");
+  // React places the inner portal first; the outer layer is inserted before it.
+  expect(rootOps(opening)).toEqual([
+    { op: "append", parent: 0, child: inner },
+    { op: "insert", parent: 0, child: outer, before: inner },
+  ]);
+  expect(rootOrder(runtime.batches).slice(1)).toEqual([outer, inner]);
+  const innerLayer = layers(runtime.batches).find((node) => node.id === inner);
+  expect(rootChildOf(runtime.batches, anchorNode(innerLayer?.props))).toBe(
+    outer,
+  );
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("three nested Popovers opened in one commit open outermost first", () => {
+  const runtime = realm();
+  const opening = openNested(runtime, {
+    kind: "popover",
+    label: "A",
+    inner: [
+      { kind: "popover", label: "B", inner: [{ kind: "popover", label: "C" }] },
+    ],
+  });
+  const a = layerNamed(runtime.batches, "A");
+  const b = layerNamed(runtime.batches, "B");
+  const c = layerNamed(runtime.batches, "C");
+  expect(rootOps(opening)).toEqual([
+    { op: "append", parent: 0, child: c },
+    { op: "insert", parent: 0, child: b, before: c },
+    { op: "insert", parent: 0, child: a, before: b },
+  ]);
+  expect(rootOrder(runtime.batches).slice(1)).toEqual([a, b, c]);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("sibling Popovers inside one opened in the same commit keep their order after it", () => {
+  const runtime = realm();
+  openNested(runtime, {
+    kind: "popover",
+    label: "Outer",
+    inner: [
+      {
+        kind: "popover",
+        label: "First",
+        inner: [{ kind: "menu", label: "Deep" }],
+      },
+      { kind: "popover", label: "Second" },
+    ],
+  });
+  const ids = ["Outer", "First", "Deep", "Second"].map((label) =>
+    layerNamed(runtime.batches, label),
+  );
+  expect(rootOrder(runtime.batches).slice(1)).toEqual(ids);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a Menu inside a Popover opened in one commit opens after the Popover", () => {
+  const runtime = realm();
+  const opening = openNested(runtime, {
+    kind: "popover",
+    label: "Options",
+    inner: [{ kind: "menu", label: "Sort" }],
+  });
+  const popover = layerNamed(runtime.batches, "Options");
+  const menu = layerNamed(runtime.batches, "Sort");
+  expect(rootOps(opening)).toEqual([
+    { op: "append", parent: 0, child: menu },
+    { op: "insert", parent: 0, child: popover, before: menu },
+  ]);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a Popover inside a Modal opened in one commit opens after the Modal", () => {
+  const runtime = realm();
+  const opening = openNested(runtime, {
+    kind: "modal",
+    label: "Settings",
+    inner: [{ kind: "popover", label: "Help" }],
+  });
+  const modal = layerNamed(runtime.batches, "Settings");
+  const popover = layerNamed(runtime.batches, "Help");
+  // The modal's layer is not a popover, but the popover's anchor lives in it: a
+  // popover before the modal would paint under it and the modal would block it.
+  expect(rootOps(opening)).toEqual([
+    { op: "append", parent: 0, child: popover },
+    { op: "insert", parent: 0, child: modal, before: popover },
+  ]);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("nested layers open in a first render: the page root child stays appended last", () => {
+  const runtime = realm();
+  runtime.nest({
+    kind: "popover",
+    label: "Outer",
+    inner: [{ kind: "popover", label: "Inner" }],
+  });
+  const outer = layerNamed(runtime.batches, "Outer");
+  const inner = layerNamed(runtime.batches, "Inner");
+  const [page] = rootOrder(runtime.batches).filter(
+    (id) => id !== outer && id !== inner,
+  );
+  // The page holds the outer anchor but is no layer, so React's append stands.
+  expect(rootOps(runtime.batches[0])).toEqual([
+    { op: "append", parent: 0, child: inner },
+    { op: "insert", parent: 0, child: outer, before: inner },
+    { op: "append", parent: 0, child: page },
+  ]);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("layers opened in later commits than their anchor's layer are appended as before", () => {
+  const runtime = realm();
+  const outer = (inner: boolean): PopoverSpec => ({
+    visible: true,
+    accessibilityLabel: "Outer",
+    nested: { visible: inner, trigger: "More", accessibilityLabel: "Inner" },
+  });
+  runtime.page(null);
+  runtime.page(outer(false));
+  const outerLayer = layerNamed(runtime.batches, "Outer");
+  expect(rootOps(runtime.batches[1])).toEqual([
+    { op: "append", parent: 0, child: outerLayer },
+  ]);
+  runtime.page(outer(true));
+  const first = onlyLayer(runtime.batches[2]).id;
+  expect(rootOps(runtime.batches[2])).toEqual([
+    { op: "append", parent: 0, child: first },
+  ]);
+  runtime.page(outer(false));
+  runtime.page(outer(true));
+  const second = onlyLayer(runtime.batches[4]).id;
+  expect(rootOps(runtime.batches[4])).toEqual([
+    { op: "append", parent: 0, child: second },
+  ]);
+  // Closing everything and opening both again in one commit reorders again.
+  runtime.page(null);
+  runtime.page(outer(true));
+  const reopened = runtime.batches.slice(6);
+  const reopenedOuter = layerNamed(reopened, "Outer");
+  const reopenedInner = layerNamed(reopened, "Inner");
+  expect(rootOps(runtime.batches[6])).toEqual([
+    { op: "append", parent: 0, child: reopenedInner },
+    { op: "insert", parent: 0, child: reopenedOuter, before: reopenedInner },
+  ]);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("an unlabelled Popover warns as a Popover in development only", async () => {
+  const runtime = realm();
+  runtime.page({ visible: true });
+  expect(runtime.warnings).toEqual([
+    [
+      "Popover: set accessibilityLabel so assistive technology can name the popover",
+    ],
+  ]);
+  const production = realm(await compile(source, true));
+  production.page({ visible: true });
+  expect(production.warnings).toEqual([]);
+  expect(onlyLayer(production.batches[0]).props.layer).toBeDefined();
+});
+
+test("raw text directly inside a Popover fails as a Popover error", () => {
+  const runtime = realm();
+  runtime.page({ visible: true, accessibilityLabel: "Rename", raw: "loose" });
+  expect(runtime.batches).toEqual([]);
+  expect(String(runtime.errors[0]?.[1])).toMatch(
+    /^TypeError: Popover cannot contain raw text/,
+  );
+});
+
+/** The emitter and host config alone, recording every committed batch. */
+function hostConfig() {
+  const committed: Batch[] = [];
+  const host: Host = {
+    startup: {
+      environment: {
+        root: 0,
+        revision: 0,
+        color_scheme: null,
+        window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+      },
+      version: PROTOCOL_VERSION,
+      roots: [0, 1],
+    },
+    acknowledge() {},
+    caught() {},
+    commit(batch) {
+      committed.push(batch);
+    },
+    listen() {},
+  };
+  const emitter = createEmitter(
+    host,
+    (error) => {
+      throw error;
+    },
+    () => false,
+  );
+  const config = createHostConfig(emitter, { current: 0 });
+  const root = (id: number): RootNode => ({
+    type: "Root",
+    id,
+    first: null,
+    last: null,
+  });
+  /** A Popover's layer holding a View that anchors every token of `holds`. */
+  function popoverLayer(anchor: AnchorToken, holds: AnchorToken[] = []) {
+    const layer = config.createInstance(
+      "PopoverLayer",
+      {
+        layer: { popover: { anchor } },
+        accessibilityLabel: "Layer",
+      },
+      root(0),
+      "Root",
+    );
+    for (const token of holds)
+      config.appendInitialChild(
+        layer,
+        config.createInstance("View", { anchor: token }, root(0), "Popover"),
+      );
+    return layer;
+  }
+  /** A View in `window`, outside any layer, that carries a new anchor token. */
+  function pageAnchor(window: RootNode): AnchorToken {
+    const token: AnchorToken = { target: null };
+    emitter.place(
+      window,
+      config.createInstance("View", { anchor: token }, window, "Root"),
+    );
+    return token;
+  }
+  return { committed, config, emitter, root, popoverLayer, pageAnchor };
+}
+
+test("the PopoverLayer host type names Popover in its errors", () => {
+  const { config, root } = hostConfig();
+  const token: AnchorToken = { target: null };
+  const props = { layer: { popover: { anchor: token } } };
+  expect(() =>
+    config.createInstance("PopoverLayer", props, root(0), "View"),
+  ).toThrow(
+    /^PopoverLayer must be a direct child of a root; render a Popover instead$/,
+  );
+  expect(() =>
+    config.createInstance(
+      "PopoverLayer",
+      { layer: { modal: {} } },
+      root(0),
+      "Root",
+    ),
+  ).toThrow(/^PopoverLayer needs a popover declaration$/);
+  expect(() =>
+    config.createInstance("PopoverLayer", {}, root(0), "Root"),
+  ).toThrow(/^PopoverLayer needs a popover declaration$/);
+  expect(config.getChildHostContext("Root", "PopoverLayer")).toBe("Popover");
+  expect(() => config.createTextInstance("text", root(0), "Popover")).toThrow(
+    /^Popover cannot contain raw text/,
+  );
+});
+
+test("only layers appended in the same commit are moved after their anchor's layer", () => {
+  const { committed, emitter, root, popoverLayer, pageAnchor } = hostConfig();
+  const window = root(0);
+  const page = pageAnchor(window);
+  const inner = pageAnchor(window);
+  const early = popoverLayer(inner);
+  emitter.place(window, early);
+  emitter.flush();
+  // A later commit's new layer takes over the anchor of `early`, which is no longer
+  // placed in this commit, so React's append stands.
+  const later = popoverLayer(page, [inner]);
+  emitter.place(window, later);
+  emitter.flush();
+  const [, second] = committed;
+  expect(rootOps(second)).toEqual([
+    { op: "append", parent: 0, child: later.id },
+  ]);
+});
+
+test("a layer removed in the same commit is not an insertion point", () => {
+  const { committed, emitter, root, popoverLayer, pageAnchor } = hostConfig();
+  const window = root(0);
+  const page = pageAnchor(window);
+  emitter.flush();
+  const first: AnchorToken = { target: null };
+  const second: AnchorToken = { target: null };
+  const removed = popoverLayer(first);
+  const kept = popoverLayer(second);
+  emitter.place(window, removed);
+  emitter.place(window, kept);
+  emitter.remove(window, removed);
+  const outer = popoverLayer(page, [first, second]);
+  emitter.place(window, outer);
+  emitter.flush();
+  expect(rootOps(committed[1]).at(-1)).toEqual({
+    op: "insert",
+    parent: 0,
+    child: outer.id,
+    before: kept.id,
+  });
+});
+
+test("a layer anchored in another root's new layer stays where React appends it", () => {
+  const { committed, emitter, root, popoverLayer, pageAnchor } = hostConfig();
+  const first = root(0);
+  const second = root(1);
+  const page = pageAnchor(first);
+  emitter.flush();
+  const token: AnchorToken = { target: null };
+  emitter.place(first, popoverLayer(token));
+  const holder = popoverLayer(page, [token]);
+  emitter.place(second, holder);
+  emitter.flush();
+  const ops = committed[1]?.ops ?? [];
+  expect(ops.at(-1)).toEqual({ op: "append", parent: 1, child: holder.id });
+});
+
 test("golden popover-open-close", () => {
   const runtime = realm();
   let visible = false;
@@ -482,8 +934,26 @@ test("golden popover-open-close", () => {
   runtime.requestClose(onlyLayer(runtime.batches[1]).id);
   expect(runtime.batches).toHaveLength(3);
   expect(runtime.errors).toEqual([]);
-  const name = "popover-open-close";
-  const golden = { scenario: name, roots: [0], batches: runtime.batches };
+  expectGolden("popover-open-close", runtime.batches);
+});
+
+test("golden popover-nested-open", () => {
+  const runtime = realm();
+  openNested(runtime, {
+    kind: "popover",
+    label: "Outer",
+    inner: [{ kind: "popover", label: "Inner" }],
+  });
+  runtime.nest(null);
+  expect(runtime.batches).toHaveLength(3);
+  expectValidLayerOrder(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+  expectGolden("popover-nested-open", runtime.batches);
+});
+
+/** Compares `batches` with the reconciler golden `name`, written only on request. */
+function expectGolden(name: string, batches: Batch[]): void {
+  const golden = { scenario: name, roots: [0], batches };
   const path = new URL(
     `../../../fixtures/reconciler/${name}.json`,
     import.meta.url,
@@ -491,4 +961,4 @@ test("golden popover-open-close", () => {
   if (process.env.TANSY_UPDATE_GOLDENS === "1")
     writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
   expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
-});
+}
