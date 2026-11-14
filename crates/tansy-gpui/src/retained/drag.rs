@@ -398,9 +398,11 @@ impl Renderer {
         else {
             unreachable!("drag_reorder runs for a dragging session");
         };
-        *pointer = position;
+        // The preview follows the pointer, so any travel needs a frame, not only a
+        // changed gap.
+        let travelled = std::mem::replace(pointer, position) != position;
         let changed = std::mem::replace(current, gap) != gap;
-        self.track_reorder_autoscroll(tree, source.list, position) || changed
+        self.track_reorder_autoscroll(tree, source.list, position) || changed || travelled
     }
 
     /// Starts autoscroll when the dragging pointer lies in a trigger band of the list

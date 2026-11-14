@@ -96,23 +96,28 @@ impl Interest {
         }
     }
 
+    #[inline]
     pub(super) fn press(self) -> bool {
         self.press
     }
 
+    #[inline]
     pub(super) fn hover(self) -> bool {
         self.hover
     }
 
+    #[inline]
     pub(super) fn slider(self) -> bool {
         self.slider
     }
 
+    #[inline]
     pub(super) fn tooltip(self) -> bool {
         self.tooltip
     }
 
     /// Tooltip and context-menu interest take hover without taking presses.
+    #[inline]
     pub(super) fn any(self) -> bool {
         self.press || self.hover || self.slider || self.tooltip
     }
@@ -197,6 +202,7 @@ impl NodeState {
         }
     }
 
+    #[inline]
     pub(super) fn image_ref(&self) -> Option<&super::image::ImageState> {
         match &self.content {
             Content::Image(image) => Some(image),
@@ -333,6 +339,9 @@ impl Nodes {
         self.entry(slot).state.is_some()
     }
 
+    // These accessors run several times per painted node. `#[inline]` makes them
+    // available to the paint loop in every codegen unit, not only in this module's.
+    #[inline]
     pub(super) fn get(&self, slot: Slot) -> &NodeState {
         match &self.entry(slot).state {
             Some(state) => state,
@@ -340,6 +349,7 @@ impl Nodes {
         }
     }
 
+    #[inline]
     pub(super) fn get_mut(&mut self, slot: Slot) -> &mut NodeState {
         match &mut self.entry_mut(slot).state {
             Some(state) => state,
@@ -347,6 +357,7 @@ impl Nodes {
         }
     }
 
+    #[inline]
     pub(super) fn ticket(&self, slot: Slot) -> Ticket {
         Ticket {
             slot,
@@ -376,6 +387,7 @@ impl Nodes {
 
     // Slots are created only by `insert` and never index past the entry vector.
     #[allow(clippy::indexing_slicing)]
+    #[inline]
     fn entry(&self, slot: Slot) -> &Entry {
         debug_assert!(slot.0 < self.entries.len());
         &self.entries[slot.0]
@@ -383,6 +395,7 @@ impl Nodes {
 
     // Same invariant as `entry`.
     #[allow(clippy::indexing_slicing)]
+    #[inline]
     fn entry_mut(&mut self, slot: Slot) -> &mut Entry {
         debug_assert!(slot.0 < self.entries.len());
         &mut self.entries[slot.0]

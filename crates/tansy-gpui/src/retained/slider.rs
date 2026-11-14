@@ -277,6 +277,10 @@ fn has_area(bounds: Bounds<Pixels>) -> bool {
 /// in `content` with accumulated `opacity`, then the focus ring when `focus_ring`. A
 /// part with no area is left out, so a slider at its minimum draws no fill and a box
 /// with no area draws nothing, not even a ring.
+// Called from the paint loop for sliders only. Never inlined: inlined into that loop, as
+// some codegen-unit groupings did, it made every node about 6% slower. Not `#[cold]`
+// (see `paint::record_node`).
+#[inline(never)]
 pub(super) fn quads(
     slider: &SliderProps,
     content: Bounds<Pixels>,

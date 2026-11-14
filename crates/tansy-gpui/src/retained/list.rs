@@ -3822,6 +3822,9 @@ impl Renderer {
                 }
             }
         }
+        if let Some(source) = self.reorder_source(id) {
+            self.keep_measured_reorder_source(id, source, geometry, &mut ready);
+        }
         self.publish_ready_rows(tree, slot, ready, geometry, offset, window) && settled
     }
 
@@ -4343,7 +4346,64 @@ impl Renderer {
                 }
             }
         }
+        if let Some(source) = self.reorder_source(id) {
+            self.keep_measured_reorder_source(id, source, geometry, &mut ready);
+        }
         self.publish_ready_rows(tree, slot, ready, geometry, offset, window) && settled
+    }
+
+    /// Keeps the source row of a reorder drag over measured list `list` placed while it
+    /// lies outside the window, as `keep_reorder_source` does for fixed lists: one extra
+    /// ready row, so the drag's preview has its subtree to paint, and paint culls it like
+    /// any row outside the viewport. Only a source that is still realized, measured
+    /// (remembered, in a windowed list) and laid out is kept. It is not remeasured
+    /// outside the window, because that would put it in the cached candidate order
+    /// (`window_candidates`); a source that lost its measurement or layout is released
+    /// with the rest and previews as a placeholder. Only while a drag runs: the first
+    /// placement after the drag ends releases it. O(k) over `ready`, at most
+    /// `MAX_ADMITTED_ROWS`.
+    #[cold]
+    #[inline(never)]
+    fn keep_measured_reorder_source(
+        &mut self,
+        list: NodeId,
+        row: NodeId,
+        geometry: ListGeometry,
+        ready: &mut Vec<MeasuredPlacement>,
+    ) {
+        if ready.iter().any(|placement| placement.row == row) {
+            return;
+        }
+        let Some(slot) = self.nodes.slot(row) else {
+            return;
+        };
+        if self.layout.dirty(self.nodes.get(slot).layout) {
+            return;
+        }
+        let index = self
+            .list_indices
+            .get(&list)
+            .unwrap_or_else(|| unreachable!("list index"));
+        // A commit since the last frame may have detached or hidden the source; that
+        // frame's revalidation ends the drag, and until then nothing is kept.
+        if index.core_position(row).is_none()
+            || !index.measured(row)
+            || !index.row_info(row).is_some_and(|(visible, _)| visible)
+        {
+            return;
+        }
+        if let Some(state) = self.windowed_lists.get(&list)
+            && !core_invariant(state.rows.row_info(bound_row(state, row))).remembered
+        {
+            return;
+        }
+        let start = self.mounted_row_start(list, row, index, geometry);
+        let extent = self.mounted_row_extent(list, row, index, geometry);
+        // A full admission keeps the source out; its preview is then a placeholder.
+        if !self.row_work.admit(list, row) {
+            return;
+        }
+        ready.push(MeasuredPlacement { row, start, extent });
     }
 
     /// Places `ready` rows of list `slot` at their logical starts, in order, and drops

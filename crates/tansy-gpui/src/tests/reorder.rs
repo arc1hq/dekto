@@ -1231,6 +1231,61 @@ fn a_source_outside_the_layout_window_stays_realized_until_the_drag_ends() -> Te
 }
 
 #[test]
+fn an_estimated_source_outside_the_window_stays_realized_until_the_drag_ends() -> TestResult {
+    let estimated = ListExtent::Estimated(EstimatedItemExtent::new(20.0)?);
+    for (name, list, mounted) in [
+        ("estimated", config(false, estimated), None),
+        ("windowed", config(true, estimated), Some(64)),
+    ] {
+        for end_drag in ["drop", "escape"] {
+            let Dragged {
+                mut window,
+                end,
+                expected,
+            } = dragged_out_of_window(list.clone(), 200, mounted)?;
+            let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
+            assert!(
+                !realized.contains(&id(row(0))),
+                "{name}: the window moved: {realized:?}"
+            );
+            assert!(
+                realized.contains(&id(row(1))),
+                "{name} {end_drag}: {realized:?}"
+            );
+            // The full preview of the measured row, not a placeholder.
+            let quads = window.quads();
+            assert!(
+                quads
+                    .iter()
+                    .any(|quad| *quad == (expected, Some(preview_fill()))),
+                "{name} {end_drag}: {quads:?}"
+            );
+            assert!(
+                !quads
+                    .iter()
+                    .any(|(_, fill)| *fill == Some(placeholder_fill())),
+                "{name} {end_drag}"
+            );
+            match end_drag {
+                "drop" => window.release(end),
+                _ => window.key("escape", true),
+            }
+            assert_eq!(window.probe(), None);
+            let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
+            assert!(
+                !realized.contains(&id(row(1))),
+                "{name} {end_drag}: released after the drag: {realized:?}"
+            );
+            assert!(!previews(&window.quads()), "{name} {end_drag}");
+            if end_drag == "escape" {
+                window.release(end);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_source_without_layout_previews_as_a_placeholder() -> TestResult {
     let estimated = ListExtent::Estimated(EstimatedItemExtent::new(20.0)?);
     for (name, list, mounted) in [
@@ -1242,6 +1297,23 @@ fn a_source_without_layout_previews_as_a_placeholder() -> TestResult {
             end,
             expected,
         } = dragged_out_of_window(list, 200, mounted)?;
+        // A restyle outside the window takes the source's measurement and layout; it
+        // is not remeasured there, so it has no layout to preview.
+        window.commit(vec![patch(
+            row(1),
+            PropsPatch {
+                style: Patch::Set(
+                    Style {
+                        background: Some(FILL),
+                        height: Some(points(30.0)),
+                        ..Style::default()
+                    }
+                    .into(),
+                ),
+                ..PropsPatch::default()
+            },
+        )])?;
+        assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
         let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
         assert!(!realized.contains(&id(row(1))), "{name}: {realized:?}");
         let quads = window.quads();
@@ -2396,4 +2468,228 @@ mod keyboard_selection {
         assert_eq!(state(&mut window).2, Some(4));
         Ok(())
     }
+}
+
+/// Input `INPUT` created in row `parent` with `props`.
+fn input_in(parent: u64, props: tansy_core::TextInputProps) -> Vec<Op> {
+    vec![
+        Op::Create {
+            id: id(INPUT),
+            kind: Kind::TextInput(Box::new(props)),
+        },
+        append(parent, INPUT),
+    ]
+}
+
+/// What the in-place input exposes that the preview must leave alone: its painted line
+/// origin (single-line), its recorded content box and its input-method rectangle.
+type InputGeometry = (
+    Option<Point<Pixels>>,
+    Option<Bounds<Pixels>>,
+    Vec<Bounds<Pixels>>,
+);
+
+fn input_geometry(window: &mut Window) -> InputGeometry {
+    let view = window.view.clone();
+    window.cx.update(|gpui_window, cx| {
+        view.update(cx, |surface, _| {
+            let origin = surface
+                .renderer
+                .painted_input(id(INPUT))
+                .map(|painted| painted.origin);
+            let content = surface.renderer.input_content_bounds(id(INPUT));
+            let offset = tansy_core::editing::Utf16Offset(1);
+            let ime = surface.renderer.input_ime_bounds(
+                &surface.tree,
+                id(INPUT),
+                offset..offset,
+                gpui_window.text_system(),
+                false,
+            );
+            (origin, content, ime)
+        })
+    })
+}
+
+fn preview_rows(window: &mut Window) -> Vec<(gpui::SharedString, Point<Pixels>, Hsla)> {
+    window.read(|surface| surface.renderer.preview_input_rows())
+}
+
+#[test]
+fn the_preview_draws_a_single_line_inputs_text_at_its_offset() -> TestResult {
+    let mut window = Window::fixed(5, false)?;
+    // Narrower than the press's 50-point inset, so the press arms.
+    window.commit(input_in(
+        row(1),
+        tansy_core::TextInputProps {
+            props: styled(sized(40.0, 20.0)),
+            default_value: "hello".into(),
+            ..tansy_core::TextInputProps::default()
+        },
+    ))?;
+    let placed = input_geometry(&mut window);
+    let painted = window
+        .read(|surface| surface.renderer.painted_input(id(INPUT)))
+        .ok_or("input not painted")?;
+    let line = placed.0.ok_or("input not painted")?;
+    assert!(
+        !placed.2.is_empty(),
+        "the input answers input-method queries"
+    );
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(50.0)? + point(px(30.0), px(0.0));
+    window.drag(end);
+    assert!(previews(&window.quads()));
+    // The line the input shows, moved by the pointer's travel, at 0.75 of its opacity.
+    assert_eq!(
+        preview_rows(&mut window),
+        [(
+            "hello".into(),
+            line + (end - start),
+            painted.color.opacity(0.75)
+        )]
+    );
+    // The input keeps its one placement: painting, content box and IME geometry.
+    assert_eq!(input_geometry(&mut window), placed);
+    window.release(end);
+    assert!(preview_rows(&mut window).is_empty());
+    assert_eq!(input_geometry(&mut window), placed);
+    Ok(())
+}
+
+#[test]
+fn the_preview_draws_a_multiline_inputs_rows_at_their_offset() -> TestResult {
+    // Rows 80 points tall, so row 0 holds the whole three-row input.
+    let mut window = Window::open(page(
+        config(false, fixed(80.0)?),
+        5,
+        false,
+        &Style::default(),
+    )?)?;
+    let mut props = tansy_core::TextInputProps {
+        props: styled(sized(150.0, 60.0)),
+        default_value: "first\nsecond\nthird".into(),
+        multiline: Some(tansy_core::Multiline::new(
+            tansy_core::InputEnter::Newline,
+            1,
+            None,
+        )?),
+        ..tansy_core::TextInputProps::default()
+    };
+    props.props.style.line_height = Some(NonNegative::new(20.0)?);
+    window.commit(input_in(row(0), props))?;
+    let placed = input_geometry(&mut window);
+    let content = placed.1.ok_or("input not recorded")?;
+    assert!(
+        !placed.2.is_empty(),
+        "the input answers input-method queries"
+    );
+    // Below the input, inside row 0; the end stays out of the auto-scroll bands.
+    let start = window.list(70.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(40.0)? + point(px(60.0), px(0.0));
+    window.drag(end);
+    assert!(previews(&window.quads()));
+    let rows = preview_rows(&mut window);
+    let texts: Vec<_> = rows.iter().map(|(text, _, _)| text.to_string()).collect();
+    assert_eq!(texts, ["first", "second", "third"], "{rows:?}");
+    let black = gpui::black().opacity(0.75);
+    for (row, (_, origin, color)) in rows.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)] // Three rows.
+        let below = px(20.0 * row as f32);
+        assert_eq!(
+            *origin,
+            content.origin + (end - start) + point(px(0.0), below),
+            "row {row}"
+        );
+        assert_eq!(*color, black, "row {row}");
+    }
+    assert_eq!(input_geometry(&mut window), placed);
+    window.release(end);
+    assert!(preview_rows(&mut window).is_empty());
+    assert_eq!(input_geometry(&mut window), placed);
+    Ok(())
+}
+
+/// The alpha of the quad the latest frame filled `bounds` with in the row's hue.
+fn row_alpha(window: &mut Window, bounds: Bounds<Pixels>) -> Option<f32> {
+    let fill = crate::style::color(FILL);
+    window
+        .quads()
+        .into_iter()
+        .filter(|(painted, _)| *painted == bounds)
+        .find_map(|(_, painted)| {
+            painted.filter(|color| (color.h, color.s, color.l) == (fill.h, fill.s, fill.l))
+        })
+        .map(|color| color.a)
+}
+
+#[test]
+fn the_in_place_dim_multiplies_onto_an_animated_opacity() -> TestResult {
+    let transition = |opacity: f64| -> Result<Style, Box<dyn Error>> {
+        Ok(Style {
+            background: Some(FILL),
+            opacity: Some(tansy_core::Opacity::new(opacity)?),
+            transition_duration: Some(tansy_core::TransitionDuration::new(1000.0)?),
+            transition_easing: Some(tansy_core::TransitionEasing::Linear),
+            ..Style::default()
+        })
+    };
+    let mut window = Window::open(page(
+        config(false, fixed(20.0)?),
+        5,
+        false,
+        &transition(1.0)?,
+    )?)?;
+    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(50.0)? + point(px(60.0), px(0.0));
+    window.drag(end);
+    let close = |alpha: Option<f32>, expected: f32| {
+        alpha.is_some_and(|alpha| (alpha - expected).abs() < 1e-4)
+    };
+    assert!(close(row_alpha(&mut window, source), 0.4));
+    // Fade the dragged row to half opacity over a second, and look halfway through.
+    window.commit(vec![patch(
+        row(1),
+        PropsPatch {
+            style: Patch::Set(transition(0.5)?.into()),
+            ..PropsPatch::default()
+        },
+    )])?;
+    window
+        .cx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(500));
+    window.cx.update(gpui::Window::simulate_next_frame);
+    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    // The animation shows 0.75; in place the dim makes it 0.4 of that, and the
+    // preview 0.75 of it.
+    let in_place = row_alpha(&mut window, source);
+    assert!(close(in_place, 0.4 * 0.75), "{in_place:?}");
+    let preview = row_alpha(
+        &mut window,
+        Bounds {
+            origin: source.origin + (end - start),
+            size: source.size,
+        },
+    );
+    assert!(close(preview, 0.75 * 0.75), "{preview:?}");
+    // The tween kept its undimmed target: after the drop the row shows it undimmed.
+    window.release(end);
+    let after = row_alpha(&mut window, source);
+    assert!(close(after, 0.75), "{after:?}");
+    window
+        .cx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(500));
+    window.cx.update(gpui::Window::simulate_next_frame);
+    let settled = row_alpha(&mut window, source);
+    assert!(close(settled, 0.5), "{settled:?}");
+    Ok(())
 }

@@ -144,6 +144,11 @@ enum PaintOp {
     },
     /// A text input's line, selection and caret, placed when it was recorded.
     Input { slot: Slot },
+    /// A text input's text in a reorder preview: `rows` of `Scratch::preview_rows`.
+    PreviewInput {
+        rows: Range<usize>,
+        clip: Bounds<Pixels>,
+    },
     Path {
         path: gpui::Path<Pixels>,
         color: Hsla,
@@ -169,6 +174,8 @@ pub(super) struct Scratch {
     deferred: Vec<ClippedQuad>,
     clips: Clips,
     stack: Vec<Visit>,
+    /// Text rows of inputs in a reorder preview; always empty in a frame's own buffers.
+    preview_rows: Vec<super::input::PreviewRow>,
 }
 
 impl Scratch {
@@ -179,6 +186,7 @@ impl Scratch {
             Some(
                 PaintOp::Text { .. }
                 | PaintOp::Input { .. }
+                | PaintOp::PreviewInput { .. }
                 | PaintOp::Image { .. }
                 | PaintOp::Path { .. },
             )
@@ -496,7 +504,7 @@ impl Renderer {
         let dimmed = reorder
             .as_ref()
             .and_then(|reorder| reorder.source)
-            .map(|slot| dim_source(nodes, slot));
+            .map(|slot| dim_source(nodes, animation, slot));
         record(
             &mut Traversal {
                 nodes,
@@ -517,6 +525,7 @@ impl Renderer {
                 frame: *frame,
                 scale,
                 reorder_line: reorder.and_then(|reorder| reorder.line),
+                preview: false,
             },
             paint,
             *root,
@@ -525,8 +534,8 @@ impl Renderer {
                 y: f32::from(bounds.origin.y) * scale,
             },
         );
-        if let Some((slot, opacity)) = dimmed {
-            nodes.get_mut(slot).decoration.opacity = opacity;
+        if let Some(dimmed) = dimmed {
+            undim_source(nodes, animation, dimmed);
         }
         self.pending_show.retain(|id| {
             let drawn = self.nodes.slot(*id).is_some_and(|slot| {
@@ -555,7 +564,7 @@ pub(super) struct PreviewBuffers {
     /// Takes the regions the preview's subtree would record; never queried, so the
     /// preview takes no press, hover, scroll or tooltip.
     hits: HitIndex,
-    /// The subtree's frame stamps and text inputs, put back after the recording.
+    /// The subtree's frame stamps, put back after the recording.
     saved: Vec<Saved>,
 }
 
@@ -563,8 +572,6 @@ pub(super) struct PreviewBuffers {
 struct Saved {
     slot: Slot,
     painted: Option<Painted>,
-    /// A text input's content, swapped for a plain view while the preview records.
-    input: Option<Content>,
 }
 
 impl Renderer {
@@ -573,8 +580,9 @@ impl Renderer {
     /// `REORDER_PREVIEW_OPACITY` of its accumulated opacity, clipped to the window only.
     /// A source without layout to paint previews as a placeholder of its last painted
     /// size. The recording leaves the frame as it found it: its regions go to a
-    /// throwaway index, its stamps are restored, and text inputs draw their box without
-    /// their line, since an input keeps one placement for painting and IME geometry.
+    /// throwaway index and its stamps are restored. A text input keeps one placement for
+    /// painting and IME geometry, so the preview draws the text that input shows in place
+    /// from the input's state without recording it (`record_preview_input`).
     #[cold]
     #[inline(never)]
     fn paint_reorder_preview(
@@ -606,6 +614,7 @@ impl Renderer {
         scratch.quads.clear();
         scratch.deferred.clear();
         scratch.clips.0.clear();
+        scratch.preview_rows.clear();
         let Some(list) = nodes.slot(preview.list) else {
             return;
         };
@@ -656,17 +665,14 @@ impl Renderer {
                     frame: *frame,
                     scale,
                     reorder_line: None,
+                    preview: true,
                 },
                 scratch,
                 row,
                 context,
             );
             for saved in buffers.saved.drain(..) {
-                let state = nodes.get_mut(saved.slot);
-                state.painted = saved.painted;
-                if let Some(input) = saved.input {
-                    state.content = input;
-                }
+                nodes.get_mut(saved.slot).painted = saved.painted;
             }
         } else {
             // The active selection colour, at the preview's opacity, marks a row native
@@ -684,6 +690,24 @@ impl Renderer {
             }
         }
         emit(nodes, counters, scratch, None, scale, window, cx);
+    }
+
+    /// The input text rows the latest reorder preview drew: text, window origin and
+    /// run colour, opacity applied. Empty without a drag.
+    #[cfg(test)]
+    pub(crate) fn preview_input_rows(
+        &self,
+    ) -> Vec<(gpui::SharedString, gpui::Point<Pixels>, Hsla)> {
+        match self.reorder.as_deref() {
+            Some(super::drag::ReorderSession::Dragging { preview, .. }) => preview
+                .buffers
+                .scratch
+                .preview_rows
+                .iter()
+                .map(super::input::PreviewRow::painted)
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Paint ops the latest frame recorded, outside any reorder preview.
@@ -739,28 +763,18 @@ fn preview_ready(
 }
 
 /// Saves the frame stamp of `row` and of every node below it, breadth first, using
-/// `saved` itself as the queue, and swaps each text input's content for a plain view.
-fn save_subtree(nodes: &mut Nodes, row: Slot, saved: &mut Vec<Saved>) {
-    let save = |nodes: &mut Nodes, slot: Slot| {
-        let state = nodes.get_mut(slot);
-        let input = matches!(state.content, Content::Input(_))
-            .then(|| std::mem::replace(&mut state.content, Content::View));
-        Saved {
-            slot,
-            painted: state.painted,
-            input,
-        }
+/// `saved` itself as the queue.
+fn save_subtree(nodes: &Nodes, row: Slot, saved: &mut Vec<Saved>) {
+    let save = |slot: Slot| Saved {
+        slot,
+        painted: nodes.get(slot).painted,
     };
-    saved.push(save(nodes, row));
+    saved.push(save(row));
     let mut next = 0;
     while let Some(entry) = saved.get(next) {
         let parent = entry.slot;
         next += 1;
-        let mut position = 0;
-        while let Some(&child) = nodes.get(parent).children.get(position) {
-            position += 1;
-            saved.push(save(nodes, child));
-        }
+        saved.extend(nodes.get(parent).children.iter().map(|&child| save(child)));
     }
 }
 
@@ -791,17 +805,45 @@ struct Traversal<'a> {
     scale: f32,
     /// The list a reorder drag marks a gap in, and the gap.
     reorder_line: Option<(Slot, super::list::ReorderGap)>,
+    /// This recording is a reorder preview: text inputs draw what they show in place
+    /// and record nothing into their own state.
+    preview: bool,
 }
 
-/// Multiplies the dragged row's own opacity factor, which the painter carries down
-/// its subtree, and returns the slot and the factor to restore.
+/// Multiplies the dragged row's own displayed opacity factor, which the painter
+/// carries down its subtree, and returns the slot and the target factor to restore, if
+/// it scaled the target. A row whose opacity transitions keeps its target, so its tween
+/// is not retargeted, and the animation scales what it displays instead.
 #[cold]
 #[inline(never)]
-fn dim_source(nodes: &mut Nodes, slot: Slot) -> (Slot, f32) {
-    let decoration = &mut nodes.get_mut(slot).decoration;
+fn dim_source(
+    nodes: &mut Nodes,
+    animation: &mut super::animation::Animations,
+    slot: Slot,
+) -> Option<(Slot, f32)> {
+    let state = nodes.get_mut(slot);
+    if animation.dim_transitioning(state.id, super::drag::REORDER_SOURCE_OPACITY) {
+        return None;
+    }
+    let decoration = &mut state.decoration;
     let opacity = decoration.opacity;
     decoration.opacity = opacity * super::drag::REORDER_SOURCE_OPACITY;
-    (slot, opacity)
+    Some((slot, opacity))
+}
+
+/// Undoes `dim_source` after the recording, so no restyle and no reorder preview reads
+/// the dimmed factor.
+#[cold]
+#[inline(never)]
+fn undim_source(
+    nodes: &mut Nodes,
+    animation: &mut super::animation::Animations,
+    dimmed: Option<(Slot, f32)>,
+) {
+    animation.undim();
+    if let Some((slot, opacity)) = dimmed {
+        nodes.get_mut(slot).decoration.opacity = opacity;
+    }
 }
 
 /// Queues the reorder indicator of `gap` above a list's rows and sticky header,
@@ -1218,6 +1260,12 @@ fn place_popover(
 /// codegen unit rustc grouped the module into, and an unrelated new module once made
 /// every frame about 30% slower by turning it into a call per node. Moving the rare
 /// per-kind branches out of line as well made the loop slower still, so they stay.
+///
+/// Its callees in other modules carry explicit attributes for the same reason, so no
+/// codegen-unit grouping decides their inlining: the small node accessors are
+/// `#[inline]`, while `slider::quads`, `Animations::path`, the `HitIndex` pushes and
+/// `InputState::record` are `#[inline(never)]`. None is `#[cold]`: marking the rare
+/// ones cold made the loop 13–17% slower per node.
 // The single call site is `record`'s per-node loop; the doc comment above says why.
 #[allow(clippy::inline_always)]
 #[inline(always)]
@@ -1530,32 +1578,67 @@ fn record_input(
         unreachable!("only inputs are recorded as inputs");
     };
     let content = input.content_box(visited.bounds, inset, outer_width, scale);
-    input.record(
-        edit,
-        &super::input::Frame {
-            number: traversal.frame,
+    if traversal.preview {
+        record_preview_input(
+            input,
+            scratch,
+            visited.opacity,
+            scale,
+            traversal.text,
             content,
             clip,
-            opacity: visited.opacity,
-            focused: traversal.focused == Some(id),
-            selection: if traversal.emphasized == Some(id) {
-                traversal.selection_colors.active
-            } else {
-                traversal.selection_colors.inactive
+        );
+    } else {
+        input.record(
+            edit,
+            &super::input::Frame {
+                number: traversal.frame,
+                content,
+                clip,
+                opacity: visited.opacity,
+                focused: traversal.focused == Some(id),
+                selection: if traversal.emphasized == Some(id) {
+                    traversal.selection_colors.active
+                } else {
+                    traversal.selection_colors.inactive
+                },
+                scale,
+                scroll: offset,
             },
-            scale,
-            scroll: offset,
-        },
-        traversal.text,
-        traversal.counters,
-    );
-    scratch.ops.push(PaintOp::Input { slot: visited.slot });
+            traversal.text,
+            traversal.counters,
+        );
+        scratch.ops.push(PaintOp::Input { slot: visited.slot });
+    }
     for bar in indicators.into_iter().flatten() {
         scratch.quad(ClippedQuad {
             quad: indicator(bar, visited.opacity),
             clip: visited.context.clip,
         });
     }
+}
+
+/// Queues the text an input shows in place, moved to a reorder preview's `content` box
+/// at the preview's opacity, inside `clip`. Neither the input's placement nor its
+/// shaping changes, so the in-place input and its input-method geometry stay as the
+/// frame recorded them; the preview draws no caret, selection or composition.
+#[cold]
+#[inline(never)]
+fn record_preview_input(
+    input: &super::input::InputState,
+    scratch: &mut Scratch,
+    opacity: f32,
+    scale: f32,
+    text: &WindowTextSystem,
+    content: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+) {
+    let start = scratch.preview_rows.len();
+    input.preview_rows(content, opacity, scale, text, &mut scratch.preview_rows);
+    scratch.ops.push(PaintOp::PreviewInput {
+        rows: start..scratch.preview_rows.len(),
+        clip,
+    });
 }
 
 /// A container whose box was just painted, with what its children inherit.
@@ -1998,9 +2081,34 @@ fn emit(
                 };
                 input.paint(window, cx);
             }
+            PaintOp::PreviewInput { rows, clip } => {
+                paint_preview_rows(&scratch.preview_rows, rows.clone(), *clip, window, cx);
+            }
         }
     }
     debug_assert!(quads.next().is_none(), "every recorded quad is emitted");
+}
+
+/// Paints the `rows` of `preview_rows` one `PaintOp::PreviewInput` names, inside
+/// `clip`. Out of line, like `record_preview_input`, so `emit`'s loop for a frame
+/// carries only a call for an op only a reorder preview records.
+#[cold]
+#[inline(never)]
+fn paint_preview_rows(
+    preview_rows: &[super::input::PreviewRow],
+    rows: Range<usize>,
+    clip: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let rows = preview_rows
+        .get(rows)
+        .unwrap_or_else(|| unreachable!("preview input ops name rows recorded with them"));
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        for row in rows {
+            row.paint(window, cx);
+        }
+    });
 }
 
 /// A layer shares scene order only among consecutive primitives of the same kind.

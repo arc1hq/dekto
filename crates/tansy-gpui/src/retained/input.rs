@@ -345,6 +345,9 @@ impl InputState {
 
     /// Shapes if needed, updates the scroll offset if its inputs changed, and stores
     /// the placement this frame paints and hit-tests with.
+    // Large and called once per input from the paint loop: never inlined, so that loop
+    // compiles the same whichever codegen unit this module shares with paint.
+    #[inline(never)]
     pub(super) fn record(
         &mut self,
         edit: &EditState,
@@ -761,6 +764,114 @@ impl InputState {
                 line: std::sync::Arc::clone(&*shaped.line),
             });
         }
+    }
+}
+
+/// One row of an input's text as a reorder drag's preview draws it, shaped again at the
+/// preview's opacity: a shaping carries its opacity in its run colour, so the in-place
+/// input's own shaping cannot be drawn at another one.
+pub(super) struct PreviewRow {
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    line: ShapedLine,
+    /// The run colour, opacity applied, for tests.
+    #[cfg(test)]
+    color: Hsla,
+}
+
+impl PreviewRow {
+    pub(super) fn paint(&self, window: &mut Window, cx: &mut App) {
+        // GPUI's text element logs and skips lines whose glyphs cannot be rasterized.
+        let _ = self.line.paint(
+            self.origin,
+            self.line_height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+
+    /// The row's text, window origin and run colour, for tests.
+    #[cfg(test)]
+    pub(super) fn painted(&self) -> (SharedString, Point<Pixels>, Hsla) {
+        (self.line.text.clone(), self.origin, self.color)
+    }
+}
+
+impl InputState {
+    /// Appends to `rows` the text this input shows in place, drawn in content box
+    /// `content` at `opacity` instead: a single line at its own horizontal offset, or the
+    /// multiline rows (text or placeholder) the latest recording placed, moved by the
+    /// content box's travel. It reads the input's shaping and placement and writes
+    /// neither, so the in-place input paints, hit-tests and answers input-method queries
+    /// exactly as its frame recorded it. No caret, selection or composition underline.
+    /// Each row is shaped again; GPUI's line layout cache holds it from the frame
+    /// before, so only the run colour is new. An input no recording has reached yet
+    /// (outside every clip so far) has nothing shaped and adds no row.
+    pub(super) fn preview_rows(
+        &self,
+        content: Bounds<Pixels>,
+        opacity: f32,
+        scale: f32,
+        text: &WindowTextSystem,
+        rows: &mut Vec<PreviewRow>,
+    ) {
+        let snap = |value: Pixels| px(layout::device(f32::from(value), scale) / scale);
+        let mut push = |source: SharedString, origin: Point<Pixels>, line_height, color: Hsla| {
+            let color = color.opacity(opacity);
+            let run = TextRun {
+                len: source.len(),
+                font: MultilineState::font(&self.look),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            rows.push(PreviewRow {
+                origin: gpui::point(snap(origin.x), snap(origin.y)),
+                line_height,
+                line: text.shape_line(source, self.look.metrics.font_size, &[run], None),
+                #[cfg(test)]
+                color,
+            });
+        };
+        let muted = self.look.color.opacity(PLACEHOLDER_ALPHA);
+        if let Some(multiline) = &self.multiline {
+            let Some(frame) = &multiline.frame else {
+                return;
+            };
+            let travel = content.origin - frame.content.origin;
+            let shown = multiline
+                .rows
+                .iter()
+                .map(|row| (row, self.look.color))
+                .chain(multiline.placeholder_rows.iter().map(|row| (row, muted)));
+            for (row, color) in shown {
+                push(
+                    row.line.text.clone(),
+                    row.origin + travel,
+                    multiline.line_height,
+                    color,
+                );
+            }
+            return;
+        }
+        let Some(shaped) = &self.shaped else {
+            return;
+        };
+        let line_height = self.look.metrics.snapped_line_height(scale);
+        let top = content.origin.y + (content.size.height - line_height) / 2.0;
+        push(
+            shaped.line.text.clone(),
+            gpui::point(content.origin.x - self.scroll, top),
+            line_height,
+            if shaped.placeholder {
+                muted
+            } else {
+                self.look.color
+            },
+        );
     }
 }
 

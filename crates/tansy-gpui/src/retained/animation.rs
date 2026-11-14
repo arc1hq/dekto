@@ -221,6 +221,9 @@ pub(super) struct Animations {
     recording: u64,
     /// A recording of the frame being painted has run, so paint stamps already name it.
     recorded: bool,
+    /// A transitioning reorder source and the factor its displayed opacity is scaled
+    /// by, for one recording (see `dim_transitioning`).
+    dimmed: Option<(NodeId, f32)>,
 }
 
 impl Animations {
@@ -432,7 +435,31 @@ impl Animations {
         } else {
             self.painted = true;
         }
+        if let Some((dimmed, factor)) = self.dimmed
+            && dimmed == id
+        {
+            shown.opacity *= factor;
+        }
         shown
+    }
+
+    /// Scales `id`'s displayed opacity by `factor` until `undim`, when it transitions,
+    /// and returns whether it does. Its tween keeps stepping towards the undimmed
+    /// target and keeps its undimmed shown value, so the dim multiplies onto the
+    /// animated opacity rather than retargeting the tween. A node without a transition
+    /// is dimmed by its caller scaling its target instead, which costs `displayed`
+    /// nothing; this check runs only in the transitioning path, per transitioning node.
+    pub(super) fn dim_transitioning(&mut self, id: NodeId, factor: f32) -> bool {
+        if !self.transitions.contains_key(&id) {
+            return false;
+        }
+        self.dimmed = Some((id, factor));
+        true
+    }
+
+    /// Ends `dim_transitioning`'s dim.
+    pub(super) fn undim(&mut self) {
+        self.dimmed = None;
     }
 
     pub(super) fn set_color(&mut self, id: NodeId, color: Color) {
@@ -498,6 +525,11 @@ impl Animations {
         }
     }
 
+    // Reached from the paint loop only while a native loop runs. Never inlined: left to
+    // LLVM, whether it inlined depended on the codegen unit rustc put this module in,
+    // and the loop's per-node speed moved with it. Not `#[cold]`, which made the loop
+    // slower (see `paint::record_node`).
+    #[inline(never)]
     pub(super) fn path(
         &mut self,
         id: NodeId,

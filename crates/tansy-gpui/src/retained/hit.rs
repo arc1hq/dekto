@@ -210,6 +210,11 @@ impl HitIndex {
     }
 
     /// Records an interactive region; `clip` is the frame's effective clip at the node.
+    // One call per interactive node from the paint loop. Never inlined, so that loop
+    // compiles the same whichever codegen unit this module shares with paint.
+    // `occlude` and `push_scroller` follow suit; none is `#[cold]` (see
+    // `paint::record_node`).
+    #[inline(never)]
     pub(super) fn push(
         &mut self,
         node: NodeId,
@@ -230,6 +235,7 @@ impl HitIndex {
     }
 
     /// The topmost modal blocks pointer regions and wheel containers below it.
+    #[inline(never)]
     pub(super) fn occlude(&mut self, node: NodeId, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
         self.occlude_sticky(node, bounds, clip);
         self.scroll_floor = self.scrollers.len();
@@ -279,6 +285,7 @@ impl HitIndex {
     }
 
     /// Records a painted scroll container inside `outer`.
+    #[inline(never)]
     pub(super) fn push_scroller(
         &mut self,
         container: Ticket,

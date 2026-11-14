@@ -3573,3 +3573,64 @@ stayed the AXWindow throughout, as §13 records. Active-descendant focus therefo
 works through the adapter once it knows the view is focused. The first-key-window
 caveat and the AXFocusedUIElement caveat are unchanged. VoiceOver speech was not
 checked.
+
+## Reorder preview follow-ups (DND-R5b)
+
+**Text inputs in the preview.** A preview recording takes the frame's per-node loop
+with a `preview` flag on its traversal, read only by `record_input`. There a text
+input records nothing into its own state: the in-place frame's placement, shaping,
+scroll offset and input-method geometry are left exactly as that frame recorded them.
+Instead `InputState::preview_rows` draws what the input shows in place, at the
+preview's content box and opacity. A single-line input draws its shaped text (or
+placeholder) at its own horizontal offset. A multiline input draws the rows its latest
+recording placed (text or placeholder), moved by the content box's travel, so rows the
+list clipped in place are missing from the preview too. No caret, selection or
+composition underline is drawn. GPUI keeps a shaped line's run colours and the
+element opacity private at this pin, and a shaping bakes its opacity into the run
+colour, so each row is shaped again with the preview's colour. GPUI's line layout
+cache returns the layout from the frame before, so that is a hash lookup, not a
+reshape. An input that no recording has reached yet has nothing to draw and shows
+only its box. The rows live in the preview's own buffers; a frame's buffers never hold
+any.
+
+**Estimated lists keep the source.** A measured list, windowed or not, keeps a dragged
+source that lies outside its layout window as one extra ready row, as fixed lists do:
+`keep_measured_reorder_source` runs out of line after the candidate loop of
+`place_window_rows` and `place_windowed_rows`, behind one `Option` check per
+placement. It keeps a source only while it is realized, visible, measured (and
+remembered, in a windowed list), laid out and admitted. Such a source is never
+remeasured outside the window, because that would put it in the cached candidate
+order. A restyle that takes its measurement or layout releases it with the other rows,
+and it then previews as a placeholder. The first placement after the drag ends
+releases it.
+
+**Dim under an opacity transition.** The in-place 0.4 dim used to scale the source's
+target opacity, which a running transition then mixed towards (and stored as its shown
+value). Now a source with a transition in flight keeps its target, and
+`Animations::dim_transitioning` scales only the displayed value for that one recording,
+in the transitioning path (one `Option` check per transitioning node). A source without
+a transition is dimmed by scaling its target, as before. So the source shows 0.4 times
+the animated value, and the tween's own value stays undimmed.
+
+**The per-node paint loop keeps one shape.** With R5b, rustc's codegen-unit
+grouping changed which helpers LLVM inlined into `paint::drain`: at the default 16
+units it inlined `slider::quads` and called `Animations::path`, and at 8 units it did
+the reverse. A no-change frame of 5k–20k siblings ran 5–10% slower than before R5b
+in the first grouping and level in the second. So the loop's callees in other modules now carry explicit attributes: the
+`Nodes` and `Interest` accessors are `#[inline]`, and `slider::quads`,
+`Animations::path`, `HitIndex::{push, occlude, push_scroller}` and
+`InputState::record` are `#[inline(never)]`. `drain` then makes the same calls at 8, 16
+and 32 units, and that frame runs 4–8% faster than before R5b at each. None of them is
+`#[cold]`: marking the rare ones cold made that frame 13–17% slower.
+
+**A held move always repaints.** Earlier, a held move during a drag asked for a frame
+only when the gap or auto-scroll changed, so the preview did not follow a move within
+one gap. Any travel now asks for a frame.
+
+Tests (`tests/reorder.rs`): single-line and multiline preview text at the pointer's
+travel and 0.75 opacity, with the input's painted origin, content box and IME rectangle
+unchanged during and after the drag. An estimated and a windowed estimated source
+scrolled out stays realized and previews in full, then is released after a drop or an
+Escape. A restyled off-window source previews as a placeholder. A row fading its
+opacity during a drag shows 0.4 × and 0.75 × the animated value, and the undimmed value
+after the drop.
