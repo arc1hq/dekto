@@ -591,3 +591,98 @@ fn a_consumed_press_cancelled_does_not_swallow_the_next_release() -> TestResult 
     assert_eq!(harness.posted(), ["press:65542"]);
     Ok(())
 }
+
+#[test]
+fn review_alert_sheet_ends_file_drag_without_exit() -> TestResult {
+    let mut harness = Harness::new(vec![
+        view(
+            BUTTON,
+            Props {
+                style: sized(100.0, 100.0).into(),
+                view: tansy_core::ViewDeclarations {
+                    drop: Some(tansy_core::Drop { files: true }),
+                    drop_style: Overlay::new(background(PRESSED)),
+                    ..Default::default()
+                }
+                .into(),
+                ..Props::default()
+            },
+        ),
+        append(0, BUTTON),
+    ])?;
+    harness.cx.simulate_event(gpui::FileDropEvent::Entered {
+        position: point(px(10.0), px(10.0)),
+        paths: gpui::ExternalPaths::default(),
+    });
+    assert!(
+        harness
+            .cx
+            .update(|_, cx| harness.entity.read(cx).renderer.file_dragging())
+    );
+    assert_eq!(harness.fill(BUTTON), Some(hsla(PRESSED)));
+    harness.take(Taker::Alert);
+    assert!(
+        !harness
+            .cx
+            .update(|_, cx| harness.entity.read(cx).renderer.file_dragging()),
+        "an alert sheet must cancel the external file session"
+    );
+    assert_eq!(harness.fill(BUTTON), None);
+    assert!(harness.posted().is_empty());
+    Ok(())
+}
+
+#[test]
+fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
+    for dragging in [false, true] {
+        let mut harness = Harness::new(vec![
+            view(
+                BUTTON,
+                Props {
+                    list: Some(Box::new(tansy_core::ListConfig {
+                        row_metadata: tansy_core::ListMetadata::default(),
+                        windowed: false,
+                        reorder: true,
+                        axis: tansy_core::ListAxis::Vertical,
+                        extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(40.0)?),
+                        overscan: None,
+                    })),
+                    style: sized(100.0, 120.0).into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, BUTTON),
+            view(OTHER, pressable(sized(100.0, 40.0))),
+            append(BUTTON, OTHER),
+            view(TIPPED, styled(sized(100.0, 40.0))),
+            append(BUTTON, TIPPED),
+            view(MODAL_BUTTON, styled(sized(100.0, 40.0))),
+            append(BUTTON, MODAL_BUTTON),
+        ])?;
+        let origin = harness.center(OTHER)?;
+        harness.down(origin);
+        let destination = origin + point(px(0.0), px(65.0));
+        if dragging {
+            harness.drag(destination);
+        }
+        assert_eq!(
+            harness.cx.update(|_, cx| harness
+                .entity
+                .read(cx)
+                .renderer
+                .reorder_probe()
+                .map(|probe| probe.0)),
+            Some(dragging),
+        );
+        harness.posted();
+        harness.take(Taker::Alert);
+        assert!(
+            harness
+                .cx
+                .update(|_, cx| harness.entity.read(cx).renderer.reorder_probe().is_none())
+        );
+        harness.up(destination);
+        assert!(harness.posted().is_empty());
+    }
+    Ok(())
+}

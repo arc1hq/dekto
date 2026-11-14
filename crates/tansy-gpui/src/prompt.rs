@@ -276,9 +276,10 @@ impl Controller {
         let invocations = self.invocations.clone();
         let answer = self.window.update(cx, |surface, window, cx| {
             // The sheet takes the window's input, as deactivation does: dismiss a shown
-            // or pending tooltip and end a held press through the same paths.
+            // or pending tooltip and end held presses and drag sessions.
             surface.renderer.hide_tooltip(false);
             surface.cancel_press(cx);
+            surface.renderer.cancel_reorder();
             surface.arm_tooltip_timer(cx);
             cx.notify();
             #[cfg(test)]

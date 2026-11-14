@@ -280,9 +280,14 @@ impl Element for SurfaceElement {
                 }
                 let _ = surface.update(cx, |surface, cx| {
                     let Surface { tree, renderer, .. } = surface;
-                    if renderer.end_file_drag(tree) {
+                    let mut repaint = renderer.end_file_drag(tree);
+                    if matches!(event, FileDropEvent::Exited) {
+                        repaint |= renderer.pointer_left(tree);
+                    }
+                    if repaint {
                         cx.notify();
                     }
+                    surface.arm_tooltip_timer(cx);
                 });
             }
         });

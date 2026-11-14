@@ -3059,8 +3059,9 @@ listener, the only way GPUI hands out the paths), on the first move after GPUI n
 longer holds a drag, and on a real press. The element's mouse-up handler returns
 while GPUI holds a drag, so the drop's release completes no press and ends no
 slider drag whichever of the two listeners GPUI runs first. When the session ends,
-the next frame resolves hover at the pointer again. Payload, handles and the
-`drop_files` event are DND-F3.
+the next frame resolves hover at the pointer again, except on `Exited`, which
+clears the retained pointer, hover and cursor until the pointer returns. Payload,
+handles and the `drop_files` event are DND-F3.
 
 Costs, from `tests/file_drag.rs`: moves that keep the target convert no style,
 write no layout, rebuild no paragraph and shape nothing (GPUI still draws a frame
@@ -3187,3 +3188,14 @@ from the last posted one skips the travel rule, as a new `focus` pin does.
 `render_timing -- --drag-only` times one held move's dispatch during a drag over a
 fixed 20,000-row list and a windowed 100,000-row list with 64 rows mounted and no
 responder (`drag,<shape>,reorder_move_dispatch,...`). Tests: `tests/reorder.rs`.
+
+## Native file-drag recovery (DND-FIX-N)
+
+Window deactivation and alert-sheet presentation end a file session without posting
+an outcome, remove its drop overlay and release hover suppression even if no exit
+arrives. Alert sheets also cancel armed or active reorder gestures; deactivation
+uses the existing reorder cancellation path. Starting a file session cancels any
+held press, including its native control drag, so a later release cannot complete
+an interrupted press. `Exited` uses pointer-leave cleanup; `Ended` and an in-window
+drop keep hover resolution at the retained pointer. Recovery checks the optional
+session and keeps file-session cleanup out of line when there is no drag.

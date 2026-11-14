@@ -333,9 +333,15 @@ fn the_overlay_ends_with_the_target_on_exit_on_end_and_on_the_drop() -> TestResu
         }
         assert!(!window.dragging(), "{finish}");
         assert_eq!(window.target(), None, "{finish}");
-        // The frame the end asks for resolves hover again at the still pointer.
-        assert_eq!(window.fill(INNER), Some(hsla(HOVER)), "{finish}");
-        assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER), id(LEAF)]);
+        if finish == "exit" {
+            assert_eq!(window.fill(INNER), Some(hsla(BASE)));
+            assert!(window.hovered().is_empty());
+            assert_eq!(window.cursor(), Cursor::Default);
+        } else {
+            // Only an in-window ending restores hover at the still pointer.
+            assert_eq!(window.fill(INNER), Some(hsla(HOVER)), "{finish}");
+            assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER), id(LEAF)]);
+        }
         let events = window.take();
         if finish == "drop" {
             assert!(matches!(
@@ -747,5 +753,61 @@ fn host_drop_and_element_release_produce_the_same_outcome_in_both_orders() -> Te
     }
     assert!(outcomes.first().is_some_and(Option::is_some));
     assert_eq!(outcomes.first(), outcomes.get(1));
+    Ok(())
+}
+
+#[test]
+fn review_deactivation_ends_file_drag_without_exit() -> TestResult {
+    let mut window = Window::open(page()?)?;
+    window.cx.update(|window, _| window.activate_window());
+    let over = window.at(INNER, 150.0, 80.0)?;
+    window.enter(over);
+    assert!(window.dragging());
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert!(
+        !window.dragging(),
+        "deactivation must cancel a file session when exit is absent"
+    );
+    assert_ne!(window.fill(INNER), Some(hsla(INNER_DROP)));
+    assert_eq!(window.hovered(), [id(0), id(OUTER), id(INNER)]);
+    assert!(window.take().is_empty());
+    Ok(())
+}
+
+#[test]
+fn review_file_drag_cancels_a_preexisting_press() -> TestResult {
+    let mut window = Window::open(page()?)?;
+    let leaf = window.at(LEAF, 10.0, 10.0)?;
+    window
+        .cx
+        .simulate_mouse_down(leaf, MouseButton::Left, Modifiers::default());
+    window.enter(leaf);
+    window.submit(leaf);
+    window
+        .cx
+        .simulate_mouse_up(leaf, MouseButton::Left, Modifiers::default());
+    assert!(
+        window
+            .take()
+            .into_iter()
+            .all(|event| !matches!(event.kind, EventKind::Press)),
+        "an interrupted press must not survive a file drop"
+    );
+    Ok(())
+}
+
+#[test]
+fn review_exited_drag_does_not_restore_hover_inside_the_window() -> TestResult {
+    let mut window = Window::open(page()?)?;
+    let over = window.at(INNER, 150.0, 80.0)?;
+    window.enter(over);
+    window.exit();
+    assert!(!window.dragging());
+    assert!(
+        window.hovered().is_empty(),
+        "Exited means the pointer left, not that it is still over INNER"
+    );
+    assert_eq!(window.cursor(), Cursor::Default);
     Ok(())
 }

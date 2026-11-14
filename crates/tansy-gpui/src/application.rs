@@ -586,10 +586,13 @@ impl Surface {
     }
 
     /// Ends a held press without completing it when its release will go elsewhere (an
-    /// alert sheet or another window takes the input). The `slide_end` it may queue is
-    /// delivered after the current entity lease, like other surface events.
+    /// alert sheet or another window takes the input). Also ends a file session whose
+    /// exit may go unseen. The `slide_end` it may queue is delivered after the current
+    /// entity lease, like other surface events.
     pub(crate) fn cancel_press(&mut self, cx: &mut Context<Self>) {
-        if self.renderer.cancel_press(&self.tree) {
+        let mut repaint = self.renderer.end_file_drag(&self.tree);
+        repaint |= self.renderer.cancel_press(&self.tree);
+        if repaint {
             cx.notify();
         }
         self.deliver_deferred(cx);

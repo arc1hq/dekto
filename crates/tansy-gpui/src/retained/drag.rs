@@ -58,11 +58,12 @@ impl Renderer {
     ) -> bool {
         let mut repaint = false;
         if self.file_drag.is_none() {
+            repaint = self.cancel_press(tree);
             self.file_drag = Some(FileDrag {
                 resolves: file_drops,
                 target: None,
             });
-            repaint = self.clear_hover(tree);
+            repaint |= self.clear_hover(tree);
             repaint |= self.hide_tooltip(false);
         }
         self.pointer_at(position);
@@ -72,8 +73,9 @@ impl Renderer {
     }
 
     /// Ends the file drag, if one runs, without delivering anything: its target loses
-    /// `drop_style`, and the frame this asks for resolves hover again at the pointer.
+    /// `drop_style`. Hover resolves again unless the caller also clears the pointer.
     /// Returns whether a frame must be drawn, which is whenever a session ended.
+    #[inline(never)]
     pub(crate) fn end_file_drag(&mut self, tree: &Tree) -> bool {
         let Some(drag) = self.file_drag.take() else {
             return false;
