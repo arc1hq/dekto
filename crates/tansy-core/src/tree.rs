@@ -2320,6 +2320,12 @@ impl Tree {
         if entries > 0 {
             self.metadata_touched.insert(id);
         }
+        // Read once from the owned kind: ordinary creates then skip both split paths
+        // without re-reading the arena slot or calling into pane synchronisation.
+        let (declares_split, declares_pane) = match &kind {
+            Kind::View(props) => (props.split.is_some(), props.split_pane.is_some()),
+            _ => (false, false),
+        };
         let (slot, reused) = self.allocate(Node {
             edit_state,
             id,
@@ -2331,10 +2337,12 @@ impl Tree {
             next: None,
         });
         journal.push(Undo::Created { slot, reused });
-        if is_split(&self.node(slot).kind) {
+        if declares_split {
             self.split_touched.insert(id);
         }
-        self.sync_pane_declaration(slot, None, false, journal);
+        if declares_pane {
+            self.sync_pane_declaration(slot, None, false, journal);
+        }
         self.sync_rows_mode(
             slot,
             journal,
