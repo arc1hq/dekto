@@ -245,7 +245,10 @@ impl SliderPatch {
 /// Validated numeric snapshot; sync survives coalescing only when both inputs sync.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "ChangeWire", into = "ChangeWire"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "crate::protocol::MapOnly<ChangeWire>", into = "ChangeWire")
+)]
 pub struct ValueChange {
     value: f64,
     revision: u64,
@@ -320,9 +323,11 @@ struct ChangeWire {
 }
 
 #[cfg(feature = "serde")]
-impl TryFrom<ChangeWire> for ValueChange {
+impl TryFrom<crate::protocol::MapOnly<ChangeWire>> for ValueChange {
     type Error = ValueError;
-    fn try_from(wire: ChangeWire) -> Result<Self, Self::Error> {
+    fn try_from(
+        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<ChangeWire>,
+    ) -> Result<Self, Self::Error> {
         Ok(Self::new(wire.value, wire.revision)?.with_sync(wire.sync))
     }
 }

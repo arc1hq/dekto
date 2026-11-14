@@ -28,24 +28,47 @@ pub struct WindowDimensions {
     pub font_scale: f64,
 }
 
-/// Latest owned snapshot; null color is the only nullable environment field.
+/// Latest owned snapshot; null color is the only nullable environment field. Decodes
+/// from an object only, with an object `window`.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::MapOnly<SnapshotWire>")
+)]
 pub struct EnvironmentSnapshot {
     /// Sole registered startup root.
     pub root: NodeId,
     /// Session monotonic safe integer, independent of tree revision.
     pub revision: u64,
     /// Effective window appearance, unknown only when the backend cannot identify it.
-    #[cfg_attr(feature = "serde", serde(deserialize_with = "required_color_scheme"))]
     pub color_scheme: Option<ColorScheme>,
     /// Logical viewport and scale.
-    #[cfg_attr(
-        feature = "serde",
-        serde(deserialize_with = "crate::protocol::map_only")
-    )]
     pub window: WindowDimensions,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotWire {
+    root: NodeId,
+    revision: u64,
+    #[serde(deserialize_with = "required_color_scheme")]
+    color_scheme: Option<ColorScheme>,
+    #[serde(deserialize_with = "crate::protocol::map_only")]
+    window: WindowDimensions,
+}
+
+#[cfg(feature = "serde")]
+impl From<crate::protocol::MapOnly<SnapshotWire>> for EnvironmentSnapshot {
+    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SnapshotWire>) -> Self {
+        Self {
+            root: wire.root,
+            revision: wire.revision,
+            color_scheme: wire.color_scheme,
+            window: wire.window,
+        }
+    }
 }
 
 // A missing field differs from an explicit null service value.

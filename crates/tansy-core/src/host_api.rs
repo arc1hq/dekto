@@ -102,11 +102,11 @@ pub enum LinkOperation {
     CanOpenUrl,
 }
 
-/// Owned URL request; validation precedes OS submission. `Debug` shows the URL's byte
-/// length only, never its contents.
+/// Owned URL request; validation precedes OS submission. Decodes from an object only.
+/// `Debug` shows the URL's byte length only, never its contents.
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "serde", serde(from = "crate::protocol::MapOnly<LinkWire>"))]
 pub struct LinkRequest {
     /// Explicit sole-window owner.
     pub root: NodeId,
@@ -405,6 +405,26 @@ impl LinkResult {
 enum ClipboardWire {
     GetString { root: NodeId },
     SetString { root: NodeId, text: String },
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkWire {
+    root: NodeId,
+    op: LinkOperation,
+    url: String,
+}
+
+#[cfg(feature = "serde")]
+impl From<crate::protocol::MapOnly<LinkWire>> for LinkRequest {
+    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<LinkWire>) -> Self {
+        Self {
+            root: wire.root,
+            op: wire.op,
+            url: wire.url,
+        }
+    }
 }
 
 #[cfg(feature = "serde")]

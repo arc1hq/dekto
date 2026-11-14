@@ -15,6 +15,7 @@ import {
   eventSchema,
   layer,
   propsPatch,
+  reasonSchema,
   startupSchema,
   environmentSchema,
   clipboardRequestSchema,
@@ -893,6 +894,36 @@ describe("scroll_list live numeric bounds", () => {
         expect(accepts(target)).toBe(false);
     }
   });
+});
+
+// Whole messages given as arrays (positional or led by their tag) must fail decode.
+describe("message roots decode from objects only", () => {
+  const fixture: Record<string, { value: unknown; valid: boolean }[]> =
+    JSON.parse(readFileSync(new URL("root-map-only.json", directory), "utf8"));
+  for (const [name, accepts] of [
+    [
+      "acknowledgement_cases",
+      (value: unknown) => acknowledgementSchema.safeParse(value).success,
+    ],
+    ["startup_cases", (value: unknown) => isStartup(value)],
+    ["environment_cases", (value: unknown) => isEnvironmentSnapshot(value, 0)],
+    ["clipboard_cases", (value: unknown) => isClipboardRequest(value, 0)],
+    ["linking_cases", (value: unknown) => isLinkRequest(value, 0)],
+    ["reason_cases", (value: unknown) => reasonSchema.safeParse(value).success],
+    [
+      "apply_error_cases",
+      (value: unknown) => applyErrorSchema.safeParse(value).success,
+    ],
+  ] as const) {
+    test(`shared ${name}`, () => {
+      const entries = fixture[name];
+      expect(entries?.length).toBeGreaterThan(0);
+      for (const entry of entries ?? [])
+        expect(accepts(entry.value), JSON.stringify(entry.value)).toBe(
+          entry.valid,
+        );
+    });
+  }
 });
 
 // Service fixtures are separate from Batch/Event: these calls never increment tree revision.

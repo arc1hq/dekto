@@ -1,0 +1,278 @@
+{
+  "roots": [],
+  "steps": [],
+  "acknowledgement_cases": [
+    {
+      "value": {
+        "version": 33
+      },
+      "valid": true
+    },
+    {
+      "value": [33],
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    }
+  ],
+  "startup_cases": [
+    {
+      "value": {
+        "version": 33,
+        "roots": [0],
+        "environment": {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": [
+        33,
+        [0],
+        {
+          "root": 0,
+          "revision": 0,
+          "color_scheme": "dark",
+          "window": {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        }
+      ],
+      "valid": false
+    },
+    {
+      "value": {
+        "version": 33,
+        "roots": [0],
+        "environment": [
+          0,
+          0,
+          "dark",
+          {
+            "width": 1000,
+            "height": 700,
+            "scale": 2,
+            "font_scale": 1
+          }
+        ]
+      },
+      "valid": false
+    }
+  ],
+  "environment_cases": [
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": [
+        0,
+        0,
+        "dark",
+        {
+          "width": 1000,
+          "height": 700,
+          "scale": 2,
+          "font_scale": 1
+        }
+      ],
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    },
+    {
+      "value": {
+        "root": 0,
+        "revision": 0,
+        "color_scheme": "dark",
+        "window": [1000, 700, 2, 1]
+      },
+      "valid": false
+    }
+  ],
+  "clipboard_cases": [
+    {
+      "value": {
+        "root": 0,
+        "op": "get_string"
+      },
+      "valid": true
+    },
+    {
+      "value": ["get_string", 0],
+      "valid": false
+    },
+    {
+      "value": ["set_string", 0, "a"],
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    }
+  ],
+  "linking_cases": [
+    {
+      "value": {
+        "root": 0,
+        "op": "open_url",
+        "url": "https://example.com"
+      },
+      "valid": true
+    },
+    {
+      "value": [0, "open_url", "https://example.com"],
+      "valid": false
+    },
+    {
+      "value": [0, "can_open_url", "https://example.com"],
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    }
+  ],
+  "reason_cases": [
+    {
+      "value": {
+        "code": "version",
+        "actual": 1,
+        "expected": 33
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "code": "revision"
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "code": "id",
+        "id": 0,
+        "high_water": 65536
+      },
+      "valid": true
+    },
+    {
+      "value": ["version", 1, 33],
+      "valid": false
+    },
+    {
+      "value": ["revision"],
+      "valid": false
+    },
+    {
+      "value": ["id", 0, 65536],
+      "valid": false
+    },
+    {
+      "value": ["missing", 65536],
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    }
+  ],
+  "apply_error_cases": [
+    {
+      "value": {
+        "level": "batch",
+        "reason": {
+          "code": "version",
+          "actual": 1,
+          "expected": 33
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      },
+      "valid": true
+    },
+    {
+      "value": [
+        "batch",
+        {
+          "code": "version",
+          "actual": 1,
+          "expected": 33
+        }
+      ],
+      "valid": false
+    },
+    {
+      "value": [
+        "op",
+        0,
+        {
+          "code": "missing",
+          "id": 65536
+        }
+      ],
+      "valid": false
+    },
+    {
+      "value": [],
+      "valid": false
+    },
+    {
+      "value": {
+        "level": "batch",
+        "reason": ["version", 1, 33]
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "level": "op",
+        "op": 0,
+        "reason": ["missing", 65536]
+      },
+      "valid": false
+    },
+    {
+      "value": {
+        "level": "batch",
+        "reason": ["revision"]
+      },
+      "valid": false
+    }
+  ]
+}

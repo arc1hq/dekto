@@ -37,7 +37,10 @@ pub struct ListSplice {
 /// Bounded wire declaration. Tree-dependent rules are checked atomically by apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "RowsWire", into = "RowsWire"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "crate::protocol::MapOnly<RowsWire>", into = "RowsWire")
+)]
 pub struct ListRowsRequest {
     pub(crate) id: NodeId,
     pub(crate) revision: u64,
@@ -196,9 +199,11 @@ struct RowsWire {
 }
 
 #[cfg(feature = "serde")]
-impl TryFrom<RowsWire> for ListRowsRequest {
+impl TryFrom<crate::protocol::MapOnly<RowsWire>> for ListRowsRequest {
     type Error = ValueError;
-    fn try_from(value: RowsWire) -> Result<Self, Self::Error> {
+    fn try_from(
+        crate::protocol::MapOnly(value): crate::protocol::MapOnly<RowsWire>,
+    ) -> Result<Self, Self::Error> {
         Self::new(
             value.id,
             value.revision,
@@ -285,7 +290,10 @@ pub const MAX_REQUEST_ROWS: u32 = 512;
 /// Validated native request: safe revision, ordered bounded range and optional row pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "RangeWire"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "crate::protocol::MapOnly<RangeWire>")
+)]
 pub struct ListRange {
     revision: u64,
     start: u32,
@@ -388,10 +396,12 @@ fn deserialize_focus<'de, D: serde::Deserializer<'de>>(
 }
 
 #[cfg(feature = "serde")]
-impl TryFrom<RangeWire> for ListRange {
+impl TryFrom<crate::protocol::MapOnly<RangeWire>> for ListRange {
     type Error = ValueError;
 
-    fn try_from(wire: RangeWire) -> Result<Self, Self::Error> {
+    fn try_from(
+        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<RangeWire>,
+    ) -> Result<Self, Self::Error> {
         Self::new(wire.revision, wire.start, wire.end, wire.focus)?.with_drag(wire.drag)
     }
 }
@@ -485,7 +495,10 @@ pub enum ListRowKind {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(try_from = "MetadataEntryWire", into = "MetadataEntryWire")
+    serde(
+        try_from = "crate::protocol::MapOnly<MetadataEntryWire>",
+        into = "MetadataEntryWire"
+    )
 )]
 pub struct ListRowMetadata {
     index: u32,
@@ -589,9 +602,11 @@ fn metadata_sticky<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 }
 
 #[cfg(feature = "serde")]
-impl TryFrom<MetadataEntryWire> for ListRowMetadata {
+impl TryFrom<crate::protocol::MapOnly<MetadataEntryWire>> for ListRowMetadata {
     type Error = ValueError;
-    fn try_from(value: MetadataEntryWire) -> Result<Self, Self::Error> {
+    fn try_from(
+        crate::protocol::MapOnly(value): crate::protocol::MapOnly<MetadataEntryWire>,
+    ) -> Result<Self, Self::Error> {
         Self::new(value.index, value.kind, value.sticky)
     }
 }
