@@ -620,27 +620,32 @@ impl Renderer {
         }
     }
 
-    fn replace_selection(
+    /// The one native selection entry point for pointer, keyboard and assistive
+    /// Click: replaces `list`'s selection through `Tree::select_rows` and, when that
+    /// changed it, marks the accessibility snapshot stale and posts the snapshot
+    /// (`sync: false`). Returns whether the selection changed. A refusal (exhausted
+    /// revision or full aggregate range budget) keeps the selection and posts nothing.
+    pub(super) fn replace_selection(
         &mut self,
         tree: &mut Tree,
         list: NodeId,
         ranges: Vec<SelectionRange>,
         anchor: Option<u32>,
         cursor: Option<u32>,
-    ) {
-        if tree.select_rows(list, ranges.into_boxed_slice(), anchor, cursor) == Ok(true) {
-            self.a11y_dirty = true;
-            let (Some(selection), Some(rows)) = (tree.list_selection(list), tree.list_rows(list))
-            else {
-                unreachable!("native selection changed a live declared list");
-            };
-            self.focus.post(Event {
-                node: list,
-                kind: EventKind::SelectionChange(Box::new(
-                    selection.snapshot(rows.revision(), false),
-                )),
-            });
+    ) -> bool {
+        if tree.select_rows(list, ranges.into_boxed_slice(), anchor, cursor) != Ok(true) {
+            return false;
         }
+        self.a11y_selection_changed();
+        let (Some(selection), Some(rows)) = (tree.list_selection(list), tree.list_rows(list))
+        else {
+            unreachable!("native selection changed a live declared list");
+        };
+        self.focus.post(Event {
+            node: list,
+            kind: EventKind::SelectionChange(Box::new(selection.snapshot(rows.revision(), false))),
+        });
+        true
     }
 }
 

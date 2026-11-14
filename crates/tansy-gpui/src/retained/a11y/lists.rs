@@ -49,12 +49,13 @@ pub(super) fn queue_rows(
     origin: Origin,
     clip: gpui::Bounds<gpui::Pixels>,
     inherited_clip: Option<gpui::Bounds<gpui::Pixels>>,
+    selection: Option<ListSelectionView<'_>>,
     scale: f32,
     pending: &mut Vec<Work>,
 ) {
     let section = renderer.section_accessibility(slot);
     for row in rows.rows.into_iter().rev() {
-        let (kind, position, pinned) = if let Some(sticky) = &section.index.sticky {
+        let (kind, position, pinned, logical) = if let Some(sticky) = &section.index.sticky {
             let logical = section.row(row.position);
             let kind = sticky.index.kind(logical);
             (
@@ -62,9 +63,15 @@ pub(super) fn queue_rows(
                 (kind == tansy_core::ListRowKind::Item)
                     .then(|| section.item_rank(logical, row.position - 1) + 1),
                 sticky.placement.filter(|pin| pin.row == logical),
+                Some(logical),
             )
         } else {
-            (tansy_core::ListRowKind::Item, Some(row.position), None)
+            (
+                tansy_core::ListRowKind::Item,
+                Some(row.position),
+                None,
+                None,
+            )
         };
         if kind == tansy_core::ListRowKind::Decoration {
             if matches!(row.layout, RowGeometry::Placeholder { .. }) {
@@ -87,6 +94,13 @@ pub(super) fn queue_rows(
                 tansy_core::ListRowKind::Item => Role::ListItem,
                 tansy_core::ListRowKind::Decoration => Role::Group,
             },
+            // Only item rows are selectable; the logical index is read only for a
+            // selectable list, so other lists do no extra row lookup.
+            selection: selection
+                .filter(|_| kind == tansy_core::ListRowKind::Item)
+                .map(|selection| {
+                    selection.row(logical.unwrap_or_else(|| section.row(row.position)))
+                }),
         };
         let transformed =
             pinned.map(|pin| pinned_geometry(tree, renderer, slot, origin, clip, scale, &row, pin));
@@ -187,6 +201,182 @@ fn pinned_geometry(
 pub(super) struct RowSemantics {
     pub(super) position: Option<usize>,
     pub(super) role: Role,
+    /// The row's native selection state: present exactly for an item row of a
+    /// selectable list, so other rows publish no `selected` and advertise no
+    /// selecting Click.
+    pub(super) selection: Option<RowSelection>,
+}
+
+impl RowSemantics {
+    /// Publishes the row's selection state on `node`, which the snapshot built from
+    /// the row's declaration: native selection replaces any declared `selected`.
+    pub(super) fn publish_selection(self, node: &mut gpui::accesskit::Node) {
+        if let Some(selection) = self.selection {
+            node.set_selected(selection.selected);
+        }
+    }
+
+    /// Whether the row is its list's cursor while the list is the focus target, so
+    /// the snapshot publishes the row as the focus (the host's active descendant).
+    pub(super) fn active(self) -> bool {
+        self.selection.is_some_and(|selection| selection.active)
+    }
+}
+
+/// One item row's place in its list's native selection.
+#[derive(Clone, Copy)]
+pub(super) struct RowSelection {
+    selected: bool,
+    active: bool,
+}
+
+/// A selectable list's native selection, as one snapshot reads it.
+#[derive(Clone, Copy)]
+pub(super) struct ListSelectionView<'tree> {
+    state: &'tree tansy_core::ListSelection,
+    /// The list View itself is the focus target, so its cursor row, not the list, is
+    /// the consumer's focus.
+    focused: bool,
+}
+
+impl ListSelectionView<'_> {
+    fn row(self, row: LogicalRow) -> RowSelection {
+        RowSelection {
+            selected: self.state.contains(row.0),
+            active: self.focused && self.state.cursor() == Some(row.0),
+        }
+    }
+}
+
+/// The set semantics of a realized list or list row: the list's item count and
+/// `multiselectable`, a row's item rank and `selected`. Selection never changes the
+/// count or the ranks.
+pub(super) fn set_semantics(
+    node: &mut gpui::accesskit::Node,
+    rows: Option<&AccessibleRows>,
+    properties: Option<&tansy_core::Props>,
+    row: Option<RowSemantics>,
+) {
+    if let Some(rows) = rows {
+        node.set_size_of_set(rows.visible);
+        multiselectable(node, properties);
+    }
+    if let Some(row) = row {
+        if let Some(position) = row.position {
+            node.set_position_in_set(position);
+        }
+        row.publish_selection(node);
+    }
+}
+
+/// For the node at `slot` when it is a list (`is_list`), the list's selection and
+/// the row the snapshot publishes as holding focus: the direct row holding the focus
+/// target from `focused_rows`, or, while the list itself is focused, its cursor row
+/// (see [`cursor_row`]). A focused list publishes its cursor row as the focus, so
+/// that row must be published wherever it is, as a row holding focus is. Nothing
+/// for any other node.
+pub(super) fn list_focus<'tree>(
+    tree: &'tree Tree,
+    renderer: &Renderer,
+    slot: crate::retained::nodes::Slot,
+    is_list: bool,
+    focused_rows: &[(NodeId, NodeId)],
+) -> (Option<ListSelectionView<'tree>>, Option<NodeId>) {
+    if !is_list {
+        return (None, None);
+    }
+    let list = renderer.nodes.get(slot).id;
+    let selection = list_selection(tree, renderer, list);
+    let focused =
+        focused_row(focused_rows, list).or_else(|| cursor_row(tree, renderer, slot, selection));
+    (selection, focused)
+}
+
+/// The implicit role of a list: `ListBox` when it declares `selection`, so the
+/// platform treats its item rows as selectable, otherwise `List`.
+pub(super) fn list_role(properties: Option<&tansy_core::Props>) -> Role {
+    if selection_config(properties).is_some() {
+        Role::ListBox
+    } else {
+        Role::List
+    }
+}
+
+/// Marks a list that declares `multiple` selection as multiselectable, whatever role
+/// it publishes. The pinned macOS adapter does not read the flag; AT-SPI and UIA do.
+fn multiselectable(node: &mut gpui::accesskit::Node, properties: Option<&tansy_core::Props>) {
+    if selection_config(properties)
+        .is_some_and(|config| config.mode == tansy_core::SelectionMode::Multiple)
+    {
+        node.set_multiselectable();
+    }
+}
+
+fn selection_config(
+    properties: Option<&tansy_core::Props>,
+) -> Option<&tansy_core::SelectionConfig> {
+    properties
+        .and_then(|props| props.list.as_deref())
+        .and_then(|config| config.selection.as_ref())
+}
+
+/// The native selection of `list`, or `None` when it declares no `selection`. Core
+/// keeps state for exactly the selectable lists, so this one lookup per published
+/// list is all a list without selection pays.
+fn list_selection<'tree>(
+    tree: &'tree Tree,
+    renderer: &Renderer,
+    list: NodeId,
+) -> Option<ListSelectionView<'tree>> {
+    tree.list_selection(list).map(|state| ListSelectionView {
+        state,
+        focused: renderer.focus.target == Some(list),
+    })
+}
+
+/// The mounted row holding the cursor of the list at `slot` while that list is the
+/// focus target. The list publishes it even outside its window, as it publishes a
+/// row holding focus, because it is the consumer's focus. Only a shown item row
+/// qualifies. An unmounted cursor row of a windowed list is published only inside
+/// the window, as a placeholder; outside it the list itself stays the focus.
+fn cursor_row(
+    tree: &Tree,
+    renderer: &Renderer,
+    slot: crate::retained::nodes::Slot,
+    selection: Option<ListSelectionView<'_>>,
+) -> Option<NodeId> {
+    let selection = selection.filter(|selection| selection.focused)?;
+    let cursor = LogicalRow(selection.state.cursor()?);
+    let section = renderer.section_accessibility(slot);
+    if section
+        .index
+        .sticky
+        .as_ref()
+        .is_some_and(|sticky| sticky.index.kind(cursor) != tansy_core::ListRowKind::Item)
+    {
+        return None;
+    }
+    let list = renderer.nodes.get(slot).id;
+    if let Some(logical) = section.logical {
+        if !logical.row_info(cursor).is_ok_and(|info| info.visible) {
+            return None;
+        }
+        // A windowed list's core children are exactly its JS-mounted rows, so this
+        // walk is bounded by the mounted window; it runs for the one focused list,
+        // once per snapshot build.
+        tree.get(list)
+            .unwrap_or_else(|| unreachable!("a published list is live"))
+            .children()
+            .map(NodeRef::id)
+            .find(|&row| renderer.list_row_index(list, row) == Some(cursor.0))
+    } else {
+        let row = section.index.logical_node(cursor)?;
+        section
+            .index
+            .row_info(row)
+            .is_some_and(|(visible, _)| visible)
+            .then_some(row)
+    }
 }
 
 /// Read-only list indices used by accessibility without sibling enumeration.
@@ -354,7 +544,9 @@ impl Snapshot {
         if let Some(position) = row.semantics.position {
             node.set_position_in_set(position);
         }
-        let actions = Actions::of(false, None, false, true);
+        row.semantics.publish_selection(&mut node);
+        let actions =
+            Actions::of(false, None, false, true).selects(row.semantics.selection.is_some());
         actions.advertise(&mut node);
         // Placeholders deliberately bypass append's core-id uniqueness assertion:
         // their identity is the disjoint (list, logical row) key below.
@@ -379,6 +571,9 @@ impl Snapshot {
             self.entry_mut(parent).children.push(index);
         } else {
             self.roots.push(index);
+        }
+        if row.semantics.active() {
+            self.focus = Some(index);
         }
     }
 
@@ -421,10 +616,17 @@ impl Snapshot {
         if let Some(position) = row.semantics.position {
             node.set_position_in_set(position);
         }
-        let (actions, slider) = unrealized_actions(&mut node, core);
+        row.semantics.publish_selection(&mut node);
+        let (actions, slider) =
+            unrealized_actions(&mut node, core, row.semantics.selection.is_some());
         let index = self.append(row.id, node, actions, row.parent);
         if slider {
             self.sliders.push(index);
+        }
+        if row.semantics.active() {
+            // The focus target is the list itself, so nothing inside the row holds it.
+            self.focus = Some(index);
+            return;
         }
         let Some(target) = renderer.focus.target else {
             return;
@@ -457,7 +659,7 @@ impl Snapshot {
         if let Some(role) = role {
             let mut node = unrealized(tree, renderer, target, role, declared);
             node.set_bounds(bounds);
-            let (actions, slider) = unrealized_actions(&mut node, target);
+            let (actions, slider) = unrealized_actions(&mut node, target, false);
             let focused = self.append(target.id(), node, actions, Some(index));
             if slider {
                 self.sliders.push(focused);
@@ -472,15 +674,21 @@ fn declaration(node: NodeRef<'_>) -> Option<&Accessibility> {
 }
 
 /// What a request can serve on a node in a list row that has no layout: everything
-/// a realized node serves except what needs a painted box.
-fn unrealized_actions(published: &mut gpui::accesskit::Node, node: NodeRef<'_>) -> (Actions, bool) {
+/// a realized node serves except what needs a painted box, plus a selecting Click
+/// where the node is an item row of a selectable list (`selects`).
+fn unrealized_actions(
+    published: &mut gpui::accesskit::Node,
+    node: NodeRef<'_>,
+    selects: bool,
+) -> (Actions, bool) {
     let actions = Actions::of(
         Shape::of_node(node) == Shape::Input,
         props(node),
         can_focus(node),
         true,
     )
-    .unpainted();
+    .unpainted()
+    .selects(selects);
     shared_semantics(published, node, actions)
 }
 

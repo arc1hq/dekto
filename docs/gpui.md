@@ -3494,3 +3494,82 @@ reveal rule, including an unmounted cursor. It preserves focus on the list and m
 the native viewport, so the next ordinary list-range request covers the placeholder.
 Tests use the GPUI executor with no sleeps or JS responder, including row 99,999,
 menu/reorder precedence and 100k rows with 50k hidden rows plus 25k headers.
+
+## List selection accessibility (LS-6, protocol v34)
+
+A list that declares `selection` publishes `ListBox` unless it declares a role; any
+other list stays `List`. macOS maps ListBox to AXList
+(`accesskit_macos-0.26.3/src/node.rs:132`), and because ListBox is a container with
+selectable children (`accesskit_consumer-0.38.0/src/node.rs:921`), the adapter answers
+AXRows, AXSelectedRows and AXSelectedChildren from its item-like children
+(`accesskit_macos-0.26.3/src/node.rs:434`, `:1079`, `:1095`;
+`accesskit_consumer-0.38.0/src/node.rs:1036`). `multiple` mode sets `multiselectable`
+on whatever role the list publishes. The pinned macOS adapter never reads it; AT-SPI
+and UIA do.
+
+Every published item row (realized, published without layout, or an unmounted
+placeholder) carries `selected: Some(bool)` from `Tree::list_selection`, which
+replaces any declared `accessibilityState.selected` on that row. Header and decoration
+rows get neither `selected` nor the selecting Click, and rows of a list without
+selection are unchanged. The adapter reports `isAccessibilitySelected` only for an
+item-like node whose `selected` is set and that is not disabled
+(`accesskit_macos-0.26.3/src/node.rs:1030`; `accesskit_consumer-0.38.0/src/node.rs:603`).
+`size_of_set` and `position_in_set` do not change. Rows stay `ListItem`, which macOS
+publishes as AXGroup (`node.rs:48`).
+
+Item rows advertise Click. `setAccessibilitySelected:` and `accessibilityPerformPick`
+both send Click, without data and only to a clickable, item-like, selectable node
+(`accesskit_macos-0.26.3/src/node.rs:1041`, `:1112`, gated at `:1251`), so native
+cannot tell "add" from "replace". A Click on a shown item row, or on a placeholder of
+an unmounted shown item row, acts as a plain click (`retained/a11y/actions.rs`,
+`plain_select`). If the row, or an ancestor up to the list, can take focus, focus
+moves as a pointer press would move it. Otherwise focus stays where it is, so an
+assistive Click never clears focus. Then `Tree::select_rows` selects that row alone,
+with the anchor and cursor on it, and `selection_change` (`sync: false`) is posted
+after any blur and focus events. A row that also has `press` gets its press after
+that, as a pointer release follows press-down. Selecting the row that is already the
+whole selection changes nothing and posts nothing. A placeholder Click names the row
+space of the frame that published it. Like a placeholder ScrollIntoView, it cannot
+detect a later commit that moved rows under that index. LS-3's pointer selection and
+this Click share one rule; whichever lands second should call the other's entry point.
+
+While the list View is the focus target and its cursor is a published, shown item row,
+that row is the snapshot's focus. The host's `active_descendant` names it instead of
+the list. The consumer resolves focus one level deep: the tree focus is GPUI's host,
+and the focus is the host's active descendant
+(`accesskit_consumer-0.38.0/src/tree.rs:544`; `node.rs:75`). So the active descendant
+must sit on the host, and setting it on the list would change nothing. When the cursor
+moves, the consumer raises focus-moved (consumer test
+`focus_moved_when_active_descendant_changes`, `tree.rs:3079`). A mounted cursor row
+outside the window is published anyway, as a row holding focus is, and the list's clip
+is waived (workaround 13). An unmounted cursor row of a windowed list is published as
+the focused placeholder only inside the window. Outside the window it is not published,
+and the list itself stays the focus. Focus anywhere else ends this.
+
+Cost: a list without `selection` pays one `Tree::list_selection` lookup per snapshot
+build. `RowSemantics` gains a `Copy` field, and nothing is allocated per row. A
+selectable list adds one logical-row lookup and one O(log ranges) membership test per
+published item row, per build. Nothing runs per frame. A selection-only commit is a
+live `NodeChange` with `selection()` set, and like every live change it sets
+`a11y_dirty` in `Renderer::apply`. A native change through `Tree::select_rows` changes
+neither the tree revision nor the layout, so it calls
+`Renderer::a11y_selection_changed`. Either way the next frame does exactly what any
+changed node costs: one fresh snapshot build (the published rows, never the row
+count). The first quiet frame after it builds the cached copy, and later quiet frames
+reuse it. Every caller of `Tree::select_rows` must call `a11y_selection_changed`.
+
+Probe (macOS 26, packaged release runner at this pin, a single-mode `List` of 30 rows,
+2026-11-14). It is the §13 key-window probe with an active descendant, run on a fresh
+launch before any activation change. The list read AXRole AXList, and AXRows returned
+the 10 published rows. AXFocused=true on the list returned success. AXSelected=true on
+"Row 3" returned success. AXSelectedRows and AXSelectedChildren then returned
+["Row 3"], that row read AXSelected true, and AXSelectedRowsChanged arrived. As §13
+predicts, nothing read AXFocused true before the key cycle: not the list, not the row.
+After Finder was made frontmost and the app frontmost again, "Row 3" read AXFocused
+true and AXFocusedUIElementChanged arrived for it. AXSelected=true on "Row 5", then
+AXPress on "Row 7", each moved the selection, AXFocused and AXFocusedUIElementChanged
+to that row, each with an AXSelectedRowsChanged. The application's AXFocusedUIElement
+stayed the AXWindow throughout, as §13 records. Active-descendant focus therefore
+works through the adapter once it knows the view is focused. The first-key-window
+caveat and the AXFocusedUIElement caveat are unchanged. VoiceOver speech was not
+checked.

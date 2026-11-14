@@ -156,6 +156,16 @@ impl Actions {
         }
     }
 
+    /// These actions with Click added where the node is an item row of a selectable
+    /// list (`selects`), which a Click selects as a plain click does. `VoiceOver`'s
+    /// select and pick send Click only to a clickable, selectable item.
+    pub(super) fn selects(self, selects: bool) -> Self {
+        Self {
+            click: self.click || selects,
+            ..self
+        }
+    }
+
     /// These actions on a node without layout (in a list row outside the realized
     /// window): no `ShowContextMenu`, which posts at a box painted in the latest frame
     /// and so would be advertised yet always refused. A constant-time flag change, so
@@ -217,11 +227,15 @@ impl Target {
         self.actions
             .listened()
             // Consume unsolicited activation/focus requests too: GPUI's unhandled
-            // Click fallback synthesizes pointer input at the placeholder's box.
+            // Click fallback synthesizes pointer input at the placeholder's box. A
+            // selectable placeholder already listens for Click.
             .chain(
                 [Action::Click, Action::Focus]
                     .into_iter()
-                    .filter(move |_| matches!(self.id, ActionTarget::Placeholder { .. })),
+                    .filter(move |&action| {
+                        matches!(self.id, ActionTarget::Placeholder { .. })
+                            && !(action == Action::Click && self.actions.click)
+                    }),
             )
             .map(move |action| (self.node, action, self.id))
     }
@@ -263,11 +277,16 @@ impl Renderer {
         let target = match target.into() {
             ActionTarget::Node(target) => target,
             ActionTarget::Placeholder { list, row } => {
-                if action != AccessibilityAction::ScrollIntoView
-                    || !self.in_focus_scope(tree, list)
+                if !self.in_focus_scope(tree, list)
                     || !self.revealable(tree, list)
                     || accessibility_hidden(tree, list)
                 {
+                    return false;
+                }
+                if action == AccessibilityAction::Click {
+                    return self.select_placeholder(tree, list, row);
+                }
+                if action != AccessibilityAction::ScrollIntoView {
                     return false;
                 }
                 if let Some((slot, pin)) = self.pinned_placeholder(list, row) {
@@ -280,7 +299,12 @@ impl Renderer {
         match action {
             AccessibilityAction::Blur => self.accessibility_blur(tree, target),
             AccessibilityAction::Click => {
-                self.actionable(tree, target) && self.accessibility_click(tree, target)
+                if !self.actionable(tree, target) {
+                    return false;
+                }
+                // A pointer selects on press-down and presses on release.
+                let selected = self.select_row(tree, target);
+                self.accessibility_click(tree, target) || selected
             }
             AccessibilityAction::Focus => {
                 let focusable =
@@ -415,6 +439,80 @@ impl Renderer {
         focus || press
     }
 
+    /// Click on actionable `target` when it is a shown item row of a selectable list:
+    /// a plain click on it. Returns whether focus, selection or an event changed.
+    fn select_row(&mut self, tree: &mut Tree, target: NodeId) -> bool {
+        let Some(list) = tree
+            .get(target)
+            .and_then(tansy_core::NodeRef::parent)
+            .map(tansy_core::NodeRef::id)
+            .filter(|&list| tree.list_selection(list).is_some())
+        else {
+            return false;
+        };
+        let Some(row) = self.list_row_index(list, target) else {
+            unreachable!("a selectable list indexes every direct row");
+        };
+        if !self.selectable_row(tree, list, LogicalRow(row)) {
+            return false;
+        }
+        self.plain_select(tree, list, target, row)
+    }
+
+    /// Click on unmounted logical `row` of `list`, which the caller found in focus
+    /// scope, shown and not accessibility-hidden: a plain click on a shown item row.
+    /// The request names the row space of the frame that published it; like a
+    /// placeholder's `ScrollIntoView`, it cannot tell whether a later commit moved
+    /// rows under that index.
+    fn select_placeholder(&mut self, tree: &mut Tree, list: NodeId, row: LogicalRow) -> bool {
+        let shown = self
+            .windowed_lists
+            .get(&list)
+            .is_some_and(|state| state.rows.row_info(row).is_ok_and(|info| info.visible));
+        tree.list_selection(list).is_some()
+            && shown
+            && self.selectable_row(tree, list, row)
+            && self.plain_select(tree, list, list, row.0)
+    }
+
+    /// Whether logical `row` of selectable `list` is an item row (headers and
+    /// decorations are never selected) inside the current row space.
+    fn selectable_row(&self, tree: &Tree, list: NodeId, row: LogicalRow) -> bool {
+        let inside = tree
+            .list_rows(list)
+            .is_some_and(|rows| row.0 < rows.count());
+        inside
+            && self
+                .list_indices
+                .get(&list)
+                .and_then(|index| index.sticky.as_ref())
+                .is_none_or(|sticky| sticky.index.kind(row) == tansy_core::ListRowKind::Item)
+    }
+
+    /// The plain click on logical `row` of selectable `list` hit at `hit` (the row,
+    /// or the list for an unmounted row): focus moves as a pointer press moves it,
+    /// but only when the hit or an ancestor up to the list can take focus, so an
+    /// assistive Click never clears focus; then the row alone is selected, with the
+    /// anchor and cursor on it, and `selection_change` (`sync: false`) is posted
+    /// after any focus events. This is the native selection entry point a Click
+    /// shares with pointer selection: one `Tree::select_rows` and one snapshot.
+    fn plain_select(&mut self, tree: &mut Tree, list: NodeId, hit: NodeId, row: u32) -> bool {
+        let previous = self.focus.target;
+        let focusable = std::iter::successors(tree.get(hit), |node| {
+            (node.id() != list).then(|| node.parent()).flatten()
+        })
+        .any(|node| self.eligible(tree, node.id()));
+        if focusable {
+            self.pointer_focus(tree, Some(hit));
+        }
+        let range = tansy_core::SelectionRange {
+            start: row,
+            count: 1,
+        };
+        let selected = self.replace_selection(tree, list, vec![range], Some(row), Some(row));
+        selected || self.focus.target != previous
+    }
+
     /// Keyboard-visible focus on `target`, revealed in the next layout, exactly as
     /// Tab moves it.
     fn focus_and_reveal(&mut self, tree: &Tree, target: NodeId) {
@@ -522,6 +620,42 @@ mod tests {
                 Action::Click,
                 Action::Focus
             ]
+        );
+    }
+
+    #[test]
+    fn a_selectable_placeholder_advertises_click_and_listens_for_it_once() {
+        let actions = Actions::of(false, None, false, true).selects(true);
+        let mut node = Node::new(accesskit::Role::ListItem);
+        actions.advertise(&mut node);
+        assert!(node.supports_action(Action::Click));
+        assert!(!node.supports_action(Action::Focus));
+        let target = Target {
+            node: accesskit::NodeId(123),
+            id: ActionTarget::Placeholder {
+                list: fixtures::id(65_536),
+                row: LogicalRow(10),
+            },
+            actions,
+        };
+        let listened: Vec<_> = target.listeners().map(|(_, action, _)| action).collect();
+        assert_eq!(
+            listened,
+            [
+                Action::Click,
+                Action::ScrollIntoView,
+                Action::Blur,
+                Action::Focus
+            ]
+        );
+        // A row that already serves Click gains nothing.
+        let press = Props {
+            press: true,
+            ..Props::default()
+        };
+        assert_eq!(
+            Actions::of(false, Some(&press), false, true).selects(true),
+            Actions::of(false, Some(&press), false, true)
         );
     }
 

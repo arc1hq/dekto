@@ -222,6 +222,16 @@ impl Renderer {
     pub(super) fn a11y_values_changed(&mut self) {
         self.a11y_cache.stale_values = true;
     }
+
+    /// Records a native list selection change for the accessibility snapshot. Call it
+    /// on every change the renderer makes through `Tree::select_rows`: such a change
+    /// moves neither the tree revision nor the layout, yet changes published
+    /// `selected` states and, while the list is focused, the active descendant. The
+    /// next frame rebuilds the snapshot once, as a committed change does; quiet frames
+    /// after it reuse the cache.
+    pub(super) fn a11y_selection_changed(&mut self) {
+        self.a11y_dirty = true;
+    }
 }
 
 #[cfg(test)]
@@ -497,7 +507,7 @@ impl Snapshot {
         if declaration.is_some_and(|declaration| declaration.hidden) {
             return;
         }
-        let focused_row = lists::focused_row(focused_rows, state.id);
+        let (selection, focused_row) = lists::list_focus(tree, renderer, slot, list, focused_rows);
         let rows = list.then(|| lists::published_rows(tree, renderer, slot, focused_row));
         let clips = state.clips
             && !rows
@@ -517,18 +527,18 @@ impl Snapshot {
             if clips {
                 node.set_clips_children();
             }
-            if let Some(rows) = &rows {
-                node.set_size_of_set(rows.visible);
-            }
-            if let Some(position) = row.and_then(|row| row.position) {
-                node.set_position_in_set(position);
-            }
-            let (actions, slider) = realized_actions(&mut node, core, state, scrolled);
+            lists::set_semantics(&mut node, rows.as_ref(), properties, row);
+            let selects = row.is_some_and(|row| row.selection.is_some());
+            let (actions, slider) = realized_actions(&mut node, core, state, scrolled, selects);
             let index = self.append(state.id, node, actions, parent);
             if slider {
                 self.sliders.push(index);
             }
-            if renderer.focus.target == Some(state.id) {
+            // The list is queued before its rows, so a focused list's cursor row
+            // replaces it as the focus.
+            if renderer.focus.target == Some(state.id)
+                || row.is_some_and(lists::RowSemantics::active)
+            {
                 self.focus = Some(index);
             }
             Some(index)
@@ -546,6 +556,7 @@ impl Snapshot {
                 child_origin,
                 ancestor_clip,
                 clip,
+                selection,
                 scale,
                 pending,
             );
@@ -787,19 +798,22 @@ impl Snapshot {
 }
 
 /// Advertises on `node` the actions realized `core` serves, adding a Slider's numeric
-/// semantics. Returns the actions and whether `core` is a Slider.
+/// semantics and a selecting Click on an item row of a selectable list (`selects`).
+/// Returns the actions and whether `core` is a Slider.
 fn realized_actions(
     node: &mut Node,
     core: tansy_core::NodeRef<'_>,
     state: &super::NodeState,
     scrolled: bool,
+    selects: bool,
 ) -> (actions::Actions, bool) {
     let actions = actions::Actions::of(
         matches!(state.content, Content::Input(_)),
         props(core),
         super::focus::can_focus(core),
         scrolled,
-    );
+    )
+    .selects(selects);
     shared_semantics(node, core, actions)
 }
 
@@ -869,8 +883,10 @@ fn slider_semantics(node: &mut Node, slider: &tansy_core::SliderProps) {
 /// The role a realized node publishes, before a declared `none` drops it: a declared
 /// role wins (a declared `textbox` on a multiline input publishes as one); otherwise a
 /// modal layer is a `Dialog`, a `"menu"` popover a `Menu`, a `"tab"` popover a
-/// `Dialog` (published without the modal flag), a list a `List`, a list row a
-/// `ListItem`, a multiline input its own role, and anything else takes its implicit role.
+/// `Dialog` (published without the modal flag), a list that declares `selection` a
+/// `ListBox` (macOS `AXList`, whose rows and selected rows the adapter answers) and
+/// any other list a `List`, a list row a `ListItem`, a multiline input its own role,
+/// and anything else takes its implicit role.
 fn semantic_role(
     core: tansy_core::NodeRef<'_>,
     properties: Option<&Props>,
@@ -894,7 +910,7 @@ fn semantic_role(
         }
         Some(declared) => declared_role(declared),
         None if layer.is_some() => layer,
-        None if list => Some(Role::List),
+        None if list => Some(lists::list_role(properties)),
         None if row => Some(Role::ListItem),
         None if is_multiline_input(core) => Some(Role::MultilineTextInput),
         None => implicit_role(Shape::of_node(core), properties, declaration, clips),
@@ -1233,6 +1249,10 @@ mod popovers;
 #[cfg(test)]
 #[path = "../tests/sticky_a11y.rs"]
 mod sticky_a11y;
+
+#[cfg(test)]
+#[path = "../tests/list_selection_a11y.rs"]
+mod list_selection_a11y;
 
 pub(crate) use actions::{AccessibilityAction, ActionTarget, Target};
 
