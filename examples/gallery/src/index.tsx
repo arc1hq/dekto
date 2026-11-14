@@ -3195,8 +3195,7 @@ function SelectionSection(): ReactNode {
           windowed
           itemExtent={48}
           selectionMode="multiple"
-          // Starting empty avoids indexing 100,000 keys before the first interaction.
-          defaultSelection={[]}
+          defaultSelection={["0"]}
           onSelectionChange={(selection) => {
             setMailStatus(
               `Selected: ${selection.size} · anchor: ${selection.anchor ?? "none"} · cursor: ${selection.cursor ?? "none"}`,

@@ -3,14 +3,17 @@ import { type ListRowMetadata, MAX_SELECTION_RANGES } from "./protocol.js";
 
 /**
  * A native selection snapshot as a read-only value. It holds the snapshot's ranges
- * and reads keys from the list's data on demand: building one, `size` and `has` never
- * create a key per selected row, so Cmd+A over 100k rows allocates no 100k strings.
+ * and reads keys from the list's data on demand: building one and reading `size`
+ * create no keys, so Cmd+A over 100k rows allocates no 100k strings.
  * Header, footer and separator rows of a SectionList are never selected.
  */
 export interface ListSelection {
   /** The number of selected item rows. */
   readonly size: number;
-  /** Whether the item with this key is selected; O(log ranges) after a key index. */
+  /**
+   * Whether the item with this key is selected. The first call builds an O(rows)
+   * key index, shared once per data version; later calls take O(log ranges).
+   */
   has(key: string): boolean;
   /** The selected keys in row order, read lazily. */
   keys(): IterableIterator<string>;
@@ -20,15 +23,16 @@ export interface ListSelection {
   readonly cursor: string | null;
 }
 
-/** A lazily built key-to-row map, shared by every row space of one data snapshot. */
+/** Lookup index and weak array-resolution cache shared by one data snapshot. */
 export interface KeyIndex {
   rows?: Map<string, number>;
+  selections?: WeakMap<readonly string[], DesiredSelection>;
 }
 
 /**
  * One committed data version of a selectable list: its logical rows, which of them
  * are items, and their selection keys. The key index is built at most once, on the
- * first key lookup.
+ * first `ListSelection.has` lookup.
  */
 export class RowSpace {
   readonly count: number;
@@ -97,6 +101,50 @@ export class RowSpace {
       this.index.rows = rows;
     }
     return rows.get(key);
+  }
+
+  /** Resolves only requested keys in O(rows + keys) time and O(keys) memory. */
+  findKeys(keys: Iterable<string>): Map<string, number> {
+    const pending = new Set(keys);
+    const found = new Map<string, number>();
+    if (pending.size === 0) return found;
+    for (const row of this.items(0, this.count)) {
+      const key = this.keyAt(row);
+      if (pending.delete(key)) found.set(key, row);
+      if (pending.size === 0) break;
+    }
+    return found;
+  }
+
+  /**
+   * Caches covering rows and the last requested row by immutable array identity
+   * within this data snapshot. The scan's temporary key storage is not retained.
+   */
+  resolveKeys(keys: readonly string[]): DesiredSelection {
+    this.index.selections ??= new WeakMap();
+    const cache = this.index.selections;
+    const cached = cache.get(keys);
+    if (cached !== undefined) return cached;
+    const found = this.findKeys(keys);
+    const rows: number[] = [];
+    let last: number | null = null;
+    for (const key of keys) {
+      const row = found.get(key);
+      if (row === undefined) {
+        if (process.env.NODE_ENV !== "production")
+          throw new TypeError(`List selection names an unknown key: ${key}`);
+        continue;
+      }
+      rows.push(row);
+      last = row;
+    }
+    const resolved = {
+      ranges: this.coverRows(rows),
+      anchor: last,
+      cursor: last,
+    };
+    cache.set(keys, resolved);
+    return resolved;
   }
 
   /** The item rows of [start, end) in order, skipping non-item rows by position. */
@@ -286,19 +334,9 @@ export function resolveSelection(
       cursor: value.cursorRow,
     };
   else if (isKeyArray(value)) {
-    const rows: number[] = [];
-    let last: number | null = null;
-    for (const key of value) {
-      const row = space.rowOf(key);
-      if (row === undefined) {
-        if (process.env.NODE_ENV !== "production")
-          throw new TypeError(`List selection names an unknown key: ${key}`);
-        continue;
-      }
-      rows.push(row);
-      last = row;
-    }
-    const ranges = space.coverRows(rows);
+    const resolved = space.resolveKeys(value);
+    const { ranges } = resolved;
+    const last = resolved.cursor;
     const keep = mirror.cursor !== null && inRanges(ranges, mirror.cursor);
     desired = {
       ranges,
@@ -306,17 +344,24 @@ export function resolveSelection(
       cursor: keep ? mirror.cursor : last,
     };
   } else {
+    const keys = [...value.keys()];
+    const { anchor, cursor } = value;
+    const found = space.findKeys([
+      ...keys,
+      ...(anchor === null ? [] : [anchor]),
+      ...(cursor === null ? [] : [cursor]),
+    ]);
     const rows: number[] = [];
-    for (const key of value.keys()) {
-      const row = space.rowOf(key);
+    for (const key of keys) {
+      const row = found.get(key);
       if (row !== undefined) rows.push(row);
     }
     const rowOf = (key: string | null) =>
-      key === null ? null : (space.rowOf(key) ?? null);
+      key === null ? null : (found.get(key) ?? null);
     desired = {
       ranges: space.coverRows(rows),
-      anchor: rowOf(value.anchor),
-      cursor: rowOf(value.cursor),
+      anchor: rowOf(anchor),
+      cursor: rowOf(cursor),
     };
   }
   const first = desired.ranges[0];

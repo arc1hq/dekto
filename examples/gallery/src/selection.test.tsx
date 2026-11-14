@@ -167,8 +167,17 @@ test("Selection card declares a controlled section sidebar and 100k windowed unc
     mounted: [{ start: 0, count: 10 }],
   });
   expect(
-    opsOf(first, "set_list_selection").find((op) => op.id === mail),
-  ).toBeUndefined();
+    opsOf(first, "set_list_selection").filter((op) => op.id === mail),
+  ).toEqual([
+    {
+      op: "set_list_selection",
+      id: mail,
+      expected_revision: 0,
+      ranges: [{ start: 0, count: 1 }],
+      anchor: 0,
+      cursor: 0,
+    },
+  ]);
   expect(
     opsOf(first, "set_list_selection").find((op) => op.id === folders),
   ).toMatchObject({ ranges: [{ start: 1, count: 1 }] });

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { createContext, runInContext, runInNewContext } from "node:vm";
@@ -9,6 +10,7 @@ import { List } from "./list.js";
 import { remapRanges, remapRow } from "./list-diff.js";
 import {
   type ListSelection,
+  RangeSelection,
   RowSpace,
   resolveSelection,
 } from "./list-selection.js";
@@ -869,14 +871,14 @@ test("golden: list-selection", () => {
   expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 });
 
-test("a controlled key array indexes keys once per data version, not per render", () => {
+test("a controlled key array scans once per identity and data version, not per render", () => {
   const runtime = realm();
   const data = Array.from({ length: 10_000 }, (_, index) => `row-${index}`);
   const props = {
     data,
     windowed: true,
     selectionMode: "multiple",
-    selection: ["row-5"],
+    selection: ["row-9999"],
   };
   runtime.render("list", props);
   runtime.keyCalls = 0;
@@ -943,4 +945,176 @@ test("the mirror adopts native aggregate-pressure extension at equal revision", 
     "x*",
   ]);
   expect(callbacks).toHaveLength(1);
+});
+
+test("one default key on 100k rows retains less than 1 MiB and builds no index", async () => {
+  const runtime = realm();
+  runtime.render("list", {
+    data: Array.from({ length: 100_000 }, (_, index) => `row-${index}`),
+    windowed: true,
+    selectionMode: "multiple",
+    defaultSelection: ["row-0"],
+  });
+  expect(runtime.caught).toEqual([]);
+  expect(runtime.keyCalls).toBeLessThan(100);
+  expect(opsOf(runtime.batches[0], "set_list_selection")[0]).toMatchObject({
+    expected_revision: 0,
+    ranges: [{ start: 0, count: 1 }],
+  });
+  // Isolate the allocator probe so collection of earlier test realms cannot mask
+  // an index allocation with a negative heap delta.
+  const probe = await build({
+    stdin: {
+      contents: `import {RowSpace, resolveSelection} from './list-selection.ts';
+        const index = {};
+        let reads = 0;
+        const space = new RowSpace(100000, undefined, row => { reads++; return 'row-' + row; }, index);
+        const none = {ranges: [], anchor: null, cursor: null};
+        globalThis.gc();
+        const before = process.memoryUsage().heapUsed;
+        const resolved = resolveSelection(['row-0'], space, {}, 1, none, 'multiple');
+        globalThis.gc();
+        console.log(JSON.stringify({growth: process.memoryUsage().heapUsed - before,
+          indexed: index.rows !== undefined, reads, resolved, count: space.count}));`,
+      resolveDir: new URL(".", import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    platform: "node",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const code = probe.outputFiles[0]?.text;
+  if (code === undefined) throw new Error("Missing heap probe bundle");
+  const result = JSON.parse(
+    execFileSync(process.execPath, ["--expose-gc", "--eval", code], {
+      encoding: "utf8",
+    }),
+  ) as {
+    growth: number;
+    indexed: boolean;
+    reads: number;
+  };
+  console.info(
+    `One-key 100k resolution retained heap growth: ${result.growth} bytes`,
+  );
+  expect(result.indexed).toBe(false);
+  expect(result.reads).toBe(1);
+  expect(result.growth).toBeLessThan(1024 * 1024);
+});
+
+test("array resolution scans once, stops early and leaves the full index for has", () => {
+  let reads = 0;
+  const index = {};
+  const keyAt = (row: number) => {
+    reads++;
+    return `k${row}`;
+  };
+  const space = new RowSpace(100_000, undefined, keyAt, index);
+  const none = { ranges: [], anchor: null, cursor: null };
+  const keys = ["k9", "k1", "k9", "k3"];
+  expect(resolveSelection(keys, space, {}, 1, none, "multiple")).toEqual({
+    ranges: [
+      { start: 1, count: 1 },
+      { start: 3, count: 1 },
+      { start: 9, count: 1 },
+    ],
+    anchor: 3,
+    cursor: 3,
+  });
+  expect(reads).toBe(10);
+  const rerender = new RowSpace(100_000, undefined, keyAt, index);
+  expect(
+    resolveSelection(
+      keys,
+      rerender,
+      {},
+      1,
+      { ...none, anchor: 9, cursor: 1 },
+      "multiple",
+    ).cursor,
+  ).toBe(1);
+  expect(reads).toBe(10);
+  expect(index).not.toHaveProperty("rows");
+  resolveSelection([...keys], rerender, {}, 1, none, "multiple");
+  expect(reads).toBe(20);
+  const snapshot = new RangeSelection(
+    {},
+    space,
+    1,
+    [{ start: 1, count: 1 }],
+    1,
+    1,
+  );
+  expect(snapshot.has("k1")).toBe(true);
+  expect(reads).toBe(100_020);
+  expect(snapshot.has("missing")).toBe(false);
+  expect(reads).toBe(100_020);
+});
+
+for (const kind of ["list", "sections"] as const) {
+  test(`${kind} emits and patches its list-level accessibilityLabel`, () => {
+    const runtime = realm();
+    const props = kind === "list" ? { data: ["a"] } : { sections };
+    runtime.render(kind, { ...props, accessibilityLabel: "Mail" });
+    expect(opsOf(runtime.batches[0], "create")[0]).toMatchObject({
+      id: LIST,
+      kind: { view: { accessibility: { label: "Mail" } } },
+    });
+    runtime.render(kind, { ...props, accessibilityLabel: "Inbox" });
+    expect(opsOf(runtime.batches.at(-1), "patch")).toContainEqual({
+      op: "patch",
+      id: LIST,
+      props: { accessibility: { set: { label: "Inbox" } } },
+    });
+    runtime.render(kind, props);
+    expect(opsOf(runtime.batches.at(-1), "patch")).toContainEqual({
+      op: "patch",
+      id: LIST,
+      props: { accessibility: "reset" },
+    });
+  });
+}
+
+test("older snapshots resolve remaining keys without building a full index", () => {
+  const owner = {};
+  const old = new RowSpace(
+    3,
+    undefined,
+    (row) => ["deleted", "b", "c"][row] ?? "",
+  );
+  const snapshot = new RangeSelection(
+    owner,
+    old,
+    1,
+    [{ start: 0, count: 2 }],
+    0,
+    1,
+  );
+  const index = {};
+  let reads = 0;
+  const current = new RowSpace(
+    100_000,
+    undefined,
+    (row) => {
+      reads++;
+      return row === 0 ? "b" : `other-${row}`;
+    },
+    index,
+  );
+  expect(
+    resolveSelection(
+      snapshot,
+      current,
+      owner,
+      2,
+      { ranges: [], anchor: null, cursor: null },
+      "multiple",
+    ),
+  ).toEqual({
+    ranges: [{ start: 0, count: 1 }],
+    anchor: null,
+    cursor: 0,
+  });
+  expect(reads).toBe(100_000);
+  expect(index).not.toHaveProperty("rows");
 });

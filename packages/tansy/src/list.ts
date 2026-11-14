@@ -125,6 +125,8 @@ interface ListCommonProps<T>
   horizontal?: boolean;
   /** Extra layout distance on either side, in points; defaults to one viewport. */
   overscan?: number;
+  /** Accessible name of the native list container. */
+  accessibilityLabel?: string;
   /** Style of the native list container. */
   style?: StyleInput<ViewStyle>;
   /** Hides the list and its descendants without unmounting them. */
@@ -418,6 +420,7 @@ function renderList<T>(
             },
           }
         : {}),
+      accessibilityLabel: props.accessibilityLabel,
       scroll: "none",
       style: props.style,
       hidden: props.hidden,
@@ -492,7 +495,8 @@ const renewSelection = (_: object) => ({});
 
 // List builds a new row source each render around the same data array, so the key
 // index lives with the snapshot: keys are a stable function of the data, and a
-// controlled key array costs one O(rows) index per data version, not per render.
+// controlled key array resolves once per array identity and data version. Only
+// ListSelection.has builds the full key index.
 const keyIndexes = new WeakMap<object, KeyIndex>();
 
 function keyIndexOf(snapshot: unknown): KeyIndex {

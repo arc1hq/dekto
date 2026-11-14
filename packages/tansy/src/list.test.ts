@@ -58,6 +58,7 @@ test("List wraps every result in a keyed host View and carries viewport props", 
     horizontal: true,
     overscan: 24,
     hidden: true,
+    accessibilityLabel: "Inbox",
     style: { gap: 2 },
     renderItem(info) {
       calls.push(info);
@@ -69,6 +70,7 @@ test("List wraps every result in a keyed host View and carries viewport props", 
       list: unknown;
       scroll: string;
       hidden: boolean;
+      accessibilityLabel: string;
       style: unknown;
       children: ReactNode;
     }>(element)
@@ -82,6 +84,7 @@ test("List wraps every result in a keyed host View and carries viewport props", 
   });
   expect(element.props.scroll).toBe("none");
   expect(element.props.hidden).toBe(true);
+  expect(element.props.accessibilityLabel).toBe("Inbox");
   expect(element.props.style).toEqual({ gap: 2 });
   const rows = Children.toArray(element.props.children);
   expect(rows).toHaveLength(2);
@@ -110,7 +113,8 @@ test("production List bundles omit duplicate key checks", async () => {
     minify: true,
   });
   expect(result.outputFiles[0]?.text).not.toContain("duplicate key");
-  expect(result.outputFiles[0]?.text).not.toContain("new Set");
+  // Selection resolution needs a Set in production; only diagnostics are dev-only.
+  expect(result.outputFiles[0]?.text).not.toContain("unknown key");
 });
 
 test("List accepts a measured sizing hint and emits the exclusive wire shape", () => {
