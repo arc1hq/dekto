@@ -720,7 +720,7 @@ fn a_drag_dims_its_source_and_marks_the_gap() -> TestResult {
             .find(|(bounds, _)| *bounds == source)
             .and_then(|(_, fill)| *fill)
     };
-    // The selection hue (`text::selection_color`), opaque.
+    // The active selection colour (the fallback palette in tests), opaque.
     let accent = gpui::hsla(0.58, 0.9, 0.55, 1.0);
     let lines = |quads: &[(Bounds<Pixels>, Option<Hsla>)], accent: Hsla| {
         quads

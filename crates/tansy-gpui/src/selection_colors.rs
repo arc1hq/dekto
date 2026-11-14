@@ -1,0 +1,180 @@
+//! The system's text selection colours. They are resolved from the platform only when a
+//! surface installs, when its window's effective appearance changes and when the window
+//! becomes active (accent and contrast settings change while another app is in front),
+//! never from a render, layout or paint path. The renderer keeps the result as two
+//! plain colours that paint reads.
+
+use crate::application::Surface;
+use gpui::{App, Context, Hsla, Window};
+use std::rc::Rc;
+
+/// The selection background for each emphasis, resolved for one window's appearance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SelectionColors {
+    /// Behind a selection in the control that takes keys in the active window.
+    pub(crate) active: Hsla,
+    /// Behind a selection whose control or window does not take keys.
+    pub(crate) inactive: Hsla,
+}
+
+/// The translucent blue drawn without a system colour: on platforms other than macOS,
+/// in GPUI's test window, which has no `AppKit` view, and for a colour that failed to
+/// convert.
+const FALLBACK: Hsla = Hsla {
+    h: 0.58,
+    s: 0.9,
+    l: 0.55,
+    a: 0.35,
+};
+
+impl SelectionColors {
+    /// Both emphases drawn with the fallback blue.
+    pub(crate) const FALLBACK: Self = Self {
+        active: FALLBACK,
+        inactive: FALLBACK,
+    };
+
+    /// Falls back each member alone, so one failed conversion never keeps a stale or
+    /// substituted value for the other.
+    fn resolved(active: Option<Hsla>, inactive: Option<Hsla>) -> Self {
+        Self {
+            active: active.unwrap_or(FALLBACK),
+            inactive: inactive.unwrap_or(FALLBACK),
+        }
+    }
+}
+
+/// An sRGB colour from platform components, alpha preserved. `None` when a component is
+/// not finite; finite components outside `[0, 1]` (extended-range colours) are clamped.
+fn srgb(red: f64, green: f64, blue: f64, alpha: f64) -> Option<Hsla> {
+    // Clamped to [0, 1] first, where f32 loses only precision below what a display shows.
+    #[allow(clippy::cast_possible_truncation)]
+    let channel = |value: f64| value.is_finite().then(|| value.clamp(0.0, 1.0) as f32);
+    Some(
+        gpui::Rgba {
+            r: channel(red)?,
+            g: channel(green)?,
+            b: channel(blue)?,
+            a: channel(alpha)?,
+        }
+        .into(),
+    )
+}
+
+/// Resolves a window's selection colours. Called only outside render, layout and paint.
+pub(crate) type Reader = Rc<dyn Fn(&Window) -> SelectionColors>;
+
+/// The reader a new surface resolves with: the platform's, or a test's replacement.
+pub(crate) fn reader(cx: &App) -> Reader {
+    #[cfg(test)]
+    if let Some(TestReader(reader)) = cx.try_global::<TestReader>() {
+        return reader.clone();
+    }
+    #[cfg(not(test))]
+    let _ = cx;
+    Rc::new(platform)
+}
+
+/// Replaces the platform reader for every surface created while it is set.
+#[cfg(test)]
+pub(crate) struct TestReader(pub(crate) Reader);
+
+#[cfg(test)]
+impl gpui::Global for TestReader {}
+
+#[cfg(target_os = "macos")]
+use native::read as platform;
+
+#[cfg(not(target_os = "macos"))]
+fn platform(_: &Window) -> SelectionColors {
+    SelectionColors::FALLBACK
+}
+
+#[cfg(target_os = "macos")]
+mod native {
+    use super::{SelectionColors, srgb};
+    use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
+    use std::cell::Cell;
+
+    /// Resolves both dynamic colours under the window's effective appearance, which
+    /// carries light or dark, Increase Contrast and the accent colour. A dynamic
+    /// colour is converted inside that scope: outside it, it resolves for whatever
+    /// appearance is current instead.
+    pub(super) fn read(window: &gpui::Window) -> SelectionColors {
+        let Some(native) = crate::appkit::native_window(window) else {
+            return SelectionColors::FALLBACK;
+        };
+        let resolved = Cell::new(None);
+        let block = block2::StackBlock::new(|| {
+            let space = NSColorSpace::sRGBColorSpace();
+            let convert = |color: &NSColor| {
+                let rgb = color.colorUsingColorSpace(&space)?;
+                srgb(
+                    rgb.redComponent(),
+                    rgb.greenComponent(),
+                    rgb.blueComponent(),
+                    rgb.alphaComponent(),
+                )
+            };
+            resolved.set(Some(SelectionColors::resolved(
+                convert(&NSColor::selectedTextBackgroundColor()),
+                convert(&NSColor::unemphasizedSelectedTextBackgroundColor()),
+            )));
+        });
+        native
+            .window
+            .effectiveAppearance()
+            .performAsCurrentDrawingAppearance(&block);
+        // AppKit runs the block before returning; the fallback covers a platform
+        // that did not, rather than trusting it.
+        resolved.get().unwrap_or(SelectionColors::FALLBACK)
+    }
+}
+
+/// What a surface keeps to re-resolve its colours, until its window closes.
+pub(crate) struct Controller {
+    reader: Reader,
+    _subscriptions: [gpui::Subscription; 2],
+}
+
+impl Surface {
+    /// Resolves the colours before the first frame and re-resolves them on every
+    /// appearance change of `window`, independently of environment delivery.
+    pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = reader(cx);
+        self.renderer.set_selection_colors(read(window));
+        let appearance = cx.observe_window_appearance(window, |surface, window, cx| {
+            surface.refresh_selection_colors(window, cx);
+        });
+        let surface = cx.weak_entity();
+        let id = window.window_handle().window_id();
+        let closed = cx.on_window_closed(move |cx, closed| {
+            // Fires for every window; only this surface's own close ends its colours.
+            if closed == id {
+                let _ = surface.update(cx, |surface, _| surface.selection_colors = None);
+            }
+        });
+        self.selection_colors = Some(Controller {
+            reader: read,
+            _subscriptions: [appearance, closed],
+        });
+    }
+
+    /// Re-resolves the colours and redraws only when they changed. Nothing to do once
+    /// the window has closed.
+    pub(crate) fn refresh_selection_colors(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(controller) = &self.selection_colors else {
+            return;
+        };
+        if self
+            .renderer
+            .set_selection_colors((controller.reader)(window))
+        {
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/selection_colors.rs"]
+mod tests;

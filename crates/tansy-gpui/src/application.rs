@@ -22,6 +22,8 @@ pub(crate) struct Surface {
     pub(crate) linking_adapter: Option<crate::linking::TestAdapter>,
     pub(crate) clipboard: crate::clipboard::Controller,
     pub(crate) environment: Option<environment::Controller>,
+    /// Re-resolves the system selection colours until the window closes.
+    pub(crate) selection_colors: Option<crate::selection_colors::Controller>,
     #[cfg(test)]
     pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
     #[cfg(test)]
@@ -116,10 +118,13 @@ impl Surface {
         window.focus(&focus_handle, cx);
         let activation_subscription =
             cx.observe_window_activation(window, |surface, window, cx| {
-                if window.is_window_active()
-                    && let Some(motion) = &surface.motion
-                {
-                    motion.refresh(cx);
+                if window.is_window_active() {
+                    if let Some(motion) = &surface.motion {
+                        motion.refresh(cx);
+                    }
+                    // Accent and contrast change in System Settings, while another
+                    // app is active.
+                    surface.refresh_selection_colors(window, cx);
                 }
                 if !window.is_window_active() {
                     surface.renderer.hide_tooltip(false);
@@ -136,11 +141,12 @@ impl Surface {
             root,
             event: event.clone(),
         });
-        Self {
+        let mut surface = Self {
             #[cfg(test)]
             linking_adapter: None,
             clipboard: crate::clipboard::Controller::default(),
             environment: None,
+            selection_colors: None,
             #[cfg(test)]
             controlled_images: None,
             #[cfg(test)]
@@ -178,7 +184,9 @@ impl Surface {
             #[cfg(test)]
             modal_timer_starts: 0,
             modal_timer_deadline: None,
-        }
+        };
+        surface.install_selection_colors(window, cx);
+        surface
     }
 
     pub(crate) fn follow_motion(
@@ -1116,6 +1124,10 @@ impl Surface {
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renderer.consume_input_damage(&mut self.tree, window);
+        // A GPUI read, no platform call: selections show their active colour only
+        // while the surface holds GPUI focus.
+        self.renderer
+            .set_surface_focused(self.focus_handle.is_focused(window));
         let key_down_surface = cx.entity().downgrade();
         let key_up_surface = key_down_surface.clone();
         let drop_surface = key_down_surface.clone();

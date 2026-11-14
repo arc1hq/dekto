@@ -204,3 +204,5 @@ mod file_drag;
 
 mod reorder;
 mod reorder_autoscroll;
+
+mod selection_emphasis;

@@ -52,12 +52,12 @@ mod tooltip;
 mod tests;
 
 pub(crate) use element::SurfaceElement;
-#[cfg(test)]
-pub(crate) use input::PaintedInput;
 pub(crate) use input::{KeyAction, key_action, multiline_key_action};
+#[cfg(test)]
+pub(crate) use input::{PaintedInput, PaintedMultiline};
 
 use crate::overlay::{self, Activity};
-use gpui::{Bounds, Pixels, Point, Window};
+use gpui::{Bounds, Hsla, Pixels, Point, Window};
 use interaction::Interaction;
 use layout::{LayoutTree, TextLeaf};
 use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
@@ -376,6 +376,7 @@ pub(crate) struct Renderer {
     interaction: Interaction,
     tooltip: Option<Box<interaction::Tooltip>>,
     text_selection: Option<Box<selection::TextSelection>>,
+    selection_look: SelectionLook,
     /// The file drag from another app over this window, while one is.
     file_drag: Option<drag::FileDrag>,
     /// The reorder press or drag in a list, while one is.
@@ -406,6 +407,16 @@ pub(crate) struct Renderer {
     continuation_frame: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     measurement_work: list::MeasurementCounters,
+}
+
+/// What selection fills read each frame.
+#[derive(Clone, Copy)]
+struct SelectionLook {
+    /// The system selection colours, replaced only outside render, layout and paint.
+    colors: crate::selection_colors::SelectionColors,
+    /// Whether the surface holds GPUI focus, recorded at render; selections show their
+    /// active colour only while it does.
+    surface_focused: bool,
 }
 
 impl Renderer {
@@ -446,6 +457,10 @@ impl Renderer {
             interaction: Interaction::default(),
             tooltip: None,
             text_selection: None,
+            selection_look: SelectionLook {
+                colors: crate::selection_colors::SelectionColors::FALLBACK,
+                surface_focused: true,
+            },
             file_drag: None,
             reorder: None,
             tooltip_clock: None,
@@ -478,6 +493,42 @@ impl Renderer {
         renderer.finish(tree, pending, &[]);
         renderer.settle_modal_focus(tree);
         renderer
+    }
+
+    /// Replaces the selection colours. True when they changed, so a frame must redraw;
+    /// layout and shaping are unaffected.
+    pub(crate) fn set_selection_colors(
+        &mut self,
+        colors: crate::selection_colors::SelectionColors,
+    ) -> bool {
+        let changed = self.selection_look.colors != colors;
+        self.selection_look.colors = colors;
+        changed
+    }
+
+    /// Records whether the surface holds GPUI focus, for the frames that follow.
+    pub(crate) fn set_surface_focused(&mut self, focused: bool) {
+        self.selection_look.surface_focused = focused;
+    }
+
+    /// The input whose selection shows the active colour: the focus target, while the
+    /// window is active and the surface holds GPUI focus. Its caret does not depend on
+    /// GPUI focus.
+    fn emphasized_input(&self) -> Option<NodeId> {
+        self.focus
+            .target
+            .filter(|_| !self.focus.inactive && self.selection_look.surface_focused)
+    }
+
+    /// The colour behind selectable Text's selection: active only while it is the
+    /// surface's key responder, which a retained focus target takes from it.
+    fn text_selection_color(&self) -> Hsla {
+        let look = self.selection_look;
+        if !self.focus.inactive && look.surface_focused && self.focus.target.is_none() {
+            look.colors.active
+        } else {
+            look.colors.inactive
+        }
     }
 
     /// Root-only declarations bound this scan to root children once per relevant commit.

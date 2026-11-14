@@ -364,6 +364,7 @@ impl Renderer {
         if self.reorder.is_some() {
             self.refresh_reorder_frame(tree, fill, bounds, window, &text);
         }
+        let color = self.text_selection_color();
         let Self {
             nodes,
             paint,
@@ -376,6 +377,7 @@ impl Renderer {
             Some(Selected {
                 slot: nodes.slot(selection.owner)?,
                 selection,
+                color,
             })
         });
         emit(
@@ -461,6 +463,7 @@ impl Renderer {
         } else {
             None
         };
+        let emphasized = self.emphasized_input();
         let Self {
             nodes,
             layout,
@@ -472,6 +475,7 @@ impl Renderer {
             focus,
             animation,
             list_indices,
+            selection_look,
             ..
         } = self;
         animation.begin_recording();
@@ -508,6 +512,8 @@ impl Renderer {
                 tree,
                 focused: focus.target.filter(|_| !focus.inactive),
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
+                emphasized,
+                selection_colors: selection_look.colors,
                 frame: *frame,
                 scale,
                 reorder_line: reorder.and_then(|reorder| reorder.line),
@@ -587,6 +593,7 @@ impl Renderer {
             counters,
             root,
             frame,
+            selection_look,
             ..
         } = self;
         let Some(preview) = super::drag::preview_frame(reorder.as_deref_mut()) else {
@@ -644,6 +651,8 @@ impl Renderer {
                     tree,
                     focused: None,
                     ring: None,
+                    emphasized: None,
+                    selection_colors: selection_look.colors,
                     frame: *frame,
                     scale,
                     reorder_line: None,
@@ -660,9 +669,10 @@ impl Renderer {
                 }
             }
         } else {
-            // The selection fill, translucent, marks a row native has no layout for.
+            // The active selection colour, at the preview's opacity, marks a row native
+            // has no layout for.
             let placeholder = Decoration {
-                background: Some(super::text::selection_color()),
+                background: Some(selection_look.colors.active),
                 ..Decoration::NONE
             };
             let bounds = Bounds {
@@ -773,6 +783,10 @@ struct Traversal<'a> {
     /// The node that shows its focus style: the keyboard-visible focus target of an
     /// active window. A slider draws its native focus ring only then.
     ring: Option<tansy_core::NodeId>,
+    /// The input whose selection shows the active colour; every other input's shows
+    /// the inactive one.
+    emphasized: Option<tansy_core::NodeId>,
+    selection_colors: crate::selection_colors::SelectionColors,
     frame: u64,
     scale: f32,
     /// The list a reorder drag marks a gap in, and the gap.
@@ -799,6 +813,7 @@ fn queue_reorder_line(
     scratch: &mut Scratch,
     padding: Bounds<Pixels>,
     gap: super::list::ReorderGap,
+    accent: Hsla,
     opacity: f32,
     clip: ClipId,
 ) {
@@ -822,8 +837,9 @@ fn queue_reorder_line(
             size: gpui::size(px(cross_length), thickness),
         }
     };
-    let mut color = super::text::selection_color();
-    // The selection hue, opaque: a 2-point line at the selection's alpha is too faint.
+    // The active selection colour, opaque: a 2-point line at a translucent selection
+    // alpha is too faint.
+    let mut color = accent;
     color.a = opacity;
     let mut clear = color;
     clear.a = 0.0;
@@ -1522,6 +1538,11 @@ fn record_input(
             clip,
             opacity: visited.opacity,
             focused: traversal.focused == Some(id),
+            selection: if traversal.emphasized == Some(id) {
+                traversal.selection_colors.active
+            } else {
+                traversal.selection_colors.inactive
+            },
             scale,
             scroll: offset,
         },
@@ -1599,7 +1620,15 @@ fn visit_clipping(
         if let Some((list, gap)) = traversal.reorder_line
             && list == slot
         {
-            queue_reorder_line(stack, scratch, own, gap, opacity, inner_id);
+            queue_reorder_line(
+                stack,
+                scratch,
+                own,
+                gap,
+                traversal.selection_colors.active,
+                opacity,
+                inner_id,
+            );
         }
         queue_sticky(traversal, stack, slot, children)
     } else {
@@ -1848,6 +1877,8 @@ fn record_indicator(traversal: &mut Traversal<'_>, scratch: &mut Scratch, visite
 struct Selected<'a> {
     slot: Slot,
     selection: &'a mut TextSelection,
+    /// The palette colour for the selection's emphasis, before ancestor opacity.
+    color: Hsla,
 }
 
 /// Emits recorded primitives, wrapping each run of two or more consecutive quads in one
@@ -1902,16 +1933,12 @@ fn emit(
                 let mut owner = selected.as_mut().filter(|selected| selected.slot == *slot);
                 window.with_content_mask(mask, |window| {
                     if let Some(owner) = &mut owner {
-                        // Behind the glyphs, in the same mask, alpha already multiplied.
+                        // Behind the glyphs, in the same mask, alpha times ancestor
+                        // opacity.
+                        let mut color = owner.color;
+                        color.a *= *opacity;
                         let selection = &mut *owner.selection;
-                        selection.paint(
-                            paragraph,
-                            *bounds,
-                            *wrap_width,
-                            *opacity,
-                            window,
-                            counters,
-                        );
+                        selection.paint(paragraph, *bounds, *wrap_width, color, window, counters);
                     }
                     if *opacity >= 1.0 {
                         paragraph.paint(*bounds, *wrap_width, scale, window, cx, counters);

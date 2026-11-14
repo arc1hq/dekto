@@ -41,7 +41,12 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "58e29b63
 objc2 = "=0.6.5"
 # Safe exact-input URL parsing and component verification for native Linking.
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue"] }
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility"] }
+# NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: tansy-gpui resolves
+# the system text selection colours under the window's effective appearance.
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "objc2-core-foundation", "block2"] }
+# macOS only: `NSAppearance::performAsCurrentDrawingAppearance` takes a block; exact version
+# already locked through objc2-app-kit.
+block2 = "=0.6.2"
 raw-window-handle = "=0.6.2"
 # tansy-gpui keeps a persistent layout tree; this is the exact Taffy GPUI 58e29b6 already builds.
 taffy = { version = "=0.15.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }

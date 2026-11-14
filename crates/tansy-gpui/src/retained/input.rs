@@ -16,10 +16,7 @@
 //! A multiline input scrolls vertically through its node's ordinary scroll state, so
 //! wheel routing and indicators are the containers' own; its extent comes from the
 //! text model, and only rows inside the scrolled viewport are shaped and painted.
-use super::{
-    Counters, Renderer, layout,
-    text::{Metrics, selection_color},
-};
+use super::{Counters, Renderer, layout, text::Metrics};
 use crate::{
     overlay::{self, Activity},
     style,
@@ -118,8 +115,13 @@ struct Placement {
     origin: Point<Pixels>,
     line_height: Pixels,
     scale: f32,
-    /// Byte selection (ordered) and head to draw; `None` while the input lacks focus.
-    focus: Option<(Range<usize>, usize)>,
+    /// Non-empty ordered byte selection to draw, focused or not: an input keeps showing
+    /// its selection, in the inactive colour, when focus or the window moves away.
+    selection: Option<Range<usize>>,
+    /// The selection colour, ancestor opacity applied.
+    selection_color: Hsla,
+    /// Byte head of the caret; `None` while the input lacks focus.
+    head: Option<usize>,
     /// Non-empty byte range of the input-method composition to underline.
     mark: Option<Range<usize>>,
 }
@@ -130,7 +132,10 @@ pub(super) struct Frame {
     pub(super) content: Bounds<Pixels>,
     pub(super) clip: Bounds<Pixels>,
     pub(super) opacity: f32,
+    /// Draws the caret and owns input-method coordinates.
     pub(super) focused: bool,
+    /// The palette colour for this input's selection emphasis, before opacity.
+    pub(super) selection: Hsla,
     pub(super) scale: f32,
     /// Logical vertical offset of a multiline input's rows inside its content box;
     /// zero for single-line inputs, which keep their own horizontal offset. IME
@@ -148,6 +153,7 @@ impl Frame {
             clip: self.clip,
             opacity: self.opacity,
             focused: self.focused,
+            selection: self.selection,
             scale: self.scale,
             scroll,
         }
@@ -170,10 +176,21 @@ pub(crate) struct PaintedInput {
     pub(crate) clip: Bounds<Pixels>,
     pub(crate) origin: Point<Pixels>,
     pub(crate) selection: Option<Bounds<Pixels>>,
+    /// The colour the selection quad was filled with, opacity applied.
+    pub(crate) selection_color: Hsla,
     pub(crate) caret: Option<Bounds<Pixels>>,
     pub(crate) underline: Option<Bounds<Pixels>>,
     pub(crate) scroll: Pixels,
     pub(crate) line: std::sync::Arc<gpui::LineLayout>,
+}
+
+/// A multiline input's selection quads, their fill and its caret, for tests.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct PaintedMultiline {
+    pub(crate) selection: Vec<Bounds<Pixels>>,
+    pub(crate) fill: Hsla,
+    pub(crate) caret: Option<Bounds<Pixels>>,
 }
 
 /// Only the focused input compares this key after paint; frame numbers and mark
@@ -366,16 +383,18 @@ impl InputState {
         let line_height = self.look.metrics.snapped_line_height(frame.scale);
         let top = frame.content.origin.y + (frame.content.size.height - line_height) / 2.0;
         let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
-        let focus = frame.focused.then(|| {
-            if shaped.placeholder {
-                (0..0, 0)
-            } else {
-                let selection = edit.selection();
-                let ordered = selection.anchor.0.min(selection.head.0)
-                    ..selection.anchor.0.max(selection.head.0);
-                (ordered, selection.head.0)
-            }
+        let selection = edit.selection();
+        let selected = Some(
+            selection.anchor.0.min(selection.head.0)..selection.anchor.0.max(selection.head.0),
+        )
+        .filter(|range| !range.is_empty() && !shaped.placeholder);
+        let head = frame.focused.then_some(if shaped.placeholder {
+            0
+        } else {
+            selection.head.0
         });
+        let mut selection_color = frame.selection;
+        selection_color.a *= frame.opacity;
         let mark = edit
             .marked_range()
             .map(|range| range.start.0..range.end.0)
@@ -387,7 +406,9 @@ impl InputState {
             origin: gpui::point(snap(frame.content.origin.x - self.scroll), snap(top)),
             line_height,
             scale: frame.scale,
-            focus,
+            selection: selected,
+            selection_color,
+            head,
             mark,
         });
     }
@@ -533,10 +554,7 @@ impl InputState {
         // A new composition can extend beyond every old glyph. Use the last
         // painted caret there rather than inventing a position in unshaped text.
         if !current && range.start.0.min(range.end.0) > text.encode_utf16().count() {
-            let head = placement
-                .focus
-                .as_ref()
-                .map_or(text.len(), |(_, head)| *head);
+            let head = placement.head.unwrap_or(text.len());
             return Some(clamp_bounds(
                 Self::caret_rect(placement, shaped, head),
                 placement.content,
@@ -656,15 +674,13 @@ impl InputState {
             let x = Self::x_for_byte(placement, shaped, offset);
             px(layout::device(f32::from(x), placement.scale) / placement.scale)
         };
-        let selection = placement.focus.as_ref().and_then(|(range, _)| {
-            (!range.is_empty()).then(|| {
-                let left = snap(range.start);
-                let right = snap(range.end);
-                Bounds {
-                    origin: gpui::point(left, placement.origin.y),
-                    size: gpui::size(right - left, placement.line_height),
-                }
-            })
+        let selection = placement.selection.as_ref().map(|range| {
+            let left = snap(range.start);
+            let right = snap(range.end);
+            Bounds {
+                origin: gpui::point(left, placement.origin.y),
+                size: gpui::size(right - left, placement.line_height),
+            }
         });
         // The composition's underline spans the marked glyphs along the bottom of the
         // line box; the line box top and height are already device-snapped.
@@ -678,9 +694,8 @@ impl InputState {
             }
         });
         let caret = placement
-            .focus
-            .as_ref()
-            .map(|&(_, head)| Self::caret_rect(placement, shaped, head));
+            .head
+            .map(|head| Self::caret_rect(placement, shaped, head));
         let caret_color = self.look.color;
         window.with_content_mask(
             Some(ContentMask {
@@ -688,7 +703,7 @@ impl InputState {
             }),
             |window| {
                 if let Some(bounds) = selection {
-                    window.paint_quad(fill(bounds, selection_color()));
+                    window.paint_quad(fill(bounds, placement.selection_color));
                 }
                 // GPUI's text element logs and skips lines whose glyphs cannot be rasterized.
                 let _ = shaped.line.paint(
@@ -707,7 +722,7 @@ impl InputState {
                 }
             },
         );
-        if let Some((_, head)) = &placement.focus {
+        if let Some(head) = placement.head {
             let coordinates = Coordinates {
                 multiline_look: None,
                 generation: shaped.generation,
@@ -716,7 +731,7 @@ impl InputState {
                 origin: placement.origin,
                 line_height: placement.line_height,
                 scale: placement.scale,
-                head: *head,
+                head,
                 scroll: Pixels::ZERO,
             };
             if self.coordinates.as_ref() != Some(&coordinates) {
@@ -739,6 +754,7 @@ impl InputState {
                 clip: placement.clip,
                 origin: placement.origin,
                 selection,
+                selection_color: placement.selection_color,
                 caret,
                 underline,
                 scroll: self.scroll,
@@ -1304,6 +1320,18 @@ impl Renderer {
             .clone()
     }
 
+    /// What multiline input `id` paints for its selection and caret, from its latest
+    /// recording.
+    #[cfg(test)]
+    pub(crate) fn painted_multiline_selection(&self, id: NodeId) -> Option<PaintedMultiline> {
+        self.nodes
+            .get(self.nodes.slot(id)?)
+            .input_ref()?
+            .multiline
+            .as_ref()?
+            .painted_selection()
+    }
+
     /// `InputState::x_for_utf16` against the latest frame.
     #[cfg(test)]
     pub(crate) fn input_x_for_utf16(
@@ -1603,20 +1631,16 @@ impl InputRow {
         let selection = edit.selection();
         let selected =
             selection.anchor.0.min(selection.head.0)..selection.anchor.0.max(selection.head.0);
-        let selection = frame
-            .focused
-            .then(|| {
-                fragment(
-                    &selected,
-                    &range,
-                    &line,
-                    origin,
-                    frame.content,
-                    line_height,
-                    source,
-                )
-            })
-            .flatten();
+        // Drawn focused or not, in the colour `frame.selection` picks.
+        let selection = fragment(
+            &selected,
+            &range,
+            &line,
+            origin,
+            frame.content,
+            line_height,
+            source,
+        );
         let underline = edit
             .marked_range()
             .and_then(|mark| {
@@ -2325,6 +2349,7 @@ impl MultilineState {
             clip: frame.clip,
             opacity: frame.opacity,
             focused: frame.focused,
+            selection: frame.selection,
             scale: frame.scale,
             scroll: frame.scroll,
         });
@@ -2411,10 +2436,11 @@ impl MultilineState {
         let Some(frame) = &self.frame else {
             unreachable!("record before paint")
         };
+        let selection = Self::selection_fill(frame);
         window.with_content_mask(Some(ContentMask { bounds: frame.clip }), |window| {
             for row in self.rows.iter().chain(&self.placeholder_rows) {
                 if let Some(bounds) = row.selection {
-                    window.paint_quad(fill(bounds, selection_color()));
+                    window.paint_quad(fill(bounds, selection));
                 }
                 let _ = row.line.paint(
                     row.origin,
@@ -2436,6 +2462,24 @@ impl MultilineState {
 }
 
 impl MultilineState {
+    /// The selection fill: the frame's palette colour, alpha times ancestor opacity.
+    fn selection_fill(frame: &Frame) -> Hsla {
+        let mut color = frame.selection;
+        color.a *= frame.opacity;
+        color
+    }
+
+    /// What the latest recording paints for the selection and caret.
+    #[cfg(test)]
+    fn painted_selection(&self) -> Option<PaintedMultiline> {
+        let frame = self.frame.as_ref()?;
+        Some(PaintedMultiline {
+            selection: self.rows.iter().filter_map(|row| row.selection).collect(),
+            fill: Self::selection_fill(frame),
+            caret: self.caret,
+        })
+    }
+
     /// All IME rectangles pass through this content-to-window mapping, which applies the
     /// input's own scroll offset exactly as `row_origin` does for paint; `ime_index`
     /// derives its inverse from it. `frame` carries the live offset (`at_offset`).

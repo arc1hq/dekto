@@ -676,6 +676,7 @@ fn unit_frame(rows: f32, line: Pixels, scroll: Pixels) -> Frame {
         clip: content,
         opacity: 1.,
         focused: true,
+        selection: crate::selection_colors::SelectionColors::FALLBACK.active,
         scale: 2.,
         scroll,
     }

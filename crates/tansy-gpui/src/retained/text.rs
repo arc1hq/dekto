@@ -10,7 +10,7 @@ use crate::{
     paragraph, style,
 };
 use gpui::{
-    App, Bounds, Hsla, Pixels, Point, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
+    App, Bounds, Pixels, Point, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
     WrappedLine, WrappedLineLayout, px,
 };
 use std::{cell::OnceCell, ops::Range, rc::Rc, sync::Arc};
@@ -60,12 +60,6 @@ impl Metrics {
     pub(super) fn snapped_line_height(self, scale: f32) -> Pixels {
         px(layout::device(f32::from(self.line_height), scale) / scale)
     }
-}
-
-/// Translucent selection fill drawn behind glyphs, shared by `TextInput` and selectable
-/// Text so both kinds of selection look the same.
-pub(super) fn selection_color() -> Hsla {
-    gpui::hsla(0.58, 0.9, 0.55, 0.35)
 }
 
 /// Byte ranges of a paragraph's content and the innermost span of interest for each.
@@ -647,7 +641,7 @@ impl PaintedLines {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PaintedSelection {
     pub(crate) rects: Vec<Bounds<Pixels>>,
-    pub(crate) color: Hsla,
+    pub(crate) color: gpui::Hsla,
 }
 
 fn props(node: NodeRef<'_>) -> &tansy_core::Props {

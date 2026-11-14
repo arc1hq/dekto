@@ -18,7 +18,7 @@ use super::{
     input::EditAvailability,
     nodes::Content,
     props,
-    text::{ParagraphState, TextHit, selection_color},
+    text::{ParagraphState, TextHit},
 };
 use gpui::{App, Bounds, Pixels, Point, SharedString, Window, WindowTextSystem};
 use std::{ops::Range, rc::Rc};
@@ -183,7 +183,7 @@ impl TextSelection {
     }
 
     /// Draws the selection behind the owner's glyphs inside the current content mask,
-    /// with the selection colour's alpha times `opacity`, and adopts `leaf` (the op's
+    /// in `color`, whose alpha already carries ancestor opacity, and adopts `leaf` (the op's
     /// exact leaf bounds) and the painted hit geometry for later drags. Allocates only
     /// when the fragments are recomputed and need more capacity. Out of line and cold:
     /// it runs for one text op per frame, and the replay loop must not grow.
@@ -194,7 +194,7 @@ impl TextSelection {
         paragraph: &mut ParagraphState,
         leaf: Bounds<Pixels>,
         wrap_width: Pixels,
-        opacity: f32,
+        color: gpui::Hsla,
         window: &mut Window,
         counters: &mut Counters,
     ) {
@@ -211,8 +211,6 @@ impl TextSelection {
             .update(&hit, self.range(), leaf.size.width, scale);
         self.geometry = Geometry { hit, bounds: leaf };
         let clip = window.content_mask().bounds;
-        let mut color = selection_color();
-        color.a *= opacity;
         #[cfg(test)]
         let mut drawn = Vec::new();
         for rect in self

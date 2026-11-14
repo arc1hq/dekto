@@ -2694,9 +2694,11 @@ The selection owner's `PaintOp::Text` draws the selection quads first, inside th
 op's content mask, so the glyphs land on top. Other text ops pay one slot compare
 while a selection exists; the owner's slot is looked up once per frame. The drawing
 is a `#[cold]`, out-of-line `TextSelection::paint`, so the replay loop barely grows.
-TextInput and selectable Text share `text::selection_color()`. The colour's alpha is
+TextInput and selectable Text fill with the system selection colours (see
+SEL-COLOR at the end of this file): the active one while that selection is the key
+responder of the active window, the inactive one otherwise. The colour's alpha is
 multiplied by the op's opacity, so a fading modal or a translucent ancestor fades the
-selection with its text. Inactive windows keep the same colour.
+selection with its text.
 
 Fragments come from SEL-S2's `selection_rects` (one per row, filled to the leaf's
 right edge across soft wraps and LF). They are cached in the boxed selection in
@@ -3309,3 +3311,36 @@ before emitting. Changed feedback replaces the recording, so the clipped line an
 release agree after a commit relocates the list. The no-session frame keeps its check
 count and per-node traversal; a drag pays one more recording only when a still drag's
 feedback changes or cancels.
+
+## System selection colours (SEL-COLOR)
+
+Selections fill with `NSColor.selectedTextBackgroundColor` when emphasised and
+`unemphasizedSelectedTextBackgroundColor` otherwise, both resolved inside
+`performAsCurrentDrawingAppearance` of the window's `effectiveAppearance` (light or
+dark, Increase Contrast, accent) and converted to sRGB with their alpha kept.
+`selection_colors.rs` owns this and uses only safe binding calls; there is no
+`unsafe` and no notification observer. It resolves at `Surface::new`, before the
+first frame, on GPUI's `observe_window_appearance` (its own subscription, not
+H2a's throttled environment delivery) and on every window activation, because
+accent and contrast change in System Settings while another app is in front. Only
+a changed palette calls `cx.notify()`. The window closing drops the subscription
+and the reader. A non-finite component or a failed conversion falls back that
+member alone to the old translucent blue, as do non-macOS builds and GPUI's test
+window.
+
+The renderer keeps the result as two `Copy` colours; paint only reads them. No
+render, layout or paint path calls `AppKit`. Emphasis: a TextInput is active iff
+the window is active, the surface holds GPUI focus and the input is the focus
+target. Selectable Text is active iff the window is active, the surface holds GPUI
+focus and no retained node is the focus target. A non-empty TextInput range now
+draws when the input is unfocused or the window inactive, in the inactive colour;
+the caret, input-method coordinates and edit routing still follow focus. All three
+paths (Text, single-line, multiline input) multiply the system alpha by the
+accumulated element opacity once; inputs previously omitted it. The reorder gap
+line uses the active colour at alpha 1; the reorder preview's placeholder uses the
+active colour at the preview opacity.
+
+Tests use a counting `TestReader` global. GPUI's test window exposes its
+appearance callback only inside GPUI at this pin, so tests call the method the
+subscription calls. Whether the dynamic colours match NSTextView on screen across
+accents, appearances and Increase Contrast can only be checked on a real display.

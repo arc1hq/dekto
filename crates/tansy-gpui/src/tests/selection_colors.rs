@@ -1,0 +1,77 @@
+//! Conversion and fallback of platform selection colours, without `AppKit`.
+use super::{FALLBACK, SelectionColors, platform, srgb};
+use gpui::{Hsla, TestAppContext};
+
+fn rgba(color: Hsla) -> gpui::Rgba {
+    color.to_rgb()
+}
+
+fn close(left: f32, right: f32) -> bool {
+    (left - right).abs() < 1e-5
+}
+
+#[test]
+fn finite_components_convert_and_keep_their_alpha() {
+    let converted = srgb(0.25, 0.5, 0.75, 0.6).map(rgba);
+    let Some(converted) = converted else {
+        unreachable!("finite components convert");
+    };
+    assert!(close(converted.r, 0.25));
+    assert!(close(converted.g, 0.5));
+    assert!(close(converted.b, 0.75));
+    assert!(close(converted.a, 0.6));
+    let opaque = srgb(0.7, 0.8, 0.95, 1.0).map(|color| color.a);
+    assert_eq!(opaque, Some(1.0));
+}
+
+#[test]
+fn extended_range_components_clamp_and_non_finite_ones_fail() {
+    let Some(clamped) = srgb(-0.5, 1.5, 0.5, 2.0).map(rgba) else {
+        unreachable!("finite components convert");
+    };
+    assert!(close(clamped.r, 0.0));
+    assert!(close(clamped.g, 1.0));
+    assert!(close(clamped.a, 1.0));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(srgb(bad, 0.5, 0.5, 1.0), None);
+        assert_eq!(srgb(0.5, bad, 0.5, 1.0), None);
+        assert_eq!(srgb(0.5, 0.5, bad, 1.0), None);
+        assert_eq!(srgb(0.5, 0.5, 0.5, bad), None);
+    }
+}
+
+#[test]
+fn a_failed_member_falls_back_alone() {
+    let blue = srgb(0.0, 0.4, 1.0, 1.0);
+    let grey = srgb(0.8, 0.8, 0.8, 1.0);
+    let (Some(blue_color), Some(grey_color)) = (blue, grey) else {
+        unreachable!("finite components convert");
+    };
+    assert_eq!(
+        SelectionColors::resolved(blue, None),
+        SelectionColors {
+            active: blue_color,
+            inactive: FALLBACK,
+        }
+    );
+    assert_eq!(
+        SelectionColors::resolved(None, grey),
+        SelectionColors {
+            active: FALLBACK,
+            inactive: grey_color,
+        }
+    );
+    assert_eq!(
+        SelectionColors::resolved(None, None),
+        SelectionColors::FALLBACK
+    );
+}
+
+#[test]
+fn a_window_without_an_appkit_view_reads_the_fallback() {
+    let mut app = TestAppContext::single();
+    let window = app.add_empty_window();
+    let colors = window.update(|window, _| platform(window));
+    assert_eq!(colors, SelectionColors::FALLBACK);
+    assert!(close(colors.active.a, 0.35));
+}
