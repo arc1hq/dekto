@@ -462,6 +462,9 @@ fn delivery_and_priority_tables_cover_every_kind() {
             change.ranges.len() * 8,
         ),
         EventKind::ListRange(_) => (Delivery::Latest(Channel::Range), 0),
+        EventKind::SplitChange(change) => {
+            (Delivery::Latest(Channel::Split), change.panes().len() * 24)
+        }
         EventKind::DropFiles(_)
         | EventKind::Reorder(_)
         | EventKind::RowAction(_)

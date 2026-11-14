@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 34 as const;
+export const PROTOCOL_VERSION = 35 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -215,11 +215,22 @@ export interface Props {
   accessibility?: Accessibility;
   /** View-only; the View must be a direct child of a root. */
   layer?: Layer;
+  /** View-only split container declaration. */
+  split?: Split;
+  /** View-only pane declaration, inert unless the parent declares `split`. */
+  split_pane?: SplitPane;
 }
-/** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer` or `focus_group`. */
+/** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
   Props,
-  "scroll" | "list" | "layer" | "focus_group" | "drop" | "drop_style"
+  | "scroll"
+  | "list"
+  | "layer"
+  | "focus_group"
+  | "drop"
+  | "drop_style"
+  | "split"
+  | "split_pane"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -296,6 +307,8 @@ export interface PropsPatch {
   drop?: Patch<{ files: true }>;
   drop_style?: Patch<Style>;
   selected_style?: Patch<Style>;
+  split?: Patch<Split>;
+  split_pane?: Patch<SplitPane>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
@@ -494,6 +507,7 @@ export type MenuBarError =
   | "duplicate_item";
 
 export type Op =
+  | SetSplitPaneOp
   | {
       op: "set_list_selection";
       id: NodeId;
@@ -535,6 +549,11 @@ export type Op =
  * input's edit revision still equals `expected_revision`. At least one of `text` and
  * `selection` is present; `selection` is in UTF-16 units of the resulting text.
  */
+/** Command one pane's live size, collapsed state or both; at least one is present. */
+export type SetSplitPaneOp = { op: "set_split_pane"; id: NodeId } & (
+  | { size: number; collapsed?: boolean }
+  | { size?: number; collapsed: boolean }
+);
 export type SetInputStateOp = {
   op: "set_input_state";
   id: NodeId;
@@ -630,6 +649,11 @@ export interface ReorderEvent {
 export type Event =
   | ({
       node: NodeId;
+      kind: "split_change";
+      priority: "continuous";
+    } & SplitChange)
+  | ({
+      node: NodeId;
       kind: "selection_change";
       priority: "discrete";
     } & SelectionChange)
@@ -694,6 +718,7 @@ export type Reason =
         | "text_bytes"
         | "total_text_bytes"
         | "batch_text_bytes"
+        | "split_panes"
         | "image_bytes"
         | "batch_image_bytes"
         | "list_metadata_entries"
@@ -716,6 +741,8 @@ export type Reason =
         | "scroll_request"
         | "list_rows"
         | "list_selection"
+        | "split_range"
+        | "split_request"
         | "list_metadata"
         | "input_mode"
         | "input_text"
@@ -794,4 +821,42 @@ export interface SelectionChange {
   anchor: number | null;
   cursor: number | null;
   sync: boolean;
+}
+
+/** Most children of one split View, and most panes in one `split_change`. */
+export const MAX_SPLIT_PANES = 256;
+/** Largest divider thickness in points. */
+export const MAX_SPLIT_THICKNESS = 64;
+/** View-only split container declaration; omitted fields take native defaults. */
+export interface Split {
+  /** Default `"row"`: panes side by side, vertical dividers. */
+  direction?: "row" | "column";
+  /** Points in `0..=64`, default 1. */
+  thickness?: number;
+  /** Default `[0, 0, 0, 38]`. */
+  divider_color?: Color;
+  /** Subscribe to `split_change`; default false. */
+  split_change?: boolean;
+}
+/** View-only pane declaration; `max < min` is a `split_range` apply error. */
+export interface SplitPane {
+  min?: number;
+  max?: number;
+  /** Integer holding priority in `1..=999`, default 250; lower absorbs resizes first. */
+  priority?: number;
+  collapsible?: boolean;
+  /** Initial size, applied once when the declaration first appears. */
+  default_size?: number;
+  default_collapsed?: boolean;
+}
+/** One pane of a `split_change` snapshot. */
+export interface SplitPaneSnapshot {
+  node: NodeId;
+  size: number;
+  collapsed: boolean;
+}
+/** Latest snapshot of every pane of a split View, in child order. */
+export interface SplitChange {
+  panes: SplitPaneSnapshot[];
+  active: boolean;
 }

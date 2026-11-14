@@ -118,6 +118,18 @@ pub enum ValueError {
     /// A `set_input_state` request carries neither text nor a selection.
     #[error("input state request needs text, a selection or both")]
     EmptyInputState,
+    /// A `set_split_pane` request carries neither `size` nor `collapsed`.
+    #[error("split pane request needs size, collapsed or both")]
+    EmptySplitPaneRequest,
+    /// A `split_change` snapshot must list `1..=MAX_SPLIT_PANES` panes.
+    #[error(
+        "split change pane count {count} must be in 1..={}",
+        crate::MAX_SPLIT_PANES
+    )]
+    SplitPanes {
+        /// Rejected pane count.
+        count: usize,
+    },
     /// Composing range is reversed, past the text's UTF-16 length or splits a
     /// surrogate pair.
     #[error("composing range {start}..{end} is not an ordered UTF-16 scalar range of the text")]

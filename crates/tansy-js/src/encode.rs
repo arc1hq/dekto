@@ -118,6 +118,34 @@ fn encode_selection<'js>(
     Ok("selection_change")
 }
 
+fn encode_split<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    change: &tansy_core::SplitChange,
+) -> rquickjs::Result<&'static str> {
+    let panes = Array::new(ctx.clone())?;
+    for (index, pane) in change.panes().iter().enumerate() {
+        let entry = Object::new(ctx.clone())?;
+        define_own(&entry, "node", pane.node.get())?;
+        define_own(&entry, "size", pane.size.get())?;
+        define_own(&entry, "collapsed", pane.collapsed)?;
+        define_own(panes.as_object(), index.to_string(), entry)?;
+    }
+    define_own(object, "panes", panes)?;
+    define_own(object, "active", change.active())?;
+    Ok("split_change")
+}
+
+fn encode_value_change(
+    object: &Object<'_>,
+    change: tansy_core::ValueChange,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "value", change.value())?;
+    define_own(object, "revision", change.revision())?;
+    define_own(object, "sync", change.sync())?;
+    Ok("value_change")
+}
+
 pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
     let object = Object::new(ctx.clone())?;
     define_own(&object, "node", event.node.get())?;
@@ -129,6 +157,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             EventKind::Reorder(reorder) => encode_reorder(&object, reorder)?,
             EventKind::RowAction(action) => encode_row_action(&object, *action)?,
             EventKind::SelectionChange(change) => encode_selection(ctx, &object, change)?,
+            EventKind::SplitChange(change) => encode_split(ctx, &object, change)?,
             EventKind::MenuSelect { item } => {
                 define_own(&object, "item", item.get())?;
                 "menu_select"
@@ -156,12 +185,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
                 define_own(&object, "code", image_error_code(*code))?;
                 "image_error"
             }
-            EventKind::ValueChange(change) => {
-                define_own(&object, "value", change.value())?;
-                define_own(&object, "revision", change.revision())?;
-                define_own(&object, "sync", change.sync())?;
-                "value_change"
-            }
+            EventKind::ValueChange(change) => encode_value_change(&object, *change)?,
             EventKind::SlideStart => "slide_start",
             EventKind::SlideEnd => "slide_end",
             EventKind::Submit => "submit",
@@ -248,6 +272,8 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::ScrollRequest { id } => node_reason(&object, *id, "scroll_request")?,
         Reason::ListRows { id } => node_reason(&object, *id, "list_rows")?,
         Reason::ListSelection { id } => node_reason(&object, *id, "list_selection")?,
+        Reason::SplitRange { id } => node_reason(&object, *id, "split_range")?,
+        Reason::SplitRequest { id } => node_reason(&object, *id, "split_request")?,
         Reason::Version { actual, expected } => {
             define_own(&object, "actual", *actual)?;
             define_own(&object, "expected", *expected)?;
@@ -423,6 +449,7 @@ fn resource_name(resource: Resource) -> &'static str {
         Resource::TextBytes => "text_bytes",
         Resource::TotalTextBytes => "total_text_bytes",
         Resource::BatchTextBytes => "batch_text_bytes",
+        Resource::SplitPanes => "split_panes",
     }
 }
 
@@ -471,6 +498,7 @@ mod selection_tests {
             for fixture in [
                 serde_json::json!({"node":65536,"kind":"selection_change","revision":2,"rows_revision":3,"ranges":[{"start":1,"count":2}],"anchor":null,"cursor":2,"sync":false,"priority":"discrete"}),
                 serde_json::json!({"node":65536,"kind":"row_action","row":65537,"index":1,"priority":"discrete"}),
+                serde_json::json!({"node":65536,"kind":"split_change","panes":[{"node":65537,"size":240.5,"collapsed":false},{"node":65538,"size":12.25,"collapsed":true}],"active":true,"priority":"continuous"}),
             ] {
                 ctx.eval::<(), _>("Object.defineProperty(Array.prototype, '0', {set(){throw Error('inherited setter')}, configurable:true})")?;
                 let event = serde_json::from_value(fixture.clone())?;

@@ -493,10 +493,10 @@ fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
     assert!(log.retire(&nodes).is_empty());
     assert_eq!(log.retire_lookups(), 0);
 
-    // With one key held, the same call looks up every node on each of the five channels.
+    // With one key held, the same call looks up every node on each of the six channels.
     log.post(text(5, 1, "x")?)?;
     assert_eq!(log.retire(&nodes).len(), 1);
-    assert_eq!(log.retire_lookups(), 5_000);
+    assert_eq!(log.retire_lookups(), 6_000);
     log.audit()?;
     Ok(())
 }
@@ -775,16 +775,51 @@ fn selection_coalesces_sync_and_retires_both_list_channels() -> TestResult {
     Ok(())
 }
 
+fn split_snapshot(node: u64, size: f64, active: bool) -> Result<Event, Box<dyn std::error::Error>> {
+    let pane = tansy_core::SplitPaneSnapshot {
+        node: NodeId::new(node + 1)?,
+        size: tansy_core::NonNegative::new(size)?,
+        collapsed: false,
+    };
+    Ok(Event {
+        node: NodeId::new(node)?,
+        kind: EventKind::SplitChange(Box::new(tansy_core::SplitChange::new(
+            vec![pane; 2].into(),
+            active,
+        )?)),
+    })
+}
+
+#[test]
+fn split_snapshots_replace_in_place_and_retire_with_their_view() -> TestResult {
+    let mut log = EventLog::new(8);
+    log.post(split_snapshot(1, 10.0, true)?)?;
+    log.post(split_snapshot(1, 20.0, false)?)?;
+    assert_eq!(log.usage().tail_keys, 1);
+    assert_eq!(log.usage().tail_bytes, ENTRY_OVERHEAD_BYTES + 2 * 24);
+    assert_eq!(log.pop(), Some(split_snapshot(1, 20.0, false)?));
+    log.post(split_snapshot(1, 30.0, true)?)?;
+    log.post(press(2)?)?;
+    log.post(split_snapshot(1, 40.0, false)?)?;
+    assert_eq!(log.retire(&[NodeId::new(1)?]).len(), 2);
+    assert_eq!(log.pop(), Some(press(2)?));
+    assert_eq!(log.pop(), None);
+    log.audit()?;
+    Ok(())
+}
+
 #[test]
 fn selection_tail_budget_matches_documented_aggregate_arithmetic() {
     assert_eq!(crate::MAX_TAIL_KEYS, 2 * tansy_core::MAX_NODES);
     assert_eq!(tansy_core::MAX_TOTAL_SELECTION_RANGES, 262_144);
-    assert_eq!(crate::MAX_TAIL_BYTES, 57_274_368);
+    assert_eq!(size_of::<tansy_core::SplitPaneSnapshot>(), 24);
+    assert_eq!(crate::MAX_TAIL_BYTES, 59_674_368);
     assert_eq!(
         crate::MAX_TAIL_BYTES,
         tansy_core::MAX_TOTAL_TEXT_BYTES
             + crate::MAX_TAIL_KEYS * crate::ENTRY_OVERHEAD_BYTES
             + tansy_core::MAX_NODES * crate::MAX_FIXED_PAYLOAD_BYTES
             + tansy_core::MAX_TOTAL_SELECTION_RANGES * size_of::<tansy_core::SelectionRange>()
+            + tansy_core::MAX_NODES * size_of::<tansy_core::SplitPaneSnapshot>()
     );
 }

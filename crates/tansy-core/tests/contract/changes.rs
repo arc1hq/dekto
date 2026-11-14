@@ -66,6 +66,10 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
     if change.press {
         old.drop = new.drop;
     }
+    if change.split() {
+        old.split = new.split;
+        old.split_pane = new.split_pane;
+    }
 }
 
 impl Mirror {
@@ -106,6 +110,7 @@ impl Mirror {
                 || change.accessibility
                 || change.focus_group()
                 || change.layer()
+                || change.split()
             {
                 let old = match &mut target.kind {
                     NodeKind::Element(Kind::View(props) | Kind::Text(props)) => props,

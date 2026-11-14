@@ -37,10 +37,11 @@ pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 /// past it is refused with [`QueueFullReason::StateBudget`].
 pub const SEALED_STATE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Most keys held after the seal line. Only a `TextInput`, Image, Slider, or a
-/// windowed or selectable list View owns latest channels. A windowed selectable
-/// list owns two. Only posting for destroyed nodes without retiring them reaches
-/// this cap.
+/// Most keys held after the seal line. Only a `TextInput`, Image, Slider, a
+/// windowed or selectable list View, or a split View owns latest channels. A
+/// windowed selectable list owns two; a split View cannot carry a list, so no node
+/// owns more. Only posting for destroyed nodes without retiring them reaches this
+/// cap.
 pub const MAX_TAIL_KEYS: usize = 2 * MAX_NODES;
 
 /// Most bytes of latest values held after the seal line: a backstop like
@@ -48,7 +49,8 @@ pub const MAX_TAIL_KEYS: usize = 2 * MAX_NODES;
 pub const MAX_TAIL_BYTES: usize = MAX_TOTAL_TEXT_BYTES
     + MAX_TAIL_KEYS * ENTRY_OVERHEAD_BYTES
     + MAX_NODES * MAX_FIXED_PAYLOAD_BYTES
-    + tansy_core::MAX_TOTAL_SELECTION_RANGES * size_of::<tansy_core::SelectionRange>();
+    + tansy_core::MAX_TOTAL_SELECTION_RANGES * size_of::<tansy_core::SelectionRange>()
+    + MAX_NODES * size_of::<tansy_core::SplitPaneSnapshot>();
 
 // Two tail values per live node, each a copy of state the tree already bounds, must always
 // fit. If this fails, a legitimate app could hit the backstop.
@@ -58,24 +60,32 @@ const _: () = assert!(
             + MAX_TAIL_KEYS * ENTRY_OVERHEAD_BYTES
             + MAX_NODES * MAX_FIXED_PAYLOAD_BYTES
             + tansy_core::MAX_TOTAL_SELECTION_RANGES * 8
+            // Each snapshot lists current children, and a node has one parent.
+            + MAX_NODES * 24
 );
 
 // A single maximal text must not by itself refuse every ordered event.
 const _: () = assert!(SEALED_STATE_BYTES >= tansy_core::MAX_TEXT_BYTES + ENTRY_OVERHEAD_BYTES);
 
 /// Every latest channel, for retiring all of a node's keys.
-const CHANNELS: [Channel; 5] = [
+const CHANNELS: [Channel; 6] = [
     Channel::Text,
     Channel::Image,
     Channel::Value,
     Channel::Range,
     Channel::Selection,
+    Channel::Split,
 ];
 
 // A channel added to core fails this match; add it to `CHANNELS` too, or `retire` would
 // leave that channel's values of destroyed nodes behind.
 const _: fn(Channel) = |channel| match channel {
-    Channel::Text | Channel::Image | Channel::Value | Channel::Range | Channel::Selection => {}
+    Channel::Text
+    | Channel::Image
+    | Channel::Value
+    | Channel::Range
+    | Channel::Selection
+    | Channel::Split => {}
 };
 
 /// Absolute position of an entry in one log.

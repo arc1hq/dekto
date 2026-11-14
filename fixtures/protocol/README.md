@@ -108,3 +108,22 @@ QuickJS encoder.
 `context-menu.json` covers the v24 View-and-Text `context_menu` prop: creation on a View, a paragraph and an inline span; keep, reset and set patches; `kind` errors with rollback of an earlier accepted op for set and reset patches on TextInput, Image, ActivityIndicator, Slider and Raw, and for a root; explicit keep accepted on every leaf kind; and decode errors for the field on the four leaf kinds, non-boolean values and malformed patches. It also covers the `menuitemcheckbox` and `menuitemradio` roles with `checked` state (miscased and misspelled names fail). Its `events` cover the ordered discrete `context_menu` event: fractional coordinates up to 2^24 − 0.5 in both signs are accepted; missing, `null`, string, boolean, array, object and out-of-range (2^24 + 0.5, ±(2^24 + 1), 1e300) coordinates, extra fields, a `point` array, miscased kinds, a missing node and missing or contradictory priorities are rejected. Valid fixture coordinates are fractional because serde re-encodes an integral coordinate with a fraction (`44.0`) while JavaScript prints `44`; the exact ±2^24 bounds, integral values and NaN are tested in each language's unit tests instead.
 
 `style-position.json` covers the v22 `position` and `inset` Style fields on Views, paragraphs and overlays: every SignedLength kind (auto, points, percent), negative values, the 2^24 bounds in both units and both signs, set/reset/keep patches, and decode errors for magnitudes above the bound, tuples of three, five and zero entries, `null` (field and entry), bare strings and objects for the tuple, numbers, empty objects, two keys, unknown keys, `null` and string values inside an entry, miscased or unknown `auto` spellings, and unknown, miscased, `null` and numeric positions, in creates and in style and overlay patches. JSON cannot carry non-finite numbers (serde_json refuses `1e999`), so NaN and the infinities are tested in each language's unit tests instead.
+
+`split.json` covers the v35 split wire. Decode errors: `split` and `split_pane` as
+`null`, arrays, scalars, unknown keys, unknown or miscased `direction`, `thickness`
+above 64 or negative, short or out-of-range `divider_color`, `min`/`max`/`default_size`
+below 0 or above 2^24, `priority` 0, 1000, fractional or non-numeric, `null` fields and
+non-boolean flags; both keys on Text and TextInput creates; `null`, array and invalid
+`set` patches; `set_split_pane` with neither field, `null` fields, out-of-range sizes,
+extra keys, a missing or unsafe id. Accepted steps show the canonical full form of
+`{}` and of every bound (`thickness` 0 and 64, `priority` 1, sizes 0 and 2^24). Apply errors, each after an earlier accepted op so rollback is observable:
+`split_range` (`max < min`) on create and patch, `conflict` for split with scroll or list
+(create and patch, conflict before range), `kind` for split patches on Text, Raw and a
+root. A set over an existing pane keeps its initial defaults; reset then set takes new
+ones. `set_split_pane` cases cover accepted commands (no tree change), the check at the
+op rather than at batch end, a pane created in the same batch, and `missing`, `kind`
+(no declaration, Text, Raw, root, removed earlier in the batch) and `split_request`.
+`events` covers `split_change`: 1, 2 and 256 panes, `active` both ways, size bounds, and
+rejection of 0 or 257 panes, missing, extra or `null` fields, an array pane, out-of-range
+sizes, an unsafe node and a contradictory priority. Flags, Rust-built kinds and size
+budgets are covered by `crates/tansy-core/tests/split.rs`.

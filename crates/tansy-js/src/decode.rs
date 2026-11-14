@@ -257,6 +257,18 @@ pub(crate) struct Keys {
     drop: Persistent<Atom<'static>>,
     files: Persistent<Atom<'static>>,
     selected_style: Persistent<Atom<'static>>,
+    split: Persistent<Atom<'static>>,
+    split_pane: Persistent<Atom<'static>>,
+    thickness: Persistent<Atom<'static>>,
+    divider_color: Persistent<Atom<'static>>,
+    split_change: Persistent<Atom<'static>>,
+    priority: Persistent<Atom<'static>>,
+    collapsible: Persistent<Atom<'static>>,
+    default_size: Persistent<Atom<'static>>,
+    default_collapsed: Persistent<Atom<'static>>,
+    set_split_pane: Persistent<Atom<'static>>,
+    size: Persistent<Atom<'static>>,
+    collapsed: Persistent<Atom<'static>>,
     set_list_selection: Persistent<Atom<'static>>,
     ranges: Persistent<Atom<'static>>,
     allow_empty: Persistent<Atom<'static>>,
@@ -455,6 +467,18 @@ impl Keys {
             drop: key("drop")?,
             files: key("files")?,
             selected_style: key("selected_style")?,
+            split: key("split")?,
+            split_pane: key("split_pane")?,
+            thickness: key("thickness")?,
+            divider_color: key("divider_color")?,
+            split_change: key("split_change")?,
+            priority: key("priority")?,
+            collapsible: key("collapsible")?,
+            default_size: key("default_size")?,
+            default_collapsed: key("default_collapsed")?,
+            set_split_pane: key("set_split_pane")?,
+            size: key("size")?,
+            collapsed: key("collapsed")?,
             set_list_selection: key("set_list_selection")?,
             ranges: key("ranges")?,
             allow_empty: key("allow_empty")?,
@@ -806,6 +830,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             tag if tag == self.keys.scroll_list => self.scroll_list(object),
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_list_selection => self.list_selection(object),
+            tag if tag == self.keys.set_split_pane => self.split_pane_request(object),
             tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
@@ -1259,6 +1284,105 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         .map_err(|error| fail(error.into()))
     }
 
+    fn split_pane_request(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.size,
+                &self.keys.collapsed,
+            ],
+        )?;
+        if present & (1 << 1) == 0 {
+            return Err(fail(Reason::MissingField)).field("id");
+        }
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let size = if present & (1 << 2) != 0 {
+            Some(nonnegative(self.get(&object, &self.keys.size)?).field("size")?)
+        } else {
+            None
+        };
+        let collapsed = if present & (1 << 3) != 0 {
+            Some(boolean(self.get(&object, &self.keys.collapsed)?).field("collapsed")?)
+        } else {
+            None
+        };
+        tansy_core::SplitPaneRequest::new(target, size, collapsed)
+            .map(Op::SetSplitPane)
+            .map_err(|error| fail(error.into()))
+    }
+
+    fn split(&self, value: Value<'_>) -> Result<tansy_core::Split, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.direction,
+                &self.keys.thickness,
+                &self.keys.divider_color,
+                &self.keys.split_change,
+            ],
+        )?;
+        let mut split = tansy_core::Split::default();
+        if present & 1 != 0 {
+            split.direction =
+                direction(self.get(&object, &self.keys.direction)?).field("direction")?;
+        }
+        if present & 2 != 0 {
+            split.thickness =
+                split_thickness(self.get(&object, &self.keys.thickness)?).field("thickness")?;
+        }
+        if present & 4 != 0 {
+            split.divider_color = self
+                .color(self.get(&object, &self.keys.divider_color)?)
+                .field("divider_color")?;
+        }
+        if present & 8 != 0 {
+            split.split_change =
+                boolean(self.get(&object, &self.keys.split_change)?).field("split_change")?;
+        }
+        Ok(split)
+    }
+
+    fn split_pane(&self, value: Value<'_>) -> Result<tansy_core::SplitPane, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.min,
+                &self.keys.max,
+                &self.keys.priority,
+                &self.keys.collapsible,
+                &self.keys.default_size,
+                &self.keys.default_collapsed,
+            ],
+        )?;
+        let mut pane = tansy_core::SplitPane::default();
+        if present & 1 != 0 {
+            pane.min = nonnegative(self.get(&object, &self.keys.min)?).field("min")?;
+        }
+        if present & 2 != 0 {
+            pane.max = Some(nonnegative(self.get(&object, &self.keys.max)?).field("max")?);
+        }
+        if present & 4 != 0 {
+            pane.priority =
+                split_priority(self.get(&object, &self.keys.priority)?).field("priority")?;
+        }
+        if present & 8 != 0 {
+            pane.collapsible =
+                boolean(self.get(&object, &self.keys.collapsible)?).field("collapsible")?;
+        }
+        if present & 16 != 0 {
+            pane.default_size = Some(
+                nonnegative(self.get(&object, &self.keys.default_size)?).field("default_size")?,
+            );
+        }
+        if present & 32 != 0 {
+            pane.default_collapsed = boolean(self.get(&object, &self.keys.default_collapsed)?)
+                .field("default_collapsed")?;
+        }
+        Ok(pane)
+    }
+
     fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
         let (object, present) = self.scan_object(
             object,
@@ -1420,6 +1544,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.drop,
             &self.keys.drop_style,
             &self.keys.selected_style,
+            &self.keys.split,
+            &self.keys.split_pane,
         ];
         let text_keys = [
             &self.keys.style,
@@ -1496,7 +1622,32 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .overlay(self.get(&object, &self.keys.selected_style)?)
                 .field("selected_style")?;
         }
+        if matches!(scrollable, Scrollable::Yes) {
+            self.split_declarations(&object, present, &mut props)?;
+        }
         Ok(props)
+    }
+
+    /// Decodes `split` and `split_pane` at presence bits 16 and 17 of the View shape.
+    fn split_declarations(
+        &self,
+        object: &Object<'_>,
+        present: Presence,
+        props: &mut Props,
+    ) -> Result<(), DecodeError> {
+        if present & (1 << 16) != 0 {
+            props.split = Some(
+                self.split(self.get(object, &self.keys.split)?)
+                    .field("split")?,
+            );
+        }
+        if present & (1 << 17) != 0 {
+            props.split_pane = Some(
+                self.split_pane(self.get(object, &self.keys.split_pane)?)
+                    .field("split_pane")?,
+            );
+        }
+        Ok(())
     }
 
     fn drop(&self, value: Value<'_>) -> Result<tansy_core::Drop, DecodeError> {
@@ -2437,6 +2588,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.drop,
                 &self.keys.drop_style,
                 &self.keys.selected_style,
+                &self.keys.split,
+                &self.keys.split_pane,
             ],
         )
     }
@@ -2480,6 +2633,21 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("selected_style")?;
+        }
+        if present & (1 << 40) != 0 {
+            result.split = self
+                .patch(self.get(&object, &self.keys.split)?, |decoder, value| {
+                    decoder.split(value)
+                })
+                .field("split")?;
+        }
+        if present & (1 << 41) != 0 {
+            result.split_pane = self
+                .patch(
+                    self.get(&object, &self.keys.split_pane)?,
+                    |decoder, value| decoder.split_pane(value),
+                )
+                .field("split_pane")?;
         }
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present & (1 << 35) != 0 {
@@ -3244,6 +3412,13 @@ fn transition_easing(value: Value<'_>) -> Result<TransitionEasing, DecodeError> 
         "ease_in_out" => Ok(TransitionEasing::EaseInOut),
         _ => Err(fail(Reason::UnknownVariant)),
     }
+}
+fn split_thickness(value: Value<'_>) -> Result<tansy_core::SplitThickness, DecodeError> {
+    tansy_core::SplitThickness::new(number(value)?).map_err(|error| fail(error.into()))
+}
+fn split_priority(value: Value<'_>) -> Result<tansy_core::SplitPriority, DecodeError> {
+    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
+    tansy_core::SplitPriority::new(value).map_err(|error| fail(error.into()))
 }
 fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
     match text(value, 32)?.as_str() {

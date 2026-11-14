@@ -402,6 +402,26 @@ pub struct ViewDeclarations {
         serde(default, skip_serializing_if = "Overlay::is_empty")
     )]
     pub selected_style: Overlay,
+    /// View-only split container declaration; absence is not a split.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub split: Option<crate::Split>,
+    /// View-only pane declaration, inert unless the parent declares `split`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub split_pane: Option<crate::SplitPane>,
 }
 
 #[cfg(feature = "serde")]
@@ -431,6 +451,10 @@ pub struct ViewPatch {
     pub drop_style: Patch<Overlay>,
     /// Keep, reset or replace the selected-row overlay.
     pub selected_style: Patch<Overlay>,
+    /// Keep, remove or replace the View-only split declaration.
+    pub split: Patch<crate::Split>,
+    /// Keep, remove or replace the View-only pane declaration.
+    pub split_pane: Patch<crate::SplitPane>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.
@@ -765,6 +789,8 @@ pub enum Op {
     ListRows(Box<crate::ListRowsRequest>),
     /// Conditional replacement in the batch’s final logical row space.
     SetListSelection(Box<crate::ListSelectionRequest>),
+    /// Command one pane's live size, collapsed state or both.
+    SetSplitPane(crate::SplitPaneRequest),
     /// Allocate a detached node with initial content.
     Create {
         /// Fresh increasing JS ID.
@@ -1236,6 +1262,8 @@ pub enum EventKind {
     SelectionChange(Box<crate::SelectionChange>),
     /// Ordered double-click on an item row.
     RowAction(crate::RowAction),
+    /// Latest pane snapshot of a split View.
+    SplitChange(Box<crate::SplitChange>),
     /// Ordered selection of a custom command, targeted at its native root.
     MenuSelect {
         /// Session-unique JS handler token.
@@ -1549,7 +1577,7 @@ impl EventKind {
     #[must_use]
     pub const fn priority(&self) -> Priority {
         match self {
-            Self::ListRange(_) => Priority::Continuous,
+            Self::ListRange(_) | Self::SplitChange(_) => Priority::Continuous,
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Priority::Default
             }
@@ -1582,6 +1610,7 @@ impl EventKind {
         match self {
             Self::ListRange(_) => Delivery::Latest(Channel::Range),
             Self::SelectionChange(_) => Delivery::Latest(Channel::Selection),
+            Self::SplitChange(_) => Delivery::Latest(Channel::Split),
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
@@ -1615,6 +1644,7 @@ impl EventKind {
         match self {
             Self::DropFiles(drop) => drop.payload_bytes(),
             Self::SelectionChange(change) => change.ranges.len() * 8,
+            Self::SplitChange(change) => change.payload_bytes(),
             Self::Reorder(_)
             | Self::RowAction(_)
             | Self::MenuSelect { .. }
@@ -1658,6 +1688,8 @@ pub enum Channel {
     Range,
     /// Native list selection snapshots.
     Selection,
+    /// Split View pane snapshots.
+    Split,
     /// Slider numeric snapshots.
     Value,
     /// Image lifecycle state shared by start, success and failure.
@@ -2044,6 +2076,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Reorder(Reorder),
             SelectionChange(Box<crate::SelectionChange>),
             RowAction(crate::RowAction),
+            SplitChange(Box<crate::SplitChange>),
             MenuSelect {
                 item: crate::MenuItemToken,
             },
@@ -2099,6 +2132,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::Reorder(reorder) => Self::Reorder(reorder),
             Input::SelectionChange(change) => Self::SelectionChange(change),
             Input::RowAction(action) => Self::RowAction(action),
+            Input::SplitChange(change) => Self::SplitChange(change),
             Input::MenuSelect { item } => Self::MenuSelect { item },
             Input::ListRange(range) => Self::ListRange(range),
             Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
@@ -2645,6 +2679,10 @@ mod props_patch {
         drop_style: Patch<Overlay>,
         #[serde(default)]
         selected_style: Patch<Overlay>,
+        #[serde(default)]
+        split: Patch<crate::Split>,
+        #[serde(default)]
+        split_pane: Patch<crate::SplitPane>,
     }
 
     impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -2726,6 +2764,8 @@ mod props_patch {
                     drop: wire.drop,
                     drop_style: wire.drop_style,
                     selected_style: wire.selected_style,
+                    split: wire.split,
+                    split_pane: wire.split_pane,
                 }
                 .into(),
             }
@@ -2810,6 +2850,8 @@ mod props_patch {
                 drop: patch.view.drop.clone(),
                 drop_style: patch.view.drop_style.clone(),
                 selected_style: patch.view.selected_style.clone(),
+                split: patch.view.split.clone(),
+                split_pane: patch.view.split_pane.clone(),
             }
         }
     }

@@ -16,6 +16,8 @@ import {
   MAX_LIST_RUNS,
   MAX_LIST_SPLICES,
   MAX_SELECTION_RANGES,
+  MAX_SPLIT_PANES,
+  MAX_SPLIT_THICKNESS,
   MAX_REQUEST_ROWS,
   MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
@@ -326,6 +328,31 @@ export const focusGroup = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+export const split = z
+  .strictObject({
+    direction,
+    thickness: z.number().min(0).max(MAX_SPLIT_THICKNESS),
+    divider_color: color,
+    split_change: z.boolean(),
+  })
+  .partial()
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+/** `max < min` is accepted here and rejected at apply with `split_range`. */
+export const splitPane = z
+  .strictObject({
+    min: nonnegative,
+    max: nonnegative,
+    priority: z.number().int().min(1).max(999),
+    collapsible: z.boolean(),
+    default_size: nonnegative,
+    default_collapsed: z.boolean(),
+  })
+  .partial()
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const props = z
   .strictObject({
     style: styleSchema,
@@ -344,6 +371,8 @@ export const props = z
     drop: z.strictObject({ files: z.literal(true) }),
     drop_style: styleSchema,
     selected_style: styleSchema,
+    split,
+    split_pane: splitPane,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -522,6 +551,8 @@ export const propsPatch = z
     drop: patch(z.strictObject({ files: z.literal(true) })),
     drop_style: patch(styleSchema),
     selected_style: patch(styleSchema),
+    split: patch(split),
+    split_pane: patch(splitPane),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -560,6 +591,26 @@ const setInputState = z
       ...setInputStateFields,
       text: inputText.optional(),
       selection: inputSelection,
+    }),
+  ])
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+/** `set_split_pane` carries a size, a collapsed state or both; two shapes keep the
+ * inferred type equal to the wire union. */
+const setSplitPane = z
+  .union([
+    z.strictObject({
+      op: z.literal("set_split_pane"),
+      id,
+      size: nonnegative,
+      collapsed: z.boolean().optional(),
+    }),
+    z.strictObject({
+      op: z.literal("set_split_pane"),
+      id,
+      size: nonnegative.optional(),
+      collapsed: z.boolean(),
     }),
   ])
   .refine((value) =>
@@ -872,6 +923,7 @@ export const op = z.union([
     z.strictObject({ op: z.literal("destroy"), id }),
   ]),
   setInputState,
+  setSplitPane,
 ]);
 /** Exact wire decoder; numeric validity is checked here, arena semantics in Rust. */
 export const batchSchema = z
@@ -1062,6 +1114,18 @@ const dropText = (cap: number) =>
         wellFormed(text) && new TextEncoder().encode(text).length <= cap,
     );
 export const eventSchema = z.union([
+  z.strictObject({
+    node: id,
+    priority: z.literal("continuous"),
+    kind: z.literal("split_change"),
+    panes: z
+      .array(
+        z.strictObject({ node: id, size: nonnegative, collapsed: z.boolean() }),
+      )
+      .min(1)
+      .max(MAX_SPLIT_PANES),
+    active: z.boolean(),
+  }),
   z.strictObject({
     ...eventBase,
     kind: z.literal("selection_change"),
@@ -1264,6 +1328,7 @@ export const reasonSchema = z.union([
       "batch_list_metadata_entries",
       "total_list_metadata_entries",
       "total_image_bytes",
+      "split_panes",
     ]),
     limit: z.int().nonnegative(),
     value: z.int().nonnegative(),
@@ -1279,6 +1344,8 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("scroll_request"), id }),
   z.strictObject({ code: z.literal("list_rows"), id }),
   z.strictObject({ code: z.literal("list_selection"), id }),
+  z.strictObject({ code: z.literal("split_range"), id }),
+  z.strictObject({ code: z.literal("split_request"), id }),
   z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({

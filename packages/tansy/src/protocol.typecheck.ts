@@ -12,6 +12,9 @@ type Reject<T extends false> = T;
 // These constraints make weakened discriminants fail the package's type check.
 export type ContractTypeChecks = [
   Reject<"focus_group" extends keyof TextNodeProps ? true : false>,
+  Reject<"split" extends keyof TextNodeProps ? true : false>,
+  Reject<"split_pane" extends keyof TextNodeProps ? true : false>,
+  Reject<{ op: "set_split_pane"; id: number } extends Op ? true : false>,
   Reject<
     "focusGroup" extends keyof import("./renderer.js").TextProps ? true : false
   >,
@@ -136,6 +139,22 @@ type Exact<T> = T extends readonly unknown[]
     : T;
 type Assert<T extends true> = T;
 export type SchemaAgreement = [
+  Assert<
+    [Wire.Split] extends [Exact<z.infer<typeof Schema.split>>] ? true : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.split>>] extends [Wire.Split] ? true : false
+  >,
+  Assert<
+    [Wire.SplitPane] extends [Exact<z.infer<typeof Schema.splitPane>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.splitPane>>] extends [Wire.SplitPane]
+      ? true
+      : false
+  >,
   Assert<
     [Wire.NodeId] extends [Exact<z.infer<typeof Schema.id>>] ? true : false
   >,

@@ -29,6 +29,8 @@ pub enum Resource {
     TotalTextBytes,
     /// Raw bytes carried by a commit.
     BatchTextBytes,
+    /// Children of one split View.
+    SplitPanes,
 }
 
 impl std::fmt::Display for Resource {
@@ -46,6 +48,7 @@ impl std::fmt::Display for Resource {
             Self::TextBytes => "text_bytes",
             Self::TotalTextBytes => "total_text_bytes",
             Self::BatchTextBytes => "batch_text_bytes",
+            Self::SplitPanes => "split_panes",
         })
     }
 }
@@ -99,6 +102,18 @@ pub enum Reason {
     #[error("invalid list selection at {id:?}")]
     ListSelection {
         /// Rejected list.
+        id: NodeId,
+    },
+    /// A `split_pane` declaration's `max` is below its `min`.
+    #[error("invalid split pane range at {id:?}")]
+    SplitRange {
+        /// Rejected pane.
+        id: NodeId,
+    },
+    /// A second `set_split_pane` for one pane in one batch.
+    #[error("duplicate split pane request at {id:?}")]
+    SplitRequest {
+        /// Rejected pane.
         id: NodeId,
     },
     /// Controlled slider mode cannot change.
@@ -193,8 +208,8 @@ pub enum Reason {
         /// Target identity.
         id: NodeId,
     },
-    /// A View cannot combine list with non-none scroll.
-    #[error("list and scroll conflict at {id:?}")]
+    /// A View cannot combine list with non-none scroll, nor split with either.
+    #[error("list, scroll or split conflict at {id:?}")]
     Conflict {
         /// Conflicting View identity.
         id: NodeId,
@@ -299,6 +314,12 @@ enum ReasonWire {
     ListSelection {
         id: NodeId,
     },
+    SplitRange {
+        id: NodeId,
+    },
+    SplitRequest {
+        id: NodeId,
+    },
     SliderMode {
         id: NodeId,
     },
@@ -375,6 +396,8 @@ impl From<crate::protocol::MapOnly<ReasonWire>> for Reason {
             ReasonWire::ListMetadata { id } => Self::ListMetadata { id },
             ReasonWire::ListRows { id } => Self::ListRows { id },
             ReasonWire::ListSelection { id } => Self::ListSelection { id },
+            ReasonWire::SplitRange { id } => Self::SplitRange { id },
+            ReasonWire::SplitRequest { id } => Self::SplitRequest { id },
             ReasonWire::SliderMode { id } => Self::SliderMode { id },
             ReasonWire::SliderRevision { id } => Self::SliderRevision { id },
             ReasonWire::SliderRange { id } => Self::SliderRange { id },

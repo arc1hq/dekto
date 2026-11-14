@@ -73,6 +73,20 @@ impl<'a> NodeRef<'a> {
         &self.node.kind
     }
 
+    /// Whether native collapse conceals this node under its current split parent.
+    /// A detached pane or a pane under an ordinary parent remains visible.
+    #[must_use]
+    pub fn pane_concealed(self) -> bool {
+        self.node
+            .parent
+            .is_some_and(|parent| is_split(&self.tree.node(parent).kind))
+            && self
+                .tree
+                .panes
+                .get(self.node.id)
+                .is_some_and(|state| state.collapsed)
+    }
+
     /// Parent handle, or None for native roots and detached subtree roots.
     #[must_use]
     pub fn parent(self) -> Option<Self> {
@@ -308,6 +322,10 @@ impl ListChildCounts {
 // Large payloads are boxed so a structural inverse stays small for wide lists.
 #[derive(Debug, Clone, PartialEq)]
 enum Undo {
+    Pane {
+        id: NodeId,
+        previous: Option<crate::PaneState>,
+    },
     Selection {
         id: NodeId,
         slot: Slot,
@@ -412,6 +430,10 @@ pub struct ChangeSet {
     pub menu_bar: bool,
     /// At least one root's final window declaration differs from its pre-commit state.
     pub window: bool,
+    /// Panes pinned by accepted commands, in op order, at most once per identity.
+    /// State has already been applied. Consumers keep surviving panes rigid during
+    /// the next resolution; destroyed targets may be ignored.
+    pub split_requests: Vec<NodeId>,
     /// Accepted one-shot scroll requests in op order, at most one per list.
     /// Consumers act on each once and never treat it as retained state.
     pub list_scrolls: Vec<crate::ListScroll>,
@@ -512,6 +534,15 @@ impl NodeChange {
     const SELECTION_CHANGED: u8 = 16;
     const SELECTION_ACK: u8 = 32;
     const SELECTION_RESYNC: u8 = 64;
+    const SPLIT_CHANGED: u8 = 128;
+
+    /// Whether the node's `split` or `split_pane` declaration changed, net over the
+    /// commit. Both share one bit to keep the 32-byte record; a consumer re-reads both
+    /// declarations, which costs O(1).
+    #[must_use]
+    pub const fn split(self) -> bool {
+        self.declaration_changes & Self::SPLIT_CHANGED != 0
+    }
 
     /// Why this list owes a controlled selection reply, including created lists.
     #[must_use]
@@ -654,6 +685,11 @@ pub struct Tree {
     child_counts: ListChildCounts,
     selection_requests: Vec<crate::ListSelectionRequest>,
     selection_requested: NodeSet,
+    // Panes that received `set_split_pane` in the batch being applied; empty outside apply.
+    split_requested: NodeSet,
+    split_requests: Vec<NodeId>,
+    split_touched: NodeSet,
+    panes: crate::split::PaneStates,
     rows_children_changed: NodeSet,
     rows_requested: NodeSet,
     rows_touched: NodeSet,
@@ -685,6 +721,7 @@ impl PartialEq for Tree {
             && self.child_counts == other.child_counts
             && self.list_metadata_entries == other.list_metadata_entries
             && self.rows == other.rows
+            && self.panes == other.panes
             && self.selections == other.selections
             && self.total_selection_ranges == other.total_selection_ranges
             && self.slots == other.slots
@@ -769,6 +806,45 @@ impl Tree {
     pub fn take_input_damage(&mut self, id: NodeId) -> Option<std::ops::Range<usize>> {
         let slot = *self.ids.get(&id)?;
         self.node_mut(slot).edit_state.as_deref_mut()?.take_damage()
+    }
+
+    /// Reads native pane state, including detached panes, in O(1).
+    #[must_use]
+    pub fn pane_state(&self, id: NodeId) -> Option<&crate::PaneState> {
+        self.panes.get(id)
+    }
+
+    /// Initializes a default pane on first native layout without advancing revision.
+    /// Existing declared or resolved state is preserved. Roots and missing IDs fail.
+    ///
+    /// # Errors
+    /// Returns `Missing` for an unknown ID or `Kind` for a native root.
+    pub fn ensure_pane_state(&mut self, id: NodeId) -> Result<(), Reason> {
+        let slot = self.slot(id)?;
+        if matches!(self.node(slot).kind, NodeKind::Root) {
+            return Err(Reason::Kind { id });
+        }
+        if self.panes.get(id).is_none() {
+            debug_assert!(
+                common_props(&self.node(slot).kind).is_none_or(|props| props.split_pane.is_none()),
+                "declared panes are initialized during apply"
+            );
+            self.panes.replace(id, Some(crate::PaneState::default()));
+        }
+        Ok(())
+    }
+
+    /// Replaces existing native pane state without advancing the tree revision.
+    /// Returns whether state changed; missing or uninitialized panes return false.
+    pub fn set_pane_state(&mut self, id: NodeId, state: crate::PaneState) -> bool {
+        let Some(previous) = self.panes.get(id) else {
+            return false;
+        };
+        if *previous == state {
+            return false;
+        }
+        self.panes.replace(id, Some(state));
+        true
     }
 
     /// Returns live numeric state for a retained slider, including detached nodes.
@@ -989,6 +1065,9 @@ impl Tree {
         debug_assert!(self.requested.is_empty());
         debug_assert!(self.scrolls.is_empty());
         debug_assert!(self.scroll_requested.is_empty());
+        debug_assert!(self.split_requested.is_empty());
+        debug_assert!(self.split_requests.is_empty());
+        debug_assert!(self.split_touched.is_empty());
         for (op, value) in batch.ops.into_iter().enumerate() {
             if let Err(reason) = self.apply_op(value, &mut journal) {
                 self.abort(journal, saved);
@@ -996,7 +1075,8 @@ impl Tree {
             }
         }
         if let Err(reason) = self
-            .validate_list_counts()
+            .validate_split_counts()
+            .and_then(|()| self.validate_list_counts())
             .and_then(|()| self.apply_selection_requests(&mut journal))
         {
             self.abort(journal, saved);
@@ -1006,6 +1086,7 @@ impl Tree {
         self.revision = revision;
         let mut changes = self.changes(&journal, previous_high_water);
         changes.list_scrolls.append(&mut self.scrolls);
+        changes.split_requests.append(&mut self.split_requests);
         changes.created_images = created_images;
         journal.clear();
         self.journal = journal;
@@ -1018,6 +1099,8 @@ impl Tree {
         self.rows_children_changed.clear();
         self.selection_requests.clear();
         self.selection_requested.clear();
+        self.split_requested.clear();
+        self.split_touched.clear();
         self.rows_touched.clear();
         self.requested.clear();
         self.scroll_requested.clear();
@@ -1028,6 +1111,7 @@ impl Tree {
     fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
         self.clear_requests();
         self.scrolls.clear();
+        self.split_requests.clear();
         self.rollback(&mut journal);
         self.journal = journal;
         self.high_water = saved.high_water;
@@ -1222,6 +1306,7 @@ impl Tree {
                 created_images: false,
                 list_splices: Vec::new(),
                 list_scrolls: Vec::new(),
+                split_requests: Vec::new(),
             });
         }
         None
@@ -1294,7 +1379,10 @@ impl Tree {
                 Undo::InputResync { slot } => {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
-                Undo::MenuBar { .. } | Undo::Window { .. } | Undo::SliderApplied { .. } => {}
+                Undo::Pane { .. }
+                | Undo::MenuBar { .. }
+                | Undo::Window { .. }
+                | Undo::SliderApplied { .. } => {}
                 Undo::SelectionReply { id, reply } => {
                     self.selection_reply_change(*id, *reply, &mut changes);
                 }
@@ -1303,10 +1391,7 @@ impl Tree {
                 }
                 Undo::Slider { slot, props, .. } => {
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
-                        let NodeKind::Element(Kind::Slider(current)) = &node.kind else {
-                            unreachable!("slider journal changed kind");
-                        };
-                        change.slider = props != current;
+                        change.slider = slider_props_differ(&node.kind, props);
                     });
                 }
                 Undo::Indicator { slot, animating } => {
@@ -1592,10 +1677,11 @@ impl Tree {
         if let Some(id) = mark.retired
             && !is_created(id)
             && !mark.channel_retired
-            && props
-                .list
-                .as_ref()
-                .is_some_and(|list| list.windowed || list.selection.is_some())
+            && (props.split.is_some()
+                || props
+                    .list
+                    .as_ref()
+                    .is_some_and(|list| list.windowed || list.selection.is_some()))
         {
             changes.retired_channels.push(id);
             mark.channel_retired = true;
@@ -1849,7 +1935,8 @@ impl Tree {
                 current.accessibility = crate::accessibility::canonical(Some(Box::new(value)));
             }
         }
-        let conflict = current.list.is_some() && current.scroll != Scroll::None;
+        let conflict = view_conflict(current);
+        let split_range = !split_range_valid(current);
         let layered = current.layer.is_some();
         let declared = (
             crate::accessibility::declaration_bytes(old.accessibility.as_deref()),
@@ -1865,6 +1952,9 @@ impl Tree {
         });
         if conflict {
             return Err(Reason::Conflict { id });
+        }
+        if split_range {
+            return Err(Reason::SplitRange { id });
         }
         // Attached nodes never change parent, so this and the attach check are the only
         // places a layer View can end up under something other than a root.
@@ -2219,12 +2309,54 @@ impl Tree {
             next: None,
         });
         journal.push(Undo::Created { slot, reused });
+        if is_split(&self.node(slot).kind) {
+            self.split_touched.insert(id);
+        }
+        self.sync_pane_declaration(slot, None, false, journal);
         self.sync_rows_mode(
             slot,
             journal,
             list_config(&self.node(slot).kind).is_some_and(|config| config.selection.is_some()),
         );
         self.high_water = Some(id);
+        Ok(())
+    }
+
+    fn sync_pane_declaration(
+        &mut self,
+        slot: Slot,
+        previous: Option<crate::SplitPane>,
+        reset: bool,
+        journal: &mut Vec<Undo>,
+    ) {
+        let node = self.node(slot);
+        let current = match &node.kind {
+            NodeKind::Element(Kind::View(props)) => props.split_pane,
+            _ => None,
+        };
+        if !reset && previous.is_some() == current.is_some() {
+            return;
+        }
+        let id = node.id;
+        let previous = self.panes.replace(id, current.map(crate::PaneState::from));
+        journal.push(Undo::Pane { id, previous });
+    }
+
+    fn validate_split_counts(&self) -> Result<(), Reason> {
+        for id in &self.split_touched {
+            let Some(node) = self.get(*id).filter(|node| is_split(node.kind())) else {
+                continue;
+            };
+            let count = node
+                .children()
+                .take(crate::MAX_SPLIT_PANES + 1)
+                .inspect(|_| {
+                    #[cfg(all(test, feature = "serde"))]
+                    split_validation_tests::VISITS.with(|visits| visits.set(visits.get() + 1));
+                })
+                .count();
+            limit(Resource::SplitPanes, count, crate::MAX_SPLIT_PANES)?;
+        }
         Ok(())
     }
 
@@ -2404,6 +2536,41 @@ impl Tree {
         Ok(())
     }
 
+    /// Checks a `set_split_pane` in the documented order: the target exists, is a View
+    /// carrying `split_pane` at this op, and has no earlier request in the batch.
+    fn request_split_pane(
+        &mut self,
+        request: crate::SplitPaneRequest,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let id = request.id();
+        let slot = self.slot(id)?;
+        if !matches!(
+            &self.node(slot).kind,
+            NodeKind::Element(Kind::View(props)) if props.split_pane.is_some()
+        ) {
+            return Err(Reason::Kind { id });
+        }
+        if !self.split_requested.insert(id) {
+            return Err(Reason::SplitRequest { id });
+        }
+        let previous = *self
+            .panes
+            .get(id)
+            .unwrap_or_else(|| unreachable!("declared pane owns native state"));
+        let state = crate::PaneState {
+            size: request.size().or(previous.size),
+            collapsed: request.collapsed().unwrap_or(previous.collapsed),
+        };
+        self.panes.replace(id, Some(state));
+        journal.push(Undo::Pane {
+            id,
+            previous: Some(previous),
+        });
+        self.split_requests.push(id);
+        Ok(())
+    }
+
     fn apply_patch_and_modes(
         &mut self,
         id: NodeId,
@@ -2418,7 +2585,21 @@ impl Tree {
             && (list_config(&self.node(slot).kind)
                 .is_some_and(|config| config.selection.is_some())
                 || matches!(props.list.as_deref(), Some(Patch::Set(config)) if config.selection.is_some()));
+        let pane_changed = props.split_pane != Patch::Keep;
+        let pane_reset = props.split_pane == Patch::Reset;
+        let split_changed = props.split != Patch::Keep;
+        let previous_pane = if pane_changed {
+            common_props(&self.node(slot).kind).and_then(|props| props.split_pane)
+        } else {
+            None
+        };
         self.apply_props(id, props, journal)?;
+        if split_changed && is_split(&self.node(slot).kind) {
+            self.split_touched.insert(id);
+        }
+        if pane_changed {
+            self.sync_pane_declaration(slot, previous_pane, pane_reset, journal);
+        }
         self.sync_rows_mode(slot, journal, selection_changed);
         Ok(())
     }
@@ -2511,6 +2692,7 @@ impl Tree {
             }
             Op::ListRows(request) => self.apply_rows(&request, journal)?,
             Op::SetListSelection(request) => self.request_list_selection(*request)?,
+            Op::SetSplitPane(request) => self.request_split_pane(request, journal)?,
             Op::Create { id, kind } => self.apply_create(id, kind, journal)?,
             Op::Patch { id, props } => self.apply_patch_and_modes(id, props, journal)?,
             Op::Text { id, text } => {
@@ -2754,6 +2936,14 @@ impl Tree {
                     reset: false,
                 });
             }
+            if !self.panes.is_empty()
+                && let Some(previous) = self.panes.replace(id, None)
+            {
+                journal.push(Undo::Pane {
+                    id,
+                    previous: Some(previous),
+                });
+            }
             let node = self.slots.take(slot);
             self.text_bytes -= owned_text_bytes(&node);
             self.list_metadata_entries -= metadata_len(&node.kind);
@@ -2878,6 +3068,9 @@ impl Tree {
 
     fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
         let id = self.node(parent).id;
+        if is_split(&self.node(parent).kind) {
+            self.split_touched.insert(id);
+        }
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
@@ -2919,6 +3112,9 @@ impl Tree {
 
     fn detach(&mut self, parent: Slot, child: Slot) {
         let id = self.node(parent).id;
+        if is_split(&self.node(parent).kind) {
+            self.split_touched.insert(id);
+        }
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
@@ -3005,9 +3201,23 @@ impl Tree {
         }
     }
 
+    fn rollback_created(&mut self, slot: Slot, reused: bool) {
+        let node = self.slots.take(slot);
+        self.ids.remove(&node.id);
+        if reused {
+            self.free.push(slot);
+        } else {
+            debug_assert_eq!(slot.0 + 1, self.slots.0.len());
+            self.slots.0.pop();
+        }
+    }
+
     fn rollback(&mut self, journal: &mut Vec<Undo>) {
         for undo in journal.drain(..).rev() {
             match undo {
+                Undo::Pane { id, previous } => {
+                    self.panes.replace(id, previous);
+                }
                 Undo::MenuBar { root, previous } => {
                     self.declarations.replace_menu(root, previous);
                 }
@@ -3022,14 +3232,7 @@ impl Tree {
                     }
                 }
                 Undo::Created { slot, reused } => {
-                    let node = self.slots.take(slot);
-                    self.ids.remove(&node.id);
-                    if reused {
-                        self.free.push(slot);
-                    } else {
-                        debug_assert_eq!(slot.0 + 1, self.slots.0.len());
-                        self.slots.0.pop();
-                    }
+                    self.rollback_created(slot, reused);
                 }
                 Undo::Text { slot, text } => {
                     let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind
@@ -3106,6 +3309,7 @@ impl Tree {
         self.rows_touched.clear();
         self.rows_children_changed.clear();
         self.metadata_touched.clear();
+        self.split_touched.clear();
     }
 }
 
@@ -3140,11 +3344,46 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.drop, update.drop);
     patch(&mut current.drop_style, update.drop_style);
     patch(&mut current.selected_style, update.selected_style);
+    patch_optional(&mut current.split, update.split);
+    apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
         Patch::Keep => {}
         Patch::Reset => current.layer = None,
         Patch::Set(value) => current.layer = Some(Box::new(value)),
     }
+}
+
+/// A set over an existing declaration keeps that declaration's `default_size` and
+/// `default_collapsed`: they initialize live state once, when the declaration first
+/// appears, so later values are validated by decoding and then ignored.
+fn apply_split_pane_patch(current: &mut Option<crate::SplitPane>, update: Patch<crate::SplitPane>) {
+    match (current.as_mut(), update) {
+        (_, Patch::Keep) => {}
+        (_, Patch::Reset) => *current = None,
+        (Some(previous), Patch::Set(next)) => {
+            *previous = crate::SplitPane {
+                default_size: previous.default_size,
+                default_collapsed: previous.default_collapsed,
+                ..next
+            };
+        }
+        (None, Patch::Set(next)) => *current = Some(next),
+    }
+}
+
+/// A View cannot combine `list` with non-none `scroll`, nor `split` with either.
+fn view_conflict(props: &Props) -> bool {
+    let scrolls = props.scroll != Scroll::None;
+    (props.list.is_some() && scrolls)
+        || (props.split.is_some() && (scrolls || props.list.is_some()))
+}
+
+/// Whether a declared pane range has `max` at least `min`; no declaration is valid.
+fn split_range_valid(props: &Props) -> bool {
+    props
+        .split_pane
+        .as_ref()
+        .is_none_or(crate::SplitPane::range_valid)
 }
 
 fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
@@ -3172,6 +3411,8 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED)
         | (u8::from(props.selected_style != current.selected_style)
             * NodeChange::SELECTED_STYLE_CHANGED)
+        | (u8::from(props.split != current.split || props.split_pane != current.split_pane)
+            * NodeChange::SPLIT_CHANGED)
         | (change.declaration_changes
             & (NodeChange::SELECTION_CHANGED
                 | NodeChange::SELECTION_ACK
@@ -3357,6 +3598,8 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.focus_group.is_some()
                 || props.drop.is_some()
                 || !props.drop_style.is_empty()
+                || props.split.is_some()
+                || props.split_pane.is_some()
         })
     {
         return Err(Reason::Kind { id });
@@ -3377,23 +3620,39 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     {
         return Err(Reason::Kind { id });
     }
-    if let Kind::View(props) = kind
-        && props.list.is_some()
-        && props.scroll != Scroll::None
-    {
-        return Err(Reason::Conflict { id });
+    if let Kind::View(props) = kind {
+        if view_conflict(props) {
+            return Err(Reason::Conflict { id });
+        }
+        if !split_range_valid(props) {
+            return Err(Reason::SplitRange { id });
+        }
     }
     Ok(())
+}
+
+fn slider_props_differ(kind: &NodeKind, props: &crate::SliderProps) -> bool {
+    let NodeKind::Element(Kind::Slider(current)) = kind else {
+        unreachable!("slider journal changed kind");
+    };
+    props != current.as_ref()
+}
+
+fn is_split(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::Element(Kind::View(props)) if props.split.is_some())
 }
 
 // Leaf state owners and windowed Views are disjoint; each owns one latest channel.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
     match kind {
         NodeKind::Element(Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_)) => true,
-        NodeKind::Element(Kind::View(props)) => props
-            .list
-            .as_ref()
-            .is_some_and(|list| list.windowed || list.selection.is_some()),
+        NodeKind::Element(Kind::View(props)) => {
+            props.split.is_some()
+                || props
+                    .list
+                    .as_ref()
+                    .is_some_and(|list| list.windowed || list.selection.is_some())
+        }
         _ => false,
     }
 }
@@ -3406,10 +3665,13 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
     }
 }
 
-/// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`) unchanged,
-/// as a patch must on every other kind with props.
+/// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
+/// `drop`, `drop_style`, `split`, `split_pane`) unchanged, as a patch must on every
+/// other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.drop == Patch::Keep
+        && props.split == Patch::Keep
+        && props.split_pane == Patch::Keep
         && props.drop_style == Patch::Keep
         && props.focus_group == Patch::Keep
         && props.scroll == Patch::Keep
@@ -3460,6 +3722,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.focus_group()
         || change.drop_style()
         || change.selected_style()
+        || change.split()
         || change.selection()
         || change.selection_reply().is_some()
         || change.layer()
@@ -4263,5 +4526,67 @@ mod metadata_validation_tests {
         ])))
         .unwrap();
         METADATA_VALIDATIONS.with(|count| assert_eq!(count.get(), 1));
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod split_validation_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    thread_local! {
+        pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn apply(tree: &mut Tree, ops: Value) -> Result<ChangeSet, ApplyError> {
+        let mut object = serde_json::Map::new();
+        object.insert("version".into(), json!(PROTOCOL_VERSION));
+        object.insert("ops".into(), ops);
+        let batch = serde_json::from_value(Value::Object(object))
+            .unwrap_or_else(|error| unreachable!("valid test batch: {error}"));
+        tree.apply(batch)
+    }
+
+    #[test]
+    fn split_validation_visits_only_touched_splits_once_and_stops_at_257() {
+        let mut tree = Tree::new();
+        let mut ops = vec![json!({"op":"create","id":65536,"kind":{"view":{"split":{}}}})];
+        for child in 65537..65793 {
+            ops.push(json!({"op":"create","id":child,"kind":{"view":{}}}));
+            ops.push(json!({"op":"append","parent":65536,"child":child}));
+        }
+        VISITS.with(|visits| visits.set(0));
+        assert!(apply(&mut tree, ops.into()).is_ok());
+        VISITS.with(|visits| assert_eq!(visits.replace(0), 256));
+        // An ordinary patch, pane declaration, request and new detached node leave
+        // the untouched container's children alone.
+        assert!(
+            apply(
+                &mut tree,
+                json!([
+                    {"op":"patch","id":65537,"props":{"hidden":{"set":true}}},
+                    {"op":"patch","id":65538,"props":{"split_pane":{"set":{}}}},
+                    {"op":"set_split_pane","id":65538,"size":3},
+                    {"op":"create","id":70000,"kind":{"view":{}}}
+                ])
+            )
+            .is_ok()
+        );
+        VISITS.with(|visits| assert_eq!(visits.replace(0), 0));
+        assert!(
+            apply(
+                &mut tree,
+                json!([
+                    {"op":"append","parent":65536,"child":70000},
+                    {"op":"remove","parent":65536,"child":65537},
+                    {"op":"append","parent":65536,"child":65537}
+                ])
+            )
+            .is_err()
+        );
+        VISITS.with(|visits| assert_eq!(visits.replace(0), 257));
+        // Rollback's link operations must not leave touched scratch for next apply.
+        assert!(apply(&mut tree, json!([])).is_ok());
+        VISITS.with(|visits| assert_eq!(visits.replace(0), 0));
     }
 }
