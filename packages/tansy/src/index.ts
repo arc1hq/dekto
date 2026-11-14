@@ -117,6 +117,13 @@ export {
   type SegmentedControlProps,
   type SegmentedControlSegment,
 } from "./segmented-control.js";
+export {
+  SplitView,
+  type SplitViewHandle,
+  type SplitViewPaneProps,
+  type SplitViewProps,
+  type SplitPaneState,
+} from "./split-view.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";

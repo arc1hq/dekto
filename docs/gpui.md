@@ -3641,3 +3641,51 @@ scrolled out stays realized and previews in full, then is released after a drop 
 Escape. A restyled off-window source previews as a placeholder. A row fading its
 opacity during a drag shows 0.4 × and 0.75 × the animated value, and the undimmed value
 after the drop.
+
+## SplitView component (SV-6, protocol v35)
+
+`SplitView` renders a View carrying `split`; each `SplitView.Pane` renders a View
+carrying `split_pane`. Both default `overflow: "hidden"`. Native owns every live size
+(see the protocol's Version 35 section); JS declares ranges and initial state and
+sends commands. Declarations are canonical: fields equal to the wire default are
+omitted, so the default split is `{}` and an equal render sends no patch.
+`defaultSize` and `defaultCollapsed` (or an initial `collapsed`) are read on mount
+only, and later changes send nothing. A changed range, priority or flag patches the
+whole `split_pane`, carrying the mount-time initial state that native retains. The
+default divider colour follows `useColorScheme()`: 15% black, the wire default, or
+15% white when dark, so a scheme change patches `split`.
+
+The split subscribes to `split_change` only when `onPanesChange` is set or a direct
+child Pane element has `onCollapsedChange`; a Pane wrapped in another component with
+only `onCollapsedChange` gets a development warning. The renderer routes each
+snapshot to the split View, including while it is hidden. For every listed node that
+is a pane of this split it records the pane's state under its `id` and updates the
+pane's observed collapsed state, then calls `onCollapsedChange` for each pane whose
+state differs from the last one observed, then `onPanesChange(panes, {active})`.
+Unknown nodes, the split itself and grandchildren are skipped. `panes` has a null
+prototype, so any string id is an own key.
+
+`collapsed` is command-on-change, not control. When the prop changes to a value that
+differs from the last observed state, the pane sends one
+`set_split_pane {collapsed}` and records that value as observed. Observed state is
+the later of the last native report and the last JS command. A purely reported
+state would go stale on an unsubscribed split and drop a later command, and this
+rule also keeps a command's own echo from calling `onCollapsedChange`. Ref methods
+(`setPaneSize`, `setPaneCollapsed`, `togglePane`) use the List scroll mailbox
+pattern: a call merges into a per-pane pending command and re-renders a null child,
+whose insertion effect forwards it at commit. The emitter merges every command for
+one pane in a batch, including a prop change in the same commit, into one
+`set_split_pane` after the batch's creates and patches, because core rejects a
+second request (`split_request`). Ref commands are always sent, even when equal to
+the observed state, because that state can be stale. An unknown id warns and sends
+nothing, and a command for a pane destroyed before its commit is dropped.
+
+Props are validated during render, so invalid ones throw before a batch exists:
+direction, thickness `0..=64`, hex colour, sizes `0..=2^24`, `maxSize >= minSize`,
+integer priority `1..=999`, booleans, a nonempty `id`, and not both `collapsed` and
+`defaultCollapsed`. Development builds warn about duplicate pane ids and about
+main-axis sizing styles that native overrides (`width`/`height` along the split,
+their min and max, and the flex keys). The component imports only React and the
+reconciler host. There is no gallery card yet (SV-7), and native layout, drag and
+events arrive in SV-3 to SV-5. The `split-view` reconciler golden is applied by the
+core golden runner.

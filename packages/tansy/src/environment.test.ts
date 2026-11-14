@@ -546,26 +546,28 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
       platform: "neutral",
       minify: true,
       define: { "process.env.NODE_ENV": '"production"' },
-      plugins: strip
-        ? [
-            {
-              name: "omit-environment",
-              setup(builder) {
-                builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
-                  const { readFile } = await import("node:fs/promises");
-                  const source = await readFile(args.path, "utf8");
-                  return {
-                    contents: source.replace(
-                      /export \{[^}]*\} from "\.\/(appearance|dimensions)\.js";\n/g,
-                      "",
-                    ),
-                    loader: "ts",
-                  };
-                });
-              },
-            },
-          ]
-        : [],
+      // SplitView reads the colour scheme; both sides omit it so `added` measures
+      // the facades alone.
+      plugins: [
+        {
+          name: "omit-environment",
+          setup(builder) {
+            builder.onLoad({ filter: /[/\\]index\.ts$/ }, async (args) => {
+              const { readFile } = await import("node:fs/promises");
+              const source = await readFile(args.path, "utf8");
+              return {
+                contents: source.replace(
+                  strip
+                    ? /export \{[^}]*\} from "\.\/(appearance|dimensions|split-view)\.js";\n/g
+                    : /export \{[^}]*\} from "\.\/split-view\.js";\n/g,
+                  "",
+                ),
+                loader: "ts",
+              };
+            });
+          },
+        },
+      ],
     });
     const output = result.outputFiles[0]?.text;
     if (!output) throw new Error("Missing production bundle");

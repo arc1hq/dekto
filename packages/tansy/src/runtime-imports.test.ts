@@ -61,6 +61,12 @@ test("List selection reaches only React at runtime", () => {
   ).toEqual(new Set());
 });
 
+test("SplitView reaches only React at runtime", () => {
+  expect(
+    runtimeDependencies(new URL("./split-view.ts", import.meta.url)),
+  ).toEqual(new Set(["react"]));
+});
+
 test("runtime scanner follows validation module into zod", () => {
   expect(
     runtimeDependencies(new URL("./validate.ts", import.meta.url)),

@@ -23,7 +23,12 @@ import {
   type Multiline,
   PROTOCOL_VERSION,
 } from "./protocol.js";
-import type { ChildNode, Node, RootNode } from "./shadow-tree.js";
+import type {
+  ChildNode,
+  Node,
+  RootNode,
+  SplitPaneState,
+} from "./shadow-tree.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -437,6 +442,7 @@ function session(host: Host) {
         event.kind !== "value_change" &&
         event.kind !== "list_range" &&
         event.kind !== "selection_change" &&
+        event.kind !== "split_change" &&
         // A closing layer must still be removed when it is hidden, or it would stay
         // mounted with nothing left to dismiss it.
         event.kind !== "dismiss" &&
@@ -527,6 +533,44 @@ function session(host: Host) {
             sync: event.sync,
           };
           handler = () => callback(snapshot);
+          break;
+        }
+        case "split_change": {
+          if (instance.type !== "View" || !props.split) break;
+          // Null prototype: pane ids are application strings such as "__proto__".
+          const panes: Record<string, SplitPaneState> = Object.create(null);
+          const collapses: (() => void)[] = [];
+          // Observed state updates for every pane before any callback runs.
+          for (const entry of event.panes) {
+            const pane = live.get(entry.node);
+            // Only panes this split owns now; a moved or foreign node is skipped.
+            if (pane?.type !== "View" || pane.parent !== instance) continue;
+            const handle = pane.props.splitPaneHandle;
+            if (!handle) continue;
+            panes[handle.id] = { size: entry.size, collapsed: entry.collapsed };
+            if (handle.collapsed === entry.collapsed) continue;
+            handle.collapsed = entry.collapsed;
+            const callback = pane.props.onSplitPaneCollapsedChange;
+            if (callback) collapses.push(() => callback(entry.collapsed));
+          }
+          const callback = props.onSplitChange;
+          if (callback || collapses.length)
+            handler = () => {
+              let failure: { error: unknown } | undefined;
+              // One failing callback must not starve the others of this snapshot.
+              for (const collapse of collapses)
+                try {
+                  collapse();
+                } catch (error) {
+                  failure ??= { error };
+                }
+              try {
+                callback?.(panes, { active: event.active });
+              } catch (error) {
+                failure ??= { error };
+              }
+              if (failure) throw failure.error;
+            };
           break;
         }
         case "row_action": {

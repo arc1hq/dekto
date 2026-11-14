@@ -13,6 +13,8 @@ import {
   type Props,
   type PropsPatch,
   type SetInputStateOp,
+  type Split,
+  type SplitPane,
   type TextInputNodeProps,
   type TextSelection,
 } from "./protocol.js";
@@ -23,6 +25,7 @@ import type {
   ListRows,
   ListScrollRequest,
   ListSelectionRequest,
+  SplitPaneCommand,
 } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -252,6 +255,49 @@ export function normalizeFocusGroup(
   };
 }
 
+/** Only a View can be a split container or a pane. */
+function validateSplit(type: string, props: HostProps): void {
+  if (
+    type !== "View" &&
+    (props.split !== undefined ||
+      props.splitPane !== undefined ||
+      props.splitPaneHandle !== undefined)
+  )
+    throw new TypeError(`${type} cannot be a split view or pane`);
+}
+
+/** Absent fields mean their native defaults, so canonical and full forms compare equal. */
+function sameSplit(left: Split | undefined, right: Split | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  const leftColor = left.divider_color ?? DEFAULT_DIVIDER_COLOR;
+  const rightColor = right.divider_color ?? DEFAULT_DIVIDER_COLOR;
+  return (
+    (left.direction ?? "row") === (right.direction ?? "row") &&
+    (left.thickness ?? 1) === (right.thickness ?? 1) &&
+    leftColor.every((channel, index) => channel === rightColor[index]) &&
+    (left.split_change ?? false) === (right.split_change ?? false)
+  );
+}
+
+/** As `sameSplit`; the initial-state fields count, so a host View that changes them patches. */
+function sameSplitPane(
+  left: SplitPane | undefined,
+  right: SplitPane | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return (
+    (left.min ?? 0) === (right.min ?? 0) &&
+    left.max === right.max &&
+    (left.priority ?? 250) === (right.priority ?? 250) &&
+    (left.collapsible ?? false) === (right.collapsible ?? false) &&
+    left.default_size === right.default_size &&
+    (left.default_collapsed ?? false) === (right.default_collapsed ?? false)
+  );
+}
+
+/** The wire default of `split.divider_color`. */
+const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
+
 /** Rejects context-menu and file-drop declarations on unsupported host kinds. */
 export function validateContextMenu(type: string, props: HostProps): void {
   if (
@@ -334,6 +380,41 @@ export function createEmitter(
   const committedRows = new Map<ElementNode, ListRows>();
   // A list sends at most one request per batch, after its rows and list patch.
   const pendingSelections = new Map<ElementNode, ListSelectionRequest>();
+  // Core rejects a second request for one pane in a batch, so commands merge here.
+  const pendingSplitPanes = new Map<ElementNode, SplitPaneCommand>();
+  function bindSplitPane(instance: ElementNode): void {
+    const handle = instance.props.splitPaneHandle;
+    if (handle)
+      handle.binding = {
+        queue: (command) =>
+          pendingSplitPanes.set(instance, {
+            ...pendingSplitPanes.get(instance),
+            ...command,
+          }),
+      };
+  }
+  function emitSplitPanes(): void {
+    for (const [instance, { size, collapsed }] of pendingSplitPanes) {
+      // Bindings exist only after create, and destroy drops the entry and binding.
+      if (instance.id === null || !live.has(instance.id))
+        throw new Error(
+          "Tansy internal invariant: split pane command for a destroyed pane",
+        );
+      const id = nativeId(instance);
+      if (size !== undefined)
+        ops.push({
+          op: "set_split_pane",
+          id,
+          size,
+          ...(collapsed === undefined ? {} : { collapsed }),
+        });
+      else if (collapsed !== undefined)
+        ops.push({ op: "set_split_pane", id, collapsed });
+      else
+        throw new Error("Tansy internal invariant: empty split pane command");
+    }
+    pendingSplitPanes.clear();
+  }
   // Visited at every flush: one entry per open token-anchored menu, never per child.
   const anchored = new Map<ElementNode, AnchoredLayer>();
   // Token-anchored layers appended to a root in this commit, with their append order.
@@ -529,6 +610,9 @@ export function createEmitter(
         if (current.hidden || current.props.hidden) props.hidden = true;
         if (current.type === "View" && current.props.list)
           props.list = current.props.list;
+        validateSplit(current.type, current.props);
+        if (current.props.split) props.split = current.props.split;
+        if (current.props.splitPane) props.split_pane = current.props.splitPane;
         const layer = current.type === "View" ? current.props.layer : undefined;
         if (layer) {
           if (anchorToken(layer))
@@ -624,6 +708,7 @@ export function createEmitter(
         pendingRows.add(current);
       if (current.type === "View" && current.props.listSelectionRequest)
         pendingSelections.set(current, current.props.listSelectionRequest);
+      if (current.type === "View") bindSplitPane(current);
       if (current.type === "View" && current.props.scrollMailbox) {
         current.props.scrollMailbox.binding = {
           queue: (command) => pendingScrolls.set(current, command),
@@ -700,6 +785,9 @@ export function createEmitter(
         pendingRows.delete(current);
         committedRows.delete(current);
         pendingSelections.delete(current);
+        if (current.props.splitPaneHandle)
+          current.props.splitPaneHandle.binding = null;
+        pendingSplitPanes.delete(current);
       }
       if (current.type === "Slider") sliding.delete(current);
       if (current.type === "Raw") continue;
@@ -738,6 +826,13 @@ export function createEmitter(
       throw new TypeError("Text cannot scroll; wrap it in a ScrollView");
     if (instance.type === "ActivityIndicator") validateIndicator(props);
     validateContextMenu(instance.type, props);
+    validateSplit(instance.type, props);
+    const splitChanged = !sameSplit(props.split, instance.props.split);
+    const splitPaneChanged = !sameSplitPane(
+      props.splitPane,
+      instance.props.splitPane,
+    );
+    const previousHandle = instance.props.splitPaneHandle;
     if (props.anchor && props.anchor !== instance.props.anchor)
       props.anchor.target = instance;
     // Only the internal Layer host type carries a layer, and React never changes a
@@ -974,6 +1069,10 @@ export function createEmitter(
         inputPatch.error = { set: Boolean(props.onError) };
     }
     instance.props = props;
+    if (props.splitPaneHandle !== previousHandle && instance.id !== null) {
+      if (previousHandle) previousHandle.binding = null;
+      bindSplitPane(instance);
+    }
     // A token-anchored layer sends its declaration at flush, with the anchor resolved.
     let entry = anchored.get(instance);
     if (instance.id !== null && anchorToken(props.layer)) {
@@ -1017,6 +1116,8 @@ export function createEmitter(
         scrollChanged ||
         listChanged ||
         focusGroupChanged ||
+        splitChanged ||
+        splitPaneChanged ||
         layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
@@ -1057,6 +1158,10 @@ export function createEmitter(
       if (hiddenChanged)
         patch.hidden = { set: instance.hidden || Boolean(props.hidden) };
       if (listChanged) patch.list = list ? { set: list } : "reset";
+      if (splitChanged)
+        patch.split = props.split ? { set: props.split } : "reset";
+      if (splitPaneChanged)
+        patch.split_pane = props.splitPane ? { set: props.splitPane } : "reset";
       if (entry) entry.patched = patch;
       else if (layerChanged && props.layer)
         patch.layer = { set: wireLayer(props.layer) };
@@ -1075,6 +1180,7 @@ export function createEmitter(
     resolveAnchors();
     emitRows();
     emitSelections();
+    emitSplitPanes();
     for (const [instance, command] of pendingScrolls) {
       if (instance.id !== null && live.has(instance.id) && instance.attached)
         ops.push({ op: "scroll_list", id: nativeId(instance), ...command });

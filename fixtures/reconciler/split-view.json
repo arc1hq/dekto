@@ -1,0 +1,173 @@
+{
+  "scenario": "split-view",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 35,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split": {
+                "split_change": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split_pane": {
+                "min": 180,
+                "max": 400,
+                "priority": 260,
+                "collapsible": true,
+                "default_size": 240
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "sidebar"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {
+                "overflow": "hidden"
+              },
+              "split_pane": {
+                "min": 320
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "raw": "content"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 35,
+      "ops": [
+        {
+          "op": "set_split_pane",
+          "id": 65541,
+          "size": 500,
+          "collapsed": false
+        }
+      ]
+    },
+    {
+      "version": 35,
+      "ops": [
+        {
+          "op": "set_split_pane",
+          "id": 65538,
+          "collapsed": true
+        }
+      ]
+    },
+    {
+      "version": 35,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "split_pane": {
+              "set": {
+                "min": 160,
+                "max": 400,
+                "priority": 260,
+                "collapsible": true,
+                "default_size": 240
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

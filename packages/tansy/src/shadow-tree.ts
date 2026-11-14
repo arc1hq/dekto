@@ -44,6 +44,31 @@ export interface ListRangeRequest extends ListWindow {
   readonly revision: number;
 }
 
+/** One pane as the last `split_change` reported it. */
+export interface SplitPaneState {
+  /** Points; for a collapsed pane, the size it returns to. */
+  readonly size: number;
+  readonly collapsed: boolean;
+}
+
+/** A `set_split_pane` before the emitter adds the pane's ID; at least one field. */
+export interface SplitPaneCommand {
+  size?: number;
+  collapsed?: boolean;
+}
+
+/**
+ * Shared between a SplitView.Pane, the emitter and the renderer; never serialized.
+ * `collapsed` is the last state native reported or JS commanded, whichever is later.
+ */
+export interface SplitPaneHandle {
+  /** The pane's `id`, unique among its siblings; updated at commit. */
+  id: string;
+  collapsed: boolean;
+  /** Installed by the emitter at create: merges into this batch's one request. */
+  binding: { queue(command: SplitPaneCommand): void } | null;
+}
+
 /**
  * Names the host element a popover is anchored to. The emitter records the latest
  * created host element carrying it and resolves a popover's anchor to that element's
@@ -90,6 +115,22 @@ export interface HostProps
     input: "pointer" | "keyboard";
   }) => void;
   focusGroup?: import("./protocol.js").FocusGroup;
+  /** Set by SplitView on its container View: the canonical `split` declaration. */
+  split?: import("./protocol.js").Split;
+  /**
+   * Set by SplitView: receives each native `split_change` with its panes keyed by
+   * `id`, including while the View or an ancestor is hidden.
+   */
+  onSplitChange?: (
+    panes: Record<string, SplitPaneState>,
+    info: { active: boolean },
+  ) => void;
+  /** Set by SplitView.Pane: the canonical `split_pane` declaration. */
+  splitPane?: import("./protocol.js").SplitPane;
+  /** Set by SplitView.Pane: identity, observed state and request bridge. */
+  splitPaneHandle?: SplitPaneHandle;
+  /** Set by SplitView.Pane: called when native reports a changed collapsed state. */
+  onSplitPaneCollapsedChange?: (collapsed: boolean) => void;
   slider?: import("./protocol.js").SliderNodeProps;
   onValueChange?: (value: number) => void;
   onSlidingStart?: (value: number) => void;
