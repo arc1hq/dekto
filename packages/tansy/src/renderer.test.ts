@@ -1457,7 +1457,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(54);
+  ).toHaveLength(55);
 });
 
 test("dependency probe folding preserves application globals", async () => {

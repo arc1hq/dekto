@@ -5,6 +5,7 @@ import {
   Button as NativeButton,
   Checkbox,
   Clipboard,
+  DisclosureGroup,
   type FileDropEvent,
   Image,
   Linking,
@@ -3063,6 +3064,28 @@ function PopoverSection(): ReactNode {
   );
 }
 
+function DisclosureSection(): ReactNode {
+  return (
+    <Card number={32} title="Disclosure" accent={accents.controls}>
+      <Text style={styles.caption}>
+        Type a draft, then collapse and expand Details: the field keeps its
+        text. Tab to the header and use Space or Enter to toggle it.
+      </Text>
+      <DisclosureGroup title="Details" defaultExpanded>
+        <TextInput
+          defaultValue="This draft survives collapse"
+          accessibilityLabel="Disclosure draft"
+          style={styles.field}
+          focusStyle={styles.fieldFocus}
+        />
+      </DisclosureGroup>
+      <DisclosureGroup title="Unavailable options" disabled>
+        <Text>These options are currently unavailable.</Text>
+      </DisclosureGroup>
+    </Card>
+  );
+}
+
 function Gallery(): ReactNode {
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
@@ -3085,6 +3108,7 @@ function Gallery(): ReactNode {
           <SegmentsSection />
           <FileDropSection />
           <PopoverSection />
+          <DisclosureSection />
         </View>
         <View style={styles.column}>
           <PaintSection />

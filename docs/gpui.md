@@ -3364,3 +3364,22 @@ commit. Opening both in one commit appends the inner layer first, which native t
 as an invalid anchor (this holds for nested Menus too). Gallery card 31 shows a rename
 form. The production package grows by 1,007 minified bytes (236 gzip); the gallery heap
 peak grew from 19,864,584 to 19,917,544 allocator bytes.
+
+## DisclosureGroup component (DISC-1)
+
+`DisclosureGroup` is JS-only over Pressable and retained `hidden` content, with no
+wire change. `title` accepts text or a React node; use `accessibilityLabel` when a
+custom title needs a name. Use `expanded` with `onExpandedChange` for controlled
+expansion, or `defaultExpanded` (false by default) for uncontrolled expansion;
+combining `expanded` and `defaultExpanded` throws. `onExpandedChange` reports the
+requested boolean in either mode. `disabled` removes header press and focus and dims
+it. `style`, `headerStyle` and `contentStyle` style the group and its two wrappers.
+The header is one focusable button with a decorative text chevron and declared
+`accessibilityState.expanded`; pointer, Space, Enter and assistive activation use
+the native press path. Children always mount, even initially collapsed, and only
+the content wrapper's `hidden` changes, retaining React state and native input text.
+There is no lazy prop: one consistent lifetime makes state preservation predictable.
+Animated height is out of scope. Gallery card 32 shows a retained draft and a disabled
+group. At the pinned AccessKit macOS adapter, `expanded` is not mapped to platform
+accessibility: VoiceOver does not announce expanded/collapsed even though the state
+is present in the protocol and native semantic tree.

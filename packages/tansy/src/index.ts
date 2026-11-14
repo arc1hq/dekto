@@ -35,6 +35,7 @@ export {
   type ScaledSize,
   useWindowDimensions,
 } from "./dimensions.js";
+export { DisclosureGroup, type DisclosureGroupProps } from "./disclosure.js";
 export type {
   EnvironmentErrorCode,
   EnvironmentSubscription,
