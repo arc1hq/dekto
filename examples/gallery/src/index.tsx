@@ -2,7 +2,6 @@ import { type ReactNode, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Button as NativeButton,
   Checkbox,
   Clipboard,
   DisclosureGroup,
@@ -13,6 +12,7 @@ import {
   type ListHandle,
   Menu,
   Modal,
+  Button as NativeButton,
   Picker,
   Popover,
   Pressable,
@@ -27,6 +27,7 @@ import {
   Slider,
   StyleSheet,
   Switch,
+  Tabs,
   Text,
   TextInput,
   useColorScheme,
@@ -3086,6 +3087,44 @@ function DisclosureSection(): ReactNode {
   );
 }
 
+function TabsSection(): ReactNode {
+  return (
+    <Card number={33} title="Tabs" accent={accents.controls}>
+      <Text style={styles.caption}>
+        Switch tabs with Left and Right. The draft stays mounted while hidden.
+      </Text>
+      <Tabs
+        accessibilityLabel="Document tabs"
+        style={{ gap: 6 }}
+        items={[
+          {
+            key: "draft",
+            title: "Draft",
+            children: (
+              <TextInput
+                defaultValue="This draft survives tab switches"
+                accessibilityLabel="Tabs draft"
+                style={styles.field}
+                focusStyle={styles.fieldFocus}
+              />
+            ),
+          },
+          {
+            key: "preview",
+            title: "Preview",
+            children: <Text>Preview your document here.</Text>,
+          },
+          {
+            key: "settings",
+            title: "Settings",
+            children: <Text>Document settings.</Text>,
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
 function Gallery(): ReactNode {
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
@@ -3109,6 +3148,7 @@ function Gallery(): ReactNode {
           <FileDropSection />
           <PopoverSection />
           <DisclosureSection />
+          <TabsSection />
         </View>
         <View style={styles.column}>
           <PaintSection />

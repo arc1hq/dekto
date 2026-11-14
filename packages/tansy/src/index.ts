@@ -119,3 +119,4 @@ export {
 } from "./segmented-control.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
+export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";

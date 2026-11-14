@@ -1,0 +1,778 @@
+{
+  "scenario": "tabs-switch",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {
+              "focus_group": {
+                "orientation": "horizontal",
+                "wrap": true,
+                "activation": "automatic"
+              },
+              "style": {
+                "direction": "row",
+                "border_radius": 6,
+                "background": [229, 229, 234, 255],
+                "padding": [2, 2, 2, 2]
+              },
+              "accessibility": {
+                "role": "tablist"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 122, 255, 255],
+                "padding": [3, 8, 3, 8]
+              },
+              "focus_style": {
+                "border_color": [0, 122, 255, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "tab",
+                "label": "Draft",
+                "state": {
+                  "selected": true
+                }
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [255, 255, 255, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "Draft"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {
+                "position": "absolute",
+                "width": {
+                  "points": 1
+                },
+                "background": [198, 198, 200, 255],
+                "opacity": 0,
+                "inset": [
+                  {
+                    "points": 3
+                  },
+                  {
+                    "points": -1
+                  },
+                  {
+                    "points": 3
+                  },
+                  "auto"
+                ]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 0, 0, 0],
+                "padding": [3, 8, 3, 8]
+              },
+              "focus_style": {
+                "border_color": [0, 122, 255, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "tab",
+                "label": "Preview",
+                "state": {
+                  "selected": false
+                }
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "raw": "Preview"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "view": {
+              "style": {
+                "position": "absolute",
+                "width": {
+                  "points": 1
+                },
+                "background": [198, 198, 200, 255],
+                "opacity": 1,
+                "inset": [
+                  {
+                    "points": 3
+                  },
+                  {
+                    "points": -1
+                  },
+                  {
+                    "points": 3
+                  },
+                  "auto"
+                ]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65542
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "view": {
+              "style": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 0, 0, 0],
+                "padding": [3, 8, 3, 8]
+              },
+              "focus_style": {
+                "border_color": [0, 122, 255, 255]
+              },
+              "focusable": true,
+              "accessibility": {
+                "role": "tab",
+                "label": "Settings",
+                "state": {
+                  "selected": false
+                }
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "text": {
+              "style": {
+                "color": [34, 34, 34, 255]
+              },
+              "accessibility": {
+                "hidden": true
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "raw": "Settings"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65547,
+          "child": 65548
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "tabpanel",
+                "label": "Draft"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "accessibility": {
+                "role": "button",
+                "label": "Edit content"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65551,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65552,
+          "kind": {
+            "raw": "original"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65551,
+          "child": 65552
+        },
+        {
+          "op": "append",
+          "parent": 65550,
+          "child": 65551
+        },
+        {
+          "op": "create",
+          "id": 65553,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "accessibility": {
+                "label": "Draft"
+              },
+              "default_value": "retained"
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65550,
+          "child": 65553
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65549
+        },
+        {
+          "op": "create",
+          "id": 65554,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "tabpanel",
+                "label": "Preview"
+              },
+              "hidden": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65555,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65556,
+          "kind": {
+            "raw": "Preview body"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65555,
+          "child": 65556
+        },
+        {
+          "op": "append",
+          "parent": 65554,
+          "child": 65555
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65554
+        },
+        {
+          "op": "create",
+          "id": 65557,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "tabpanel",
+                "label": "Settings"
+              },
+              "hidden": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65558,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65559,
+          "kind": {
+            "raw": "Settings body"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65558,
+          "child": 65559
+        },
+        {
+          "op": "append",
+          "parent": 65557,
+          "child": 65558
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65557
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "style": {
+              "set": {
+                "color": [34, 34, 34, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "style": {
+              "set": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 0, 0, 0],
+                "padding": [3, 8, 3, 8]
+              }
+            },
+            "accessibility": {
+              "set": {
+                "role": "tab",
+                "label": "Draft",
+                "state": {
+                  "selected": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65543,
+          "props": {
+            "style": {
+              "set": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65545,
+          "props": {
+            "style": {
+              "set": {
+                "position": "absolute",
+                "width": {
+                  "points": 1
+                },
+                "background": [198, 198, 200, 255],
+                "opacity": 0,
+                "inset": [
+                  {
+                    "points": 3
+                  },
+                  {
+                    "points": -1
+                  },
+                  {
+                    "points": 3
+                  },
+                  "auto"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65542,
+          "props": {
+            "style": {
+              "set": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 122, 255, 255],
+                "padding": [3, 8, 3, 8]
+              }
+            },
+            "accessibility": {
+              "set": {
+                "role": "tab",
+                "label": "Preview",
+                "state": {
+                  "selected": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65549,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65554,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65539,
+          "props": {
+            "style": {
+              "set": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "style": {
+              "set": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 122, 255, 255],
+                "padding": [3, 8, 3, 8]
+              }
+            },
+            "accessibility": {
+              "set": {
+                "role": "tab",
+                "label": "Draft",
+                "state": {
+                  "selected": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65543,
+          "props": {
+            "style": {
+              "set": {
+                "color": [34, 34, 34, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65545,
+          "props": {
+            "style": {
+              "set": {
+                "position": "absolute",
+                "width": {
+                  "points": 1
+                },
+                "background": [198, 198, 200, 255],
+                "opacity": 1,
+                "inset": [
+                  {
+                    "points": 3
+                  },
+                  {
+                    "points": -1
+                  },
+                  {
+                    "points": 3
+                  },
+                  "auto"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65542,
+          "props": {
+            "style": {
+              "set": {
+                "grow": 1,
+                "basis": {
+                  "points": 0
+                },
+                "align": "center",
+                "justify": "center",
+                "border_width": 2,
+                "border_color": [0, 0, 0, 0],
+                "border_radius": 5,
+                "cursor": "pointer",
+                "transition_duration": 150,
+                "transition_easing": "ease_out",
+                "background": [0, 0, 0, 0],
+                "padding": [3, 8, 3, 8]
+              }
+            },
+            "accessibility": {
+              "set": {
+                "role": "tab",
+                "label": "Preview",
+                "state": {
+                  "selected": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65549,
+          "props": {
+            "hidden": {
+              "set": false
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65554,
+          "props": {
+            "hidden": {
+              "set": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

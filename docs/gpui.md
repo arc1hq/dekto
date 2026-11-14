@@ -3382,3 +3382,29 @@ Animated height is out of scope. Gallery card 32 shows a retained draft and a di
 group. At the pinned AccessKit macOS adapter, `expanded` is not mapped to platform
 accessibility: VoiceOver does not announce expanded/collapsed even though the state
 is present in the protocol and native semantic tree.
+
+## Tabs component (LS-8, protocol v34)
+
+`Tabs` is a JS composition of SegmentedControl and labelled `tabpanel` Views.
+Its nonempty `items` array contains unique string `key`, string `title` and
+optional `children`; keys preserve panel identity across reordering. The array
+API follows SegmentedControl's values API while pairing each title with content.
+`selectedKey` controls selection with `onSelectionChange`; `defaultSelectedKey`
+initializes uncontrolled selection (otherwise the first item). Combining both
+throws, as do duplicate keys and keys absent from the items. Removing the current
+uncontrolled item falls back to the first remaining item.
+
+The bar declares `tablist` and automatic horizontal wrapping focus navigation.
+Native Left/Right and Home/End move focus and post the destination's press event;
+JS handles the same selection request as pointer and assistive activation, with
+no JS key handler. Native retains focus navigation while JS is busy; panel
+switching waits for the JS commit. Tab exits the group without selecting.
+
+Every panel takes its accessibility label from its title. Inactive panels stay
+mounted with `hidden` by default, preserving React and native input state even
+before their first selection. `unmountInactive` mounts only the selected panel,
+dropping state when leaving it. `style`, `tabListStyle` and `panelStyle` style the
+three wrapper levels; `accessibilityLabel` names the bar. No `controls` relation
+is published in v1. Gallery card 33 includes a retained TextInput draft. Tests
+cover schema-checked commits, selection requests, retained/unmounted state and
+the `tabs-switch` golden; live VoiceOver and on-screen QA remain separate work.
