@@ -400,3 +400,31 @@ test("light and dark appearances declare matching text and field colours", () =>
     expect(runtime.errors).toEqual([]);
   }
 });
+test("Escape during IME composition keeps the query; after commit it clears", () => {
+  const runtime = realm();
+  const changes: string[] = [];
+  let clears = 0;
+  runtime.page({
+    defaultValue: "query",
+    onChangeText: (text) => changes.push(text),
+    onClear: () => clears++,
+  });
+  runtime.event({
+    node: input(runtime).id,
+    kind: "change_text",
+    priority: "discrete",
+    text: "queryあ",
+    revision: 1,
+    selection: { anchor: 6, head: 6 },
+    composing: { start: 5, end: 6 },
+    sync: false,
+  });
+  pressEscape(runtime);
+  expect(changes).toEqual(["queryあ"]);
+  expect(clears).toBe(0);
+  edit(runtime, "queryあ");
+  pressEscape(runtime);
+  expect(changes).toEqual(["queryあ", "queryあ", ""]);
+  expect(clears).toBe(1);
+  expect(runtime.errors).toEqual([]);
+});

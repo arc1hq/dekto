@@ -1,4 +1,4 @@
-import { createElement, type ReactNode, useState } from "react";
+import { createElement, type ReactNode, useRef, useState } from "react";
 import { useColorScheme } from "./appearance.js";
 import {
   Pressable,
@@ -56,6 +56,8 @@ export function SearchField(props: SearchFieldProps): ReactNode {
     throw new TypeError("SearchField cannot combine value and defaultValue");
   const text = value ?? localText;
   const secondary = dark ? "#a0a0a5" : "#737378";
+  // Escape during IME composition cancels the marked text, not the query.
+  const composing = useRef(false);
   const change = (next: string) => {
     if (!controlled) setLocalText(next);
     onChangeText?.(next);
@@ -97,10 +99,13 @@ export function SearchField(props: SearchFieldProps): ReactNode {
       value: text,
       placeholder,
       accessibilityRole: "searchbox",
-      onChangeText: change,
+      onChangeText: (next, metadata) => {
+        composing.current = metadata.composing !== null;
+        change(next);
+      },
       onSubmit: () => onSubmit?.(text),
       onKeyDown: (event) => {
-        if (event.key === "escape") clear();
+        if (event.key === "escape" && !composing.current) clear();
         onKeyDown?.(event);
       },
       style: [
