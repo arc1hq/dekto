@@ -439,6 +439,8 @@ pub struct ChangeSet {
     pub list_scrolls: Vec<crate::ListScroll>,
     /// Accepted logical edits after the last mode reset, in op order, at most one per list.
     pub list_splices: Vec<(NodeId, Box<[crate::ListSplice]>)>,
+    /// Structural edge invalidations recorded only for selectable-list children.
+    pub selection_edges: Vec<SelectionEdge>,
     /// Final live nodes requiring initialization or refresh, once per identity.
     pub live: Vec<NodeChange>,
     /// Every formerly live destroyed identity, including subtree descendants.
@@ -455,6 +457,17 @@ pub struct ChangeSet {
     /// True if this commit created an Image, even if a later op destroyed it.
     /// False guarantees consumers can skip kind reads for created Images.
     pub created_images: bool,
+}
+
+/// A row whose sibling edges were touched while its parent declared selection.
+/// Records may repeat and may name destroyed rows or lists; consumers group once
+/// per commit and compare final edges against their retained pre-commit row space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectionEdge {
+    /// The selectable parent at the time of the structural edit.
+    pub list: NodeId,
+    /// The edited row or an immediate neighbour whose sibling edge changed.
+    pub row: NodeId,
 }
 
 /// Final-state invalidations for one live identity. Content and parent flags compare
@@ -691,6 +704,7 @@ pub struct Tree {
     split_touched: NodeSet,
     panes: crate::split::PaneStates,
     rows_children_changed: NodeSet,
+    selection_edges: Vec<SelectionEdge>,
     rows_requested: NodeSet,
     rows_touched: NodeSet,
     rows: NodeMap<crate::ListRowsState>,
@@ -1085,8 +1099,7 @@ impl Tree {
         self.clear_requests();
         self.revision = revision;
         let mut changes = self.changes(&journal, previous_high_water);
-        changes.list_scrolls.append(&mut self.scrolls);
-        changes.split_requests.append(&mut self.split_requests);
+        self.hand_off_requests(&mut changes);
         changes.created_images = created_images;
         journal.clear();
         self.journal = journal;
@@ -1108,6 +1121,14 @@ impl Tree {
 
     /// Undoes a failed batch: clears the per-batch request scratch, rolls the journal
     /// back and restores the totals saved before its first op.
+    /// Moves the accepted batch's queued scroll and split requests and its selection
+    /// edge records into `changes`, leaving the per-batch buffers empty.
+    fn hand_off_requests(&mut self, changes: &mut ChangeSet) {
+        changes.list_scrolls.append(&mut self.scrolls);
+        changes.selection_edges = std::mem::take(&mut self.selection_edges);
+        changes.split_requests.append(&mut self.split_requests);
+    }
+
     fn abort(&mut self, mut journal: Vec<Undo>, saved: Totals) {
         self.clear_requests();
         self.scrolls.clear();
@@ -1305,6 +1326,7 @@ impl Tree {
                 selection_events: Vec::new(),
                 created_images: false,
                 list_splices: Vec::new(),
+                selection_edges: Vec::new(),
                 list_scrolls: Vec::new(),
                 split_requests: Vec::new(),
             });
@@ -3066,6 +3088,24 @@ impl Tree {
         limit(Resource::Depth, deepest, MAX_DEPTH)
     }
 
+    // Called only inside the selectable-list branch, so ordinary links pay no
+    // allocation, hash operation or per-child tracking lookup.
+    fn note_selection_edges(
+        &mut self,
+        parent: Slot,
+        child: Slot,
+        previous: Option<Slot>,
+        next: Option<Slot>,
+    ) {
+        let list = self.node(parent).id;
+        for slot in [Some(child), previous, next].into_iter().flatten() {
+            self.selection_edges.push(SelectionEdge {
+                list,
+                row: self.node(slot).id,
+            });
+        }
+    }
+
     fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
         let id = self.node(parent).id;
         if is_split(&self.node(parent).kind) {
@@ -3074,6 +3114,17 @@ impl Tree {
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
+            let track_edges = config.selection.is_some();
+            if track_edges {
+                self.note_selection_edges(
+                    parent,
+                    child,
+                    before.map_or(self.node(parent).last_child, |anchor| {
+                        self.node(anchor).previous
+                    }),
+                    before,
+                );
+            }
             if track_children {
                 self.rows_children_changed.insert(id);
             }
@@ -3118,6 +3169,15 @@ impl Tree {
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
+            let track_edges = config.selection.is_some();
+            if track_edges {
+                self.note_selection_edges(
+                    parent,
+                    child,
+                    self.node(child).previous,
+                    self.node(child).next,
+                );
+            }
             if track_children {
                 self.rows_children_changed.insert(id);
             }
@@ -3308,6 +3368,7 @@ impl Tree {
         }
         self.rows_touched.clear();
         self.rows_children_changed.clear();
+        self.selection_edges.clear();
         self.metadata_touched.clear();
         self.split_touched.clear();
     }
@@ -3767,6 +3828,9 @@ mod tests {
             let needs_tracking = declaration
                 .as_ref()
                 .is_some_and(|config| !config.windowed && config.selection.is_some());
+            let tracks_edges = declaration
+                .as_ref()
+                .is_some_and(|config| config.selection.is_some());
             let props = Props {
                 list: declaration.map(Box::new),
                 ..Props::default()
@@ -3789,10 +3853,83 @@ mod tests {
             // Inspect before batch cleanup so an unnecessary insertion cannot be hidden.
             tree.link(parent_slot, child_slot, None);
             assert_eq!(tree.rows_children_changed.contains(&parent), needs_tracking);
+            assert_eq!(!tree.selection_edges.is_empty(), tracks_edges);
+            tree.selection_edges.clear();
             tree.rows_children_changed.clear();
             tree.detach(parent_slot, child_slot);
             assert_eq!(tree.rows_children_changed.contains(&parent), needs_tracking);
+            assert_eq!(!tree.selection_edges.is_empty(), tracks_edges);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn selection_edges_are_commit_local_and_rollback_discards_them()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut tree = Tree::new();
+        let parent = NodeId::new(FIRST_NODE_ID)?;
+        let child = NodeId::new(FIRST_NODE_ID + 1)?;
+        let batch = |ops| Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        };
+        tree.apply(batch(vec![
+            Op::Create {
+                id: parent,
+                kind: Kind::View(Props {
+                    list: Some(Box::new(crate::ListConfig {
+                        axis: crate::ListAxis::Vertical,
+                        extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0)?),
+                        windowed: false,
+                        reorder: false,
+                        overscan: None,
+                        row_metadata: crate::ListMetadata::default(),
+                        selection: Some(crate::SelectionConfig {
+                            mode: crate::SelectionMode::Multiple,
+                            allow_empty: true,
+                            highlight: crate::SelectionHighlight::Native,
+                        }),
+                    })),
+                    ..Props::default()
+                }),
+            },
+            Op::Create {
+                id: child,
+                kind: Kind::View(Props::default()),
+            },
+        ]))?;
+        let attach = Op::Append { parent, child };
+        assert!(
+            tree.apply(batch(vec![attach.clone(), attach.clone()]))
+                .is_err()
+        );
+        assert!(tree.selection_edges.is_empty());
+        assert!(tree.get(child).ok_or("child missing")?.parent().is_none());
+        assert!(tree.apply(batch(Vec::new()))?.selection_edges.is_empty());
+        let changes = tree.apply(batch(vec![
+            attach,
+            Op::ListRows(Box::new(crate::ListRowsRequest::new(
+                parent,
+                1,
+                1,
+                vec![crate::ListRun { start: 0, count: 1 }].into(),
+                vec![crate::ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: 1,
+                }]
+                .into(),
+            )?)),
+        ]))?;
+        assert_eq!(
+            changes.selection_edges,
+            vec![SelectionEdge {
+                list: parent,
+                row: child
+            }]
+        );
+        assert!(tree.selection_edges.is_empty());
+        assert!(tree.apply(batch(Vec::new()))?.selection_edges.is_empty());
         Ok(())
     }
 

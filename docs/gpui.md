@@ -3475,8 +3475,15 @@ initialization on created selectable lists, so ordinary creations need no tree l
 Unrelated nodes allocate no candidate entries and perform no selection
 hashing or index work. Ordinary non-windowed row splices rewrite intersected chunks
 and their neighbours; direct-row visibility changes edit only their indexed rows.
-For C chunks, S splices, D changed rows and K removed chunks, work is
-O((S + D + K) log² C) amortized with bounded dense-chunk work, rather than rebuilding
+Core records only selectable-list child edge edits (the row and immediate neighbours)
+in O(E) time and storage per commit; ordinary parents and non-selectable lists do no
+new tracking. Selection refresh groups those edges and list splices once per commit,
+in expected O(E + S) work, instead of rescanning the commit for each edited list.
+Pure visibility edits perform no identity checks. Changed edges are checked against
+the splice map; surviving rows must retain both the mapped parent and adjacency.
+For C chunks, S splices, D changed rows/edges and K removed chunks, work is
+O((S + D + K) log² C) amortized with bounded dense-chunk work, plus
+O((S + D) log(S + 1)) coordinate checks, rather than rebuilding
 O((H + M) log(H + M)) exclusions for H metadata entries and M mounted rows.
 Full rebuilds remain for creation/configuration changes, windowed mount/row-space
 rebinding (unchanged identities may acquire different hidden-row coordinates without

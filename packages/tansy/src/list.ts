@@ -493,22 +493,6 @@ function advanceMirror(
 
 const renewSelection = (_: object) => ({});
 
-// List builds a new row source each render around the same data array, so the key
-// index lives with the snapshot: keys are a stable function of the data, and a
-// controlled key array resolves once per array identity and data version. Only
-// ListSelection.has builds the full key index.
-const keyIndexes = new WeakMap<object, KeyIndex>();
-
-function keyIndexOf(snapshot: unknown): KeyIndex {
-  if (typeof snapshot !== "object" || snapshot === null) return {};
-  let index = keyIndexes.get(snapshot);
-  if (index === undefined) {
-    index = {};
-    keyIndexes.set(snapshot, index);
-  }
-  return index;
-}
-
 /**
  * Native-owned selection with a controlled override. JS keeps the latest snapshot it
  * observed (never a predicted one), moved through each of its own row edits exactly
@@ -530,6 +514,14 @@ function useListSelection<T>(
   const subscribed = useRef(false);
   const mode = active ? props.selectionMode : undefined;
   const { source, rowMetadata, selectionKeyAt } = props;
+  // Array sources wrap the data anew each render. Cache within this list owner,
+  // retaining reuse only while the data and the complete key space stay equal.
+  const keyFunction = props.arrayKeyExtractor ?? source.keyAt;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Empty caches must renew when any part of the key space changes.
+  const keyIndex = useMemo<KeyIndex>(
+    () => ({}),
+    [source.snapshot, keyFunction, selectionKeyAt, rowMetadata, source.count],
+  );
   // One row space per committed data version; its key index is built on demand.
   const selectable = mode !== undefined;
   const space = useMemo(
@@ -539,9 +531,9 @@ function useListSelection<T>(
         selectable ? rowMetadata : undefined,
         (index) =>
           selectionKeyAt ? selectionKeyAt(source, index) : source.keyAt(index),
-        keyIndexOf(source.snapshot),
+        keyIndex,
       ),
-    [selectable, source, rowMetadata, selectionKeyAt],
+    [selectable, source, rowMetadata, selectionKeyAt, keyIndex],
   );
   const previous = committed.current;
   const fresh = previous === null || previous.mode !== mode;

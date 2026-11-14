@@ -23,7 +23,7 @@ export interface ListSelection {
   readonly cursor: string | null;
 }
 
-/** Lookup index and weak array-resolution cache shared by one data snapshot. */
+/** Lookup index and weak array-resolution cache shared by one list owner, data snapshot and key space. */
 export interface KeyIndex {
   rows?: Map<string, number>;
   selections?: WeakMap<readonly string[], DesiredSelection>;

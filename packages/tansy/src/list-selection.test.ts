@@ -44,7 +44,11 @@ function Controlled({data, initial, accept, record, extra, sections}) {
     : h(List, {data, itemExtent: 20, keyExtractor, renderItem, selectionMode: 'multiple', selection,
         onSelectionChange, ...extra});
 }
+const reverseKey = item => item === 'a' ? 'b' : 'a';
 globalThis.api = {
+  pair(props) { root.render(h(View, null,
+    h(List, {itemExtent: 20, renderItem, selectionMode: 'multiple', ...props, keyExtractor, onSelectionChange: props.recordFirst}),
+    h(List, {itemExtent: 20, renderItem, selectionMode: 'multiple', ...props, keyExtractor: reverseKey, onSelectionChange: props.recordSecond}))); },
   list(props) { root.render(h(List, {itemExtent: 20, keyExtractor, renderItem, ...props})); },
   marked(props) { root.render(h(List, {itemExtent: 20, keyExtractor, renderItem: markItem, ...props})); },
   sections(props) { root.render(h(SectionList, {itemExtent: 20, keyExtractor, renderItem,
@@ -76,6 +80,7 @@ const productionScript = await bundle(true);
 
 type Props = Record<string, unknown>;
 interface Api {
+  pair(props: Props): void;
   list(props: Props): void;
   marked(props: Props): void;
   sections(props: Props): void;
@@ -1117,4 +1122,61 @@ test("older snapshots resolve remaining keys without building a full index", () 
   });
   expect(reads).toBe(100_000);
   expect(index).not.toHaveProperty("rows");
+});
+
+test("review: lists sharing data have independent key resolution", () => {
+  const runtime = realm();
+  runtime.render("pair", { data: ["a", "b"], selection: ["a"] });
+  expect(runtime.caught).toEqual([]);
+  const requests = opsOf(runtime.batches[0], "set_list_selection");
+  expect(requests.map((request) => request.ranges)).toEqual([
+    [{ start: 0, count: 1 }],
+    [{ start: 1, count: 1 }],
+  ]);
+});
+
+test("lists sharing data have independent lazy has indexes", () => {
+  const runtime = realm();
+  const first: ListSelection[] = [];
+  const second: ListSelection[] = [];
+  runtime.render("pair", {
+    data: ["a", "b"],
+    recordFirst: (value: ListSelection) => first.push(value),
+    recordSecond: (value: ListSelection) => second.push(value),
+  });
+  const lists = opsOf(runtime.batches[0], "list_rows").map((op) => op.id);
+  expect(lists).toHaveLength(2);
+  for (const node of lists)
+    runtime.event({
+      node,
+      kind: "selection_change",
+      priority: "discrete",
+      revision: 1,
+      rows_revision: 1,
+      ranges: [{ start: 0, count: 1 }],
+      anchor: 0,
+      cursor: 0,
+      sync: false,
+    });
+  expect(first[0]?.has("a")).toBe(true);
+  expect(first[0]?.has("b")).toBe(false);
+  expect(second[0]?.has("a")).toBe(false);
+  expect(second[0]?.has("b")).toBe(true);
+});
+
+test("a list invalidates controlled key resolution when its extractor changes", () => {
+  const runtime = realm();
+  const data = ["a", "b"];
+  const selection = ["a"];
+  runtime.render("list", { data, selectionMode: "multiple", selection });
+  runtime.snapshot(1, 1, [{ start: 0, count: 1 }], true);
+  runtime.render("list", {
+    data,
+    selectionMode: "multiple",
+    selection,
+    keyExtractor: (item: string) => (item === "a" ? "b" : "a"),
+  });
+  expect(
+    opsOf(runtime.batches.at(-1), "set_list_selection")[0]?.ranges,
+  ).toEqual([{ start: 1, count: 1 }]);
 });

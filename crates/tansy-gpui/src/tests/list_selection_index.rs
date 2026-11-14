@@ -759,3 +759,316 @@ fn ordinary_twenty_thousand_row_first_mount_performs_zero_selection_tree_lookups
     assert!(renderer.pointer_selection.is_none());
     Ok(())
 }
+#[test]
+fn review_rebinding_survivors_matches_rebuild() -> Result<(), Box<dyn std::error::Error>> {
+    let root = NodeId::new(0)?;
+    let list = NodeId::new(65_536)?;
+    let rows = [
+        NodeId::new(70_000)?,
+        NodeId::new(70_001)?,
+        NodeId::new(70_002)?,
+        NodeId::new(70_003)?,
+    ];
+    let mut tree = Tree::new();
+    tree.add_root(root)?;
+    let mut renderer = Renderer::new(&tree, root);
+    let mut ops = vec![
+        Op::Create {
+            id: list,
+            kind: Kind::View(Props {
+                list: Some(Box::new(selectable_config(false)?)),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: root,
+            child: list,
+        },
+    ];
+    for (index, row) in rows.into_iter().enumerate() {
+        ops.push(Op::Create {
+            id: row,
+            kind: Kind::View(Props {
+                hidden: index == 1,
+                ..Props::default()
+            }),
+        });
+        ops.push(Op::Append {
+            parent: list,
+            child: row,
+        });
+    }
+    ops.push(declare_rows(
+        list,
+        1,
+        4,
+        vec![ListSplice {
+            at: 0,
+            remove: 0,
+            insert: 4,
+        }],
+    )?);
+    apply_selection(&mut tree, &mut renderer, ops)?;
+    // Rebind [A,B(hidden),C,D] to [C,B(hidden),D,A], while declaring A's move.
+    apply_selection(
+        &mut tree,
+        &mut renderer,
+        vec![
+            Op::Remove {
+                parent: list,
+                child: rows[0],
+            },
+            Op::Append {
+                parent: list,
+                child: rows[0],
+            },
+            Op::Remove {
+                parent: list,
+                child: rows[2],
+            },
+            Op::Insert {
+                parent: list,
+                child: rows[2],
+                before: rows[1],
+            },
+            declare_rows(
+                list,
+                2,
+                4,
+                vec![
+                    ListSplice {
+                        at: 0,
+                        remove: 1,
+                        insert: 0,
+                    },
+                    ListSplice {
+                        at: 3,
+                        remove: 0,
+                        insert: 1,
+                    },
+                ],
+            )?,
+        ],
+    )?;
+    index_matches_rebuild(&tree, &renderer, list);
+    Ok(())
+}
+
+#[test]
+fn review_many_sibling_lists_scan_work_is_linear() -> Result<(), Box<dyn std::error::Error>> {
+    const COUNT: u64 = 64;
+    use tansy_core::{Patch, PropsPatch};
+    let root = NodeId::new(0)?;
+    let mut tree = Tree::new();
+    tree.add_root(root)?;
+    let mut renderer = Renderer::new(&tree, root);
+    let mut ops = Vec::new();
+    for index in 0..COUNT {
+        let list = NodeId::new(65_536 + 2 * index)?;
+        let row = NodeId::new(65_537 + 2 * index)?;
+        ops.extend([
+            Op::Create {
+                id: list,
+                kind: Kind::View(Props {
+                    list: Some(Box::new(selectable_config(false)?)),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: root,
+                child: list,
+            },
+            Op::Create {
+                id: row,
+                kind: Kind::View(Props::default()),
+            },
+            Op::Append {
+                parent: list,
+                child: row,
+            },
+            declare_rows(
+                list,
+                1,
+                1,
+                vec![ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: 1,
+                }],
+            )?,
+        ]);
+    }
+    apply_selection(&mut tree, &mut renderer, ops)?;
+    COMMIT_VISITS.with(|visits| visits.set(0));
+    let mut ops = Vec::new();
+    for index in 0..COUNT {
+        ops.push(Op::Patch {
+            id: NodeId::new(65_537 + 2 * index)?,
+            props: PropsPatch {
+                hidden: Patch::Set(true),
+                ..PropsPatch::default()
+            },
+        });
+    }
+    apply_selection(&mut tree, &mut renderer, ops)?;
+    let visits = COMMIT_VISITS.with(std::cell::Cell::get);
+    assert!(
+        visits <= 16 * usize::try_from(COUNT)?,
+        "visibility edits scanned {visits} live changes for {COUNT} sibling lists"
+    );
+    assert_eq!(visits, usize::try_from(COUNT)?);
+    COMMIT_VISITS.with(|visits| visits.set(0));
+    let mut ops = Vec::new();
+    for index in 0..COUNT {
+        let list = NodeId::new(65_536 + 2 * index)?;
+        let row = NodeId::new(70_000 + index)?;
+        ops.extend([
+            Op::Create {
+                id: row,
+                kind: Kind::View(Props::default()),
+            },
+            Op::Append {
+                parent: list,
+                child: row,
+            },
+            declare_rows(
+                list,
+                2,
+                2,
+                vec![ListSplice {
+                    at: 1,
+                    remove: 0,
+                    insert: 1,
+                }],
+            )?,
+        ]);
+    }
+    apply_selection(&mut tree, &mut renderer, ops)?;
+    let visits = COMMIT_VISITS.with(std::cell::Cell::get);
+    assert!(
+        visits <= 16 * usize::try_from(COUNT)?,
+        "splice edits scanned {visits} commit entries for {COUNT} lists"
+    );
+    for index in 0..COUNT {
+        index_matches_rebuild(&tree, &renderer, NodeId::new(65_536 + 2 * index)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn all_small_identity_rebindings_match_rebuild() -> Result<(), Box<dyn std::error::Error>> {
+    use tansy_core::{Patch, PropsPatch};
+    let root = NodeId::new(0)?;
+    let list = NodeId::new(65_536)?;
+    let rows = [
+        NodeId::new(70_000)?,
+        NodeId::new(70_001)?,
+        NodeId::new(70_002)?,
+        NodeId::new(70_003)?,
+    ];
+    let mut tree = Tree::new();
+    tree.add_root(root)?;
+    let mut renderer = Renderer::new(&tree, root);
+    let mut ops = vec![
+        Op::Create {
+            id: list,
+            kind: Kind::View(Props {
+                list: Some(Box::new(selectable_config(false)?)),
+                ..Props::default()
+            }),
+        },
+        Op::Append {
+            parent: root,
+            child: list,
+        },
+    ];
+    for row in rows {
+        ops.extend([
+            Op::Create {
+                id: row,
+                kind: Kind::View(Props::default()),
+            },
+            Op::Append {
+                parent: list,
+                child: row,
+            },
+        ]);
+    }
+    ops.push(declare_rows(
+        list,
+        1,
+        4,
+        vec![ListSplice {
+            at: 0,
+            remove: 0,
+            insert: 4,
+        }],
+    )?);
+    apply_selection(&mut tree, &mut renderer, ops)?;
+    let mut revision = 1;
+    // Exhaust every order and hidden subset. The logical edit always moves the
+    // first logical row to the end; independent identity edits need not agree.
+    for hidden in 0..16 {
+        for order in four_row_orders() {
+            let mut ops = Vec::new();
+            for index in order {
+                let row = *rows.get(index).ok_or("bounded permutation")?;
+                ops.extend([
+                    Op::Remove {
+                        parent: list,
+                        child: row,
+                    },
+                    Op::Append {
+                        parent: list,
+                        child: row,
+                    },
+                    Op::Patch {
+                        id: row,
+                        props: PropsPatch {
+                            hidden: Patch::Set(hidden & (1 << index) != 0),
+                            ..PropsPatch::default()
+                        },
+                    },
+                ]);
+            }
+            revision += 1;
+            ops.push(declare_rows(
+                list,
+                revision,
+                4,
+                vec![
+                    ListSplice {
+                        at: 0,
+                        remove: 1,
+                        insert: 0,
+                    },
+                    ListSplice {
+                        at: 3,
+                        remove: 0,
+                        insert: 1,
+                    },
+                ],
+            )?);
+            apply_selection(&mut tree, &mut renderer, ops)?;
+            index_matches_rebuild(&tree, &renderer, list);
+        }
+    }
+    Ok(())
+}
+
+fn four_row_orders() -> Vec<[usize; 4]> {
+    let mut orders = Vec::new();
+    for first in 0..4 {
+        for second in 0..4 {
+            for third in 0..4 {
+                for fourth in 0..4 {
+                    let order = [first, second, third, fourth];
+                    if BTreeSet::from(order).len() == 4 {
+                        orders.push(order);
+                    }
+                }
+            }
+        }
+    }
+    orders
+}

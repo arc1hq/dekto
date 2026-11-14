@@ -2,7 +2,7 @@
 use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
 use super::{Renderer, props};
 use gpui::{Pixels, Point};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tansy_core::{
     AccessibilityRole, ChangeSet, Event, EventKind, ListConfig, NodeId, NodeRef, RowAction,
     SelectionMode, SelectionRange, Tree,
@@ -70,6 +70,36 @@ fn config(tree: &Tree, list: NodeId) -> Option<&ListConfig> {
     props(selection_node(tree, list)?)?.list.as_deref()
 }
 
+// Commit-wide grouping is independent of how many selectable lists were edited.
+struct SelectionChanges<'a> {
+    splices: HashMap<NodeId, &'a [tansy_core::ListSplice]>,
+    edges: HashMap<NodeId, Vec<NodeId>>,
+}
+
+impl<'a> SelectionChanges<'a> {
+    fn new(changes: &'a ChangeSet) -> Self {
+        let splices = changes
+            .list_splices
+            .iter()
+            .map(|(list, splices)| {
+                note_commit_visit();
+                (*list, splices.as_ref())
+            })
+            .collect();
+        let mut edges = HashMap::<NodeId, Vec<NodeId>>::new();
+        for edge in &changes.selection_edges {
+            note_commit_visit();
+            edges.entry(edge.list).or_default().push(edge.row);
+        }
+        Self { splices, edges }
+    }
+}
+
+struct ChangedRows<'a> {
+    visibility: Vec<NodeId>,
+    edges: &'a [NodeId],
+}
+
 impl Renderer {
     /// Maintains enabled lists; only relevant invalidations allocate index work.
     pub(super) fn refresh_selectable_lists(&mut self, tree: &Tree, changes: &ChangeSet) {
@@ -90,8 +120,10 @@ impl Renderer {
             self.pointer_selection = None;
             return;
         }
+        let grouped = SelectionChanges::new(changes);
         let mut edited = BTreeMap::<NodeId, Vec<NodeId>>::new();
         for change in &changes.live {
+            note_commit_visit();
             if (change.list_rows || change.children) && state.lists.contains(&change.id) {
                 note_candidate();
                 edited.entry(change.id).or_default();
@@ -99,10 +131,10 @@ impl Renderer {
                 // splice or a hidden invalidation; its mounted-only visibility must reset.
                 if config(tree, change.id).is_some_and(|config| config.windowed)
                     || (change.children
-                        && !changes
-                            .list_splices
-                            .iter()
-                            .any(|(id, splices)| *id == change.id && !splices.is_empty()))
+                        && grouped
+                            .splices
+                            .get(&change.id)
+                            .is_none_or(|splices| splices.is_empty()))
                 {
                     note_candidate();
                     rebuild.insert(change.id);
@@ -127,12 +159,11 @@ impl Renderer {
             if rebuild.contains(&list) {
                 continue;
             }
-            let splices: Vec<_> = changes
-                .list_splices
-                .iter()
-                .find(|(id, _)| *id == list)
+            let splices: Vec<_> = grouped
+                .splices
+                .get(&list)
                 .into_iter()
-                .flat_map(|(_, splices)| splices.iter())
+                .flat_map(|splices| splices.iter())
                 .map(|splice| Splice {
                     at: splice.at,
                     remove: splice.remove,
@@ -156,17 +187,18 @@ impl Renderer {
                 .list_indices
                 .get(&list)
                 .unwrap_or_else(|| unreachable!("existing list has mounted index"));
-            if !removed_rows_match(tree, list, old, items, changes, &splices)
-                || !edit_selection_index(
-                    items,
-                    tree,
-                    list,
-                    rows,
-                    &splices,
-                    old,
-                    self.windowed_lists.contains_key(&list),
-                )
-            {
+            if !edit_selection_index(
+                items,
+                tree,
+                list,
+                ChangedRows {
+                    visibility: rows,
+                    edges: grouped.edges.get(&list).map_or(&[], Vec::as_slice),
+                },
+                &splices,
+                old,
+                self.windowed_lists.contains_key(&list),
+            ) {
                 rebuild.insert(list);
             }
         }
@@ -649,46 +681,11 @@ impl Renderer {
     }
 }
 
-// Row-space declarations can rebind identities independently of logical edits.
-// Detect detached survivors before using old coordinates; these commits rebuild.
-fn removed_rows_match(
-    tree: &Tree,
-    list: NodeId,
-    old: &super::list::RowIndex,
-    items: &LogicalRows,
-    changes: &ChangeSet,
-    splices: &[Splice],
-) -> bool {
-    let map = items
-        .splice_map(splices)
-        .unwrap_or_else(|_| unreachable!("core validates splices"));
-    changes
-        .destroyed
-        .iter()
-        .copied()
-        .chain(
-            changes
-                .live
-                .iter()
-                .filter(|change| change.parent)
-                .map(|change| change.id),
-        )
-        .all(|id| {
-            let Some(position) = old.core_position(id) else {
-                return true;
-            };
-            let row =
-                LogicalRow(u32::try_from(position).unwrap_or_else(|_| unreachable!("row cap")));
-            !matches!(map.map_row(row), Mapped::Kept(_))
-                || tree.get(id).and_then(NodeRef::parent).map(NodeRef::id) == Some(list)
-        })
-}
-
 fn edit_selection_index(
     items: &mut LogicalRows,
     tree: &Tree,
     list: NodeId,
-    rows: Vec<NodeId>,
+    changes: ChangedRows<'_>,
     splices: &[Splice],
     old: &super::list::RowIndex,
     windowed: bool,
@@ -696,20 +693,23 @@ fn edit_selection_index(
     let map = items
         .splice_map(splices)
         .unwrap_or_else(|_| unreachable!("core validates list splices"));
+    let survivors = SurvivorMap::new(&map, splices);
     let mut positions = BTreeMap::new();
     // Moves within one parent need not invalidate the row itself. Splice insertion
     // ranges, rather than row flags, are authoritative for their final visibility.
     let mut collapses = if windowed {
         Vec::new()
     } else {
-        let Some(collapses) = inserted_visibility(tree, list, old, &map, splices) else {
+        let Some(collapses) =
+            inserted_visibility(tree, list, old, &survivors, splices, changes.edges)
+        else {
             return false;
         };
         collapses
     };
-    for row in rows {
+    for row in changes.visibility {
         let index = windowed.then_some(()).map_or_else(
-            || changed_row_position(tree, row, old, &map, &mut positions),
+            || changed_row_position(tree, row, old, &survivors, &mut positions),
             |()| {
                 let slot = old
                     .core_position(row)
@@ -761,13 +761,55 @@ fn edit_selection_index(
     true
 }
 
+// Selection needs survivor membership, not removal neighbours. SpliceMap's
+// removed-row query can walk touching hunks; exclude removals by binary search
+// first so changed edges and visibility patches cannot multiply splice work.
+struct SurvivorMap<'a> {
+    map: &'a SpliceMap,
+    removed: Vec<std::ops::Range<u32>>,
+}
+
+impl<'a> SurvivorMap<'a> {
+    fn new(map: &'a SpliceMap, splices: &[Splice]) -> Self {
+        let mut removed = Vec::new();
+        let mut old_cursor = 0;
+        let mut new_cursor = 0;
+        for splice in splices {
+            let old_at = old_cursor + (splice.at - new_cursor);
+            if splice.remove > 0 {
+                removed.push(old_at..old_at + splice.remove);
+            }
+            old_cursor = old_at + splice.remove;
+            new_cursor = splice.at + splice.insert;
+        }
+        Self { map, removed }
+    }
+
+    fn position(&self, index: u32) -> Option<u32> {
+        let candidate = self.removed.partition_point(|range| range.end <= index);
+        if self
+            .removed
+            .get(candidate)
+            .is_some_and(|range| range.contains(&index))
+        {
+            return None;
+        }
+        match self.map.map_row(LogicalRow(index)) {
+            Mapped::Kept(row) => Some(row.0),
+            Mapped::Removed { .. } => unreachable!("removed coordinates excluded above"),
+        }
+    }
+}
+
 fn inserted_visibility(
     tree: &Tree,
     list: NodeId,
     old: &super::list::RowIndex,
-    map: &SpliceMap,
+    survivors: &SurvivorMap<'_>,
     splices: &[Splice],
+    edges: &[NodeId],
 ) -> Option<Vec<(LogicalRow, bool)>> {
+    let map = survivors.map;
     let mut inserted = BTreeMap::new();
     let mut collapses = Vec::new();
     for splice in splices.iter().filter(|splice| splice.insert > 0) {
@@ -791,9 +833,7 @@ fn inserted_visibility(
             let row = cursor?;
             if let Some(position) = old.core_position(row.id()) {
                 let index = u32::try_from(position).ok()?;
-                if index >= map.old_count()
-                    || matches!(map.map_row(LogicalRow(index)), Mapped::Kept(_))
-                {
+                if index >= map.old_count() || survivors.position(index).is_some() {
                     return None;
                 }
             }
@@ -803,6 +843,42 @@ fn inserted_visibility(
                 props(row).is_some_and(|props| props.hidden),
             ));
             cursor = row.next_sibling();
+        }
+    }
+    // A same-parent move has no parent invalidation. Core records the touched
+    // sibling edges, including neighbours, even when row identity survives.
+    // Check those final edges against the splice map without walking survivors.
+    let inserted_positions: HashMap<_, _> = inserted
+        .into_iter()
+        .map(|(index, id)| (id, index))
+        .collect();
+    let position_of = |id| {
+        inserted_positions.get(&id).copied().or_else(|| {
+            let position = u32::try_from(old.core_position(id)?).ok()?;
+            survivors.position(position)
+        })
+    };
+    for &id in edges {
+        note_commit_visit();
+        let position = position_of(id);
+        let node = tree
+            .get(id)
+            .filter(|node| node.parent().map(NodeRef::id) == Some(list));
+        let Some(node) = node else {
+            if position.is_some() {
+                return None;
+            }
+            continue;
+        };
+        let position = position?;
+        let previous = node
+            .previous_sibling()
+            .and_then(|node| position_of(node.id()));
+        let next = node.next_sibling().and_then(|node| position_of(node.id()));
+        if previous != position.checked_sub(1)
+            || next != (position + 1 < map.new_count()).then_some(position + 1)
+        {
+            return None;
         }
     }
     Some(collapses)
@@ -815,9 +891,10 @@ fn changed_row_position(
     tree: &Tree,
     row: NodeId,
     old: &super::list::RowIndex,
-    map: &SpliceMap,
+    survivors: &SurvivorMap<'_>,
     positions: &mut BTreeMap<NodeId, u32>,
 ) -> Option<u32> {
+    let map = survivors.map;
     let mut pending = Vec::new();
     let mut cursor = Some(row);
     let mut position = loop {
@@ -828,11 +905,10 @@ fn changed_row_position(
             break *position;
         }
         if let Some(index) = old.core_position(id)
-            && let Mapped::Kept(index) = map.map_row(LogicalRow(
-                u32::try_from(index).unwrap_or_else(|_| unreachable!("row cap")),
-            ))
+            && let Some(index) =
+                survivors.position(u32::try_from(index).unwrap_or_else(|_| unreachable!("row cap")))
         {
-            break index.0;
+            break index;
         }
         pending.push(id);
         cursor = tree.get(id)?.next_sibling().map(NodeRef::id);
@@ -848,7 +924,13 @@ fn changed_row_position(
 thread_local! {
     static TREE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CANDIDATE_INSERTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMMIT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INDEX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn note_commit_visit() {
+    #[cfg(test)]
+    COMMIT_VISITS.with(|work| work.set(work.get() + 1));
 }
 
 fn note_candidate() {
