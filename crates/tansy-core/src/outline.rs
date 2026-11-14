@@ -1,4 +1,5 @@
-//! Bounded outline declarations and ordered disclosure intents; no tree semantics.
+//! Bounded outline declarations, ordered disclosure intents and the list config rule
+//! the tree checks for outline lists.
 use crate::{MAX_ID, MAX_LIST_COUNT, ValueError};
 
 /// Maximum logical outline depth, independent of host-tree depth.
@@ -187,4 +188,16 @@ impl TryFrom<crate::protocol::MapOnly<DisclosureWire>> for Disclosure {
             wire.input,
         )
     }
+}
+
+/// Whether an outline list config also declares a combination v36 rejects with
+/// `conflict`: a horizontal axis, no selection, reorder, or any row metadata. Row
+/// metadata is the only way to mark sticky, header or decoration rows, so a config
+/// that passes this check makes every direct child of the list an item row.
+pub(crate) fn outline_conflicts(config: &crate::ListConfig) -> bool {
+    config.outline
+        && (config.axis != crate::ListAxis::Vertical
+            || config.selection.is_none()
+            || config.reorder
+            || !config.row_metadata.is_empty())
 }

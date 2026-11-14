@@ -206,6 +206,7 @@ struct Storage(Vec<Option<Node>>);
 std::thread_local! {
     static CHILD_COUNT_MAP_OPERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static METADATA_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OUTLINE_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static STORAGE_ACCESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -547,14 +548,24 @@ impl NodeChange {
     const SELECTION_CHANGED: u8 = 16;
     const SELECTION_ACK: u8 = 32;
     const SELECTION_RESYNC: u8 = 64;
-    const SPLIT_CHANGED: u8 = 128;
+    // Shared by split, split_pane and outline_row: the record has no spare bit.
+    const SPLIT_OR_OUTLINE_CHANGED: u8 = 128;
 
-    /// Whether the node's `split` or `split_pane` declaration changed, net over the
-    /// commit. Both share one bit to keep the 32-byte record; a consumer re-reads both
-    /// declarations, which costs O(1).
+    /// Whether the node's `split`, `split_pane` or `outline_row` declaration changed,
+    /// net over the commit. The three share one bit to keep the 32-byte record; a
+    /// consumer re-reads all three declarations, which costs O(1).
     #[must_use]
     pub const fn split(self) -> bool {
-        self.declaration_changes & Self::SPLIT_CHANGED != 0
+        self.declaration_changes & Self::SPLIT_OR_OUTLINE_CHANGED != 0
+    }
+
+    /// Same shared bit as [`NodeChange::split`], named for outline row consumers: the
+    /// `outline_row` declaration may have changed, net over the commit. An equal
+    /// re-declaration reports nothing. The list's `outline` flag is part of its list
+    /// configuration and reports through `list` instead.
+    #[must_use]
+    pub const fn outline_row(self) -> bool {
+        self.split()
     }
 
     /// Why this list owes a controlled selection reply, including created lists.
@@ -702,6 +713,12 @@ pub struct Tree {
     split_requested: NodeSet,
     split_requests: Vec<NodeId>,
     split_touched: NodeSet,
+    // Nodes that may hold an `outline_row` whose final parent is unverified: created or
+    // set with one, or detached from an outline list. Empty outside apply.
+    outline_rows_touched: NodeSet,
+    // Lists whose `outline` flag was removed in this batch; their final children must
+    // carry no `outline_row`. Empty outside apply.
+    outline_lists_touched: NodeSet,
     panes: crate::split::PaneStates,
     rows_children_changed: NodeSet,
     selection_edges: Vec<SelectionEdge>,
@@ -1076,12 +1093,7 @@ impl Tree {
         let mut journal = std::mem::take(&mut self.journal);
         debug_assert!(journal.is_empty());
         journal.reserve(batch.ops.len());
-        debug_assert!(self.requested.is_empty());
-        debug_assert!(self.scrolls.is_empty());
-        debug_assert!(self.scroll_requested.is_empty());
-        debug_assert!(self.split_requested.is_empty());
-        debug_assert!(self.split_requests.is_empty());
-        debug_assert!(self.split_touched.is_empty());
+        self.debug_assert_scratch_empty();
         for (op, value) in batch.ops.into_iter().enumerate() {
             if let Err(reason) = self.apply_op(value, &mut journal) {
                 self.abort(journal, saved);
@@ -1091,6 +1103,7 @@ impl Tree {
         if let Err(reason) = self
             .validate_split_counts()
             .and_then(|()| self.validate_list_counts())
+            .and_then(|()| self.validate_outline_rows())
             .and_then(|()| self.apply_selection_requests(&mut journal))
         {
             self.abort(journal, saved);
@@ -1106,6 +1119,18 @@ impl Tree {
         Ok(changes)
     }
 
+    /// Per-batch request scratch starts every apply empty.
+    fn debug_assert_scratch_empty(&self) {
+        debug_assert!(self.requested.is_empty());
+        debug_assert!(self.scrolls.is_empty());
+        debug_assert!(self.scroll_requested.is_empty());
+        debug_assert!(self.split_requested.is_empty());
+        debug_assert!(self.split_requests.is_empty());
+        debug_assert!(self.split_touched.is_empty());
+        debug_assert!(self.outline_rows_touched.is_empty());
+        debug_assert!(self.outline_lists_touched.is_empty());
+    }
+
     fn clear_requests(&mut self) {
         self.metadata_touched.clear();
         self.rows_requested.clear();
@@ -1114,6 +1139,8 @@ impl Tree {
         self.selection_requested.clear();
         self.split_requested.clear();
         self.split_touched.clear();
+        self.outline_rows_touched.clear();
+        self.outline_lists_touched.clear();
         self.rows_touched.clear();
         self.requested.clear();
         self.scroll_requested.clear();
@@ -2321,11 +2348,16 @@ impl Tree {
         if entries > 0 {
             self.metadata_touched.insert(id);
         }
-        // Read once from the owned kind: ordinary creates then skip both split paths
-        // without re-reading the arena slot or calling into pane synchronisation.
-        let (declares_split, declares_pane) = match &kind {
-            Kind::View(props) => (props.split.is_some(), props.split_pane.is_some()),
-            _ => (false, false),
+        // Read once from the owned kind: ordinary creates then skip the split and
+        // outline paths without re-reading the arena slot or calling into pane
+        // synchronisation.
+        let (declares_split, declares_pane, declares_outline_row) = match &kind {
+            Kind::View(props) => (
+                props.split.is_some(),
+                props.split_pane.is_some(),
+                props.outline_row.is_some(),
+            ),
+            _ => (false, false, false),
         };
         let (slot, reused) = self.allocate(Node {
             edit_state,
@@ -2343,6 +2375,9 @@ impl Tree {
         }
         if declares_pane {
             self.sync_pane_declaration(slot, None, false, journal);
+        }
+        if declares_outline_row {
+            self.outline_rows_touched.insert(id);
         }
         self.sync_rows_mode(
             slot,
@@ -2389,6 +2424,49 @@ impl Tree {
             limit(Resource::SplitPanes, count, crate::MAX_SPLIT_PANES)?;
         }
         Ok(())
+    }
+
+    /// Fails with the smallest live node whose `outline_row` is not on a direct child
+    /// of an outline list. Every accepted batch leaves each declared node in that
+    /// place, and only a create or set of the declaration, a detach from an outline
+    /// list or the removal of a list's flag can move one out of it. So this checks
+    /// touched rows once each and the children of flag-removed lists once each.
+    fn validate_outline_rows(&self) -> Result<(), Reason> {
+        let declares =
+            |node: &Node| common_props(&node.kind).is_some_and(|props| props.outline_row.is_some());
+        let rows = self.outline_rows_touched.iter().copied().filter(|id| {
+            let Some(&slot) = self.ids.get(id) else {
+                return false;
+            };
+            #[cfg(test)]
+            OUTLINE_VALIDATIONS.with(|count| count.set(count.get() + 1));
+            let node = self.node(slot);
+            declares(node)
+                && !node.parent.is_some_and(|parent| {
+                    list_config(&self.node(parent).kind).is_some_and(|config| {
+                        // The conflict rule rejects row metadata on outline lists, so
+                        // every direct child is an item row.
+                        debug_assert!(!config.outline || config.row_metadata.is_empty());
+                        config.outline
+                    })
+                })
+        });
+        let orphaned = self
+            .outline_lists_touched
+            .iter()
+            .filter_map(|id| self.get(*id))
+            .filter(|list| !list_config(list.kind()).is_some_and(|config| config.outline))
+            .flat_map(NodeRef::children)
+            .filter(|row| {
+                #[cfg(test)]
+                OUTLINE_VALIDATIONS.with(|count| count.set(count.get() + 1));
+                declares(row.node)
+            })
+            .map(NodeRef::id);
+        match rows.chain(orphaned).min() {
+            Some(id) => Err(Reason::OutlineRow { id }),
+            None => Ok(()),
+        }
     }
 
     /// Returns the retained range count across attached and detached lists in O(1).
@@ -2619,6 +2697,13 @@ impl Tree {
         let pane_changed = props.split_pane != Patch::Keep;
         let pane_reset = props.split_pane == Patch::Reset;
         let split_changed = props.split != Patch::Keep;
+        let outline_row_set = matches!(props.outline_row, Patch::Set(_));
+        // Only a list patch can remove the flag, so other patches skip the read.
+        let was_outline = props
+            .list
+            .as_deref()
+            .is_some_and(|patch| *patch != Patch::Keep)
+            && list_config(&self.node(slot).kind).is_some_and(|config| config.outline);
         let previous_pane = if pane_changed {
             common_props(&self.node(slot).kind).and_then(|props| props.split_pane)
         } else {
@@ -2627,6 +2712,12 @@ impl Tree {
         self.apply_props(id, props, journal)?;
         if split_changed && is_split(&self.node(slot).kind) {
             self.split_touched.insert(id);
+        }
+        if outline_row_set {
+            self.outline_rows_touched.insert(id);
+        }
+        if was_outline && !list_config(&self.node(slot).kind).is_some_and(|config| config.outline) {
+            self.outline_lists_touched.insert(id);
         }
         if pane_changed {
             self.sync_pane_declaration(slot, previous_pane, pane_reset, journal);
@@ -3175,10 +3266,21 @@ impl Tree {
         if is_split(&self.node(parent).kind) {
             self.split_touched.insert(id);
         }
+        // The parent's flags decide, so detaching ordinary rows reads no child
+        // declaration. A list that lost the flag earlier in this batch may still hold
+        // declared rows, and may no longer be a list at all.
+        if !self.outline_lists_touched.is_empty() && self.outline_lists_touched.contains(&id) {
+            let row = self.node(child).id;
+            self.outline_rows_touched.insert(row);
+        }
         if let Some(config) = list_config(&self.node(parent).kind) {
             let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
             let track_edges = config.selection.is_some();
+            if config.outline {
+                let row = self.node(child).id;
+                self.outline_rows_touched.insert(row);
+            }
             if track_edges {
                 self.note_selection_edges(
                     parent,
@@ -3380,6 +3482,8 @@ impl Tree {
         self.selection_edges.clear();
         self.metadata_touched.clear();
         self.split_touched.clear();
+        self.outline_rows_touched.clear();
+        self.outline_lists_touched.clear();
     }
 }
 
@@ -3461,6 +3565,10 @@ fn view_conflict(props: &Props) -> bool {
     let scrolls = props.scroll != Scroll::None;
     (props.list.is_some() && scrolls)
         || (props.split.is_some() && (scrolls || props.list.is_some()))
+        || props
+            .list
+            .as_deref()
+            .is_some_and(crate::outline::outline_conflicts)
 }
 
 /// Whether a declared pane range has `max` at least `min`; no declaration is valid.
@@ -3496,8 +3604,11 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED)
         | (u8::from(props.selected_style != current.selected_style)
             * NodeChange::SELECTED_STYLE_CHANGED)
-        | (u8::from(props.split != current.split || props.split_pane != current.split_pane)
-            * NodeChange::SPLIT_CHANGED)
+        | (u8::from(
+            props.split != current.split
+                || props.split_pane != current.split_pane
+                || props.outline_row != current.outline_row,
+        ) * NodeChange::SPLIT_OR_OUTLINE_CHANGED)
         | (change.declaration_changes
             & (NodeChange::SELECTION_CHANGED
                 | NodeChange::SELECTION_ACK
@@ -4755,5 +4866,177 @@ mod split_validation_tests {
         // Rollback's link operations must not leave touched scratch for next apply.
         assert!(apply(&mut tree, json!([])).is_ok());
         VISITS.with(|visits| assert_eq!(visits.replace(0), 0));
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod outline_validation_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const ROWS: u64 = 20_000;
+
+    const ROW_VISITS: usize = 20_000;
+
+    const LIST: u64 = 65536;
+
+    fn apply(tree: &mut Tree, ops: Vec<Value>) -> Result<ChangeSet, ApplyError> {
+        let mut object = serde_json::Map::new();
+        object.insert("version".into(), json!(PROTOCOL_VERSION));
+        object.insert("ops".into(), Value::Array(ops));
+        let batch = serde_json::from_value(Value::Object(object))
+            .unwrap_or_else(|error| unreachable!("valid test batch: {error}"));
+        tree.apply(batch)
+    }
+
+    fn visits() -> usize {
+        OUTLINE_VALIDATIONS.with(|count| count.replace(0))
+    }
+
+    fn rows_op(revision: u64, count: u64, splice: [u64; 3]) -> Value {
+        let [at, remove, insert] = splice;
+        json!({"op":"list_rows","id":LIST,"revision":revision,"count":count,
+            "mounted":[{"start":0,"count":count}],
+            "splices":[{"at":at,"remove":remove,"insert":insert}]})
+    }
+
+    fn mount(outline: bool) -> Tree {
+        let mut config = json!({"axis":"vertical","item_extent":20,"selection":{"mode":"single"}});
+        let mut declaration = json!({});
+        if outline {
+            if let Some(object) = config.as_object_mut() {
+                object.insert("outline".into(), json!(true));
+            }
+            declaration = json!({"outline_row":{"level":1,"expandable":false,"expanded":false}});
+        }
+        let mut ops = vec![json!({"op":"create","id":LIST,"kind":{"view":{"list":config}}})];
+        for row in LIST + 1..=LIST + ROWS {
+            ops.push(json!({"op":"create","id":row,"kind":{"view":declaration}}));
+            ops.push(json!({"op":"append","parent":LIST,"child":row}));
+        }
+        ops.push(rows_op(1, ROWS, [0, 0, ROWS]));
+        let mut tree = Tree::new();
+        visits();
+        assert!(apply(&mut tree, ops).is_ok());
+        tree
+    }
+
+    #[test]
+    fn plain_lists_never_validate_outline_rows() {
+        let mut tree = mount(false);
+        assert_eq!(visits(), 0);
+        let middle = LIST + ROWS / 2;
+        assert!(
+            apply(
+                &mut tree,
+                vec![
+                    json!({"op":"create","id":LIST + ROWS + 1,"kind":{"view":{}}}),
+                    json!({"op":"insert","parent":LIST,"child":LIST + ROWS + 1,"before":middle}),
+                    json!({"op":"remove","parent":LIST,"child":middle}),
+                    json!({"op":"destroy","id":middle}),
+                    rows_op(2, ROWS, [ROWS / 2 - 1, 1, 1]),
+                ]
+            )
+            .is_ok()
+        );
+        assert_eq!(visits(), 0);
+    }
+
+    #[test]
+    fn outline_validation_is_linear_in_touched_rows_and_flag_removed_lists() {
+        let mut tree = mount(true);
+        assert_eq!(visits(), ROW_VISITS);
+        let middle = LIST + ROWS / 2;
+        // One row changes: one visit, not a scan of its 19,999 siblings.
+        let declared = |level: u32| json!({"level":level,"expandable":true,"expanded":false});
+        let set = |level: u32| json!({"outline_row":{"set":declared(level)}});
+        assert!(
+            apply(
+                &mut tree,
+                vec![json!({"op":"patch","id":middle,"props":set(2)})]
+            )
+            .is_ok()
+        );
+        assert_eq!(visits(), 1);
+        // One row inserted in the middle, then one moved to the end.
+        let inserted = LIST + ROWS + 1;
+        assert!(
+            apply(
+                &mut tree,
+                vec![
+                    json!({"op":"create","id":inserted,"kind":{"view":{"outline_row":declared(1)}}}),
+                    json!({"op":"insert","parent":LIST,"child":inserted,"before":middle}),
+                    rows_op(2, ROWS + 1, [ROWS / 2 - 1, 0, 1]),
+                ]
+            )
+            .is_ok()
+        );
+        assert_eq!(visits(), 1);
+        assert!(
+            apply(
+                &mut tree,
+                vec![
+                    json!({"op":"remove","parent":LIST,"child":middle}),
+                    json!({"op":"append","parent":LIST,"child":middle}),
+                    json!({"op":"list_rows","id":LIST,"revision":3,"count":ROWS + 1,
+                    "mounted":[{"start":0,"count":ROWS + 1}],
+                    "splices":[
+                        {"at":ROWS / 2,"remove":1,"insert":0},
+                        {"at":ROWS,"remove":0,"insert":1}
+                    ]}),
+                ]
+            )
+            .is_ok()
+        );
+        assert_eq!(visits(), 1);
+        // Removed and destroyed rows, flag-keeping list patches and ordinary row
+        // patches visit nothing.
+        assert!(
+            apply(
+                &mut tree,
+                vec![
+                    json!({"op":"remove","parent":LIST,"child":inserted}),
+                    json!({"op":"destroy","id":inserted}),
+                    json!({"op":"patch","id":LIST + 1,"props":{"hidden":{"set":true}}}),
+                    json!({"op":"patch","id":LIST,"props":{"list":{"set":{
+                        "axis":"vertical","item_extent":24,"outline":true,
+                        "selection":{"mode":"single"}
+                    }}}}),
+                    rows_op(4, ROWS, [ROWS / 2 - 1, 1, 0]),
+                ]
+            )
+            .is_ok()
+        );
+        assert_eq!(visits(), 0);
+        // Removing the flag twice in one batch scans the children once. A rejected
+        // batch (one row left declared) and an accepted one (all reset) cost the same.
+        let plain = json!({"list":{"set":{
+            "axis":"vertical","item_extent":20,"selection":{"mode":"single"}
+        }}});
+        let mut ops = vec![
+            json!({"op":"patch","id":LIST,"props":plain}),
+            json!({"op":"patch","id":LIST,"props":plain}),
+        ];
+        ops.extend(
+            (LIST + 2..=LIST + ROWS)
+                .map(|row| json!({"op":"patch","id":row,"props":{"outline_row":"reset"}})),
+        );
+        let before = tree.clone();
+        assert_eq!(
+            apply(&mut tree, ops.clone()).err(),
+            Some(ApplyError::Batch {
+                reason: Reason::OutlineRow {
+                    id: NodeId::new(LIST + 1).unwrap_or_else(|_| unreachable!())
+                }
+            })
+        );
+        assert_eq!(tree, before);
+        assert_eq!(visits(), ROW_VISITS);
+        ops.push(json!({"op":"patch","id":LIST + 1,"props":{"outline_row":"reset"}}));
+        assert!(apply(&mut tree, ops).is_ok());
+        assert_eq!(visits(), ROW_VISITS);
+        // Rollback's inverse links must not leave touched scratch for the next batch.
+        assert!(apply(&mut tree, Vec::new()).is_ok());
+        assert_eq!(visits(), 0);
     }
 }

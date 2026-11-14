@@ -66,9 +66,13 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
     if change.press {
         old.drop = new.drop;
     }
+    // One shared bit reports all three rare declarations.
     if change.split() {
         old.split = new.split;
         old.split_pane = new.split_pane;
+    }
+    if change.outline_row() {
+        old.outline_row = new.outline_row;
     }
 }
 

@@ -127,3 +127,17 @@ op rather than at batch end, a pane created in the same batch, and `missing`, `k
 rejection of 0 or 257 panes, missing, extra or `null` fields, an array pane, out-of-range
 sizes, an unsafe node and a contradictory priority. Flags, Rust-built kinds and size
 budgets are covered by `crates/tansy-core/tests/split.rs`.
+
+`outline-apply.json` covers the v36 outline apply rules on a root holding an outline
+list with three declared rows, an empty outline list and a plain View. `conflict` for an
+outline list that is horizontal, has no `selection`, enables `reorder` or declares a
+sticky item, header or decoration in `row_metadata`, on create and on a whole config set
+after an accepted row patch. Batch-level `outline_row` for a declared View left detached,
+under a plain View, the root, a plain selectable list or another row; for a row removed,
+or moved to a plain View; for the smallest of several failing IDs; and for rows left
+declared when the list's flag is removed by a set or a reset, including a row removed
+after that. Accepted steps move a row to the other outline list, remove and destroy one,
+reset and remove one, and remove the flag after resetting the last row. TypeScript only
+checks that every batch is wire-valid: final parents are tree state, so Rust is the only
+authority for these errors. Change flags, rollback and visit counts are covered by
+`crates/tansy-core/tests/outline.rs` and `crates/tansy-core/src/tree.rs`.

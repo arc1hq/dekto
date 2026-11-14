@@ -104,7 +104,8 @@ pub enum Reason {
         /// Rejected list.
         id: NodeId,
     },
-    /// Reserved final-parent outline row validation error (O-W2).
+    /// At batch end, a live `outline_row` View is not a direct child of an outline list;
+    /// names the smallest such ID.
     #[error("invalid outline row at {id:?}")]
     OutlineRow {
         /// Rejected wrapper.

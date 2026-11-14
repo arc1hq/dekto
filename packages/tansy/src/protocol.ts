@@ -108,7 +108,7 @@ export type ListConfig = {
   axis: "vertical" | "horizontal";
   windowed?: true;
   reorder?: true;
-  /** Outline mode, validated with list conflicts at apply in O-W2. */
+  /** Outline mode; core rejects horizontal, unselectable, reorderable or metadata-carrying outline lists at apply. */
   outline?: true;
   selection?: SelectionConfig;
   row_metadata?: ListRowMetadata[];
