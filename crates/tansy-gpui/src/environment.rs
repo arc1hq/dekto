@@ -113,8 +113,12 @@ impl Surface {
             surface.sample_environment(window, cx);
         });
         let surface = cx.weak_entity();
-        let closed = cx.on_window_closed(move |cx, _| {
-            let _ = surface.update(cx, |surface, _| surface.environment = None);
+        let id = window.window_handle().window_id();
+        let closed = cx.on_window_closed(move |cx, closed| {
+            // Fires for every window; only this surface's own close ends its delivery.
+            if closed == id {
+                let _ = surface.update(cx, |surface, _| surface.environment = None);
+            }
         });
         self.environment = Some(Controller {
             state,

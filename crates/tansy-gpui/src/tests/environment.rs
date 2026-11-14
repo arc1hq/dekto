@@ -273,3 +273,52 @@ fn invalid_native_initial_fails_and_fatal_apply_revokes_pending_work() -> TestRe
     cx.run_until_parked();
     Ok(())
 }
+
+#[test]
+fn another_windows_close_keeps_delivery_and_its_own_close_ends_it() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut cx = cx.clone();
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let retained = delivered.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |surface, cx| {
+            surface.install_environment(
+                window,
+                cx,
+                Rc::new(move |snapshot| retained.borrow_mut().push(snapshot)),
+                Rc::new(|_| unreachable!("valid native sample")),
+            )
+        })
+    })?;
+    // GPUI notifies every window-closed observer of every window's close.
+    let mut other = app.add_empty_window().clone();
+    other.update(|window, _| window.remove_window());
+    app.run_until_parked();
+    assert_eq!(app.windows().len(), 1);
+    app.update(|cx| assert!(view.read(cx).environment.is_some()));
+    cx.simulate_resize(size(px(800.0), px(600.0)));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    {
+        let delivered = delivered.borrow();
+        assert_eq!(delivered.len(), 1);
+        let Some(snapshot) = delivered.first() else {
+            unreachable!("one snapshot was delivered");
+        };
+        assert_eq!(snapshot.revision, 1);
+        assert_number(snapshot.window.width, 800.0);
+    }
+    // A change pending when this window closes is never delivered.
+    cx.simulate_resize(size(px(900.0), px(700.0)));
+    cx.run_until_parked();
+    cx.update(|window, _| window.remove_window());
+    app.run_until_parked();
+    app.update(|cx| assert!(view.read(cx).environment.is_none()));
+    app.background_executor
+        .advance_clock(Duration::from_secs(1));
+    app.run_until_parked();
+    assert_eq!(delivered.borrow().len(), 1);
+    Ok(())
+}

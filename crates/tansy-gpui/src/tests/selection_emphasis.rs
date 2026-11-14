@@ -512,3 +512,46 @@ fn activation_picks_up_a_palette_changed_while_inactive() -> TestResult {
     assert_eq!(harness.fills()?[0], Some(accent));
     Ok(())
 }
+
+#[test]
+fn another_windows_close_keeps_refreshing_and_its_own_close_ends_it() -> TestResult {
+    let mut harness = Harness::new(1.0)?;
+    // GPUI notifies every window-closed observer of every window's close.
+    let mut other = harness.cx.cx.add_empty_window().clone();
+    other.update(|window, _| window.remove_window());
+    harness.cx.run_until_parked();
+    harness
+        .cx
+        .update(|_, cx| assert!(harness.entity.read(cx).selection_colors.is_some()));
+    // The activation subscription still re-resolves after the other window has gone.
+    harness.cx.deactivate_window();
+    harness.redraw();
+    let base = harness.reads();
+    let swapped = SelectionColors {
+        active: INACTIVE,
+        inactive: ACTIVE,
+    };
+    harness.platform.palette.set(swapped);
+    harness.cx.update(|window, _| window.activate_window());
+    harness.redraw();
+    assert_eq!(harness.reads(), base + 1);
+    assert_eq!(
+        harness.fills()?,
+        [Some(INACTIVE), Some(ACTIVE), Some(ACTIVE)]
+    );
+    let Harness {
+        entity,
+        mut cx,
+        platform,
+        ..
+    } = harness;
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    cx.cx.update(|cx| {
+        assert!(entity.read(cx).selection_colors.is_none());
+        cx.remove_global::<TestReader>();
+    });
+    assert_eq!(Rc::strong_count(&platform.palette), 1);
+    assert_eq!(platform.reads.get(), base + 1);
+    Ok(())
+}
