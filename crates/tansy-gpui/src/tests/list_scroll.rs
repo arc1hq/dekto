@@ -77,6 +77,7 @@ impl Shape {
         };
         Ok(ListConfig {
             reorder: false,
+            selection: None,
             row_metadata,
             windowed: self.windowed,
             axis: ListAxis::Vertical,

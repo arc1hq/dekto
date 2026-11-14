@@ -2829,6 +2829,7 @@ impl StickyShape {
         use tansy_core::{ListAxis, ListConfig, ListRowKind, ListRowMetadata};
         let mut config = ListConfig {
             reorder: false,
+            selection: None,
             windowed: true,
             axis: if self.horizontal {
                 ListAxis::Horizontal
@@ -6504,6 +6505,7 @@ fn drag_list(
             kind: tansy_core::Kind::View(tansy_core::Props {
                 list: Some(Box::new(tansy_core::ListConfig {
                     reorder: true,
+                    selection: None,
                     row_metadata: tansy_core::ListMetadata::default(),
                     windowed,
                     axis: tansy_core::ListAxis::Vertical,

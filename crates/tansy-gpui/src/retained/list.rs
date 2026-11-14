@@ -6562,6 +6562,7 @@ mod sticky_tests {
     fn config(horizontal: bool, windowed: bool) -> ListConfig {
         ListConfig {
             reorder: false,
+            selection: None,
             axis: if horizontal {
                 ListAxis::Horizontal
             } else {
@@ -7880,6 +7881,7 @@ mod placement_memo_tests {
     fn measured_list(list: u64, parent: NodeId, windowed: bool, nested: Option<u64>) -> Vec<Op> {
         let config = ListConfig {
             reorder: false,
+            selection: None,
             axis: ListAxis::Vertical,
             extent: ListExtent::Estimated(
                 EstimatedItemExtent::new(20.0).unwrap_or_else(|_| unreachable!("test estimate")),

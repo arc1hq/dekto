@@ -485,6 +485,8 @@ fn kinds(events: &[Event]) -> Vec<&'static str> {
             EventKind::Dismiss => "dismiss",
             EventKind::ContextMenu(_) => "context_menu",
             EventKind::DropFiles(_) => "drop_files",
+            EventKind::SelectionChange(_) => "selection_change",
+            EventKind::RowAction(_) => "row_action",
             EventKind::Reorder(_) => "reorder",
             EventKind::Press => "press",
             EventKind::Focus => "focus",

@@ -364,7 +364,8 @@ impl<'de> serde::Deserialize<'de> for Drop {
     }
 }
 
-/// Rare View-only declarations. Empty overlays have their usual canonical form.
+/// Rare declarations, including the View/Text selected-row overlay.
+/// Empty overlays have their usual canonical form.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ViewDeclarations {
@@ -395,6 +396,12 @@ pub struct ViewDeclarations {
         serde(default, skip_serializing_if = "Overlay::is_empty")
     )]
     pub drop_style: Overlay,
+    /// Overlay within an emphasized selected list row (View and Text).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Overlay::is_empty")
+    )]
+    pub selected_style: Overlay,
 }
 
 #[cfg(feature = "serde")]
@@ -413,7 +420,7 @@ fn decode_drop<'de, D: serde::Deserializer<'de>>(
     serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
-/// Rare View-only replacement patches.
+/// Rare replacement patches, including the View/Text selected-row overlay.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewPatch {
     /// Keep, reset or replace the layer.
@@ -422,6 +429,8 @@ pub struct ViewPatch {
     pub drop: Patch<Drop>,
     /// Keep, reset or replace the target overlay.
     pub drop_style: Patch<Overlay>,
+    /// Keep, reset or replace the selected-row overlay.
+    pub selected_style: Patch<Overlay>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.
@@ -754,6 +763,8 @@ pub enum Op {
     ScrollList(crate::ListScroll),
     /// Declare logical rows and the mounted child binding of a windowed list.
     ListRows(Box<crate::ListRowsRequest>),
+    /// Conditional replacement in the batch’s final logical row space.
+    SetListSelection(Box<crate::ListSelectionRequest>),
     /// Allocate a detached node with initial content.
     Create {
         /// Fresh increasing JS ID.
@@ -952,7 +963,7 @@ impl TryFrom<MapOnly<InputStateWire>> for InputStateRequest {
 
 /// Decodes an optional field that, when present, must not be `null`.
 #[cfg(feature = "serde")]
-fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -990,6 +1001,8 @@ mod text_props {
         #[serde(default)]
         pressed_style: Overlay,
         #[serde(default)]
+        selected_style: Overlay,
+        #[serde(default)]
         press: bool,
         #[serde(default)]
         context_menu: bool,
@@ -1014,6 +1027,8 @@ mod text_props {
         focus_style: &'a Overlay,
         #[serde(skip_serializing_if = "empty")]
         pressed_style: &'a Overlay,
+        #[serde(skip_serializing_if = "empty")]
+        selected_style: &'a Overlay,
         press: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         context_menu: bool,
@@ -1058,6 +1073,7 @@ mod text_props {
                 hover_style: &props.hover_style,
                 focus_style: &props.focus_style,
                 pressed_style: &props.pressed_style,
+                selected_style: &props.selected_style,
                 press: props.press,
                 context_menu: props.context_menu,
                 selectable: props.selectable,
@@ -1077,6 +1093,7 @@ mod text_props {
             hover_style,
             focus_style,
             pressed_style,
+            selected_style,
             press,
             context_menu,
             selectable,
@@ -1097,7 +1114,11 @@ mod text_props {
             scroll: Scroll::None,
             list: None,
             accessibility,
-            view: super::ViewDeclarationsStorage::default(),
+            view: super::ViewDeclarations {
+                selected_style,
+                ..super::ViewDeclarations::default()
+            }
+            .into(),
             focus_group: None,
         })
     }
@@ -1211,6 +1232,10 @@ pub enum EventKind {
     DropFiles(Box<DropFiles>),
     /// Ordered native list reorder outcome.
     Reorder(Reorder),
+    /// Latest native list-selection snapshot.
+    SelectionChange(Box<crate::SelectionChange>),
+    /// Ordered double-click on an item row.
+    RowAction(crate::RowAction),
     /// Ordered selection of a custom command, targeted at its native root.
     MenuSelect {
         /// Session-unique JS handler token.
@@ -1530,6 +1555,7 @@ impl EventKind {
             }
             Self::DropFiles(_)
             | Self::Reorder(_)
+            | Self::RowAction(_)
             | Self::MenuSelect { .. }
             | Self::SlideStart
             | Self::SlideEnd
@@ -1544,6 +1570,7 @@ impl EventKind {
             | Self::KeyDown { .. }
             | Self::KeyUp { .. }
             | Self::ValueChange(_)
+            | Self::SelectionChange(_)
             | Self::ChangeText(_) => Priority::Discrete,
         }
     }
@@ -1554,11 +1581,13 @@ impl EventKind {
     pub const fn delivery(&self) -> Delivery {
         match self {
             Self::ListRange(_) => Delivery::Latest(Channel::Range),
+            Self::SelectionChange(_) => Delivery::Latest(Channel::Selection),
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
             Self::DropFiles(_)
             | Self::Reorder(_)
+            | Self::RowAction(_)
             | Self::MenuSelect { .. }
             | Self::SlideStart
             | Self::SlideEnd
@@ -1585,7 +1614,9 @@ impl EventKind {
     pub fn payload_bytes(&self) -> usize {
         match self {
             Self::DropFiles(drop) => drop.payload_bytes(),
+            Self::SelectionChange(change) => change.ranges.len() * 8,
             Self::Reorder(_)
+            | Self::RowAction(_)
             | Self::MenuSelect { .. }
             | Self::ListRange(_)
             | Self::ImageLoadStart { .. }
@@ -1625,6 +1656,8 @@ pub enum Delivery {
 pub enum Channel {
     /// Windowed list logical row requests.
     Range,
+    /// Native list selection snapshots.
+    Selection,
     /// Slider numeric snapshots.
     Value,
     /// Image lifecycle state shared by start, success and failure.
@@ -1876,7 +1909,7 @@ where
 /// Decodes a field that must be present but may be `null`; a derived `Option` field
 /// would otherwise treat absence as `null`.
 #[cfg(feature = "serde")]
-fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,
@@ -2009,6 +2042,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         enum Input {
             DropFiles(Box<DropFiles>),
             Reorder(Reorder),
+            SelectionChange(Box<crate::SelectionChange>),
+            RowAction(crate::RowAction),
             MenuSelect {
                 item: crate::MenuItemToken,
             },
@@ -2062,6 +2097,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
         Ok(match Input::deserialize(deserializer)? {
             Input::DropFiles(drop) => Self::DropFiles(drop),
             Input::Reorder(reorder) => Self::Reorder(reorder),
+            Input::SelectionChange(change) => Self::SelectionChange(change),
+            Input::RowAction(action) => Self::RowAction(action),
             Input::MenuSelect { item } => Self::MenuSelect { item },
             Input::ListRange(range) => Self::ListRange(range),
             Input::ImageLoadStart { request } => Self::ImageLoadStart { request },
@@ -2362,6 +2399,8 @@ pub struct ListConfig {
     pub windowed: bool,
     /// Whether native row reorder gestures are enabled.
     pub reorder: bool,
+    /// Optional native row-selection declaration.
+    pub selection: Option<crate::SelectionConfig>,
     /// Axis along which rows advance and scroll.
     pub axis: ListAxis,
     /// Exclusive fixed or estimated main-axis sizing declaration.
@@ -2398,6 +2437,12 @@ struct FixedListWire {
         deserialize_with = "decode_true"
     )]
     reorder: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    selection: Option<crate::SelectionConfig>,
     axis: ListAxis,
     item_extent: crate::ItemExtent,
     #[serde(
@@ -2426,6 +2471,12 @@ struct EstimatedListWire {
         deserialize_with = "decode_true"
     )]
     reorder: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    selection: Option<crate::SelectionConfig>,
     axis: ListAxis,
     estimated_item_extent: crate::EstimatedItemExtent,
     #[serde(
@@ -2447,6 +2498,7 @@ impl From<MapOnly<ListWire>> for ListConfig {
                 overscan: value.overscan,
                 windowed: value.windowed,
                 reorder: value.reorder,
+                selection: value.selection,
             },
             ListWire::Estimated(value) => Self {
                 row_metadata: value.row_metadata,
@@ -2455,6 +2507,7 @@ impl From<MapOnly<ListWire>> for ListConfig {
                 overscan: value.overscan,
                 windowed: value.windowed,
                 reorder: value.reorder,
+                selection: value.selection,
             },
         }
     }
@@ -2471,6 +2524,7 @@ impl From<ListConfig> for ListWire {
                 overscan: value.overscan,
                 windowed: value.windowed,
                 reorder: value.reorder,
+                selection: value.selection,
             }),
             ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
                 row_metadata: value.row_metadata,
@@ -2479,6 +2533,7 @@ impl From<ListConfig> for ListWire {
                 overscan: value.overscan,
                 windowed: value.windowed,
                 reorder: value.reorder,
+                selection: value.selection,
             }),
         }
     }
@@ -2588,6 +2643,8 @@ mod props_patch {
         drop: Patch<super::Drop>,
         #[serde(default)]
         drop_style: Patch<Overlay>,
+        #[serde(default)]
+        selected_style: Patch<Overlay>,
     }
 
     impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -2668,6 +2725,7 @@ mod props_patch {
                     layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
                     drop: wire.drop,
                     drop_style: wire.drop_style,
+                    selected_style: wire.selected_style,
                 }
                 .into(),
             }
@@ -2751,6 +2809,7 @@ mod props_patch {
                     .unwrap_or_default(),
                 drop: patch.view.drop.clone(),
                 drop_style: patch.view.drop_style.clone(),
+                selected_style: patch.view.selected_style.clone(),
             }
         }
     }

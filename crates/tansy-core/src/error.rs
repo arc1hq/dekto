@@ -95,6 +95,12 @@ pub enum Reason {
         /// Rejected list.
         id: NodeId,
     },
+    /// Invalid list-selection request or final row-space binding.
+    #[error("invalid list selection at {id:?}")]
+    ListSelection {
+        /// Rejected list.
+        id: NodeId,
+    },
     /// Controlled slider mode cannot change.
     #[error("invalid slider mode at {id:?}")]
     SliderMode {
@@ -290,6 +296,9 @@ enum ReasonWire {
     ListRows {
         id: NodeId,
     },
+    ListSelection {
+        id: NodeId,
+    },
     SliderMode {
         id: NodeId,
     },
@@ -365,6 +374,7 @@ impl From<crate::protocol::MapOnly<ReasonWire>> for Reason {
             ReasonWire::ScrollRequest { id } => Self::ScrollRequest { id },
             ReasonWire::ListMetadata { id } => Self::ListMetadata { id },
             ReasonWire::ListRows { id } => Self::ListRows { id },
+            ReasonWire::ListSelection { id } => Self::ListSelection { id },
             ReasonWire::SliderMode { id } => Self::SliderMode { id },
             ReasonWire::SliderRevision { id } => Self::SliderRevision { id },
             ReasonWire::SliderRange { id } => Self::SliderRange { id },

@@ -37,6 +37,7 @@ fn row(index: u32) -> u64 {
 
 fn config(windowed: bool) -> Result<ListConfig, Box<dyn Error>> {
     Ok(ListConfig {
+        selection: None,
         reorder: true,
         row_metadata: tansy_core::ListMetadata::default(),
         windowed,

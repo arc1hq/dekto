@@ -307,6 +307,7 @@ fn list_config(extent: ListExtent) -> ListConfig {
     ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
+        selection: None,
         windowed: false,
         axis: ListAxis::Vertical,
         extent,

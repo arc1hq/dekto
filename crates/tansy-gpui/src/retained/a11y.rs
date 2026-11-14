@@ -920,6 +920,7 @@ fn declared_role(role: AccessibilityRole) -> Option<Role> {
         AccessibilityRole::RadioGroup => Role::RadioGroup,
         AccessibilityRole::Tab => Role::Tab,
         AccessibilityRole::TabList => Role::TabList,
+        AccessibilityRole::TabPanel => Role::TabPanel,
         AccessibilityRole::List => Role::List,
         AccessibilityRole::Menu => Role::Menu,
         AccessibilityRole::MenuItem => Role::MenuItem,
@@ -1589,6 +1590,7 @@ mod frame_tests {
         Ok(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
+            selection: None,
             windowed: false,
             axis: ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
@@ -1775,6 +1777,7 @@ mod frame_tests {
         list_props.list = Some(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
+            selection: None,
             windowed: false,
             axis: ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
@@ -2703,6 +2706,7 @@ pub mod measurement {
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
                         overscan: Some(tansy_core::Overscan::new(0.0)?),
                         reorder: false,
+                        selection: None,
                         windowed: false,
                     })),
                     style: Style {

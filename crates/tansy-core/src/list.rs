@@ -715,6 +715,7 @@ mod metadata_tests {
         let config = ListConfig {
             axis: crate::ListAxis::Vertical,
             reorder: false,
+            selection: None,
             windowed: false,
             extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0).unwrap()),
             overscan: None,
@@ -750,5 +751,553 @@ mod metadata_tests {
             }
         ));
         assert_eq!(tree, before);
+    }
+}
+
+/// Maximum canonical ranges in one selection snapshot or request.
+pub const MAX_SELECTION_RANGES: usize = 4096;
+
+/// Native list selection cardinality policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum SelectionMode {
+    /// At most one row.
+    Single,
+    /// Any bounded canonical set of rows.
+    Multiple,
+}
+
+/// Native highlight policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum SelectionHighlight {
+    /// Paint the platform selection highlight.
+    #[default]
+    Native,
+    /// Suppress the native highlight.
+    None,
+}
+
+/// Exact selection declaration; omitted fields use native defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::MapOnly<SelectionConfigWire>")
+)]
+pub struct SelectionConfig {
+    /// Selection cardinality.
+    pub mode: SelectionMode,
+    /// Whether native input may clear the last selected row.
+    pub allow_empty: bool,
+    /// Native highlight policy.
+    pub highlight: SelectionHighlight,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionConfigWire {
+    mode: SelectionMode,
+    #[serde(default = "selection_allows_empty")]
+    allow_empty: bool,
+    #[serde(default)]
+    highlight: SelectionHighlight,
+}
+
+#[cfg(feature = "serde")]
+const fn selection_allows_empty() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+impl From<crate::protocol::MapOnly<SelectionConfigWire>> for SelectionConfig {
+    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionConfigWire>) -> Self {
+        Self {
+            mode: wire.mode,
+            allow_empty: wire.allow_empty,
+            highlight: wire.highlight,
+        }
+    }
+}
+
+/// One nonempty half-open range of logical row indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "crate::protocol::MapOnly<SelectionRangeWire>")
+)]
+pub struct SelectionRange {
+    /// First row index.
+    pub start: u32,
+    /// Number of rows.
+    pub count: u32,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionRangeWire {
+    start: u32,
+    count: u32,
+}
+
+#[cfg(feature = "serde")]
+impl From<crate::protocol::MapOnly<SelectionRangeWire>> for SelectionRange {
+    fn from(crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionRangeWire>) -> Self {
+        Self {
+            start: wire.start,
+            count: wire.count,
+        }
+    }
+}
+
+/// Checks the bounded canonical range representation without expanding row indices.
+#[must_use]
+pub fn selection_ranges_valid(ranges: &[SelectionRange]) -> bool {
+    let mut previous_end = None;
+    ranges.len() <= MAX_SELECTION_RANGES
+        && ranges.iter().all(|range| {
+            let start = u64::from(range.start);
+            let valid = range.count > 0 && previous_end.is_none_or(|end| start > end);
+            previous_end = Some(start + u64::from(range.count));
+            valid
+        })
+}
+
+/// Conditional list-selection replacement, validated independently of the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "crate::protocol::MapOnly<SelectionRequestWire>")
+)]
+pub struct ListSelectionRequest {
+    /// Target selectable list.
+    pub id: NodeId,
+    /// Last observed native selection revision.
+    pub expected_revision: u64,
+    /// Canonical logical ranges.
+    pub ranges: Box<[SelectionRange]>,
+    /// Fixed extension endpoint, absent when none.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub anchor: Option<u32>,
+    /// Active row, absent when none.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub cursor: Option<u32>,
+}
+
+impl ListSelectionRequest {
+    /// Validates safe revision, canonical ranges and bounded optional row indices.
+    ///
+    /// # Errors
+    /// Returns `ListSelection` for any invalid field.
+    pub fn new(
+        id: NodeId,
+        expected_revision: u64,
+        ranges: Box<[SelectionRange]>,
+        anchor: Option<u32>,
+        cursor: Option<u32>,
+    ) -> Result<Self, ValueError> {
+        if expected_revision > MAX_ID
+            || !selection_ranges_valid(&ranges)
+            || anchor
+                .into_iter()
+                .chain(cursor)
+                .any(|index| index >= MAX_LIST_COUNT)
+        {
+            return Err(ValueError::ListSelection);
+        }
+        Ok(Self {
+            id,
+            expected_revision,
+            ranges,
+            anchor,
+            cursor,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionRequestWire {
+    id: NodeId,
+    expected_revision: u64,
+    #[serde(deserialize_with = "decode_selection_ranges")]
+    ranges: Box<[SelectionRange]>,
+    #[serde(default, deserialize_with = "crate::protocol::present")]
+    anchor: Option<u32>,
+    #[serde(default, deserialize_with = "crate::protocol::present")]
+    cursor: Option<u32>,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<crate::protocol::MapOnly<SelectionRequestWire>> for ListSelectionRequest {
+    type Error = ValueError;
+    fn try_from(
+        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionRequestWire>,
+    ) -> Result<Self, Self::Error> {
+        Self::new(
+            wire.id,
+            wire.expected_revision,
+            wire.ranges,
+            wire.anchor,
+            wire.cursor,
+        )
+    }
+}
+
+#[cfg(feature = "serde")]
+fn decode_selection_ranges<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Box<[SelectionRange]>, D::Error> {
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = Box<[SelectionRange]>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("canonical bounded selection ranges")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> Result<Self::Value, A::Error> {
+            if sequence
+                .size_hint()
+                .is_some_and(|length| length > MAX_SELECTION_RANGES)
+            {
+                return Err(serde::de::Error::custom("selection range cap"));
+            }
+            let mut ranges = Vec::new();
+            let mut previous_end = None;
+            while let Some(range) = sequence.next_element::<SelectionRange>()? {
+                if ranges.len() == MAX_SELECTION_RANGES
+                    || range.count == 0
+                    || previous_end.is_some_and(|end| u64::from(range.start) <= end)
+                {
+                    return Err(serde::de::Error::custom("noncanonical selection ranges"));
+                }
+                previous_end = Some(u64::from(range.start) + u64::from(range.count));
+                ranges.push(range);
+            }
+            Ok(ranges.into_boxed_slice())
+        }
+    }
+    deserializer.deserialize_seq(Visitor)
+}
+
+/// Latest native selection snapshot in an explicitly revisioned row space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "crate::protocol::MapOnly<SelectionChangeWire>")
+)]
+pub struct SelectionChange {
+    /// Native selection revision.
+    pub revision: u64,
+    /// Logical row-space revision.
+    pub rows_revision: u64,
+    /// Canonical logical ranges.
+    pub ranges: Box<[SelectionRange]>,
+    /// Fixed extension endpoint, or null.
+    pub anchor: Option<u32>,
+    /// Active row, or null.
+    pub cursor: Option<u32>,
+    /// Whether this snapshot only acknowledges a controlled request.
+    pub sync: bool,
+}
+
+impl SelectionChange {
+    /// Keeps the newest snapshot without hiding an undelivered native change.
+    #[must_use]
+    pub fn coalesce(self, mut next: Self) -> Self {
+        next.sync &= self.sync;
+        next
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionChangeWire {
+    revision: u64,
+    rows_revision: u64,
+    #[serde(deserialize_with = "decode_selection_ranges")]
+    ranges: Box<[SelectionRange]>,
+    #[serde(deserialize_with = "crate::protocol::required_nullable")]
+    anchor: Option<u32>,
+    #[serde(deserialize_with = "crate::protocol::required_nullable")]
+    cursor: Option<u32>,
+    sync: bool,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<crate::protocol::MapOnly<SelectionChangeWire>> for SelectionChange {
+    type Error = ValueError;
+    fn try_from(
+        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<SelectionChangeWire>,
+    ) -> Result<Self, Self::Error> {
+        if wire.rows_revision > MAX_ID {
+            return Err(ValueError::ListSelection);
+        }
+        let request = ListSelectionRequest::new(
+            NodeId::new(0)?,
+            wire.revision,
+            wire.ranges,
+            wire.anchor,
+            wire.cursor,
+        )?;
+        Ok(Self {
+            revision: request.expected_revision,
+            rows_revision: wire.rows_revision,
+            ranges: request.ranges,
+            anchor: request.anchor,
+            cursor: request.cursor,
+            sync: wire.sync,
+        })
+    }
+}
+
+/// Ordered primary double-click on a mounted selectable item row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "crate::protocol::MapOnly<RowActionWire>")
+)]
+pub struct RowAction {
+    /// Mounted wrapper identity.
+    pub row: NodeId,
+    /// Logical row index.
+    pub index: u32,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RowActionWire {
+    row: NodeId,
+    index: u32,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<crate::protocol::MapOnly<RowActionWire>> for RowAction {
+    type Error = ValueError;
+    fn try_from(
+        crate::protocol::MapOnly(wire): crate::protocol::MapOnly<RowActionWire>,
+    ) -> Result<Self, Self::Error> {
+        if wire.index >= MAX_LIST_COUNT {
+            return Err(ValueError::ListSelection);
+        }
+        Ok(Self {
+            row: wire.row,
+            index: wire.index,
+        })
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+// Test fixtures intentionally fail loudly when construction or expected application fails.
+#[allow(clippy::unwrap_used)]
+mod selection_wire_tests {
+    use crate::{Batch, Event, NodeId, PROTOCOL_VERSION, Tree};
+    use serde_json::{Value, json};
+
+    fn batch(ops: Value) -> Batch {
+        serde_json::from_value(Value::Object(
+            [
+                (String::from("version"), json!(PROTOCOL_VERSION)),
+                (String::from("ops"), ops),
+            ]
+            .into_iter()
+            .collect(),
+        ))
+        .unwrap()
+    }
+
+    fn setup() -> Tree {
+        let mut tree = Tree::new();
+        tree.add_root(NodeId::new(0).unwrap()).unwrap();
+        tree.apply(batch(json!([
+            {"op":"create","id":65536,"kind":{"view":{"list":{"axis":"vertical","item_extent":28,"selection":{"mode":"multiple"}}}}},
+            {"op":"create","id":65537,"kind":{"view":{}}},
+            {"op":"create","id":65538,"kind":{"text":{}}},
+            {"op":"append","parent":65536,"child":65537},
+            {"op":"append","parent":65536,"child":65538},
+            {"op":"list_rows","id":65536,"revision":1,"count":2,"mounted":[{"start":0,"count":2}],"splices":[{"at":0,"remove":0,"insert":2}]}
+        ]))).unwrap();
+        tree
+    }
+
+    #[test]
+    fn nonwindowed_selection_requires_rows_on_every_children_change() {
+        let mut tree = setup();
+        let before = tree.clone();
+        let error = tree
+            .apply(batch(json!([{"op":"remove","parent":65536,"child":65537},{"op":"append","parent":65536,"child":65537}])))
+            .unwrap_err();
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            json!({"level":"batch","reason":{"code":"list_rows","id":65536}})
+        );
+        assert_eq!(tree, before);
+        tree.apply(batch(json!([{"op":"patch","id":65536,"props":{}}])))
+            .unwrap();
+        tree.apply(batch(json!([
+            {"op":"remove","parent":65536,"child":65537},{"op":"append","parent":65536,"child":65537},
+            {"op":"list_rows","id":65536,"revision":2,"count":2,"mounted":[{"start":0,"count":2}],"splices":[{"at":0,"remove":1,"insert":0},{"at":1,"remove":0,"insert":1}]}
+        ]))).unwrap();
+    }
+
+    #[test]
+    fn full_mounted_run_and_final_selection_bounds_are_checked_atomically() {
+        let mut tree = setup();
+        for mounted in [
+            json!([]),
+            json!([{"start":1,"count":1}]),
+            json!([{"start":0,"count":1},{"start":1,"count":1}]),
+        ] {
+            assert!(
+                tree.apply(batch(
+                    json!([{"op":"list_rows","id":65536,"revision":1,"count":2,"mounted":mounted}])
+                ))
+                .is_err()
+            );
+        }
+        for fields in [
+            json!({"ranges":[{"start":1,"count":2}]}),
+            json!({"ranges":[],"cursor":2}),
+            json!({"ranges":[],"anchor":2}),
+        ] {
+            let mut request = json!({"op":"set_list_selection","id":65536,"expected_revision":0});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let before = tree.clone();
+            assert_eq!(
+                serde_json::to_value(tree.apply(batch(json!([request]))).unwrap_err()).unwrap(),
+                json!({"level":"batch","reason":{"code":"list_selection","id":65536}})
+            );
+            assert_eq!(tree, before);
+        }
+        tree.apply(batch(json!([{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":[{"start":0,"count":2}]}]))).unwrap();
+    }
+
+    #[test]
+    fn selected_overlay_flags_equality_reset_and_rollback() {
+        let mut tree = setup();
+        let target = NodeId::new(65538).unwrap();
+        for value in [json!("keep"), json!("reset"), json!({"set":{}})] {
+            let changes = tree
+                .apply(batch(
+                    json!([{"op":"patch","id":65538,"props":{"selected_style":value}}]),
+                ))
+                .unwrap();
+            assert!(changes.live.iter().all(|change| !change.selected_style()));
+        }
+        let update =
+            json!({"op":"patch","id":65538,"props":{"selected_style":{"set":{"opacity":0.5}}}});
+        let changes = tree.apply(batch(json!([update.clone()]))).unwrap();
+        assert!(
+            changes.live.iter().any(|change| change.id == target
+                && change.selected_style()
+                && !change.layout_style)
+        );
+        assert!(tree.apply(batch(json!([update]))).unwrap().live.is_empty());
+        let before = tree.clone();
+        assert!(tree.apply(batch(json!([{"op":"patch","id":65538,"props":{"selected_style":"reset"}},{"op":"destroy","id":99999}]))).is_err());
+        assert_eq!(tree, before);
+        for id in [0, 65536] {
+            let update = json!({"op":"patch","id":id,"props":{"selected_style":{"set":{"width":{"points":22}}}}});
+            if id == 0 {
+                assert!(tree.apply(batch(json!([update]))).is_err());
+            } else {
+                assert!(
+                    tree.apply(batch(json!([update])))
+                        .unwrap()
+                        .live
+                        .iter()
+                        .any(|change| change.selected_style() && change.layout_style)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn selection_kind_single_mode_and_net_zero_overlay_rules() {
+        let mut tree = setup();
+        let selection_patch = json!({"list":{"set":{"axis":"vertical","item_extent":28,"selection":{"mode":"single"}}}});
+        let before = tree.clone();
+        let error = tree
+            .apply(batch(
+                json!([{"op":"patch","id":65538,"props":selection_patch}]),
+            ))
+            .unwrap_err();
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            json!({"level":"op","op":0,"reason":{"code":"kind","id":65538}})
+        );
+        assert_eq!(tree, before);
+        tree.apply(batch(
+            json!([{"op":"patch","id":65536,"props":selection_patch}]),
+        ))
+        .unwrap();
+        for ranges in [
+            json!([{"start":0,"count":2}]),
+            json!([{"start":0,"count":1},{"start":2,"count":1}]),
+        ] {
+            assert!(tree.apply(batch(json!([{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":ranges}]))).is_err());
+        }
+        let changes = tree
+            .apply(batch(json!([
+                {"op":"patch","id":65538,"props":{"selected_style":{"set":{"opacity":0.5}}}},
+                {"op":"patch","id":65538,"props":{"selected_style":"reset"}}
+            ])))
+            .unwrap();
+        assert!(changes.live.is_empty());
+        tree.apply(batch(
+            json!([{"op":"patch","id":65538,"props":{"selected_style":{"set":{"opacity":0.5}}}}]),
+        ))
+        .unwrap();
+        let changes = tree
+            .apply(batch(
+                json!([{"op":"patch","id":65538,"props":{"selected_style":"reset"}}]),
+            ))
+            .unwrap();
+        assert!(
+            changes
+                .live
+                .iter()
+                .any(|change| change.selected_style() && !change.layout_style)
+        );
+    }
+
+    #[test]
+    fn selection_coalescing_keeps_native_change_and_counts_payload() {
+        let event: Event = serde_json::from_value(json!({"node":65536,"kind":"selection_change","revision":1,"rows_revision":2,"ranges":[{"start":0,"count":1}],"anchor":null,"cursor":0,"sync":false,"priority":"discrete"})).unwrap();
+        assert_eq!(event.kind.payload_bytes(), 8);
+        assert_eq!(
+            event.kind.delivery(),
+            crate::Delivery::Latest(crate::Channel::Selection)
+        );
+        let crate::EventKind::SelectionChange(change) = event.kind else {
+            unreachable!()
+        };
+        let mut next = (*change).clone();
+        next.sync = true;
+        next.revision = 2;
+        let coalesced = change.coalesce(next);
+        assert!(!coalesced.sync);
+        assert_eq!(coalesced.revision, 2);
+        assert_eq!(size_of::<crate::Props>(), 64);
+        assert_eq!(size_of::<crate::PropsPatch>(), 120);
+        assert_eq!(size_of::<crate::EventKind>(), 80);
+        assert_eq!(size_of::<crate::NodeChange>(), 32);
+        assert_eq!(size_of::<crate::SelectionRange>(), 8);
     }
 }

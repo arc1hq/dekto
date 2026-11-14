@@ -39,6 +39,7 @@ fn fixture(start: u32, mounted: u32) -> Result<Vec<Op>, Box<dyn Error>> {
                 list: Some(Box::new(ListConfig {
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
+                    selection: None,
                     windowed: true,
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
@@ -478,6 +479,7 @@ fn measured(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) ->
                 list: Some(Box::new(ListConfig {
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
+                    selection: None,
                     windowed: true,
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Estimated(EstimatedItemExtent::new(ESTIMATE)?),

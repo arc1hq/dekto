@@ -511,6 +511,7 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
                     list: Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
+                        selection: None,
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),

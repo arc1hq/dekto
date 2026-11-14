@@ -575,6 +575,7 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
                     props.list = Some(Box::new(tansy_core::ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
+                        selection: None,
                         windowed: false,
                         axis: tansy_core::ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(25.0)?),
@@ -668,6 +669,7 @@ pub fn lean_list(
             list: Some(Box::new(tansy_core::ListConfig {
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
+                selection: None,
                 windowed: false,
                 axis: tansy_core::ListAxis::Vertical,
                 extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(
@@ -1001,6 +1003,7 @@ fn windowed_list(
                     list: Some(Box::new(tansy_core::ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
+                        selection: None,
                         windowed: true,
                         axis: tansy_core::ListAxis::Vertical,
                         extent: config_extent,

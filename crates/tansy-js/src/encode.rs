@@ -80,6 +80,44 @@ fn encode_reorder(
     Ok("reorder")
 }
 
+fn encode_row_action(
+    object: &Object<'_>,
+    action: tansy_core::RowAction,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "row", action.row.get())?;
+    define_own(object, "index", action.index)?;
+    Ok("row_action")
+}
+
+fn encode_selection<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    change: &tansy_core::SelectionChange,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "revision", change.revision)?;
+    define_own(object, "rows_revision", change.rows_revision)?;
+    let ranges = rquickjs::Array::new(ctx.clone())?;
+    for (index, range) in change.ranges.iter().enumerate() {
+        let entry = Object::new(ctx.clone())?;
+        define_own(&entry, "start", range.start)?;
+        define_own(&entry, "count", range.count)?;
+        define_own(ranges.as_object(), index.to_string(), entry)?;
+    }
+    define_own(object, "ranges", ranges)?;
+    let anchor = match change.anchor {
+        Some(index) => index.into_js(ctx)?,
+        None => Value::new_null(ctx.clone()),
+    };
+    define_own(object, "anchor", anchor)?;
+    let cursor = match change.cursor {
+        Some(index) => index.into_js(ctx)?,
+        None => Value::new_null(ctx.clone()),
+    };
+    define_own(object, "cursor", cursor)?;
+    define_own(object, "sync", change.sync)?;
+    Ok("selection_change")
+}
+
 pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
     let object = Object::new(ctx.clone())?;
     define_own(&object, "node", event.node.get())?;
@@ -89,6 +127,8 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
         match &event.kind {
             EventKind::DropFiles(drop) => encode_drop(ctx, &object, drop)?,
             EventKind::Reorder(reorder) => encode_reorder(&object, reorder)?,
+            EventKind::RowAction(action) => encode_row_action(&object, *action)?,
+            EventKind::SelectionChange(change) => encode_selection(ctx, &object, change)?,
             EventKind::MenuSelect { item } => {
                 define_own(&object, "item", item.get())?;
                 "menu_select"
@@ -207,6 +247,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::ListMetadata { id } => node_reason(&object, *id, "list_metadata")?,
         Reason::ScrollRequest { id } => node_reason(&object, *id, "scroll_request")?,
         Reason::ListRows { id } => node_reason(&object, *id, "list_rows")?,
+        Reason::ListSelection { id } => node_reason(&object, *id, "list_selection")?,
         Reason::Version { actual, expected } => {
             define_own(&object, "actual", *actual)?;
             define_own(&object, "expected", *expected)?;
@@ -414,6 +455,31 @@ mod menu_tests {
             assert_eq!(encoded.get::<_, String>("reason")?, "duplicate_shortcut");
             let encoded = super::reason(&ctx, &Reason::WindowTitle {root})?;
             assert_eq!(encoded.get::<_, String>("code")?, "window_title");
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    #[test]
+    fn selection_events_encode_nulls_and_own_array_entries()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = rquickjs::Runtime::new()?;
+        let context = rquickjs::Context::full(&runtime)?;
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            for fixture in [
+                serde_json::json!({"node":65536,"kind":"selection_change","revision":2,"rows_revision":3,"ranges":[{"start":1,"count":2}],"anchor":null,"cursor":2,"sync":false,"priority":"discrete"}),
+                serde_json::json!({"node":65536,"kind":"row_action","row":65537,"index":1,"priority":"discrete"}),
+            ] {
+                ctx.eval::<(), _>("Object.defineProperty(Array.prototype, '0', {set(){throw Error('inherited setter')}, configurable:true})")?;
+                let event = serde_json::from_value(fixture.clone())?;
+                ctx.globals().set("encoded", super::event(&ctx, &event)?)?;
+                // QuickJS JSON.stringify uses [[Set]] on its own scratch array.
+                ctx.eval::<(), _>("delete Array.prototype[0]")?;
+                let encoded: String = ctx.eval("JSON.stringify(encoded)")?;
+                assert_eq!(serde_json::from_str::<serde_json::Value>(&encoded)?, fixture);
+            }
             Ok(())
         })
     }

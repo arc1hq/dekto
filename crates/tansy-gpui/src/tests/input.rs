@@ -575,6 +575,7 @@ fn inputs_outside_a_list_window_are_never_shaped() -> TestResult {
                 list: Some(Box::new(ListConfig {
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
+                    selection: None,
                     windowed: false,
                     axis: ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),

@@ -95,6 +95,7 @@ fn rows(
             Props {
                 list: Some(Box::new(ListConfig {
                     reorder: false,
+                    selection: None,
                     axis,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
@@ -339,6 +340,7 @@ fn nested_list_clip_contains_overlay_and_its_hits() -> TestResult {
                     extent: ListExtent::Fixed(ItemExtent::new(40.0)?),
                     overscan: Some(Overscan::new(0.0)?),
                     reorder: false,
+                    selection: None,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
                 })),
@@ -485,6 +487,7 @@ fn wheel_over_pin_ignores_nested_scroller_in_underlying_row() -> TestResult {
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
                     reorder: false,
+                    selection: None,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
                 })),
@@ -740,6 +743,7 @@ impl Measured {
     fn config(self) -> Result<ListConfig, Box<dyn Error>> {
         Ok(ListConfig {
             reorder: false,
+            selection: None,
             axis: self.axis,
             extent: ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(ESTIMATE)?),
             overscan: Some(Overscan::new(0.0)?),
@@ -1154,6 +1158,7 @@ fn nested_scroller(declaration: Measured, parent: u64) -> Result<Vec<Op>, Box<dy
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
                     reorder: false,
+                    selection: None,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
                 })),

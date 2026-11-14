@@ -121,6 +121,7 @@ impl Shape {
     fn config(&self) -> Result<ListConfig, Box<dyn Error>> {
         Ok(ListConfig {
             reorder: false,
+            selection: None,
             row_metadata: headers(&self.header_rows)?,
             windowed: self.windowed,
             axis: if self.horizontal {

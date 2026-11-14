@@ -511,6 +511,7 @@ fn list_row_island_relayouts_on_readiness_and_keeps_its_extent() -> TestResult {
                     list: Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
+                        selection: None,
                         windowed: false,
                         axis: ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(20.0)?),

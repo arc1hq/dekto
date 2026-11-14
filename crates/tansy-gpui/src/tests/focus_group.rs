@@ -412,6 +412,7 @@ fn pending_list_row_search_resolves_group_entry_in_both_directions() -> TestResu
                     list: Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
+                        selection: None,
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),

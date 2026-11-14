@@ -12,6 +12,9 @@ pub enum ValueError {
     /// Invalid windowed rows wire shape or bound.
     #[error("invalid list rows declaration")]
     ListRows,
+    /// Invalid canonical selection shape or bound.
+    #[error("invalid list selection")]
+    ListSelection,
     /// Invalid sparse list metadata.
     #[error("invalid list metadata")]
     ListMetadata,

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 33 as const;
+export const PROTOCOL_VERSION = 34 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -41,6 +41,7 @@ export type AccessibilityRole =
   | "radiogroup"
   | "tab"
   | "tablist"
+  | "tabpanel"
   | "list"
   | "menu"
   | "menuitem"
@@ -106,6 +107,7 @@ export type ListConfig = {
   axis: "vertical" | "horizontal";
   windowed?: true;
   reorder?: true;
+  selection?: SelectionConfig;
   row_metadata?: ListRowMetadata[];
   overscan?: number;
 } & (
@@ -196,6 +198,7 @@ export interface FocusGroup {
 export interface Props {
   drop?: { files: true };
   drop_style?: Style;
+  selected_style?: Style;
   /** View-only native focus-group declaration. */
   focus_group?: FocusGroup;
   style?: Style;
@@ -222,7 +225,10 @@ export type TextNodeProps = Omit<
   selectable?: boolean;
 };
 /** Leaf props exclude View-and-Text `context_menu` and Text-only `selectable`. */
-export type LeafNodeProps = Omit<TextNodeProps, "context_menu" | "selectable">;
+export type LeafNodeProps = Omit<
+  TextNodeProps,
+  "context_menu" | "selectable" | "selected_style"
+>;
 /** Presence selects creation-fixed multiline mode; omitted bounds default to 1/unbounded. */
 export interface Multiline {
   enter?: "newline" | "submit";
@@ -289,6 +295,7 @@ export interface PropsPatch {
   focus_group?: Patch<FocusGroup>;
   drop?: Patch<{ files: true }>;
   drop_style?: Patch<Style>;
+  selected_style?: Patch<Style>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
@@ -487,6 +494,14 @@ export type MenuBarError =
   | "duplicate_item";
 
 export type Op =
+  | {
+      op: "set_list_selection";
+      id: NodeId;
+      expected_revision: number;
+      ranges: SelectionRange[];
+      anchor?: number;
+      cursor?: number;
+    }
   | { op: "menu_bar"; root: NodeId; menu: MenuBar | null }
   | ({ op: "window"; root: NodeId } & (
       | WindowDeclaration
@@ -615,6 +630,18 @@ export interface ReorderEvent {
 export type Event =
   | ({
       node: NodeId;
+      kind: "selection_change";
+      priority: "discrete";
+    } & SelectionChange)
+  | {
+      node: NodeId;
+      kind: "row_action";
+      row: NodeId;
+      index: number;
+      priority: "discrete";
+    }
+  | ({
+      node: NodeId;
       kind: "drop_files";
       priority: "discrete";
     } & DropFilesEvent)
@@ -688,6 +715,7 @@ export type Reason =
         | "slider_revision"
         | "scroll_request"
         | "list_rows"
+        | "list_selection"
         | "list_metadata"
         | "input_mode"
         | "input_text"
@@ -744,3 +772,26 @@ export interface EnvironmentSnapshot {
 
 export const MAX_CLIPBOARD_BYTES = 1_048_576;
 export const MAX_URL_BYTES = 8192;
+
+/** Maximum disjoint canonical logical selection ranges. */
+export const MAX_SELECTION_RANGES = 4096;
+/** Optional list selection policy. */
+export interface SelectionConfig {
+  mode: "single" | "multiple";
+  allow_empty?: boolean;
+  highlight?: "native" | "none";
+}
+/** Nonempty half-open logical row range. */
+export interface SelectionRange {
+  start: number;
+  count: number;
+}
+/** Latest native selection snapshot in a revisioned row space. */
+export interface SelectionChange {
+  revision: number;
+  rows_revision: number;
+  ranges: SelectionRange[];
+  anchor: number | null;
+  cursor: number | null;
+  sync: boolean;
+}

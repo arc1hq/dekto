@@ -13,6 +13,7 @@ fn config(
     Ok(Box::new(ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
+        selection: None,
         windowed: false,
         axis,
         extent: tansy_core::ListExtent::Fixed(ItemExtent::new(extent)?),
@@ -5261,6 +5262,7 @@ fn measured_config(
     Ok(Box::new(ListConfig {
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
+        selection: None,
         windowed: false,
         axis,
         extent: tansy_core::ListExtent::Estimated(tansy_core::EstimatedItemExtent::new(extent)?),

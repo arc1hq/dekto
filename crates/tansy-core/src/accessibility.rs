@@ -35,6 +35,8 @@ pub enum AccessibilityRole {
     Tab,
     /// Container of tabs.
     TabList,
+    /// Content panel associated with a tab.
+    TabPanel,
     /// Container of list items.
     List,
     /// Menu container.

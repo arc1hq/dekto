@@ -15,6 +15,7 @@ import {
   MAX_LIST_METADATA_ENTRIES,
   MAX_LIST_RUNS,
   MAX_LIST_SPLICES,
+  MAX_SELECTION_RANGES,
   MAX_REQUEST_ROWS,
   MAX_SLIDER_NUMBER,
   MAX_TEXT_BYTES,
@@ -89,6 +90,36 @@ export const rowMetadata = z
         index === 0 || (entries[index - 1]?.index ?? Infinity) < entry.index,
     ),
   );
+export const selectionConfig = z
+  .strictObject({
+    mode: z.enum(["single", "multiple"]),
+    allow_empty: z.boolean().optional(),
+    highlight: z.enum(["native", "none"]).optional(),
+  })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+const selectionIndex = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_LIST_COUNT - 1);
+export const selectionRanges = z
+  .array(
+    z.strictObject({
+      start: z.number().int().min(0).max(0xffff_ffff),
+      count: z.number().int().min(1).max(0xffff_ffff),
+    }),
+  )
+  .max(MAX_SELECTION_RANGES)
+  .refine((ranges) =>
+    ranges.every((range, index) => {
+      const previous = ranges[index - 1];
+      return (
+        previous === undefined || range.start > previous.start + previous.count
+      );
+    }),
+  );
 export const list = z.union([
   z
     .strictObject({
@@ -97,6 +128,7 @@ export const list = z.union([
       overscan: nonnegative.optional(),
       windowed: z.literal(true).optional(),
       reorder: z.literal(true).optional(),
+      selection: selectionConfig.optional(),
       row_metadata: rowMetadata.optional(),
     })
     .refine(
@@ -104,6 +136,7 @@ export const list = z.union([
         (!("overscan" in value) || value.overscan !== undefined) &&
         (!("windowed" in value) || value.windowed !== undefined) &&
         (!("reorder" in value) || value.reorder !== undefined) &&
+        (!("selection" in value) || value.selection !== undefined) &&
         (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
   z
@@ -113,6 +146,7 @@ export const list = z.union([
       overscan: nonnegative.optional(),
       windowed: z.literal(true).optional(),
       reorder: z.literal(true).optional(),
+      selection: selectionConfig.optional(),
       row_metadata: rowMetadata.optional(),
     })
     .refine(
@@ -120,6 +154,7 @@ export const list = z.union([
         (!("overscan" in value) || value.overscan !== undefined) &&
         (!("windowed" in value) || value.windowed !== undefined) &&
         (!("reorder" in value) || value.reorder !== undefined) &&
+        (!("selection" in value) || value.selection !== undefined) &&
         (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
 ]);
@@ -165,6 +200,7 @@ export const accessibilityRole = z.enum([
   "radiogroup",
   "tab",
   "tablist",
+  "tabpanel",
   "list",
   "menu",
   "menuitem",
@@ -307,6 +343,7 @@ export const props = z
     focus_group: focusGroup,
     drop: z.strictObject({ files: z.literal(true) }),
     drop_style: styleSchema,
+    selected_style: styleSchema,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -332,6 +369,7 @@ export const textProps = leafProps
   .safeExtend({
     context_menu: z.boolean().optional(),
     selectable: z.boolean().optional(),
+    selected_style: styleSchema.optional(),
   })
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 const patch = <T extends z.ZodType>(value: T) =>
@@ -483,6 +521,7 @@ export const propsPatch = z
     focus_group: patch(focusGroup),
     drop: patch(z.strictObject({ files: z.literal(true) })),
     drop_style: patch(styleSchema),
+    selected_style: patch(styleSchema),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -759,6 +798,18 @@ export const menuBarSchema: z.ZodType<MenuBar> = z
 export const op = z.union([
   scrollList,
   z.discriminatedUnion("op", [
+    z
+      .strictObject({
+        op: z.literal("set_list_selection"),
+        id,
+        expected_revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        ranges: selectionRanges,
+        anchor: selectionIndex.optional(),
+        cursor: selectionIndex.optional(),
+      })
+      .refine((value) =>
+        Object.values(value).every((field) => field !== undefined),
+      ),
     z.strictObject({
       op: z.literal("menu_bar"),
       root: id,
@@ -1011,6 +1062,22 @@ const dropText = (cap: number) =>
         wellFormed(text) && new TextEncoder().encode(text).length <= cap,
     );
 export const eventSchema = z.union([
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("selection_change"),
+    revision: id,
+    rows_revision: id,
+    ranges: selectionRanges,
+    anchor: selectionIndex.nullable(),
+    cursor: selectionIndex.nullable(),
+    sync: z.boolean(),
+  }),
+  z.strictObject({
+    ...eventBase,
+    kind: z.literal("row_action"),
+    row: id,
+    index: selectionIndex,
+  }),
   z
     .strictObject({
       ...eventBase,
@@ -1211,6 +1278,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("slider_revision"), id }),
   z.strictObject({ code: z.literal("scroll_request"), id }),
   z.strictObject({ code: z.literal("list_rows"), id }),
+  z.strictObject({ code: z.literal("list_selection"), id }),
   z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({

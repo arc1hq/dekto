@@ -470,6 +470,7 @@ fn list(windowed: bool, headers: &[u32]) -> Result<ListConfig, Box<dyn Error>> {
         overscan: Some(Overscan::new(0.0)?),
         windowed,
         reorder: false,
+        selection: None,
         row_metadata: if entries.is_empty() {
             ListMetadata::default()
         } else {

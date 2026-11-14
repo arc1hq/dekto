@@ -343,6 +343,7 @@ fn fragments_follow_a_pinned_sticky_header() -> TestResult {
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(0.0)?),
         reorder: false,
+        selection: None,
         windowed: false,
         row_metadata: ListMetadata::new(&[ListRowMetadata::new(0, ListRowKind::Header, true)?])?,
     };

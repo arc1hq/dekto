@@ -493,6 +493,13 @@ impl NodeChange {
     const LAYER_CHANGED: u8 = 1;
     const FOCUS_GROUP_CHANGED: u8 = 2;
     const DROP_STYLE_CHANGED: u8 = 4;
+    const SELECTED_STYLE_CHANGED: u8 = 8;
+
+    /// Whether the selected-row overlay changed.
+    #[must_use]
+    pub const fn selected_style(self) -> bool {
+        self.declaration_changes & Self::SELECTED_STYLE_CHANGED != 0
+    }
 
     /// Whether the resolved drop-target overlay changed.
     #[must_use]
@@ -600,6 +607,9 @@ pub struct Tree {
     metadata_touched: NodeSet,
     // Counts only nonempty list parents, including detached subtrees.
     child_counts: ListChildCounts,
+    selection_requests: Vec<crate::ListSelectionRequest>,
+    selection_requested: NodeSet,
+    rows_children_changed: NodeSet,
     rows_requested: NodeSet,
     rows_touched: NodeSet,
     rows: NodeMap<crate::ListRowsState>,
@@ -959,6 +969,9 @@ impl Tree {
     fn clear_requests(&mut self) {
         self.metadata_touched.clear();
         self.rows_requested.clear();
+        self.rows_children_changed.clear();
+        self.selection_requests.clear();
+        self.selection_requested.clear();
         self.rows_touched.clear();
         self.requested.clear();
         self.scroll_requested.clear();
@@ -1032,6 +1045,15 @@ impl Tree {
         if let Some(id) = self.rows_mismatch() {
             return Err(Reason::ListRows { id });
         }
+        if let Some(id) = self
+            .selection_requests
+            .iter()
+            .filter(|request| self.selection_request_invalid(request))
+            .map(|request| request.id)
+            .min()
+        {
+            return Err(Reason::ListSelection { id });
+        }
         if let Some(id) = self.metadata_mismatch() {
             return Err(Reason::ListMetadata { id });
         }
@@ -1039,6 +1061,34 @@ impl Tree {
             return Err(Reason::ScrollRequest { id });
         }
         Ok(())
+    }
+
+    /// Checks final selectable-list membership, row bounds and single-mode cardinality.
+    fn selection_request_invalid(&self, request: &crate::ListSelectionRequest) -> bool {
+        let Some(config) = self
+            .ids
+            .get(&request.id)
+            .and_then(|slot| list_config(&self.node(*slot).kind))
+        else {
+            return true;
+        };
+        let Some(state) = self.rows.get(&request.id) else {
+            return true;
+        };
+        config.selection.is_none()
+            || request.ranges.iter().any(|range| {
+                u64::from(range.start) + u64::from(range.count) > u64::from(state.count)
+            })
+            || request
+                .anchor
+                .into_iter()
+                .chain(request.cursor)
+                .any(|index| index >= state.count)
+            || (config
+                .selection
+                .is_some_and(|selection| selection.mode == crate::SelectionMode::Single)
+                && (request.ranges.len() > 1
+                    || request.ranges.first().is_some_and(|range| range.count != 1)))
     }
 
     fn scroll_mismatch(&self) -> Option<NodeId> {
@@ -1077,12 +1127,22 @@ impl Tree {
             .copied()
             .filter(|id| {
                 self.rows.get(id).is_some_and(|state| {
-                    state
-                        .mounted
-                        .iter()
-                        .map(|run| u64::from(run.count))
-                        .sum::<u64>()
-                        != self.child_counts.get(*id) as u64
+                    let slot = self
+                        .ids
+                        .get(id)
+                        .copied()
+                        .unwrap_or_else(|| unreachable!("rows own a node"));
+                    let selectable_fixed = list_config(&self.node(slot).kind)
+                        .is_some_and(|config| !config.windowed && config.selection.is_some());
+                    (selectable_fixed
+                        && !self.rows_requested.contains(id)
+                        && self.rows_children_changed.contains(id))
+                        || state
+                            .mounted
+                            .iter()
+                            .map(|run| u64::from(run.count))
+                            .sum::<u64>()
+                            != self.child_counts.get(*id) as u64
                 })
             })
             .min()
@@ -1898,7 +1958,7 @@ impl Tree {
         let windowed = matches!(
             &self.node(slot).kind,
             NodeKind::Element(Kind::View(props))
-                if props.list.as_ref().is_some_and(|list| list.windowed)
+                if props.list.as_ref().is_some_and(|list| list.windowed || list.selection.is_some())
         );
         // Every create and patch passes here: without a windowed list anywhere there
         // is no mode to leave, so ordinary trees pay no hash lookup.
@@ -1944,6 +2004,21 @@ impl Tree {
     ) -> Result<(), Reason> {
         let id = request.id;
         let slot = self.slot(id)?;
+        if let Some(config) = list_config(&self.node(slot).kind)
+            && !config.windowed
+            && config.selection.is_some()
+            && !(if request.count == 0 {
+                request.mounted.is_empty()
+            } else {
+                request.mounted.as_ref()
+                    == [crate::ListRun {
+                        start: 0,
+                        count: request.count,
+                    }]
+            })
+        {
+            return Err(Reason::ListRows { id });
+        }
         let state = self.rows.get_mut(&id).ok_or(Reason::Kind { id })?;
         if !self.rows_requested.insert(id) {
             return Err(Reason::ListRows { id });
@@ -2033,6 +2108,21 @@ impl Tree {
         Ok(())
     }
 
+    fn request_list_selection(
+        &mut self,
+        request: crate::ListSelectionRequest,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(request.id)?;
+        if list_config(&self.node(slot).kind).is_none_or(|config| config.selection.is_none()) {
+            return Err(Reason::Kind { id: request.id });
+        }
+        if request.expected_revision != 0 || !self.selection_requested.insert(request.id) {
+            return Err(Reason::ListSelection { id: request.id });
+        }
+        self.selection_requests.push(request);
+        Ok(())
+    }
+
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
             Op::MenuBar { root, menu } => {
@@ -2079,6 +2169,7 @@ impl Tree {
                 self.scrolls.push(request);
             }
             Op::ListRows(request) => self.apply_rows(*request, journal)?,
+            Op::SetListSelection(request) => self.request_list_selection(*request)?,
             Op::Create { id, kind } => self.apply_create(id, kind, journal)?,
             Op::Patch { id, props } => {
                 self.apply_props(id, props, journal)?;
@@ -2437,7 +2528,11 @@ impl Tree {
     fn link(&mut self, parent: Slot, child: Slot, before: Option<Slot>) {
         let id = self.node(parent).id;
         if let Some(config) = list_config(&self.node(parent).kind) {
+            let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
+            if track_children {
+                self.rows_children_changed.insert(id);
+            }
             self.child_counts.increment(id);
             if has_metadata {
                 self.metadata_touched.insert(id);
@@ -2474,7 +2569,11 @@ impl Tree {
     fn detach(&mut self, parent: Slot, child: Slot) {
         let id = self.node(parent).id;
         if let Some(config) = list_config(&self.node(parent).kind) {
+            let track_children = !config.windowed && config.selection.is_some();
             let has_metadata = !config.row_metadata.entries().is_empty();
+            if track_children {
+                self.rows_children_changed.insert(id);
+            }
             self.child_counts.decrement(id);
             if has_metadata {
                 self.metadata_touched.insert(id);
@@ -2641,6 +2740,7 @@ impl Tree {
             }
         }
         self.rows_touched.clear();
+        self.rows_children_changed.clear();
         self.metadata_touched.clear();
     }
 }
@@ -2665,6 +2765,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     let update = crate::ViewPatch::from(storage);
     patch_optional(&mut current.drop, update.drop);
     patch(&mut current.drop_style, update.drop_style);
+    patch(&mut current.selected_style, update.selected_style);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
         Patch::Keep => {}
         Patch::Reset => current.layer = None,
@@ -2694,13 +2795,16 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.declaration_changes = (u8::from(props.layer != current.layer)
         * NodeChange::LAYER_CHANGED)
         | (u8::from(props.focus_group != current.focus_group) * NodeChange::FOCUS_GROUP_CHANGED)
-        | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED);
+        | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED)
+        | (u8::from(props.selected_style != current.selected_style)
+            * NodeChange::SELECTED_STYLE_CHANGED);
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
         || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
         || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style))
-        || (change.drop_style() && !props.drop_style.same_layout(&current.drop_style));
+        || (change.drop_style() && !props.drop_style.same_layout(&current.drop_style))
+        || (change.selected_style() && !props.selected_style.same_layout(&current.selected_style));
 }
 
 fn tooltip(props: &Props) -> Option<&crate::AccessibilityText> {
@@ -2880,7 +2984,8 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
         return Err(Reason::Kind { id });
     }
     if !matches!(kind, Kind::View(_) | Kind::Text(_))
-        && kind_props(kind).is_some_and(|props| props.context_menu)
+        && kind_props(kind)
+            .is_some_and(|props| props.context_menu || !props.selected_style.is_empty())
     {
         return Err(Reason::Kind { id });
     }
@@ -2943,7 +3048,10 @@ fn keeps_view_only(props: &crate::PropsPatch) -> bool {
 /// unchanged, as a patch must on a leaf kind (`TextInput`, `Image`,
 /// `ActivityIndicator`, `Slider`).
 fn keeps_leaf_only(props: &crate::PropsPatch) -> bool {
-    keeps_view_only(props) && props.context_menu == Patch::Keep && props.selectable == Patch::Keep
+    keeps_view_only(props)
+        && props.context_menu == Patch::Keep
+        && props.selectable == Patch::Keep
+        && props.selected_style == Patch::Keep
 }
 
 /// Whether a node is a layer View, which only a root may parent.
@@ -2972,6 +3080,7 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.tooltip
         || change.focus_group()
         || change.drop_style()
+        || change.selected_style()
         || change.layer()
         || change.input_reply.is_some()
         || change.slider_reply.is_some()
@@ -2983,6 +3092,65 @@ fn has_changes(change: &NodeChange) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_change_tracking_only_visits_nonwindowed_selectable_lists()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let extent = crate::ListExtent::Fixed(crate::ItemExtent::new(28.0)?);
+        let config = |windowed, selectable: bool| crate::ListConfig {
+            axis: crate::ListAxis::Vertical,
+            extent,
+            windowed,
+            selection: selectable.then_some(crate::SelectionConfig {
+                mode: crate::SelectionMode::Multiple,
+                allow_empty: true,
+                highlight: crate::SelectionHighlight::Native,
+            }),
+            overscan: None,
+            reorder: false,
+            row_metadata: crate::ListMetadata::default(),
+        };
+        for declaration in [
+            None,
+            Some(config(false, false)),
+            Some(config(true, false)),
+            Some(config(true, true)),
+            Some(config(false, true)),
+        ] {
+            let mut tree = Tree::new();
+            let parent = NodeId::new(FIRST_NODE_ID)?;
+            let child = NodeId::new(FIRST_NODE_ID + 1)?;
+            let needs_tracking = declaration
+                .as_ref()
+                .is_some_and(|config| !config.windowed && config.selection.is_some());
+            let props = Props {
+                list: declaration.map(Box::new),
+                ..Props::default()
+            };
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![
+                    Op::Create {
+                        id: parent,
+                        kind: Kind::View(props),
+                    },
+                    Op::Create {
+                        id: child,
+                        kind: Kind::View(Props::default()),
+                    },
+                ],
+            })?;
+            let parent_slot = *tree.ids.get(&parent).ok_or("parent missing")?;
+            let child_slot = *tree.ids.get(&child).ok_or("child missing")?;
+            // Inspect before batch cleanup so an unnecessary insertion cannot be hidden.
+            tree.link(parent_slot, child_slot, None);
+            assert_eq!(tree.rows_children_changed.contains(&parent), needs_tracking);
+            tree.rows_children_changed.clear();
+            tree.detach(parent_slot, child_slot);
+            assert_eq!(tree.rows_children_changed.contains(&parent), needs_tracking);
+        }
+        Ok(())
+    }
 
     #[test]
     fn sibling_navigation_is_linear_in_both_directions() -> Result<(), Box<dyn std::error::Error>> {
@@ -3117,6 +3285,7 @@ mod tests {
             let config = crate::ListConfig {
                 row_metadata: crate::ListMetadata::default(),
                 reorder: false,
+                selection: None,
                 windowed: true,
                 axis: crate::ListAxis::Vertical,
                 extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
@@ -3185,6 +3354,7 @@ mod tests {
             let config = crate::ListConfig {
                 row_metadata: crate::ListMetadata::default(),
                 reorder: false,
+                selection: None,
                 windowed: false,
                 axis: crate::ListAxis::Vertical,
                 extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
@@ -3224,6 +3394,7 @@ mod tests {
                             props: crate::PropsPatch {
                                 list: Some(Box::new(Patch::Set(crate::ListConfig {
                                     reorder: false,
+                                    selection: None,
                                     row_metadata: crate::ListMetadata::default(),
                                     windowed,
                                     ..config

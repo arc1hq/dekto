@@ -6,7 +6,7 @@ import {
   clipboardRequestSchema,
   linkingRequestSchema,
 } from "./protocol.schema.js";
-/** Checks decoded plain data against the same schema that defines Batch. Version agreement is an apply/startup check. */
+/** Checks decoded plain data, including canonical list-selection ranges, against the Batch schema. Version agreement is an apply/startup check. */
 export function isBatch(value: unknown): value is Batch {
   return batchSchema.safeParse(value).success;
 }

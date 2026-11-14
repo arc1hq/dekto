@@ -206,6 +206,7 @@ fn mounted_list(native: &mut Headless, sticky: bool) -> TestResult {
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: None,
                     reorder: false,
+                    selection: None,
                     windowed: false,
                     row_metadata: metadata,
                 })),

@@ -51,6 +51,7 @@ fn row(index: u32) -> u64 {
 fn config(windowed: bool, extent: ListExtent) -> ListConfig {
     ListConfig {
         reorder: true,
+        selection: None,
         row_metadata: tansy_core::ListMetadata::default(),
         windowed,
         axis: ListAxis::Vertical,
@@ -556,6 +557,7 @@ fn cancelled(cancel: &str) -> TestResult {
             PropsPatch {
                 list: Some(Box::new(Patch::Set(ListConfig {
                     reorder: false,
+                    selection: None,
                     ..config(false, fixed(20.0)?)
                 }))),
                 ..PropsPatch::default()

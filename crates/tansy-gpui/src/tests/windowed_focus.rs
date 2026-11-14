@@ -40,6 +40,7 @@ fn fixture(count: u32, start: u32, windowed: bool) -> Result<Vec<Op>, Box<dyn Er
             Props {
                 list: Some(Box::new(ListConfig {
                     reorder: false,
+                    selection: None,
                     row_metadata: tansy_core::ListMetadata::default(),
                     windowed,
                     axis: ListAxis::Vertical,
@@ -446,6 +447,7 @@ fn million_row_tab_requests_and_reveals_the_last_row() -> TestResult {
                     props.list = Some(Box::new(ListConfig {
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
+                        selection: None,
                         windowed: true,
                         axis: ListAxis::Vertical,
                         extent: if measured {

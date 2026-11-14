@@ -374,6 +374,7 @@ fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
                 Some(Box::new(tansy_core::ListConfig {
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
+                    selection: None,
                     windowed: false,
                     axis: tansy_core::ListAxis::Vertical,
                     extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),
@@ -947,6 +948,7 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
         list: Some(Box::new(tansy_core::ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
+            selection: None,
             windowed: false,
             axis: tansy_core::ListAxis::Vertical,
             extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(40.0)?),
@@ -1365,6 +1367,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
             list: Some(Box::new(tansy_core::ListConfig {
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
+                selection: None,
                 windowed: false,
                 axis: tansy_core::ListAxis::Vertical,
                 extent: if measured {
@@ -1425,6 +1428,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
                         list: Some(Box::new(Patch::Set(tansy_core::ListConfig {
                             row_metadata: tansy_core::ListMetadata::default(),
                             reorder: false,
+                            selection: None,
                             windowed: false,
                             axis: tansy_core::ListAxis::Vertical,
                             extent: tansy_core::ListExtent::Estimated(

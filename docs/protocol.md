@@ -1,4 +1,4 @@
-# Tansy protocol version 33
+# Tansy protocol version 34
 
 ## Ownership and transport
 
@@ -16,7 +16,7 @@
 ## Decode rules
 
 - Reject unknown keys/variants, incorrect types, undefined, fractional integers and nonfinite numbers without coercion.
-- Reject null except `menu_bar.menu`, environment `color_scheme`, event `list_range.focus`/`drag` and dropped-file `path`; optional fields may be absent, never null.
+- Reject null except `menu_bar.menu`, environment `color_scheme`, event `list_range.focus`/`drag`, `selection_change.anchor`/`cursor` and dropped-file `path`; optional fields may be absent, never null.
 - Exact objects have only the fields shown below; tuples have exactly the declared number of entries. An object is never accepted as an array: a batch, an op (even one led by its `op` tag), props, a patch, a Style, a `set` value or any nested object given as an array, positional or empty, fails decode.
 - Live-value decoding is driven by the schema, not by the data: read only the fields a shape defines, so cycles and extra depth cannot extend traversal.
 - Reading a property may run bundle code (getters, proxies). That is not a trust boundary, because the bundle already runs arbitrary JS; the decoder must only stay safe: a `commit` entered while another is decoding throws, and no Rust borrow is held across a property read.
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":33}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":34}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -1026,23 +1026,24 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":33,"ops":[]}`. Both fields are required.
+A Batch is `{"version":34,"ops":[]}`. Both fields are required.
 
-| Op               | Exact example                                                                                              | Semantics                                                                                     |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| create           | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                     |
-| patch            | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                         |
-| text             | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                          |
-| append           | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                  |
-| insert           | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
-| remove           | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
-| destroy          | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
-| menu_bar         | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see Menu bars)                         |
-| window           | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration                                                           |
-| scroll_list      | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see Lists)                                                  |
-| list_rows        | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed list (see Windowed lists)              |
-| set_slider_value | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
-| set_input_state  | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
+| Op                 | Exact example                                                                                              | Semantics                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| create             | `{"op":"create","id":65536,"kind":{"text":{}}}`                                                            | Allocate detached content                                                                     |
+| patch              | `{"op":"patch","id":65536,"props":{"press":{"set":true}}}`                                                 | Replace/reset/keep view or text props                                                         |
+| text               | `{"op":"text","id":65537,"text":"1"}`                                                                      | Replace a raw string                                                                          |
+| append             | `{"op":"append","parent":0,"child":65536}`                                                                 | Attach detached child at end                                                                  |
+| insert             | `{"op":"insert","parent":0,"child":65536,"before":65538}`                                                  | Attach before a current direct child                                                          |
+| remove             | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                  |
+| destroy            | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                  |
+| menu_bar           | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see Menu bars)                         |
+| window             | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration                                                           |
+| scroll_list        | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see Lists)                                                  |
+| list_rows          | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed or selectable list (see Version 34)    |
+| set_list_selection | `{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":[]}`                                 | Conditionally replace selection in the final logical row space (see Version 34)               |
+| set_slider_value   | `{"op":"set_slider_value","id":65536,"expected_revision":3,"value":0.5}`                                   | Conditionally replace a controlled slider’s live value (see Slider)                           |
+| set_input_state    | `{"op":"set_input_state","id":65536,"expected_revision":3,"text":"abc","selection":{"anchor":3,"head":0}}` | Conditionally replace a controlled input's live text and selection (see Controlled TextInput) |
 
 - Execute in array order; referenced nodes must already exist at that point.
 - Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
@@ -1052,7 +1053,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 33,
+  "version": 34,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1697,6 +1698,7 @@ Native root registration returns a Reason directly.
 | scroll_request  | op/batch        | id:ID                                                                                                                                                                                                                         | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID) |
 | list_metadata   | batch           | id:ID                                                                                                                                                                                                                         | Metadata index is outside final mounted/logical count; smallest offending list ID                                  |
 | list_rows       | op/batch        | id:ID                                                                                                                                                                                                                         | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                 |
+| list_selection  | op/batch        | id:ID                                                                                                                                                                                                                         | Duplicate or ahead selection request, or invalid final selection binding                                           |
 | image_request   | op              | id:ID                                                                                                                                                                                                                         | Request decreased or changed source reused its request                                                             |
 | slider_mode     | op              | id:ID                                                                                                                                                                                                                         | Conflicting create values, mounted value patch, or request on uncontrolled Slider                                  |
 | slider_revision | op              | id:ID                                                                                                                                                                                                                         | Ahead, duplicate or exhausted controlled Slider request                                                            |
@@ -1881,7 +1883,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 33,
+  "version": 34,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -2037,3 +2039,146 @@ change these grants. Only names and opaque handles reach JS by default; no size,
 kind or bytes are exposed. A native session holds at most 4096 live handles
 (`MAX_DROP_HANDLES`), evicting whole drops oldest-first. Native enforcement,
 handle resolution, drag gestures and public components follow the wire stage.
+
+## Version 34: list selection wire
+
+Host interface remains 3. Version 34 adds native list row selection, selected-row
+style overlays, and the `tabpanel` role. Selection state and renderer behavior are
+implemented by the subsequent selection stages.
+
+### 3.1 List config `selection`
+
+Every list config (fixed or estimated, all-children or windowed) accepts optional
+`selection`:
+
+```json
+"list": {"axis":"vertical","item_extent":28,
+         "selection":{"mode":"multiple","allow_empty":true,"highlight":"native"}}
+```
+
+- Exact object. `mode` is required, `"single"` or `"multiple"`. `allow_empty` is a
+  boolean, default true. `highlight` is `"native"` (default) or `"none"`. Absence of
+  `selection` means the list is not selectable. Null, `{}`, unknown keys, wrong types
+  and unknown enums fail decode in both languages.
+- Patches replace the whole list config, as today. A real change sets the `list`
+  flag. Adding or removing `selection`, or changing `mode`, clears the live selection
+  and resets its revision to 0 (the native selection state contract). Changing only `allow_empty` or
+  `highlight` keeps it.
+- Header and decoration rows (`row_metadata`) are never selectable.
+
+### 3.2 `list_rows` on non-windowed selectable lists
+
+A non-windowed list that declares `selection` needs a revisioned row space too.
+
+- `list_rows` is accepted on a View whose list is windowed **or** declares
+  `selection`. The `kind` check in the existing check order becomes "View with a
+  windowed or selectable list".
+- On a non-windowed list, `mounted` must be `[]` when count is 0 and exactly
+  `[{"start":0,"count":COUNT}]` otherwise. Anything else fails with the op-level
+  `list_rows` code. Revision and splice rules are unchanged.
+- The existing batch-end rule (summed run lengths equal the direct child count) applies.
+  New rule: a surviving non-windowed selectable list whose direct children changed in
+  the batch (`NodeChange::children`) and that received no `list_rows` op in that batch
+  fails with batch-level `list_rows {id}`. Without it, a move (same count) would shift
+  indices without a splice and native and JS would disagree.
+- Making a non-windowed list selectable starts it at revision 0 and count 0, so the
+  creating batch (or the patch batch) must also carry `list_rows` with revision 1 and
+  one insert splice when it has rows. Removing `selection` from a non-windowed list
+  drops its logical declaration. Neither adds a latest channel for `list_range`;
+  non-windowed lists never post range requests.
+
+### 3.3 Op `set_list_selection`
+
+```json
+{
+  "op": "set_list_selection",
+  "id": 65536,
+  "expected_revision": 4,
+  "ranges": [{ "start": 2, "count": 1 }, { "start": 10, "count": 5 }],
+  "anchor": 10,
+  "cursor": 14
+}
+```
+
+- Exact object. `id`, `expected_revision` and `ranges` are required; `anchor` and
+  `cursor` are optional (absence means none), never null, following the decode rules.
+- `expected_revision` is an integer in 0..=2^53−1. `ranges` holds 0..4096
+  (`MAX_SELECTION_RANGES`) exact `{start, count}` u32 objects with `count > 0`, strictly
+  ascending, non-overlapping and non-adjacent (canonical: `start` is greater than the
+  previous `start + count`). Decode checks the length cap before allocating and the
+  canonical order while reading. `anchor` and `cursor` are u32 below 2^24.
+- Check order at op time: target exists (`missing`), View with a selectable list
+  (`kind`), second request for that list in the batch (`list_selection`), revision ahead
+  of the live revision (`list_selection`).
+- At batch end, after `list_rows` checks: the list still declares `selection`, every
+  range ends at or below the final logical count, `anchor` and `cursor` are below it,
+  and in `single` mode there is at most one range with count 1 (`list_selection {id}`,
+  smallest failing ID). Ranges may cover header and decoration rows; those rows stay
+  unselected (native selection semantics).
+- Semantics follow `set_slider_value`: a stale `expected_revision` is a successful no-op
+  flagged `Resync`; a current one sets the selection, advances the revision once and
+  flags `Ack`; an exact echo of the live value changes nothing and replies nothing.
+  Rollback restores selection, revision and flags. The request is applied in the
+  batch's final row space: core applies the batch's splices to the live selection
+  first, then the request.
+- Counts toward the op cap; carries no text bytes.
+- New stable error code `list_selection` with payload `{id}` at op or batch level.
+
+### 3.4 Event `selection_change`
+
+```json
+{
+  "node": 65536,
+  "kind": "selection_change",
+  "revision": 5,
+  "rows_revision": 12,
+  "ranges": [{ "start": 2, "count": 1 }],
+  "anchor": 2,
+  "cursor": 2,
+  "sync": false,
+  "priority": "discrete"
+}
+```
+
+- Targets the list View. All fields required. `anchor` and `cursor` are null or a u32
+  below 2^24; add them to the null allowlist next to `list_range.focus/drag`. `ranges`
+  has the op's bounds and canonical form. `revision` is the selection revision;
+  `rows_revision` is the list's row-space revision when native computed the snapshot.
+- Latest delivery on a new `selection` channel of the list node. `ranges` is variable
+  payload, charged 8 bytes per range plus the 128-byte entry overhead.
+- `SelectionChange::coalesce` keeps the newest payload and ANDs `sync`, as
+  `ValueChange` does.
+- A windowed selectable
+  list owns two (`range` and `selection`). The log is keyed by (node, channel); tail key accounting allows two keys per list, and `Handle::retire` drops both. `ChangeSet::retired_channels` already lists
+  the list node.
+
+### 3.5 Event `row_action`
+
+```json
+{
+  "node": 65536,
+  "kind": "row_action",
+  "row": 65601,
+  "index": 3,
+  "priority": "discrete"
+}
+```
+
+Ordered and discrete. Posted on a primary double-click on a selectable item row (the
+NSTableView `doubleAction`). `row` is the wrapper node; `index` its logical index, which
+JS checks against its committed index of that row, as `reorder` does. Missing or extra
+fields, wrong types and contradictory priority fail decode.
+
+### 3.6 `selected_style`
+
+View and Text (inline spans included) accept optional `selected_style`, a Style overlay
+with the same decoding, validation, edge completion and empty-equals-absence rule as
+`hover_style`. Keep, reset and set patches. It applies while the node's nearest
+enclosing list row is selected and that list is emphasized (native emphasis semantics). Other kinds
+reject it at decode; non-keep patches on them, on Raw or on a root fail with `kind`. A
+real change sets a new `NodeChange::selected_style` flag (plus `layout_style` when
+layout fields change), stored out of line so `Props` stays 64 bytes.
+
+### 3.7 Role `tabpanel`
+
+Added to the closed `role` list; maps to AccessKit `TabPanel`. Rides in v34 for Tabs.

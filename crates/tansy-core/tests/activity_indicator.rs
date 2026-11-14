@@ -89,6 +89,7 @@ fn rust_declarations_reject_container_props() {
             list: Some(Box::new(ListConfig {
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
+                selection: None,
                 windowed: false,
                 axis: ListAxis::Vertical,
                 extent: ListExtent::Fixed(ItemExtent::new(20.0).unwrap()),

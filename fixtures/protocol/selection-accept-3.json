@@ -1,0 +1,42 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 34,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "list": {
+                  "axis": "vertical",
+                  "estimated_item_extent": 28,
+                  "selection": {
+                    "mode": "single",
+                    "allow_empty": false,
+                    "highlight": "none"
+                  },
+                  "windowed": true
+                }
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "id": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

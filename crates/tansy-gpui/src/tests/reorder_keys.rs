@@ -38,6 +38,7 @@ fn configuration(axis: ListAxis) -> Result<ListConfig, Box<dyn std::error::Error
         axis,
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         reorder: true,
+        selection: None,
         windowed: false,
         overscan: None,
         row_metadata: tansy_core::ListMetadata::default(),

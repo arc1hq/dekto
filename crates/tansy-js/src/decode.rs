@@ -256,6 +256,12 @@ pub(crate) struct Keys {
     list: Persistent<Atom<'static>>,
     drop: Persistent<Atom<'static>>,
     files: Persistent<Atom<'static>>,
+    selected_style: Persistent<Atom<'static>>,
+    set_list_selection: Persistent<Atom<'static>>,
+    ranges: Persistent<Atom<'static>>,
+    allow_empty: Persistent<Atom<'static>>,
+    highlight: Persistent<Atom<'static>>,
+    mode: Persistent<Atom<'static>>,
     drop_style: Persistent<Atom<'static>>,
     reorder: Persistent<Atom<'static>>,
     dropped: Persistent<Atom<'static>>,
@@ -448,6 +454,12 @@ impl Keys {
             list: key("list")?,
             drop: key("drop")?,
             files: key("files")?,
+            selected_style: key("selected_style")?,
+            set_list_selection: key("set_list_selection")?,
+            ranges: key("ranges")?,
+            allow_empty: key("allow_empty")?,
+            highlight: key("highlight")?,
+            mode: key("mode")?,
             drop_style: key("drop_style")?,
             reorder: key("reorder")?,
             dropped: key("dropped")?,
@@ -793,6 +805,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             tag if tag == self.keys.window => self.window(object),
             tag if tag == self.keys.scroll_list => self.scroll_list(object),
             tag if tag == self.keys.list_rows => self.list_rows(object),
+            tag if tag == self.keys.set_list_selection => self.list_selection(object),
             tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
@@ -1150,6 +1163,102 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         .map_err(|error| fail(error.into()))
     }
 
+    fn selection_config(
+        &self,
+        value: Value<'_>,
+    ) -> Result<tansy_core::SelectionConfig, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.mode,
+                &self.keys.allow_empty,
+                &self.keys.highlight,
+            ],
+        )?;
+        let mode = match text(self.get(&object, &self.keys.mode)?, 32)?.as_str() {
+            "single" => tansy_core::SelectionMode::Single,
+            "multiple" => tansy_core::SelectionMode::Multiple,
+            _ => return Err(fail(Reason::UnknownVariant)),
+        };
+        let allow_empty = if present & 2 != 0 {
+            boolean(self.get(&object, &self.keys.allow_empty)?)?
+        } else {
+            true
+        };
+        let highlight = if present & 4 != 0 {
+            match text(self.get(&object, &self.keys.highlight)?, 32)?.as_str() {
+                "native" => tansy_core::SelectionHighlight::Native,
+                "none" => tansy_core::SelectionHighlight::None,
+                _ => return Err(fail(Reason::UnknownVariant)),
+            }
+        } else {
+            tansy_core::SelectionHighlight::Native
+        };
+        Ok(tansy_core::SelectionConfig {
+            mode,
+            allow_empty,
+            highlight,
+        })
+    }
+
+    fn list_selection(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.expected_revision,
+                &self.keys.ranges,
+                &self.keys.anchor,
+                &self.keys.cursor,
+            ],
+        )?;
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let (array, length) = self
+            .array(
+                self.get(&object, &self.keys.ranges)?,
+                tansy_core::MAX_SELECTION_RANGES,
+            )
+            .field("ranges")?;
+        let mut ranges = Vec::with_capacity(length);
+        let mut previous_end = None;
+        for index in 0..length {
+            let index = u32::try_from(index).map_err(|_| fail(Reason::Integer))?;
+            let range = self.fields(
+                array.get(index).map_err(engine)?,
+                &[&self.keys.start, &self.keys.count],
+            )?;
+            let start = list_integer(self.get(&range, &self.keys.start)?)?;
+            let count = list_integer(self.get(&range, &self.keys.count)?)?;
+            if count == 0 || previous_end.is_some_and(|end| u64::from(start) <= end) {
+                return Err(fail(Reason::Range(ValueError::ListSelection)));
+            }
+            previous_end = Some(u64::from(start) + u64::from(count));
+            ranges.push(tansy_core::SelectionRange { start, count });
+        }
+        let anchor = if present & (1 << 4) != 0 {
+            Some(list_integer(self.get(&object, &self.keys.anchor)?)?)
+        } else {
+            None
+        };
+        let cursor = if present & (1 << 5) != 0 {
+            Some(list_integer(self.get(&object, &self.keys.cursor)?)?)
+        } else {
+            None
+        };
+        tansy_core::ListSelectionRequest::new(
+            target,
+            revision,
+            ranges.into_boxed_slice(),
+            anchor,
+            cursor,
+        )
+        .map(|request| Op::SetListSelection(Box::new(request)))
+        .map_err(|error| fail(error.into()))
+    }
+
     fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
         let (object, present) = self.scan_object(
             object,
@@ -1310,6 +1419,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.focus_group,
             &self.keys.drop,
             &self.keys.drop_style,
+            &self.keys.selected_style,
         ];
         let text_keys = [
             &self.keys.style,
@@ -1322,6 +1432,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.accessibility,
             &self.keys.context_menu,
             &self.keys.selectable,
+            &self.keys.selected_style,
         ];
         // Presence bits of `accessibility` and `context_menu` in each shape's list.
         let (allowed, accessibility, context_menu): (&[&Persistent<Atom<'static>>], u32, u32) =
@@ -1374,6 +1485,16 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                         .field("drop_style")?,
                 )
                 .field("drop_style")?;
+        }
+        let selected_bit = if matches!(scrollable, Scrollable::Yes) {
+            15
+        } else {
+            10
+        };
+        if present & (1 << selected_bit) != 0 {
+            props.selected_style = self
+                .overlay(self.get(&object, &self.keys.selected_style)?)
+                .field("selected_style")?;
         }
         Ok(props)
     }
@@ -2127,6 +2248,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.windowed,
                 &self.keys.row_metadata,
                 &self.keys.reorder,
+                &self.keys.selection,
             ],
         )?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
@@ -2167,7 +2289,16 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         } else {
             None
         };
+        let selection = if present & (1 << 7) != 0 {
+            Some(
+                self.selection_config(self.get(&object, &self.keys.selection)?)
+                    .field("selection")?,
+            )
+        } else {
+            None
+        };
         Ok(Box::new(ListConfig {
+            selection,
             row_metadata: if present & (1 << 5) != 0 {
                 self.metadata(self.get(&object, &self.keys.row_metadata)?)
                     .field("row_metadata")?
@@ -2305,6 +2436,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.focus_group,
                 &self.keys.drop,
                 &self.keys.drop_style,
+                &self.keys.selected_style,
             ],
         )
     }
@@ -2340,6 +2472,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("drop_style")?;
+        }
+        if present & (1 << 39) != 0 {
+            result.selected_style = self
+                .patch(
+                    self.get(&object, &self.keys.selected_style)?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("selected_style")?;
         }
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present & (1 << 35) != 0 {
@@ -3228,6 +3368,7 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "radiogroup" => Ok(AccessibilityRole::RadioGroup),
         "tab" => Ok(AccessibilityRole::Tab),
         "tablist" => Ok(AccessibilityRole::TabList),
+        "tabpanel" => Ok(AccessibilityRole::TabPanel),
         "list" => Ok(AccessibilityRole::List),
         "menu" => Ok(AccessibilityRole::Menu),
         "menuitem" => Ok(AccessibilityRole::MenuItem),

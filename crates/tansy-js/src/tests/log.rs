@@ -493,10 +493,10 @@ fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
     assert!(log.retire(&nodes).is_empty());
     assert_eq!(log.retire_lookups(), 0);
 
-    // With one key held, the same call looks up every node on each of the four channels.
+    // With one key held, the same call looks up every node on each of the five channels.
     log.post(text(5, 1, "x")?)?;
     assert_eq!(log.retire(&nodes).len(), 1);
-    assert_eq!(log.retire_lookups(), 4_000);
+    assert_eq!(log.retire_lookups(), 5_000);
     log.audit()?;
     Ok(())
 }
@@ -689,6 +689,7 @@ fn destroyed_windowed_list_retires_sealed_and_tail_ranges() -> TestResult {
     let extent = tansy_core::ItemExtent::new(40.0)?;
     let config = |windowed| tansy_core::ListConfig {
         reorder: false,
+        selection: None,
         row_metadata: tansy_core::ListMetadata::default(),
         windowed,
         axis: tansy_core::ListAxis::Vertical,

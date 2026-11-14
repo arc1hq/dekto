@@ -57,17 +57,18 @@ const _: () = assert!(
 const _: () = assert!(SEALED_STATE_BYTES >= tansy_core::MAX_TEXT_BYTES + ENTRY_OVERHEAD_BYTES);
 
 /// Every latest channel, for retiring all of a node's keys.
-const CHANNELS: [Channel; 4] = [
+const CHANNELS: [Channel; 5] = [
     Channel::Text,
     Channel::Image,
     Channel::Value,
     Channel::Range,
+    Channel::Selection,
 ];
 
 // A channel added to core fails this match; add it to `CHANNELS` too, or `retire` would
 // leave that channel's values of destroyed nodes behind.
 const _: fn(Channel) = |channel| match channel {
-    Channel::Text | Channel::Image | Channel::Value | Channel::Range => {}
+    Channel::Text | Channel::Image | Channel::Value | Channel::Range | Channel::Selection => {}
 };
 
 /// Absolute position of an entry in one log.

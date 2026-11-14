@@ -643,6 +643,7 @@ fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
                         row_metadata: tansy_core::ListMetadata::default(),
                         windowed: false,
                         reorder: true,
+                        selection: None,
                         axis: tansy_core::ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(40.0)?),
                         overscan: None,

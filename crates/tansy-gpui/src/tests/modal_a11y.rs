@@ -321,6 +321,7 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
         list: Some(Box::new(ListConfig {
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
+            selection: None,
             windowed: true,
             axis: ListAxis::Vertical,
             extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
