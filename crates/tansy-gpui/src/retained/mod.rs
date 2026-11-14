@@ -777,7 +777,7 @@ impl Renderer {
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
         self.settle_modal_focus(tree);
-        self.validate_focus(tree);
+        self.validate_focus(tree, changes);
     }
 
     /// Creates and retires derived state for this commit's live nodes, after sizing

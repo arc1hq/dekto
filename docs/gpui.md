@@ -3199,3 +3199,23 @@ held press, including its native control drag, so a later release cannot complet
 an interrupted press. `Exited` uses pointer-leave cleanup; `Ended` and an in-window
 drop keep hover resolution at the retained pointer. Recovery checks the optional
 session and keeps file-session cleanup out of line when there is no drag.
+
+## Keyboard list reorder (DND-K7)
+
+With focus in an item of a list declaring `reorder`, Option+Up/Down moves one
+shown eligible position; horizontal lists use Option+Left/Right. Native posts the
+same ordered `reorder` event as pointer input, with `input: keyboard`, and waits
+for no JS response. Repeats post again against the latest committed order. The
+logical `to` follows `reorder_to`: hidden and zero-extent rows, headers and
+decorations are skipped, so one shown step can span several protocol indices.
+Ends never wrap. TextInput and Slider retain these keys, menus take precedence,
+and an armed or dragging pointer reorder blocks keyboard reorder. KeyDown/KeyUp
+still reach JS through the ordinary native key queue.
+
+`focus.rs` stores one pending reveal with the list, row and focused descendant
+identities and the original index. After the next accepted commit touching that
+list, focus validation consumes it and schedules the ordinary focus reveal only
+if the same focused row actually moved. Unrelated commits preserve the request;
+a rejected move, removed row or changed focus cannot leave a delayed reveal.
+With no request the commit path adds one Option check. Tests cover native queue
+routing without a responder and the production element's move/reveal lifecycle.

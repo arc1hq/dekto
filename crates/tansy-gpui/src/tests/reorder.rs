@@ -802,3 +802,89 @@ fn a_dragged_source_outside_the_range_is_pinned_and_skips_the_travel_rule() -> T
     }
     Ok(())
 }
+
+/// Use the production GPUI listener, including propagation to editing controls.
+fn option_arrow(window: &mut Window, key: &str) {
+    let keystroke = gpui::Keystroke {
+        key: key.to_owned(),
+        modifiers: gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    window.cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+#[test]
+fn keyboard_move_reveals_after_commit_once_and_pointer_session_blocks_it() -> TestResult {
+    let mut window = Window::fixed(10, false)?;
+    // A pointer focus inside row 4; cancel the armed pointer session before typing.
+    let at = window.list(90.0)?;
+    window.press(at);
+    window.release(at);
+    window.take();
+    option_arrow(&mut window, "down");
+    let events = window.take();
+    assert_eq!(
+        reorders(&events),
+        [(
+            id(LIST),
+            Reorder {
+                row: id(row(4)),
+                from: 4,
+                to: 5,
+                input: ReorderInput::Keyboard,
+            }
+        )]
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::KeyDown { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::KeyUp { .. }))
+    );
+    window.commit(vec![
+        Op::Remove {
+            parent: id(LIST),
+            child: id(row(4)),
+        },
+        Op::Insert {
+            parent: id(LIST),
+            child: id(row(4)),
+            before: id(row(6)),
+        },
+    ])?;
+    let bounds =
+        painted(&mut window.cx, &window.view, id(row(4))).ok_or("moved focus row not painted")?;
+    let list = painted(&mut window.cx, &window.view, id(LIST)).ok_or("list not painted")?;
+    assert!(bounds.bottom() <= list.bottom());
+    let at = window.list(10.0)?;
+    window.cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(100.0))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..ScrollEvent::default()
+    });
+    window.commit(vec![view(ADDED, Props::default()), append(0, ADDED)])?;
+    let bounds = painted(&mut window.cx, &window.view, id(row(4)));
+    assert!(bounds.is_none_or(|bounds| bounds.bottom() > list.bottom()));
+    // An armed pointer gesture reserves reorder input until released.
+    let at = window.list(30.0)?;
+    window.press(at);
+    window.take();
+    option_arrow(&mut window, "down");
+    assert!(reorders(&window.take()).is_empty());
+    window.release(at);
+    Ok(())
+}

@@ -122,10 +122,20 @@ pub(super) struct Focus {
     /// `revealed`, any newer navigation or user scroll ends every hold.
     pub(super) scroll_holds: HashMap<NodeId, ScrollHold>,
     pub(super) returns: HashMap<NodeId, ReturnTarget>,
+    reorder_reveal: Option<ReorderReveal>,
     transition: Option<ModalTransition>,
     keys: HashMap<String, NodeId>,
     events: Vec<Event>,
     pub(super) visits: u64,
+}
+
+/// A keyboard request waits for one list commit, never for a JS response on this thread.
+#[derive(Clone, Copy)]
+struct ReorderReveal {
+    list: NodeId,
+    row: NodeId,
+    target: NodeId,
+    from: u32,
 }
 
 /// Whether Enter and Space activate `node` when it is focused: it has `press` and is
@@ -583,7 +593,7 @@ impl Renderer {
         changed
     }
 
-    pub(super) fn validate_focus(&mut self, tree: &Tree) {
+    pub(super) fn validate_focus(&mut self, tree: &Tree, changes: &tansy_core::ChangeSet) {
         if self
             .focus
             .pointer_press
@@ -609,6 +619,9 @@ impl Renderer {
             .is_some_and(|id| !self.revealable(tree, id))
         {
             self.focus.revealed = None;
+        }
+        if self.focus.reorder_reveal.is_some() {
+            self.finish_reorder_reveal(tree, changes);
         }
         self.finish_traversal(tree);
     }
@@ -1081,7 +1094,7 @@ impl Renderer {
                     self.focus.reveal = Some(destination);
                 }
                 return true;
-            } else if self.group_key(tree, name, modifiers) {
+            } else if self.navigation_key(tree, name, modifiers) {
                 return true;
             } else if name == "tab" {
                 if self.menu_scope().is_none() {
@@ -1126,6 +1139,143 @@ impl Renderer {
         false
     }
 
+    fn navigation_key(&mut self, tree: &Tree, name: &str, modifiers: Modifiers) -> bool {
+        self.keyboard_reorder(tree, name, modifiers) || self.group_key(tree, name, modifiers)
+    }
+
+    /// Moves one eligible shown position. The protocol destination stays logical,
+    /// including when hidden rows or section metadata separate the two items.
+    fn keyboard_reorder(&mut self, tree: &Tree, name: &str, modifiers: Modifiers) -> bool {
+        if !modifiers.alt
+            || modifiers.control
+            || modifiers.platform
+            || modifiers.function
+            || modifiers.shift
+            || self.focus.inactive
+            || self.reorder.is_some()
+            || self.menu_scope().is_some()
+        {
+            return false;
+        }
+        let Some(target) = self.focus.target.and_then(|id| tree.get(id)) else {
+            return false;
+        };
+        if is_editing_control(target) {
+            return false;
+        }
+        let mut row = target;
+        while let Some(list) = row.parent() {
+            if let Some(config) = props(list).and_then(|props| props.list.as_deref()) {
+                if !config.reorder || !self.shown(tree, row.id()) {
+                    return false;
+                }
+                let after = match (config.axis, name) {
+                    (tansy_core::ListAxis::Vertical, "down")
+                    | (tansy_core::ListAxis::Horizontal, "right") => true,
+                    (tansy_core::ListAxis::Vertical, "up")
+                    | (tansy_core::ListAxis::Horizontal, "left") => false,
+                    _ => return false,
+                };
+                let Some(from) = self.list_row_index(list.id(), row.id()) else {
+                    return false;
+                };
+                if !reorder_item(config, from) {
+                    return false;
+                }
+                let Some(destination) =
+                    self.keyboard_reorder_neighbor(list.id(), row.id(), from, after, config)
+                else {
+                    return true;
+                };
+                let gap = super::list::ReorderGap {
+                    before: after.then_some(destination),
+                    after: (!after).then_some(destination),
+                    line: 0.0,
+                    cross: (0.0, 0.0),
+                    horizontal: config.axis == tansy_core::ListAxis::Horizontal,
+                };
+                if let Some(to) = super::drag::reorder_to(from, gap) {
+                    self.focus.post(Event {
+                        node: list.id(),
+                        kind: EventKind::Reorder(tansy_core::Reorder {
+                            row: row.id(),
+                            from,
+                            to,
+                            input: tansy_core::ReorderInput::Keyboard,
+                        }),
+                    });
+                    self.focus.reorder_reveal = Some(ReorderReveal {
+                        list: list.id(),
+                        row: row.id(),
+                        target: target.id(),
+                        from,
+                    });
+                }
+                return true;
+            }
+            row = list;
+        }
+        false
+    }
+
+    fn keyboard_reorder_neighbor(
+        &self,
+        list: NodeId,
+        row: NodeId,
+        from: u32,
+        after: bool,
+        config: &tansy_core::ListConfig,
+    ) -> Option<u32> {
+        let mut destination = from;
+        let mut mounted_neighbor = row;
+        loop {
+            destination = if let Some(windowed) = self.windowed_lists.get(&list) {
+                windowed
+                    .rows
+                    .positive_neighbor(super::list_logical::LogicalRow(destination), after)
+                    .unwrap_or_else(|_| {
+                        unreachable!("bindings and neighbors name valid logical rows")
+                    })?
+                    .0
+            } else {
+                let index = self.list_indices.get(&list)?;
+                mounted_neighbor = index.positive_neighbor(mounted_neighbor, after)?;
+                self.list_row_index(list, mounted_neighbor)
+                    .unwrap_or_else(|| unreachable!("index neighbors belong to the same list"))
+            };
+            if reorder_item(config, destination) {
+                return Some(destination);
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn finish_reorder_reveal(&mut self, tree: &Tree, changes: &tansy_core::ChangeSet) {
+        let Some(pending) = self.focus.reorder_reveal else {
+            return;
+        };
+        if !changes.destroyed.contains(&pending.list)
+            && !changes.destroyed.contains(&pending.row)
+            && !changes.live.iter().any(|change| change.id == pending.list)
+        {
+            return;
+        }
+        self.focus.reorder_reveal = None;
+        if self.focus.target == Some(pending.target)
+            && self.revealable(tree, pending.target)
+            && tree
+                .get(pending.row)
+                .and_then(NodeRef::parent)
+                .is_some_and(|parent| parent.id() == pending.list)
+            && self
+                .list_row_index(pending.list, pending.row)
+                .is_some_and(|index| index != pending.from)
+        {
+            self.focus.reveal = Some(pending.target);
+        }
+    }
+
     fn keyboard_pressed(&mut self, tree: &Tree) {
         let mut pending = Pending::default();
         let mut effect = Effect::default();
@@ -1157,6 +1307,15 @@ impl Renderer {
             self.focus.post(event.clone());
         }
     }
+}
+
+fn reorder_item(config: &tansy_core::ListConfig, index: u32) -> bool {
+    let entries = config.row_metadata.entries();
+    entries
+        .binary_search_by_key(&index, |entry| entry.index())
+        .ok()
+        .and_then(|position| entries.get(position))
+        .is_none_or(|entry| entry.kind() == tansy_core::ListRowKind::Item)
 }
 
 /// Menus visit every node; Tab treats a declared group as one stop.
@@ -1254,3 +1413,7 @@ mod menu_checked_tests;
 #[cfg(test)]
 #[path = "../tests/focus_group.rs"]
 mod focus_group_tests;
+
+#[cfg(test)]
+#[path = "../tests/reorder_keys.rs"]
+mod reorder_keys_tests;

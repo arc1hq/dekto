@@ -200,7 +200,7 @@ thread_local! {
 /// mounted-only `RowIndex`, so it costs nothing per unmounted row.
 pub(super) struct Windowed {
     axis: ListAxis,
-    rows: LogicalRows,
+    pub(super) rows: LogicalRows,
     /// Remembered-extent cap of this list: `LIST_REMEMBERED_BYTES` outside tests.
     remembered_cap: usize,
     /// Leading row of the latest measurement pass, which surface-cap eviction keeps
