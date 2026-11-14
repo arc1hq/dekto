@@ -408,6 +408,7 @@ impl Surface {
                     // they precede the focus events the renderer derives from it below.
                     self.renderer.post_input_replies(&self.tree, &changes);
                     self.renderer.post_slider_events(&changes);
+                    self.renderer.post_selection_events(&changes);
                     self.renderer.prepare_modal_commit(cx);
                     self.renderer.apply(&self.tree, &changes);
                     self.arm_modal_timer(cx);
@@ -1433,10 +1434,13 @@ fn dispatch_key(
             platform: modifiers.platform,
             function: modifiers.function,
         };
-        let menu_consumed =
-            surface
-                .renderer
-                .key_with_character(&surface.tree, keystroke, modifiers, down, repeat);
+        let menu_consumed = surface.renderer.key_with_character(
+            &mut surface.tree,
+            keystroke,
+            modifiers,
+            down,
+            repeat,
+        );
         // After the key's own events, so JS sees `key_down` before the value it caused.
         if down && !menu_consumed {
             surface

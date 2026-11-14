@@ -3413,3 +3413,84 @@ three wrapper levels; `accessibilityLabel` names the bar. No `controls` relation
 is published in v1. Gallery card 33 includes a retained TextInput draft. Tests
 cover schema-checked commits, selection requests, retained/unmounted state and
 the `tabs-switch` golden; live VoiceOver and on-screen QA remain separate work.
+
+## Native pointer list selection (LS-3, protocol v34)
+
+Selectable lists handle primary item-row presses on the GPUI thread, without a JS
+round trip. Plain clicks replace; Command toggles in multiple mode and replaces in
+single mode; Shift extends from the anchor in multiple mode and replaces in single
+mode. Consecutive Shift presses retain a bounded baseline, so shrinking removes the
+previous extension while keeping unrelated selected ranges. Empty padding clears
+only when `allow_empty`; removing the last selected row obeys the same policy.
+
+An ordinary press on an already selected row of a multiple selection defers collapse
+until release. Starting a reorder drag discards that deferred collapse. Double-clicks
+use pinned GPUI `MouseDownEvent::click_count` (`interactive.rs:159`) and queue an ordered
+`row_action` after the native snapshot. Control-primary and secondary presses keep
+the existing context-menu route. Editing controls and declared control roles keep
+their presses. Headers, decorations, hidden rows and unmounted placeholders never
+become cursor endpoints.
+
+`hit.rs::list_press_target` is shared with reorder: the topmost hit and ancestor walk,
+then the scroll-container geometry fallback, honor the same modal and popover
+occluders. Selection adds control-role exclusion; reorder retains its existing
+editing-control exclusions and arms after selection on the same press.
+
+Core `Tree::select_rows` enforces revision, canonical-range and aggregate bounds.
+The renderer queues its resulting `SelectionChange` through the same focus-event
+buffer used for slider/input delivery; the surface callback sends owned events to
+its host. Batch `ChangeSet::selection_events` are queued after input and slider
+replies, before renderer-derived focus events. Selection changes invalidate the
+accessibility cache without changing tree revision. No JS engine type enters GPUI.
+
+Gesture state and the enabled-list set are boxed behind an Option. With no selectable
+list, press handling adds only the Option gate, with no hit query or allocation;
+quiet frame paths are unchanged. Selection replacement, toggling and Shift extension
+work on bounded canonical ranges, never logical-row expansion. The pointer regression
+module in `tests/reorder.rs` uses production element dispatch and the deterministic
+GPUI executor with no sleeps or JS responder.
+
+## Keyboard list selection (LS-4, protocol v34)
+
+When the selectable list View itself holds focus, native handles Up/Down (Left/Right
+on a horizontal list). Each key-down, including repeats, moves to the next shown item
+and selects only it. Without a cursor, forward enters at the first item and backward
+at the last. Ends do not wrap. Shift in multiple mode extends or shrinks from the
+anchor, preserving the baseline shared with pointer Shift gestures; an unavailable
+anchor starts a new selection. Cmd+A in multiple mode selects one logical covering
+range. Header, decoration and hidden rows remain unselected. Home/End and
+PageUp/PageDown scroll the list only, preserving selection and both endpoints.
+
+Focus inside row content keeps these keys. Menu routing and Option-arrow keyboard
+reorder retain precedence. Native still delivers KeyDown/KeyUp, and queues selection
+snapshots after KeyDown through the existing callback and selection channel, with no
+JS responder or per-frame JS work.
+
+The key path adds one cached focus flag check on ordinary targets. Core owns live
+selection; the dispatcher lends mutable tree access just as pointer selection does.
+A sparse retained `LogicalRows` item index excludes metadata nonitems and mounted
+hidden rows. Commits filter through an ordered enabled-list registry before recording
+candidates. Discovery uses core’s `list` invalidation flag, including row-space
+initialization on created selectable lists, so ordinary creations need no tree lookup.
+Unrelated nodes allocate no candidate entries and perform no selection
+hashing or index work. Ordinary non-windowed row splices rewrite intersected chunks
+and their neighbours; direct-row visibility changes edit only their indexed rows.
+For C chunks, S splices, D changed rows and K removed chunks, work is
+O((S + D + K) log² C) amortized with bounded dense-chunk work, rather than rebuilding
+O((H + M) log(H + M)) exclusions for H metadata entries and M mounted rows.
+Full rebuilds remain for creation/configuration changes, windowed mount/row-space
+rebinding (unchanged identities may acquire different hidden-row coordinates without
+splices), and splices with stationary metadata (metadata names final coordinates,
+whereas the retained exclusions would shift). Identity rebindings that contradict
+the splice coordinates also rebuild. These fallbacks sort/deduplicate only
+metadata and mounted children, never the unmounted logical population.
+Keys use bounded rank/select queries, O(log n) plus bounded dense-chunk work;
+snapshot and Shift-baseline work is O(selection ranges), capped by core. Sparse item
+storage remains separate from selection ranges. Unmounted rows have layout's default
+placeholder visibility.
+
+Cursor reveal uses the existing fixed/measured prefix geometry and sticky-header
+reveal rule, including an unmounted cursor. It preserves focus on the list and moves
+the native viewport, so the next ordinary list-range request covers the placeholder.
+Tests use the GPUI executor with no sleeps or JS responder, including row 99,999,
+menu/reorder precedence and 100k rows with 50k hidden rows plus 25k headers.

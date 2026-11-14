@@ -551,6 +551,63 @@ fn cell_count(extent: Pixels) -> usize {
     ((extent / CELL).ceil().max(1.0) as usize).max(1)
 }
 
+impl super::Renderer {
+    /// The list and direct row a press at `position` lands in: the nearest list around
+    /// the topmost region under the pointer, or, when no region of a row lies there
+    /// (rows without pointer interest), the innermost scroll container under it if
+    /// that is a list and the region, if any, encloses it. Regions honour occluders,
+    /// so a modal or popover above the list hides it. Text inputs, sliders and
+    /// selectable text keep their own drags. O(depth) plus one O(log n) row lookup.
+    pub(super) fn list_press_target(
+        &mut self,
+        tree: &tansy_core::Tree,
+        position: Point<Pixels>,
+        controls: bool,
+    ) -> Option<(NodeId, Option<NodeId>)> {
+        use super::props;
+        use tansy_core::{Kind, NodeKind};
+        let hit = self.hits.hover_target(position);
+        let mut child: Option<NodeId> = None;
+        let mut cursor = hit.and_then(|id| tree.get(id));
+        while let Some(node) = cursor {
+            match node.kind() {
+                NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_)) => return None,
+                NodeKind::Element(Kind::Text(_))
+                    if props(node).is_some_and(|props| props.selectable) =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
+            if controls && super::list_selection::control(node) {
+                return None;
+            }
+            if self.lists.contains(&node.id()) {
+                let row = match child {
+                    Some(row) => Some(row),
+                    None => self.list_row_at(tree, node.id(), position),
+                };
+                return Some((node.id(), row));
+            }
+            child = Some(node.id());
+            cursor = node.parent();
+        }
+        let ticket = self.hits.scroll_chain(position).into_iter().next()?;
+        let list = self.nodes.get(self.nodes.redeem(ticket)?).id;
+        if !self.lists.contains(&list) {
+            return None;
+        }
+        // A region that does not enclose the list lies above it, as a floating button.
+        if let Some(hit) = hit
+            && !std::iter::successors(tree.get(list), |node| node.parent())
+                .any(|node| node.id() == hit)
+        {
+            return None;
+        }
+        Some((list, self.list_row_at(tree, list, position)))
+    }
+}
+
 #[cfg(test)]
 mod size_tests {
     #[test]

@@ -82,7 +82,7 @@ fn member() -> Props {
     }
 }
 
-fn option_key(renderer: &mut Renderer, tree: &Tree, name: &str, repeat: bool) -> bool {
+fn option_key(renderer: &mut Renderer, tree: &mut Tree, name: &str, repeat: bool) -> bool {
     let modifiers = Modifiers {
         alt: true,
         ..Modifiers::default()
@@ -113,10 +113,10 @@ fn axes_ends_repeats_and_key_events_without_responder() -> TestResult {
         (ListAxis::Vertical, "up", "down", "right"),
         (ListAxis::Horizontal, "left", "right", "down"),
     ] {
-        let (tree, mut renderer) = setup(configuration(axis)?, member())?;
-        assert!(!option_key(&mut renderer, &tree, wrong, false));
+        let (mut tree, mut renderer) = setup(configuration(axis)?, member())?;
+        assert!(!option_key(&mut renderer, &mut tree, wrong, false));
         assert!(moves(&mut renderer).is_empty());
-        assert!(option_key(&mut renderer, &tree, back, false));
+        assert!(option_key(&mut renderer, &mut tree, back, false));
         let events = renderer.focus_events();
         assert!(matches!(
             events.first().map(|event| &event.kind),
@@ -131,7 +131,7 @@ fn axes_ends_repeats_and_key_events_without_responder() -> TestResult {
             EventKind::Reorder(tansy_core::Reorder { from: 1, to: 0, .. })
         )));
         for repeat in [false, true] {
-            assert!(option_key(&mut renderer, &tree, forward, repeat));
+            assert!(option_key(&mut renderer, &mut tree, forward, repeat));
             let posted = moves(&mut renderer);
             assert_eq!(posted.len(), 1);
             assert_eq!(
@@ -144,7 +144,7 @@ fn axes_ends_repeats_and_key_events_without_responder() -> TestResult {
         }
         for (target, key) in [(FIRST, back), (LAST, forward)] {
             renderer.change_focus(&tree, Some(id(target)), true);
-            assert!(option_key(&mut renderer, &tree, key, false));
+            assert!(option_key(&mut renderer, &mut tree, key, false));
             assert!(moves(&mut renderer).is_empty());
         }
     }
@@ -169,10 +169,10 @@ fn skips_hidden_and_metadata_with_true_logical_destination() -> TestResult {
             hidden: kind.is_none(),
             ..member()
         };
-        let (tree, mut renderer) = setup(config, middle)?;
+        let (mut tree, mut renderer) = setup(config, middle)?;
         for (target, key, from, to) in [(FIRST, "down", 0, 2), (LAST, "up", 2, 0)] {
             renderer.change_focus(&tree, Some(id(target)), true);
-            assert!(option_key(&mut renderer, &tree, key, false));
+            assert!(option_key(&mut renderer, &mut tree, key, false));
             let posted = moves(&mut renderer);
             assert_eq!(posted.len(), 1);
             assert_eq!(
@@ -185,7 +185,7 @@ fn skips_hidden_and_metadata_with_true_logical_destination() -> TestResult {
         }
         if kind.is_some() {
             renderer.change_focus(&tree, Some(id(MIDDLE)), true);
-            option_key(&mut renderer, &tree, "down", false);
+            option_key(&mut renderer, &mut tree, "down", false);
             assert!(moves(&mut renderer).is_empty());
         }
     }
@@ -196,8 +196,8 @@ fn skips_hidden_and_metadata_with_true_logical_destination() -> TestResult {
 fn disabled_list_and_editing_controls_keep_keys() -> TestResult {
     let mut config = configuration(ListAxis::Vertical)?;
     config.reorder = false;
-    let (tree, mut renderer) = setup(config, member())?;
-    assert!(!option_key(&mut renderer, &tree, "down", false));
+    let (mut tree, mut renderer) = setup(config, member())?;
+    assert!(!option_key(&mut renderer, &mut tree, "down", false));
     assert!(moves(&mut renderer).is_empty());
     for kind in [
         Kind::TextInput(Box::new(tansy_core::TextInputProps {
@@ -214,7 +214,7 @@ fn disabled_list_and_editing_controls_keep_keys() -> TestResult {
         renderer.apply(&tree, &changes);
         renderer.change_focus(&tree, Some(id(65540)), true);
         assert_eq!(renderer.focus.target, Some(id(65540)));
-        assert!(!option_key(&mut renderer, &tree, "down", false));
+        assert!(!option_key(&mut renderer, &mut tree, "down", false));
         assert!(moves(&mut renderer).is_empty());
     }
     Ok(())
@@ -230,7 +230,7 @@ fn move_keeps_descendant_focus_and_reveals_once_after_touching_commit() -> TestR
     renderer.apply(&tree, &changes);
     renderer.change_focus(&tree, Some(id(65540)), true);
     renderer.focus.reveal = None;
-    option_key(&mut renderer, &tree, "down", false);
+    option_key(&mut renderer, &mut tree, "down", false);
     assert_eq!(
         moves(&mut renderer).first().ok_or("missing reorder")?.row,
         id(MIDDLE)
@@ -265,7 +265,7 @@ fn move_keeps_descendant_focus_and_reveals_once_after_touching_commit() -> TestR
 
 #[test]
 fn zero_extent_neighbor_is_skipped() -> TestResult {
-    let (tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
+    let (mut tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
     assert!(
         renderer
             .list_indices
@@ -274,7 +274,7 @@ fn zero_extent_neighbor_is_skipped() -> TestResult {
             .set_extent(id(MIDDLE), 0.0)
     );
     renderer.change_focus(&tree, Some(id(FIRST)), true);
-    option_key(&mut renderer, &tree, "down", false);
+    option_key(&mut renderer, &mut tree, "down", false);
     assert_eq!(moves(&mut renderer).first().ok_or("missing reorder")?.to, 2);
     Ok(())
 }
@@ -317,7 +317,7 @@ fn windowed_mounted_source_moves_into_a_placeholder() -> TestResult {
     renderer.apply(&tree, &changes);
     renderer.change_focus(&tree, Some(id(FIRST)), true);
     for (key, to) in [("up", 49), ("down", 51)] {
-        option_key(&mut renderer, &tree, key, false);
+        option_key(&mut renderer, &mut tree, key, false);
         let posted = moves(&mut renderer);
         assert_eq!(posted.len(), 1);
         assert_eq!(
@@ -334,7 +334,7 @@ fn windowed_mounted_source_moves_into_a_placeholder() -> TestResult {
 #[test]
 fn rejected_move_expires_on_next_list_commit() -> TestResult {
     let (mut tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
-    option_key(&mut renderer, &tree, "down", false);
+    option_key(&mut renderer, &mut tree, "down", false);
     let changes = tree.apply(batch(vec![Op::Patch {
         id: id(LIST),
         props: tansy_core::PropsPatch {
@@ -377,7 +377,7 @@ fn menu_navigation_wins_inside_a_reorderable_row() -> TestResult {
     ]))?;
     renderer.apply(&tree, &changes);
     renderer.change_focus(&tree, Some(id(MIDDLE)), true);
-    assert!(option_key(&mut renderer, &tree, "down", false));
+    assert!(option_key(&mut renderer, &mut tree, "down", false));
     assert_eq!(renderer.focus.target, Some(id(LAST)));
     assert!(moves(&mut renderer).is_empty());
     Ok(())
@@ -386,12 +386,12 @@ fn menu_navigation_wins_inside_a_reorderable_row() -> TestResult {
 #[test]
 fn review_focus_navigation_cancels_pending_reorder_reveal() -> TestResult {
     let (mut tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
-    option_key(&mut renderer, &tree, "down", false);
+    option_key(&mut renderer, &mut tree, "down", false);
     assert_eq!(moves(&mut renderer).len(), 1);
-    renderer.key(&tree, "tab", Modifiers::default(), true, false);
+    renderer.key(&mut tree, "tab", Modifiers::default(), true, false);
     assert_eq!(renderer.focus.target, Some(id(LAST)));
     renderer.key(
-        &tree,
+        &mut tree,
         "tab",
         Modifiers {
             shift: true,
@@ -420,8 +420,8 @@ fn review_focus_navigation_cancels_pending_reorder_reveal() -> TestResult {
 #[test]
 fn review_other_focus_navigation_cancels_pending_reorder_reveal() -> TestResult {
     for navigation in ["click", "programmatic", "loss", "deactivation"] {
-        let (tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
-        option_key(&mut renderer, &tree, "down", false);
+        let (mut tree, mut renderer) = setup(configuration(ListAxis::Vertical)?, member())?;
+        option_key(&mut renderer, &mut tree, "down", false);
         assert!(renderer.focus.reorder_reveal.is_some());
         match navigation {
             "click" => renderer.pointer_focus(&tree, Some(id(LAST))),

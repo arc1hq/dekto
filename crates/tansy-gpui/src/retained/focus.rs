@@ -103,6 +103,8 @@ pub(super) struct Focus {
     pub(super) last_input: LastInput,
     pub(super) executor: Option<gpui::BackgroundExecutor>,
     pub(super) target: Option<NodeId>,
+    /// Cached only on focus/declaration changes, so ordinary keys pay one flag check.
+    pub(super) selectable_list: bool,
     pub(super) visible: bool,
     pub(super) inactive: bool,
     /// The node the next layout scrolls into view: the Tab or assistive-technology
@@ -651,6 +653,7 @@ impl Renderer {
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         if previous != target {
+            self.focus.selectable_list = target.is_some_and(|id| tree.list_selection(id).is_some());
             self.focus.traversal = None;
             self.focus.cancel_reveal();
             self.focus.space = None;
@@ -964,7 +967,7 @@ impl Renderer {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn key(
         &mut self,
-        tree: &Tree,
+        tree: &mut Tree,
         name: &str,
         modifiers: Modifiers,
         down: bool,
@@ -985,7 +988,7 @@ impl Renderer {
     /// Uses typed text for menu search while preserving key names for JS and defaults.
     pub(crate) fn key_with_character(
         &mut self,
-        tree: &Tree,
+        tree: &mut Tree,
         keystroke: &gpui::Keystroke,
         modifiers: Modifiers,
         down: bool,
@@ -1003,7 +1006,13 @@ impl Renderer {
         )
     }
 
-    fn key_input(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
+    fn key_input(
+        &mut self,
+        tree: &mut Tree,
+        input: KeyInput<'_>,
+        down: bool,
+        repeat: bool,
+    ) -> bool {
         if self.reorder.is_none() {
             return self.route_key(tree, input, down, repeat);
         }
@@ -1015,7 +1024,13 @@ impl Renderer {
     /// node as for every consumed key; a key that moves focus ends the gesture.
     #[cold]
     #[inline(never)]
-    fn reorder_key(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
+    fn reorder_key(
+        &mut self,
+        tree: &mut Tree,
+        input: KeyInput<'_>,
+        down: bool,
+        repeat: bool,
+    ) -> bool {
         let focused = self.focus.target;
         let modifiers = input.modifiers;
         let escape = down
@@ -1037,7 +1052,13 @@ impl Renderer {
         consumed
     }
 
-    fn route_key(&mut self, tree: &Tree, input: KeyInput<'_>, down: bool, repeat: bool) -> bool {
+    fn route_key(
+        &mut self,
+        tree: &mut Tree,
+        input: KeyInput<'_>,
+        down: bool,
+        repeat: bool,
+    ) -> bool {
         let KeyInput {
             name,
             text,
@@ -1140,8 +1161,10 @@ impl Renderer {
         false
     }
 
-    fn navigation_key(&mut self, tree: &Tree, name: &str, modifiers: Modifiers) -> bool {
-        self.keyboard_reorder(tree, name, modifiers) || self.group_key(tree, name, modifiers)
+    fn navigation_key(&mut self, tree: &mut Tree, name: &str, modifiers: Modifiers) -> bool {
+        self.keyboard_reorder(tree, name, modifiers)
+            || (self.focus.selectable_list && self.key_list_selection(tree, name, modifiers))
+            || self.group_key(tree, name, modifiers)
     }
 
     /// Moves one eligible shown position. The protocol destination stays logical,

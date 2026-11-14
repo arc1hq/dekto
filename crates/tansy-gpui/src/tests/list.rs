@@ -992,7 +992,7 @@ fn tab(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> Vec<
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
             surface.renderer.key(
-                &surface.tree,
+                &mut surface.tree,
                 "tab",
                 tansy_core::Modifiers::default(),
                 true,
@@ -4832,7 +4832,7 @@ fn navigate(
                     ),
                     Navigation::Tab => {
                         surface.renderer.key(
-                            &surface.tree,
+                            &mut surface.tree,
                             "tab",
                             tansy_core::Modifiers::default(),
                             true,

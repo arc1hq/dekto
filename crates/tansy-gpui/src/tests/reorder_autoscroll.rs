@@ -208,7 +208,7 @@ impl Window {
         self.cx.update(|_, cx| {
             self.view.update(cx, |surface, cx| {
                 surface.renderer.key(
-                    &surface.tree,
+                    &mut surface.tree,
                     name,
                     tansy_core::Modifiers::default(),
                     true,

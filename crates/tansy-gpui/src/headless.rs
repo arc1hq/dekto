@@ -691,7 +691,7 @@ impl Headless {
             self.view.update(cx, |surface, _| {
                 for _ in 0..steps {
                     surface.renderer.key(
-                        &surface.tree,
+                        &mut surface.tree,
                         "tab",
                         tansy_core::Modifiers {
                             shift: reverse,
@@ -729,7 +729,7 @@ impl Headless {
         let (events, callback) = self.context.update(|_, cx| {
             self.view.update(cx, |surface, cx| {
                 surface.renderer.key(
-                    &surface.tree,
+                    &mut surface.tree,
                     name,
                     tansy_core::Modifiers::default(),
                     true,

@@ -76,7 +76,7 @@ fn mounted(ops: Vec<Op>) -> Result<(Tree, Renderer), Box<dyn std::error::Error>>
     Ok((tree, renderer))
 }
 
-fn tab(tree: &Tree, renderer: &mut Renderer, reverse: bool, expected: u64) {
+fn tab(tree: &mut Tree, renderer: &mut Renderer, reverse: bool, expected: u64) {
     let modifiers = Modifiers {
         shift: reverse,
         ..Modifiers::default()
@@ -108,12 +108,12 @@ fn basic(chosen: Props) -> Vec<Op> {
 #[test]
 fn entry_prefers_checked_or_selected_in_both_directions_and_tab_leaves() -> TestResult {
     for checked in [false, true] {
-        let (tree, mut renderer) = mounted(basic(selected(checked)))?;
-        tab(&tree, &mut renderer, false, 65536);
-        tab(&tree, &mut renderer, false, 65539);
-        tab(&tree, &mut renderer, false, 65541);
-        tab(&tree, &mut renderer, true, 65539);
-        tab(&tree, &mut renderer, true, 65536);
+        let (mut tree, mut renderer) = mounted(basic(selected(checked)))?;
+        tab(&mut tree, &mut renderer, false, 65536);
+        tab(&mut tree, &mut renderer, false, 65539);
+        tab(&mut tree, &mut renderer, false, 65541);
+        tab(&mut tree, &mut renderer, true, 65539);
+        tab(&mut tree, &mut renderer, true, 65536);
         assert!(
             !renderer
                 .focus_events()
@@ -126,13 +126,13 @@ fn entry_prefers_checked_or_selected_in_both_directions_and_tab_leaves() -> Test
 
 #[test]
 fn entry_without_selection_uses_direction_and_has_no_memory() -> TestResult {
-    let (tree, mut renderer) = mounted(basic(member()))?;
-    tab(&tree, &mut renderer, false, 65536);
-    tab(&tree, &mut renderer, false, 65538);
-    tab(&tree, &mut renderer, false, 65541);
-    tab(&tree, &mut renderer, true, 65540);
-    tab(&tree, &mut renderer, true, 65536);
-    tab(&tree, &mut renderer, false, 65538);
+    let (mut tree, mut renderer) = mounted(basic(member()))?;
+    tab(&mut tree, &mut renderer, false, 65536);
+    tab(&mut tree, &mut renderer, false, 65538);
+    tab(&mut tree, &mut renderer, false, 65541);
+    tab(&mut tree, &mut renderer, true, 65540);
+    tab(&mut tree, &mut renderer, true, 65536);
+    tab(&mut tree, &mut renderer, false, 65538);
     Ok(())
 }
 
@@ -166,17 +166,17 @@ fn skips_disabled_hidden_and_mixed_selection_and_hidden_subtrees() -> TestResult
             },
         },
     ]);
-    let (tree, mut renderer) = mounted(ops)?;
-    tab(&tree, &mut renderer, false, 65536);
-    tab(&tree, &mut renderer, false, 65540);
-    tab(&tree, &mut renderer, false, 65541);
-    tab(&tree, &mut renderer, true, 65540);
+    let (mut tree, mut renderer) = mounted(ops)?;
+    tab(&mut tree, &mut renderer, false, 65536);
+    tab(&mut tree, &mut renderer, false, 65540);
+    tab(&mut tree, &mut renderer, false, 65541);
+    tab(&mut tree, &mut renderer, true, 65540);
     Ok(())
 }
 
 #[test]
 fn empty_groups_skip_and_focusable_empty_groups_focus_themselves() -> TestResult {
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(65536, member()),
         append(0, 65536),
         view(65537, group()),
@@ -199,7 +199,7 @@ fn empty_groups_skip_and_focusable_empty_groups_focus_themselves() -> TestResult
         (true, 65538),
         (true, 65536),
     ] {
-        tab(&tree, &mut renderer, reverse, expected);
+        tab(&mut tree, &mut renderer, reverse, expected);
     }
     Ok(())
 }
@@ -228,12 +228,12 @@ fn nested_groups_resolve_their_own_selection_and_leave_the_outermost_group() -> 
         view(65543, selected(true)),
         append(65539, 65543),
     ]);
-    let (tree, mut renderer) = mounted(ops)?;
-    tab(&tree, &mut renderer, false, 65536);
-    tab(&tree, &mut renderer, false, 65543);
-    tab(&tree, &mut renderer, false, 65541);
-    tab(&tree, &mut renderer, true, 65540);
-    tab(&tree, &mut renderer, true, 65536);
+    let (mut tree, mut renderer) = mounted(ops)?;
+    tab(&mut tree, &mut renderer, false, 65536);
+    tab(&mut tree, &mut renderer, false, 65543);
+    tab(&mut tree, &mut renderer, false, 65541);
+    tab(&mut tree, &mut renderer, true, 65540);
+    tab(&mut tree, &mut renderer, true, 65536);
     Ok(())
 }
 
@@ -252,15 +252,15 @@ fn outer_selection_wins_over_nested_selection() -> TestResult {
         view(65542, selected(true)),
         append(65538, 65542),
     ]);
-    let (tree, mut renderer) = mounted(ops)?;
-    tab(&tree, &mut renderer, false, 65536);
-    tab(&tree, &mut renderer, false, 65539);
+    let (mut tree, mut renderer) = mounted(ops)?;
+    tab(&mut tree, &mut renderer, false, 65536);
+    tab(&mut tree, &mut renderer, false, 65539);
     Ok(())
 }
 
 #[test]
 fn modal_initial_focus_enters_on_checked_radio() -> TestResult {
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(
             65536,
             Props {
@@ -283,15 +283,15 @@ fn modal_initial_focus_enters_on_checked_radio() -> TestResult {
         append(65536, 65540),
     ])?;
     assert_eq!(renderer.focus.target, Some(id(65539)));
-    tab(&tree, &mut renderer, false, 65540);
-    tab(&tree, &mut renderer, false, 65539);
+    tab(&mut tree, &mut renderer, false, 65540);
+    tab(&mut tree, &mut renderer, false, 65539);
     Ok(())
 }
 
 #[test]
 fn no_group_keeps_existing_multi_control_golden_sequence() -> TestResult {
     // Same hidden and inline Text shape as the existing production focus fixture.
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(65536, member()),
         append(0, 65536),
         view(65537, Props::default()),
@@ -323,7 +323,7 @@ fn no_group_keeps_existing_multi_control_golden_sequence() -> TestResult {
         (false, 65536),
         (true, 65540),
     ] {
-        tab(&tree, &mut renderer, reverse, expected);
+        tab(&mut tree, &mut renderer, reverse, expected);
     }
     Ok(())
 }
@@ -345,12 +345,12 @@ fn thousand_member_entry_and_exit_have_linear_visit_counts() -> TestResult {
         ]);
     }
     ops.extend([view(66537, member()), append(0, 66537)]);
-    let (tree, mut renderer) = mounted(ops)?;
-    tab(&tree, &mut renderer, false, 66536);
+    let (mut tree, mut renderer) = mounted(ops)?;
+    tab(&mut tree, &mut renderer, false, 66536);
     assert_eq!(renderer.focus_visits(), 1001);
-    tab(&tree, &mut renderer, false, 66537);
+    tab(&mut tree, &mut renderer, false, 66537);
     assert_eq!(renderer.focus_visits(), 1002);
-    tab(&tree, &mut renderer, true, 66536);
+    tab(&mut tree, &mut renderer, true, 66536);
     assert_eq!(renderer.focus_visits(), 2003);
     Ok(())
 }
@@ -358,8 +358,8 @@ fn thousand_member_entry_and_exit_have_linear_visit_counts() -> TestResult {
 #[test]
 fn group_declaration_patch_changes_next_tab_without_moving_current_focus() -> TestResult {
     let (mut tree, mut renderer) = mounted(basic(member()))?;
-    tab(&tree, &mut renderer, false, 65536);
-    tab(&tree, &mut renderer, false, 65538);
+    tab(&mut tree, &mut renderer, false, 65536);
+    tab(&mut tree, &mut renderer, false, 65538);
     let changes = tree.apply(batch(vec![Op::Patch {
         id: id(65537),
         props: PropsPatch {
@@ -369,7 +369,7 @@ fn group_declaration_patch_changes_next_tab_without_moving_current_focus() -> Te
     }]))?;
     renderer.apply(&tree, &changes);
     assert_eq!(renderer.focus.target, Some(id(65538)));
-    tab(&tree, &mut renderer, false, 65539);
+    tab(&mut tree, &mut renderer, false, 65539);
     Ok(())
 }
 
@@ -480,7 +480,7 @@ fn pending_list_row_search_resolves_group_entry_in_both_directions() -> TestResu
 
 #[test]
 fn group_at_scope_root_stays_one_stop_and_bounds_outer_group_search() -> TestResult {
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(65536, group()),
         append(0, 65536),
         view(65537, member()),
@@ -503,14 +503,14 @@ fn group_at_scope_root_stays_one_stop_and_bounds_outer_group_search() -> TestRes
         append(65538, 65540),
     ])?;
     assert_eq!(renderer.focus.target, Some(id(65540)));
-    tab(&tree, &mut renderer, false, 65540);
-    tab(&tree, &mut renderer, true, 65540);
+    tab(&mut tree, &mut renderer, false, 65540);
+    tab(&mut tree, &mut renderer, true, 65540);
     // Direct pointer focus can reach another member; Tab still leaves the whole
     // group, wrapping to the current stop rather than another member.
     renderer.pointer_focus(&tree, Some(id(65539)));
     for reverse in [false, true] {
         renderer.key(
-            &tree,
+            &mut tree,
             "tab",
             Modifiers {
                 shift: reverse,
@@ -566,9 +566,9 @@ fn orientations_home_end_repeats_and_edges() -> TestResult {
                 ("home", true, 65538),
                 ("end", true, 65540),
             ] {
-                let (tree, mut renderer) = arrow_fixture(configured(orientation, wrap, false))?;
+                let (mut tree, mut renderer) = arrow_fixture(configured(orientation, wrap, false))?;
                 assert_eq!(
-                    renderer.key(&tree, key, Modifiers::default(), true, false),
+                    renderer.key(&mut tree, key, Modifiers::default(), true, false),
                     accepts
                 );
                 assert_eq!(
@@ -576,7 +576,7 @@ fn orientations_home_end_repeats_and_edges() -> TestResult {
                     Some(id(if accepts { destination } else { 65539 }))
                 );
                 let reverse = matches!(key, "left" | "up");
-                renderer.key(&tree, key, Modifiers::default(), true, true);
+                renderer.key(&mut tree, key, Modifiers::default(), true, true);
                 let expected = if accepts && wrap && !matches!(key, "home" | "end") {
                     if reverse { 65540 } else { 65538 }
                 } else if accepts {
@@ -617,17 +617,17 @@ fn modifiers_bypass_except_shift_and_key_up_keeps_original_target() -> TestResul
             ..Modifiers::default()
         },
     ] {
-        let (tree, mut renderer) = arrow_fixture(group())?;
-        assert!(!renderer.key(&tree, "right", modifiers, true, false));
+        let (mut tree, mut renderer) = arrow_fixture(group())?;
+        assert!(!renderer.key(&mut tree, "right", modifiers, true, false));
         assert_eq!(renderer.focus.target, Some(id(65539)));
     }
-    let (tree, mut renderer) = arrow_fixture(group())?;
+    let (mut tree, mut renderer) = arrow_fixture(group())?;
     let modifiers = Modifiers {
         shift: true,
         ..Modifiers::default()
     };
-    assert!(renderer.key(&tree, "right", modifiers, true, false));
-    renderer.key(&tree, "right", modifiers, false, false);
+    assert!(renderer.key(&mut tree, "right", modifiers, true, false));
+    renderer.key(&mut tree, "right", modifiers, false, false);
     assert_eq!(renderer.focus.target, Some(id(65540)));
     assert!(
         matches!(renderer.focus_events().last(), Some(event) if event.node == id(65539) && matches!(event.kind, tansy_core::EventKind::KeyUp { .. }))
@@ -639,7 +639,7 @@ fn modifiers_bypass_except_shift_and_key_up_keeps_original_target() -> TestResul
 fn automatic_order_edges_tab_and_nonpressable_destinations() -> TestResult {
     use tansy_core::{EventKind, FocusGroupOrientation::Both};
     let (mut tree, mut renderer) = arrow_fixture(configured(Both, false, true))?;
-    assert!(renderer.key(&tree, "right", Modifiers::default(), true, false));
+    assert!(renderer.key(&mut tree, "right", Modifiers::default(), true, false));
     let events = renderer.focus_events();
     let [down, blur, focus, press] = events.as_slice() else {
         return Err(format!("unexpected activation events: {events:?}").into());
@@ -652,25 +652,25 @@ fn automatic_order_edges_tab_and_nonpressable_destinations() -> TestResult {
     assert_eq!(blur.kind, EventKind::Blur);
     assert_eq!(focus.kind, EventKind::Focus);
     assert_eq!(press.kind, EventKind::Press);
-    assert!(renderer.key(&tree, "right", Modifiers::default(), true, true));
+    assert!(renderer.key(&mut tree, "right", Modifiers::default(), true, true));
     assert!(
         matches!(renderer.focus_events().as_slice(), [event] if matches!(event.kind, EventKind::KeyDown { repeat: true, .. }))
     );
-    tab(&tree, &mut renderer, false, 65541);
+    tab(&mut tree, &mut renderer, false, 65541);
     assert!(
         !renderer
             .focus_events()
             .iter()
             .any(|event| event.kind == EventKind::Press)
     );
-    tab(&tree, &mut renderer, true, 65540);
+    tab(&mut tree, &mut renderer, true, 65540);
     assert!(
         !renderer
             .focus_events()
             .iter()
             .any(|event| event.kind == EventKind::Press)
     );
-    assert!(renderer.key(&tree, "left", Modifiers::default(), true, true));
+    assert!(renderer.key(&mut tree, "left", Modifiers::default(), true, true));
     let events = renderer.focus_events();
     assert!(matches!(events.as_slice(), [down, blur, focus, press]
         if matches!(down.kind, EventKind::KeyDown { repeat: true, .. })
@@ -686,7 +686,7 @@ fn automatic_order_edges_tab_and_nonpressable_destinations() -> TestResult {
     renderer.apply(&tree, &changes);
     renderer.pointer_focus(&tree, Some(id(65539)));
     renderer.focus_events();
-    assert!(renderer.key(&tree, "home", Modifiers::default(), true, false));
+    assert!(renderer.key(&mut tree, "home", Modifiers::default(), true, false));
     assert_eq!(renderer.focus.target, Some(id(65538)));
     assert_eq!(renderer.focus_events().len(), 3);
     Ok(())
@@ -695,7 +695,7 @@ fn automatic_order_edges_tab_and_nonpressable_destinations() -> TestResult {
 #[test]
 fn orientation_bubbles_to_outer_group_and_resolves_nested_entry() -> TestResult {
     use tansy_core::FocusGroupOrientation::{Horizontal, Vertical};
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(65536, configured(Vertical, false, true)),
         append(0, 65536),
         view(65537, configured(Horizontal, false, false)),
@@ -710,9 +710,9 @@ fn orientation_bubbles_to_outer_group_and_resolves_nested_entry() -> TestResult 
         append(65539, 65541),
     ])?;
     renderer.pointer_focus(&tree, Some(id(65538)));
-    assert!(renderer.key(&tree, "down", Modifiers::default(), true, false));
+    assert!(renderer.key(&mut tree, "down", Modifiers::default(), true, false));
     assert_eq!(renderer.focus.target, Some(id(65541)));
-    assert!(renderer.key(&tree, "up", Modifiers::default(), true, false));
+    assert!(renderer.key(&mut tree, "up", Modifiers::default(), true, false));
     assert_eq!(renderer.focus.target, Some(id(65538)));
     Ok(())
 }
@@ -729,7 +729,7 @@ fn editing_controls_keep_group_keys() -> TestResult {
             props.props.focusable = true;
             Kind::TextInput(Box::new(props))
         };
-        let (tree, mut renderer) = mounted(vec![
+        let (mut tree, mut renderer) = mounted(vec![
             view(65536, group()),
             append(0, 65536),
             Op::Create {
@@ -742,7 +742,7 @@ fn editing_controls_keep_group_keys() -> TestResult {
         ])?;
         renderer.pointer_focus(&tree, Some(id(65537)));
         for key in ["left", "right", "up", "down", "home", "end"] {
-            assert!(!renderer.key(&tree, key, Modifiers::default(), true, false));
+            assert!(!renderer.key(&mut tree, key, Modifiers::default(), true, false));
             assert_eq!(renderer.focus.target, Some(id(65537)));
         }
     }
@@ -765,7 +765,7 @@ fn thousand_member_endpoint_and_skip_walk_are_linear() -> TestResult {
             append(65536, value),
         ]);
     }
-    let (tree, mut renderer) = mounted(ops)?;
+    let (mut tree, mut renderer) = mounted(ops)?;
     renderer.pointer_focus(&tree, Some(id(65537)));
     for (key, expected) in [
         ("right", 66536),
@@ -774,7 +774,7 @@ fn thousand_member_endpoint_and_skip_walk_are_linear() -> TestResult {
         ("left", 65537),
     ] {
         let before = renderer.focus_visits();
-        assert!(renderer.key(&tree, key, Modifiers::default(), true, false));
+        assert!(renderer.key(&mut tree, key, Modifiers::default(), true, false));
         assert_eq!(renderer.focus.target, Some(id(expected)));
         assert!(renderer.focus_visits() - before <= 1002);
     }
@@ -876,7 +876,7 @@ fn menu_navigation_precedes_group_navigation_without_automatic_press() -> TestRe
 
 #[test]
 fn group_itself_empty_groups_hidden_members_and_scope_boundaries() -> TestResult {
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(65536, group()),
         append(0, 65536),
         view(
@@ -903,9 +903,9 @@ fn group_itself_empty_groups_hidden_members_and_scope_boundaries() -> TestResult
         append(65537, 65541),
     ])?;
     renderer.pointer_focus(&tree, Some(id(65537)));
-    assert!(renderer.key(&tree, "right", Modifiers::default(), true, false));
+    assert!(renderer.key(&mut tree, "right", Modifiers::default(), true, false));
     assert_eq!(renderer.focus.target, Some(id(65541)));
-    let (tree, mut renderer) = mounted(vec![
+    let (mut tree, mut renderer) = mounted(vec![
         view(65536, group()),
         append(0, 65536),
         view(
@@ -923,7 +923,7 @@ fn group_itself_empty_groups_hidden_members_and_scope_boundaries() -> TestResult
         view(65538, member()),
         append(65537, 65538),
     ])?;
-    assert!(!renderer.key(&tree, "right", Modifiers::default(), true, false));
+    assert!(!renderer.key(&mut tree, "right", Modifiers::default(), true, false));
     assert_eq!(renderer.focus.target, Some(id(65538)));
     Ok(())
 }

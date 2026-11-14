@@ -84,7 +84,7 @@ fn key(
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
             surface.renderer.key(
-                &surface.tree,
+                &mut surface.tree,
                 "tab",
                 tansy_core::Modifiers {
                     shift: reverse,

@@ -1089,7 +1089,7 @@ fn menu_initial_modality_navigation_and_activation_need_no_js() -> TestResult {
         tree.add_root(id(0))?;
         let mut renderer = Renderer::new(&tree, id(0));
         if keyboard {
-            renderer.key(&tree, "enter", Modifiers::default(), true, false);
+            renderer.key(&mut tree, "enter", Modifiers::default(), true, false);
         }
         let changes = tree.apply(Batch {
             version: tansy_core::PROTOCOL_VERSION,
@@ -1110,7 +1110,7 @@ fn menu_initial_modality_navigation_and_activation_need_no_js() -> TestResult {
             ("end", 70004),
             ("home", 70001),
         ] {
-            renderer.key(&tree, name, Modifiers::default(), true, true);
+            renderer.key(&mut tree, name, Modifiers::default(), true, true);
             assert_eq!(renderer.focus.target, Some(id(expected)), "{name}");
             assert!(renderer.focus.visible);
             assert_eq!(renderer.focus.reveal, Some(id(expected)));
@@ -1118,7 +1118,7 @@ fn menu_initial_modality_navigation_and_activation_need_no_js() -> TestResult {
         renderer.focus_events();
         for shift in [false, true] {
             renderer.key(
-                &tree,
+                &mut tree,
                 "tab",
                 Modifiers {
                     shift,
@@ -1144,14 +1144,14 @@ fn menu_initial_modality_navigation_and_activation_need_no_js() -> TestResult {
                 .any(|event| matches!(event.kind, EventKind::Focus | EventKind::Blur))
         );
         for name in ["left", "right"] {
-            renderer.key(&tree, name, Modifiers::default(), true, false);
+            renderer.key(&mut tree, name, Modifiers::default(), true, false);
             assert_eq!(renderer.focus.target, Some(id(70001)));
         }
         renderer.focus_events();
-        renderer.key(&tree, "enter", Modifiers::default(), true, false);
-        renderer.key(&tree, "enter", Modifiers::default(), true, true);
-        renderer.key(&tree, "space", Modifiers::default(), true, false);
-        renderer.key(&tree, "space", Modifiers::default(), false, false);
+        renderer.key(&mut tree, "enter", Modifiers::default(), true, false);
+        renderer.key(&mut tree, "enter", Modifiers::default(), true, true);
+        renderer.key(&mut tree, "space", Modifiers::default(), true, false);
+        renderer.key(&mut tree, "space", Modifiers::default(), false, false);
         assert_eq!(
             renderer
                 .focus_events()
@@ -1177,7 +1177,7 @@ fn menu_layer_arrows_and_empty_menu() -> TestResult {
             ops: navigation_ops(PopoverNavigation::Menu),
         })?;
         renderer.apply(&tree, &changes);
-        renderer.key(&tree, name, Modifiers::default(), true, false);
+        renderer.key(&mut tree, name, Modifiers::default(), true, false);
         assert_eq!(
             renderer.focus.target,
             Some(id(if name == "up" { 70004 } else { 70001 }))
@@ -1202,7 +1202,7 @@ fn menu_layer_arrows_and_empty_menu() -> TestResult {
     })?;
     renderer.apply(&tree, &changes);
     assert_eq!(renderer.focus.target, None);
-    renderer.key(&tree, "up", Modifiers::default(), true, false);
+    renderer.key(&mut tree, "up", Modifiers::default(), true, false);
     assert_eq!(renderer.focus.target, None);
     Ok(())
 }
@@ -1442,13 +1442,13 @@ fn type_ahead_fixture(
 fn menu_type_ahead_uses_fake_clock_wrap_and_native_focus_without_js() -> TestResult {
     use std::time::Duration;
     use tansy_core::Modifiers;
-    let (tree, mut renderer, app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+    let (mut tree, mut renderer, app) = type_ahead_fixture(PopoverNavigation::Menu)?;
     let plain = Modifiers::default();
-    renderer.key(&tree, "s", plain, true, false);
+    renderer.key(&mut tree, "s", plain, true, false);
     assert_eq!(renderer.focus.target, Some(id(70001)));
     app.background_executor
         .advance_clock(Duration::from_secs(1));
-    renderer.key(&tree, "a", plain, true, false);
+    renderer.key(&mut tree, "a", plain, true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70001)),
@@ -1458,13 +1458,13 @@ fn menu_type_ahead_uses_fake_clock_wrap_and_native_focus_without_js() -> TestRes
     assert!(renderer.focus.visible);
     app.background_executor
         .advance_clock(Duration::from_millis(1001));
-    renderer.key(&tree, "S", plain, true, true);
+    renderer.key(&mut tree, "S", plain, true, true);
     assert_eq!(
         renderer.focus.target,
         Some(id(70004)),
         "expiry restarts and wraps case-insensitively"
     );
-    renderer.key(&tree, "z", plain, true, false);
+    renderer.key(&mut tree, "z", plain, true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70004)),
@@ -1472,13 +1472,13 @@ fn menu_type_ahead_uses_fake_clock_wrap_and_native_focus_without_js() -> TestRes
     );
     app.background_executor
         .advance_clock(Duration::from_millis(1001));
-    renderer.key(&tree, "s", plain, true, false);
+    renderer.key(&mut tree, "s", plain, true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70001)),
         "search starts after current item"
     );
-    renderer.key(&tree, "e", plain, true, false);
+    renderer.key(&mut tree, "e", plain, true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70001)),
@@ -1491,11 +1491,11 @@ fn menu_type_ahead_uses_fake_clock_wrap_and_native_focus_without_js() -> TestRes
 fn menu_type_ahead_space_extends_or_activates_and_modifiers_do_not_extend() -> TestResult {
     use tansy_core::Modifiers;
     let plain = Modifiers::default();
-    let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
-    renderer.key(&tree, "home", plain, true, false);
+    let (mut tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+    renderer.key(&mut tree, "home", plain, true, false);
     renderer.focus_events();
-    renderer.key(&tree, "space", plain, true, false);
-    renderer.key(&tree, "space", plain, false, false);
+    renderer.key(&mut tree, "space", plain, true, false);
+    renderer.key(&mut tree, "space", plain, false, false);
     assert_eq!(
         renderer
             .focus_events()
@@ -1504,11 +1504,11 @@ fn menu_type_ahead_space_extends_or_activates_and_modifiers_do_not_extend() -> T
             .count(),
         1
     );
-    renderer.key(&tree, "s", plain, true, false);
+    renderer.key(&mut tree, "s", plain, true, false);
     for name in ["a", "v", "e", "space"] {
-        renderer.key(&tree, name, plain, true, false);
+        renderer.key(&mut tree, name, plain, true, false);
     }
-    renderer.key(&tree, "space", plain, false, false);
+    renderer.key(&mut tree, "space", plain, false, false);
     assert_eq!(renderer.focus.target, Some(id(70004)));
     assert!(renderer.focus.space.is_none());
     assert!(
@@ -1532,16 +1532,16 @@ fn menu_type_ahead_space_extends_or_activates_and_modifiers_do_not_extend() -> T
             ..plain
         },
     ] {
-        let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
-        renderer.key(&tree, "s", modifiers, true, false);
+        let (mut tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+        renderer.key(&mut tree, "s", modifiers, true, false);
         assert_eq!(renderer.focus.target, Some(id(70000)));
-        renderer.key(&tree, "s", plain, true, false);
-        renderer.key(&tree, "z", modifiers, true, false);
-        renderer.key(&tree, "a", plain, true, false);
+        renderer.key(&mut tree, "s", plain, true, false);
+        renderer.key(&mut tree, "z", modifiers, true, false);
+        renderer.key(&mut tree, "a", plain, true, false);
         assert_eq!(renderer.focus.target, Some(id(70001)));
     }
-    let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Tab)?;
-    renderer.key(&tree, "s", plain, true, false);
+    let (mut tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Tab)?;
+    renderer.key(&mut tree, "s", plain, true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70000)),
@@ -1555,15 +1555,15 @@ fn menu_type_ahead_space_activates_after_expiry_but_extends_at_boundary() -> Tes
     use std::time::Duration;
     use tansy_core::Modifiers;
     for (elapsed, activates, expected_prefix) in [(1001, true, ""), (1000, false, "s ")] {
-        let (tree, mut renderer, app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+        let (mut tree, mut renderer, app) = type_ahead_fixture(PopoverNavigation::Menu)?;
         let plain = Modifiers::default();
-        renderer.key(&tree, "s", plain, true, false);
+        renderer.key(&mut tree, "s", plain, true, false);
         let focused = renderer.focus.target;
         renderer.focus_events();
         app.background_executor
             .advance_clock(Duration::from_millis(elapsed));
-        renderer.key(&tree, "space", plain, true, false);
-        renderer.key(&tree, "space", plain, false, false);
+        renderer.key(&mut tree, "space", plain, true, false);
+        renderer.key(&mut tree, "space", plain, false, false);
         assert_eq!(renderer.focus.target, focused);
         assert_eq!(
             renderer
@@ -1626,11 +1626,11 @@ fn menu_type_ahead_uses_declared_label_before_bounded_subtree_text() -> TestResu
         ],
     })?;
     renderer.apply(&tree, &changes);
-    renderer.key(&tree, "Ü", Modifiers::default(), true, false);
+    renderer.key(&mut tree, "Ü", Modifiers::default(), true, false);
     assert_eq!(renderer.focus.target, Some(id(70004)));
     app.background_executor
         .advance_clock(std::time::Duration::from_millis(1001));
-    renderer.key(&tree, "w", Modifiers::default(), true, false);
+    renderer.key(&mut tree, "w", Modifiers::default(), true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70004)),
@@ -1659,7 +1659,7 @@ fn menu_type_ahead_prefix_is_bounded_and_recovers_after_expiry() {
 fn menu_type_ahead_buffer_survives_commit_but_not_popover_removal() -> TestResult {
     let (mut tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
     let plain = tansy_core::Modifiers::default();
-    renderer.key(&tree, "s", plain, true, false);
+    renderer.key(&mut tree, "s", plain, true, false);
     let changes = tree.apply(Batch {
         version: tansy_core::PROTOCOL_VERSION,
         ops: vec![Op::Patch {
@@ -1677,7 +1677,7 @@ fn menu_type_ahead_buffer_survives_commit_but_not_popover_removal() -> TestResul
         }],
     })?;
     renderer.apply(&tree, &changes);
-    renderer.key(&tree, "a", plain, true, false);
+    renderer.key(&mut tree, "a", plain, true, false);
     assert_eq!(renderer.focus.target, Some(id(70001)));
     let changes = tree.apply(Batch {
         version: tansy_core::PROTOCOL_VERSION,
@@ -1692,7 +1692,7 @@ fn menu_type_ahead_buffer_survives_commit_but_not_popover_removal() -> TestResul
         ops: vec![append(0, 70000)],
     })?;
     renderer.apply(&tree, &changes);
-    renderer.key(&tree, "s", plain, true, false);
+    renderer.key(&mut tree, "s", plain, true, false);
     assert_eq!(
         renderer.focus.target,
         Some(id(70004)),
@@ -1733,7 +1733,7 @@ fn menu_navigation_without_items_preserves_layer_focus() -> TestResult {
             "pointer open focuses the layer"
         );
         renderer.focus_events();
-        renderer.key(&tree, name, Modifiers::default(), true, false);
+        renderer.key(&mut tree, name, Modifiers::default(), true, false);
         let events = renderer.focus_events();
         assert_eq!(
             renderer.focus.target,
@@ -1779,11 +1779,11 @@ fn menu_same_position_pointer_move_preserves_keyboard_focus() -> TestResult {
 #[test]
 fn menu_longer_type_ahead_prefix_preserves_matching_focus() -> TestResult {
     use tansy_core::Modifiers;
-    let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+    let (mut tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
     let plain = Modifiers::default();
     let mut seen = Vec::new();
     for key in ["s", "a", "v", "e"] {
-        renderer.key(&tree, key, plain, true, false);
+        renderer.key(&mut tree, key, plain, true, false);
         seen.push(renderer.focus.target);
     }
     // Extending a matching prefix keeps Save selected.
@@ -1851,9 +1851,15 @@ fn menu_anchor_inside_closed_modal_is_invalid() -> TestResult {
 
 #[test]
 fn menu_repeated_single_character_cycles_matching_items() -> TestResult {
-    let (tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
+    let (mut tree, mut renderer, _app) = type_ahead_fixture(PopoverNavigation::Menu)?;
     for expected in [70001, 70004, 70001] {
-        renderer.key(&tree, "s", tansy_core::Modifiers::default(), true, false);
+        renderer.key(
+            &mut tree,
+            "s",
+            tansy_core::Modifiers::default(),
+            true,
+            false,
+        );
         assert_eq!(renderer.focus.target, Some(id(expected)));
     }
     Ok(())

@@ -216,6 +216,7 @@ impl Element for SurfaceElement {
                         let repaint = if external {
                             // A file drag over the window ends any reorder gesture.
                             renderer.cancel_reorder();
+                            renderer.cancel_selection_press();
                             // The packager's policy lives with the other host grants.
                             renderer.file_drag_moved(
                                 tree,
@@ -244,6 +245,12 @@ impl Element for SurfaceElement {
                             event.position,
                             event.pressed_button == Some(MouseButton::Left),
                         );
+                        if matches!(
+                            renderer.reorder.as_deref(),
+                            Some(super::drag::ReorderSession::Dragging { .. })
+                        ) {
+                            renderer.cancel_selection_press();
+                        }
                     } else if event.pressed_button == Some(MouseButton::Left) {
                         if renderer.drag_input(tree, event.position, window.text_system()) {
                             repaint = true;
@@ -327,6 +334,7 @@ impl Element for SurfaceElement {
                             surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
                         }
                         if surface.renderer.consume_popover_press(event.position) {
+                            surface.renderer.cancel_selection_press();
                             if event.button == MouseButton::Left && !event.modifiers.control {
                                 surface.renderer.clear_text_selection();
                             }
@@ -338,10 +346,12 @@ impl Element for SurfaceElement {
                             || (event.button == MouseButton::Left && event.modifiers.control)
                         {
                             let Surface { tree, renderer, .. } = surface;
+                            renderer.cancel_selection_press();
                             renderer.context_press(tree, event.position);
                             return (surface.renderer.focus_events(), surface.event.clone());
                         }
                         if event.button != MouseButton::Left {
+                            surface.renderer.cancel_selection_press();
                             return (Vec::new(), surface.event.clone());
                         }
                         // A press anywhere ends a composition before it moves focus or
@@ -369,6 +379,12 @@ impl Element for SurfaceElement {
                         );
                         // After focus moved, so `slide_start` follows the focus events.
                         renderer.press_slider(tree, event.position);
+                        renderer.press_list_selection(
+                            tree,
+                            event.position,
+                            event.modifiers,
+                            event.click_count,
+                        );
                         // Last, so an input, slider or text selection keeps its drag.
                         renderer.arm_reorder(tree, event.position);
                         cx.notify();
@@ -401,6 +417,11 @@ impl Element for SurfaceElement {
                     surface
                         .renderer
                         .reorder_released(&surface.tree, event.position, primary);
+                surface.renderer.release_list_selection(
+                    &mut surface.tree,
+                    event.position,
+                    primary && !dropped,
+                );
                 let (press, repaint) = surface.release(event.position, primary);
                 if repaint || dropped {
                     cx.notify();

@@ -140,7 +140,7 @@ fn open(ops: Vec<Op>, keyboard: bool) -> Result<(Tree, Renderer), Box<dyn std::e
     tree.add_root(id(0))?;
     let mut renderer = Renderer::new(&tree, id(0));
     if keyboard {
-        renderer.key(&tree, "enter", Modifiers::default(), true, false);
+        renderer.key(&mut tree, "enter", Modifiers::default(), true, false);
     }
     assert_eq!(renderer.focus.last_input == LastInput::Keyboard, keyboard);
     let changes = tree.apply(Batch {
@@ -189,7 +189,7 @@ fn decoy_ops(navigation: PopoverNavigation, initial_focus: PopoverInitialFocus) 
 #[test]
 fn both_open_modalities_focus_the_first_eligible_checked_item() -> TestResult {
     for keyboard in [false, true] {
-        let (tree, mut renderer) = open(
+        let (mut tree, mut renderer) = open(
             decoy_ops(PopoverNavigation::Menu, PopoverInitialFocus::Checked),
             keyboard,
         )?;
@@ -208,7 +208,7 @@ fn both_open_modalities_focus_the_first_eligible_checked_item() -> TestResult {
         assert_eq!(focused.len(), 1);
         assert_eq!(focused.first().map(|event| event.node), Some(id(70006)));
         for (name, expected) in [("down", 70007), ("down", 70008), ("down", 70001)] {
-            renderer.key(&tree, name, Modifiers::default(), true, false);
+            renderer.key(&mut tree, name, Modifiers::default(), true, false);
             assert_eq!(renderer.focus.target, Some(id(expected)), "{name}");
             assert!(renderer.focus.visible);
         }
@@ -222,7 +222,7 @@ fn down_from_a_checked_last_item_wraps_to_the_first() -> TestResult {
     last.role = None;
     let items = [Item::plain(70001), Item::plain(70002), last];
     for keyboard in [false, true] {
-        let (tree, mut renderer) = open(
+        let (mut tree, mut renderer) = open(
             menu_ops(
                 PopoverNavigation::Menu,
                 PopoverInitialFocus::Checked,
@@ -232,7 +232,7 @@ fn down_from_a_checked_last_item_wraps_to_the_first() -> TestResult {
         )?;
         assert_eq!(renderer.focus.target, Some(id(70003)));
         assert_eq!(renderer.focus.visible, keyboard);
-        renderer.key(&tree, "down", Modifiers::default(), true, false);
+        renderer.key(&mut tree, "down", Modifiers::default(), true, false);
         assert_eq!(renderer.focus.target, Some(id(70001)));
         assert!(renderer.focus.visible);
     }
@@ -269,13 +269,13 @@ fn without_an_eligible_checked_item_the_first_rules_apply() -> TestResult {
 #[test]
 fn tab_navigation_ignores_initial_focus_checked() -> TestResult {
     for keyboard in [false, true] {
-        let (tree, mut renderer) = open(
+        let (mut tree, mut renderer) = open(
             decoy_ops(PopoverNavigation::Tab, PopoverInitialFocus::Checked),
             keyboard,
         )?;
         // Modal initial focus: the layer itself is first in pre-order.
         assert_eq!(renderer.focus.target, Some(id(LAYER)));
-        renderer.key(&tree, "down", Modifiers::default(), true, false);
+        renderer.key(&mut tree, "down", Modifiers::default(), true, false);
         assert_eq!(renderer.focus.target, Some(id(LAYER)));
     }
     Ok(())

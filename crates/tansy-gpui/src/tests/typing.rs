@@ -848,7 +848,7 @@ fn a_never_recorded_input_without_a_known_content_box_returns_none() -> TestResu
         // Rebuild renderer storage without painting, then focus through the native key path.
         surface.renderer = crate::retained::Renderer::new(&surface.tree, id(0));
         surface.renderer.key(
-            &surface.tree,
+            &mut surface.tree,
             "tab",
             tansy_core::Modifiers::default(),
             true,

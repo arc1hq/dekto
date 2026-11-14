@@ -4665,6 +4665,72 @@ impl Renderer {
         }
     }
 
+    /// Reveals the cursor by retained row geometry, including unmounted placeholders.
+    pub(super) fn reveal_selection_cursor(&mut self, tree: &Tree, list: NodeId, row: LogicalRow) {
+        let Some(slot) = self.nodes.slot(list) else {
+            return;
+        };
+        let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+        if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
+            return;
+        }
+        let (start, extent) = if let Some(logical) = self.windowed_lists.get(&list) {
+            (
+                row_start(&logical.rows, row, geometry),
+                row_extent(&logical.rows, row, geometry),
+            )
+        } else {
+            let index = self
+                .list_indices
+                .get(&list)
+                .unwrap_or_else(|| unreachable!("laid-out list index"));
+            let node = index
+                .logical_node(row)
+                .unwrap_or_else(|| unreachable!("bounded selection row"));
+            (
+                row_start(index, node, geometry),
+                row_extent(index, node, geometry),
+            )
+        };
+        let current = main_axis(self.list_offset(list), geometry.axis);
+        let desired =
+            match self.sticky_reveal(tree, list, geometry, row, start, start + extent, current) {
+                ListReveal::Offset(desired) => desired,
+                ListReveal::Pinned { .. } => current,
+            };
+        self.nodes
+            .get_mut(slot)
+            .scroll
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("lists scroll"))
+            .consume(&mut along(geometry.axis, current - desired));
+        self.focus.reveal = Some(list);
+        self.a11y_dirty = true;
+    }
+
+    /// Scroll-only list navigation leaves selection, anchor and cursor unchanged.
+    pub(super) fn scroll_selection_list(&mut self, tree: &Tree, list: NodeId, name: &str) {
+        let Some(slot) = self.nodes.slot(list) else {
+            return;
+        };
+        let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+        let current = main_axis(self.list_offset(list), geometry.axis);
+        let desired = match name {
+            "home" => 0.0,
+            "end" => geometry.length,
+            "pageup" => current - f64::from(geometry.viewport),
+            "pagedown" => current + f64::from(geometry.viewport),
+            _ => return,
+        };
+        self.nodes
+            .get_mut(slot)
+            .scroll
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("lists scroll"))
+            .consume(&mut along(geometry.axis, current - desired));
+        self.a11y_dirty = true;
+    }
+
     /// Reveals a still-unmounted logical row. Delayed requests cannot address a row
     /// that has since mounted, collapsed, disappeared or become inaccessible.
     pub(super) fn reveal_placeholder(

@@ -1941,6 +1941,66 @@ impl LogicalRows {
         })
     }
 
+    /// Applies validated splices by rewriting only their intersected chunks and
+    /// immediate neighbours. Work is proportional to removed chunks plus splices,
+    /// with the chunk store's amortized insertion cost; untouched chunks stay put.
+    pub(super) fn splice_local(&mut self, splices: &[Splice]) -> Result<(), LogicalRowsError> {
+        self.validate(splices)?;
+        for splice in splices {
+            if self.count() == 0 {
+                self.store = ChunkStore::new(vec![Chunk::Uniform {
+                    count: splice.insert,
+                }]);
+                continue;
+            }
+            let first = self.locate(LogicalRow(splice.at.min(self.count() - 1)));
+            let last = self.locate(LogicalRow(
+                (splice.at + splice.remove).min(self.count() - 1),
+            ));
+            let mut positions = Vec::new();
+            if let Some(previous) = self
+                .store
+                .neighbor(first.position, false, |summary| summary.rows > 0)
+            {
+                positions.push(previous);
+            }
+            let mut position = first.position;
+            positions.push(position);
+            while position != last.position {
+                position = self
+                    .store
+                    .neighbor(position, true, |summary| summary.rows > 0)
+                    .unwrap_or_else(|| unreachable!("bounded splice endpoints"));
+                positions.push(position);
+            }
+            if let Some(next) = self
+                .store
+                .neighbor(last.position, true, |summary| summary.rows > 0)
+            {
+                positions.push(next);
+            }
+            let start = self.store.rows_before(
+                *positions
+                    .first()
+                    .unwrap_or_else(|| unreachable!("splice names a chunk")),
+            );
+            self.store.rewrite(&positions, |chunks| {
+                let mut source = ChunkSource::new(chunks);
+                let mut builder = ChunkBuilder::with_capacity(positions.len() + 2);
+                source.take(splice.at - start, |chunk| builder.push(chunk));
+                source.take(splice.remove, drop);
+                builder.push(Chunk::Uniform {
+                    count: splice.insert,
+                });
+                for chunk in source.rest() {
+                    builder.push(chunk);
+                }
+                builder.chunks
+            });
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, edits: &[OldSplice]) {
         if edits.is_empty() {
             return;

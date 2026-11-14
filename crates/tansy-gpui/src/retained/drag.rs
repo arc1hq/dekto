@@ -267,7 +267,7 @@ impl Renderer {
         if self.input_drag.is_some() || self.slider_drag.is_some() {
             return;
         }
-        let Some((list, row)) = self.reorder_press_target(tree, position) else {
+        let Some((list, Some(row))) = self.list_press_target(tree, position, false) else {
             return;
         };
         let source = ReorderSource {
@@ -281,56 +281,6 @@ impl Renderer {
                 origin: position,
             }));
         }
-    }
-
-    /// The list and direct row a press at `position` lands in: the nearest list around
-    /// the topmost region under the pointer, or, when no region of a row lies there
-    /// (rows without pointer interest), the innermost scroll container under it if
-    /// that is a list and the region, if any, encloses it. Regions honour occluders,
-    /// so a modal or popover above the list hides it. Text inputs, sliders and
-    /// selectable text keep their own drags. O(depth) plus one O(log n) row lookup.
-    fn reorder_press_target(
-        &mut self,
-        tree: &Tree,
-        position: Point<Pixels>,
-    ) -> Option<(NodeId, NodeId)> {
-        use tansy_core::{Kind, NodeKind};
-        let hit = self.hits.hover_target(position);
-        let mut child: Option<NodeId> = None;
-        let mut cursor = hit.and_then(|id| tree.get(id));
-        while let Some(node) = cursor {
-            match node.kind() {
-                NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_)) => return None,
-                NodeKind::Element(Kind::Text(_))
-                    if props(node).is_some_and(|props| props.selectable) =>
-                {
-                    return None;
-                }
-                _ => {}
-            }
-            if self.lists.contains(&node.id()) {
-                let row = match child {
-                    Some(row) => row,
-                    None => self.list_row_at(tree, node.id(), position)?,
-                };
-                return Some((node.id(), row));
-            }
-            child = Some(node.id());
-            cursor = node.parent();
-        }
-        let ticket = self.hits.scroll_chain(position).into_iter().next()?;
-        let list = self.nodes.get(self.nodes.redeem(ticket)?).id;
-        if !self.lists.contains(&list) {
-            return None;
-        }
-        // A region that does not enclose the list lies above it, as a floating button.
-        if let Some(hit) = hit
-            && !std::iter::successors(tree.get(list), |node| node.parent())
-                .any(|node| node.id() == hit)
-        {
-            return None;
-        }
-        Some((list, self.list_row_at(tree, list, position)?))
     }
 
     /// The source's logical index while the gesture may go on, else `None`.

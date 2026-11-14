@@ -36,6 +36,7 @@ mod list_anchor;
 mod list_binding;
 mod list_index;
 mod list_logical;
+mod list_selection;
 // SEC-4 exposes queries for the subsequent sticky realization stage (S5).
 #[allow(dead_code)]
 mod list_sticky;
@@ -381,6 +382,7 @@ pub(crate) struct Renderer {
     file_drag: Option<drag::FileDrag>,
     /// The reorder press or drag in a list, while one is.
     reorder: Option<Box<drag::ReorderSession>>,
+    pointer_selection: Option<Box<list_selection::PointerSelection>>,
     tooltip_clock: Option<gpui::BackgroundExecutor>,
     counters: Counters,
     focus: focus::Focus,
@@ -463,6 +465,7 @@ impl Renderer {
             },
             file_drag: None,
             reorder: None,
+            pointer_selection: None,
             tooltip_clock: None,
             counters: Counters::default(),
             focus: focus::Focus::default(),
@@ -728,6 +731,7 @@ impl Renderer {
             .iter()
             .map(|change| (change, live(tree, change.id)))
             .collect();
+        self.refresh_selectable_lists(tree, changes);
         self.prepare_layers(tree, changes, &mut pending);
         self.retire_resources(&changes.destroyed);
         self.refresh_animations(&live_changes);

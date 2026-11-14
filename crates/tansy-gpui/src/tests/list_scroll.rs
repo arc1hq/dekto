@@ -476,7 +476,7 @@ fn commit_then(
 
 fn tab(surface: &mut Surface) {
     surface.renderer.key(
-        &surface.tree,
+        &mut surface.tree,
         "tab",
         tansy_core::Modifiers::default(),
         true,

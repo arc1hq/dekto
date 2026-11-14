@@ -1,0 +1,980 @@
+//! Native pointer and keyboard policy; snapshots never wait for a JavaScript response.
+use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
+use super::{Renderer, props};
+use gpui::{Pixels, Point};
+use std::collections::{BTreeMap, BTreeSet};
+use tansy_core::{
+    AccessibilityRole, ChangeSet, Event, EventKind, ListConfig, NodeId, NodeRef, RowAction,
+    SelectionMode, SelectionRange, Tree,
+};
+
+#[derive(Default)]
+/// Out-of-line enabled-list registry and bounded state of the current pointer gesture.
+pub(super) struct PointerSelection {
+    lists: BTreeSet<NodeId>,
+    items: BTreeMap<NodeId, LogicalRows>,
+    deferred: Option<Deferred>,
+    extension: Option<Extension>,
+}
+
+#[derive(Clone, Copy)]
+struct RowPress {
+    list: NodeId,
+    row: NodeId,
+    index: u32,
+    policy: tansy_core::SelectionConfig,
+}
+
+struct Deferred {
+    list: NodeId,
+    row: NodeId,
+    revision: u64,
+    rows_revision: u64,
+}
+
+struct Extension {
+    list: NodeId,
+    revision: u64,
+    rows_revision: u64,
+    base: Vec<SelectionRange>,
+}
+
+/// Whether a declared semantic control owns presses instead of its enclosing row.
+pub(super) fn control(node: NodeRef<'_>) -> bool {
+    props(node).is_some_and(|props| {
+        matches!(
+            props.accessibility.as_deref().and_then(|value| value.role),
+            Some(
+                AccessibilityRole::Button
+                    | AccessibilityRole::Link
+                    | AccessibilityRole::CheckBox
+                    | AccessibilityRole::Switch
+                    | AccessibilityRole::Radio
+                    | AccessibilityRole::Tab
+                    | AccessibilityRole::ComboBox
+                    | AccessibilityRole::MenuItem
+                    | AccessibilityRole::MenuItemCheckBox
+                    | AccessibilityRole::MenuItemRadio
+            )
+        )
+    })
+}
+
+fn selection_node(tree: &Tree, id: NodeId) -> Option<NodeRef<'_>> {
+    #[cfg(test)]
+    TREE_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+    tree.get(id)
+}
+
+fn config(tree: &Tree, list: NodeId) -> Option<&ListConfig> {
+    props(selection_node(tree, list)?)?.list.as_deref()
+}
+
+impl Renderer {
+    /// Maintains enabled lists; only relevant invalidations allocate index work.
+    pub(super) fn refresh_selectable_lists(&mut self, tree: &Tree, changes: &ChangeSet) {
+        let mut rebuild = self.register_selectable_lists(tree, changes);
+        let Some(state) = self.pointer_selection.as_mut() else {
+            self.focus.selectable_list = false;
+            return;
+        };
+        for id in &changes.destroyed {
+            state.lists.remove(id);
+            state.items.remove(id);
+        }
+        self.focus.selectable_list = self
+            .focus
+            .target
+            .is_some_and(|id| state.lists.contains(&id));
+        if state.lists.is_empty() {
+            self.pointer_selection = None;
+            return;
+        }
+        let mut edited = BTreeMap::<NodeId, Vec<NodeId>>::new();
+        for change in &changes.live {
+            if (change.list_rows || change.children) && state.lists.contains(&change.id) {
+                note_candidate();
+                edited.entry(change.id).or_default();
+                // A windowed mount answer can rebind unchanged identities without a
+                // splice or a hidden invalidation; its mounted-only visibility must reset.
+                if config(tree, change.id).is_some_and(|config| config.windowed)
+                    || (change.children
+                        && !changes
+                            .list_splices
+                            .iter()
+                            .any(|(id, splices)| *id == change.id && !splices.is_empty()))
+                {
+                    note_candidate();
+                    rebuild.insert(change.id);
+                }
+            }
+            // Inserted/moved rows are read from splice ranges below; only an
+            // existing row's visibility patch needs a parent lookup here.
+            if change.hidden
+                && !change.created
+                && let Some(node) = selection_node(tree, change.id)
+                && let Some(parent) = node.parent()
+                && state.lists.contains(&parent.id())
+            {
+                note_candidate();
+                edited.entry(parent.id()).or_default().push(change.id);
+            }
+        }
+        if rebuild.is_empty() && edited.is_empty() {
+            return;
+        }
+        for (list, rows) in edited {
+            if rebuild.contains(&list) {
+                continue;
+            }
+            let splices: Vec<_> = changes
+                .list_splices
+                .iter()
+                .find(|(id, _)| *id == list)
+                .into_iter()
+                .flat_map(|(_, splices)| splices.iter())
+                .map(|splice| Splice {
+                    at: splice.at,
+                    remove: splice.remove,
+                    insert: splice.insert,
+                })
+                .collect();
+            // Metadata describes final coordinates, whereas splices renumber old
+            // exclusions. A stationary metadata declaration requires a fresh union.
+            if !splices.is_empty()
+                && config(tree, list)
+                    .is_some_and(|config| !config.row_metadata.entries().is_empty())
+            {
+                rebuild.insert(list);
+                continue;
+            }
+            let items = state
+                .items
+                .get_mut(&list)
+                .unwrap_or_else(|| unreachable!("registered lists own item ranks"));
+            let old = self
+                .list_indices
+                .get(&list)
+                .unwrap_or_else(|| unreachable!("existing list has mounted index"));
+            if !removed_rows_match(tree, list, old, items, changes, &splices)
+                || !edit_selection_index(
+                    items,
+                    tree,
+                    list,
+                    rows,
+                    &splices,
+                    old,
+                    self.windowed_lists.contains_key(&list),
+                )
+            {
+                rebuild.insert(list);
+            }
+        }
+        for list in rebuild {
+            note_index_work();
+            state.items.insert(list, selection_index(tree, list));
+        }
+    }
+
+    fn register_selectable_lists(&mut self, tree: &Tree, changes: &ChangeSet) -> BTreeSet<NodeId> {
+        let mut rebuild = BTreeSet::new();
+        for change in &changes.live {
+            // Core marks row-space initialization as `list`, including creations
+            // that declare selection. Plain creations need no identity lookup.
+            if !change.list {
+                continue;
+            }
+            if config(tree, change.id).is_some_and(|config| config.selection.is_some()) {
+                self.pointer_selection
+                    .get_or_insert_default()
+                    .lists
+                    .insert(change.id);
+                note_candidate();
+                rebuild.insert(change.id);
+            } else if change.list
+                && let Some(state) = self.pointer_selection.as_mut()
+            {
+                state.lists.remove(&change.id);
+                state.items.remove(&change.id);
+            }
+        }
+        rebuild
+    }
+
+    /// Handles list-owned keys out of line; descendants retain their own keys.
+    #[inline(never)]
+    pub(super) fn key_list_selection(
+        &mut self,
+        tree: &mut Tree,
+        name: &str,
+        modifiers: tansy_core::Modifiers,
+    ) -> bool {
+        if self.focus.inactive
+            || self.menu_scope().is_some()
+            || modifiers.alt
+            || modifiers.control
+            || modifiers.function
+        {
+            return false;
+        }
+        let Some(list) = self.focus.target else {
+            return false;
+        };
+        let Some(config) = config(tree, list) else {
+            return false;
+        };
+        let Some(policy) = config.selection else {
+            return false;
+        };
+        if modifiers.platform {
+            if name != "a" || modifiers.shift || policy.mode != SelectionMode::Multiple {
+                return false;
+            }
+            self.select_all_rows(tree, list);
+            return true;
+        }
+        if matches!(name, "home" | "end" | "pageup" | "pagedown") {
+            self.focus.cancel_reveal();
+            self.scroll_selection_list(tree, list, name);
+            return true;
+        }
+        let after = match (config.axis, name) {
+            (tansy_core::ListAxis::Vertical, "down")
+            | (tansy_core::ListAxis::Horizontal, "right") => true,
+            (tansy_core::ListAxis::Vertical, "up") | (tansy_core::ListAxis::Horizontal, "left") => {
+                false
+            }
+            _ => return false,
+        };
+        let selection = tree
+            .list_selection(list)
+            .unwrap_or_else(|| unreachable!("selectable list"));
+        let items = self
+            .pointer_selection
+            .as_ref()
+            .and_then(|state| state.items.get(&list))
+            .unwrap_or_else(|| unreachable!("enabled lists retain their item index"));
+        let Some(index) = cursor_neighbor(items, selection.cursor(), after) else {
+            return true;
+        };
+        let anchor = selection.anchor().filter(|anchor| {
+            items
+                .row_info(LogicalRow(*anchor))
+                .is_ok_and(|info| info.visible)
+        });
+        let extending =
+            modifiers.shift && policy.mode == SelectionMode::Multiple && anchor.is_some();
+        let rows_revision = tree
+            .list_rows(list)
+            .map_or(0, tansy_core::ListRowsState::revision);
+        let revision = selection.revision();
+        let base = if extending {
+            self.extension_base(list, revision, rows_revision, selection.ranges())
+        } else {
+            Vec::new()
+        };
+        let anchor = if extending {
+            anchor.unwrap_or(index)
+        } else {
+            index
+        };
+        let ranges = union(
+            &base,
+            SelectionRange {
+                start: anchor.min(index),
+                count: anchor.abs_diff(index) + 1,
+            },
+        );
+        self.cancel_selection_press();
+        self.replace_selection(tree, list, ranges, Some(anchor), Some(index));
+        if let Some(state) = self.pointer_selection.as_mut() {
+            state.extension = extending.then(|| Extension {
+                list,
+                rows_revision,
+                base,
+                revision: tree
+                    .list_selection(list)
+                    .map_or(revision, tansy_core::ListSelection::revision),
+            });
+        }
+        self.focus.cancel_reveal();
+        self.reveal_selection_cursor(tree, list, LogicalRow(index));
+        true
+    }
+
+    fn select_all_rows(&mut self, tree: &mut Tree, list: NodeId) {
+        let count = tree
+            .list_rows(list)
+            .map_or(0, tansy_core::ListRowsState::count);
+        let ranges = if count == 0 {
+            Vec::new()
+        } else {
+            vec![SelectionRange { start: 0, count }]
+        };
+        let selection = tree
+            .list_selection(list)
+            .unwrap_or_else(|| unreachable!("selectable list"));
+        let anchor = selection.anchor();
+        let cursor = selection.cursor();
+        self.cancel_selection_press();
+        if let Some(state) = self.pointer_selection.as_mut() {
+            state.extension = None;
+        }
+        self.replace_selection(tree, list, ranges, anchor, cursor);
+    }
+
+    /// Queues final core snapshots before the batch derives focus events.
+    pub(crate) fn post_selection_events(&mut self, changes: &ChangeSet) {
+        for event in &changes.selection_events {
+            self.focus.post(event.clone());
+        }
+    }
+
+    /// Discards a deferred collapse without changing the retained selection.
+    pub(super) fn cancel_selection_press(&mut self) {
+        if let Some(state) = self.pointer_selection.as_mut() {
+            state.deferred = None;
+        }
+    }
+
+    /// Applies primary-press selection policy when this renderer has selectable lists.
+    pub(super) fn press_list_selection(
+        &mut self,
+        tree: &mut Tree,
+        position: Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        clicks: usize,
+    ) {
+        if self.pointer_selection.is_some() {
+            self.select_pointer(tree, position, modifiers, clicks);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn select_pointer(
+        &mut self,
+        tree: &mut Tree,
+        position: Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        clicks: usize,
+    ) {
+        self.cancel_selection_press();
+        if modifiers.control || self.focus.inactive {
+            return;
+        }
+        let Some((list, row)) = self.list_press_target(tree, position, true) else {
+            return;
+        };
+        let Some(policy) = config(tree, list).and_then(|config| config.selection) else {
+            return;
+        };
+        if self.focus.target.is_none() && self.in_focus_scope(tree, list) {
+            self.pointer_focus(tree, Some(list));
+        }
+        let Some(row) = row else {
+            if policy.allow_empty {
+                self.replace_selection(tree, list, Vec::new(), None, None);
+            }
+            if let Some(state) = self.pointer_selection.as_mut() {
+                state.extension = None;
+            }
+            return;
+        };
+        let Some(index) = self.selection_item(tree, list, row) else {
+            return;
+        };
+        self.select_item(
+            tree,
+            RowPress {
+                list,
+                row,
+                index,
+                policy,
+            },
+            modifiers,
+            clicks,
+        );
+    }
+
+    fn select_item(
+        &mut self,
+        tree: &mut Tree,
+        press: RowPress,
+        modifiers: gpui::Modifiers,
+        clicks: usize,
+    ) {
+        let RowPress {
+            list,
+            row,
+            index,
+            policy,
+        } = press;
+        let Some(selection) = tree.list_selection(list) else {
+            unreachable!("selectable lists own selection state");
+        };
+        let revision = selection.revision();
+        let Some(rows_revision) = tree
+            .list_rows(list)
+            .map(tansy_core::ListRowsState::revision)
+        else {
+            return;
+        };
+        let multiple = policy.mode == SelectionMode::Multiple;
+        let anchor = selection.anchor().filter(|index| {
+            self.selected_item_count(
+                tree,
+                list,
+                &[SelectionRange {
+                    start: *index,
+                    count: 1,
+                }],
+            ) > 0
+        });
+        let extending = multiple && modifiers.shift && anchor.is_some();
+        let base = if extending {
+            self.extension_base(list, revision, rows_revision, selection.ranges())
+        } else {
+            if let Some(state) = self.pointer_selection.as_mut() {
+                state.extension = None;
+            }
+            selection.ranges().to_vec()
+        };
+        if !modifiers.platform
+            && !modifiers.shift
+            && clicks < 2
+            && selection.contains(index)
+            && self.selected_item_count(tree, list, selection.ranges()) > 1
+        {
+            if let Some(state) = self.pointer_selection.as_mut() {
+                state.deferred = Some(Deferred {
+                    list,
+                    row,
+                    revision,
+                    rows_revision,
+                });
+            }
+            return;
+        }
+        let (ranges, new_anchor) = if extending {
+            let anchor = anchor.unwrap_or(index);
+            (
+                union(
+                    &base,
+                    SelectionRange {
+                        start: anchor.min(index),
+                        count: anchor.abs_diff(index) + 1,
+                    },
+                ),
+                anchor,
+            )
+        } else if multiple && modifiers.platform {
+            (toggle(&base, index), index)
+        } else {
+            (
+                vec![SelectionRange {
+                    start: index,
+                    count: 1,
+                }],
+                index,
+            )
+        };
+        if policy.allow_empty || self.selected_item_count(tree, list, &ranges) > 0 {
+            self.replace_selection(tree, list, ranges, Some(new_anchor), Some(index));
+        }
+        if extending && let Some(state) = self.pointer_selection.as_mut() {
+            state.extension = Some(Extension {
+                list,
+                revision: tree
+                    .list_selection(list)
+                    .map_or(revision, tansy_core::ListSelection::revision),
+                rows_revision,
+                base,
+            });
+        }
+        if clicks == 2 {
+            self.focus.post(Event {
+                node: list,
+                kind: EventKind::RowAction(RowAction { row, index }),
+            });
+        }
+    }
+
+    fn visible_before(&self, list: NodeId, row: u32) -> u64 {
+        if let Some(state) = self.windowed_lists.get(&list) {
+            return u64::from(if row == state.rows.count() {
+                state.rows.visible_count()
+            } else {
+                state
+                    .rows
+                    .rank(super::list_logical::LogicalRow(row))
+                    .unwrap_or_else(|_| {
+                        unreachable!("selection endpoints are within the logical row space")
+                    })
+            });
+        }
+        let index = self
+            .list_indices
+            .get(&list)
+            .unwrap_or_else(|| unreachable!("a hit row owns a retained index"));
+        index.prefix(row as usize) as u64
+    }
+
+    fn selected_item_count(&self, tree: &Tree, list: NodeId, ranges: &[SelectionRange]) -> u64 {
+        let entries = config(tree, list)
+            .unwrap_or_else(|| unreachable!("a hit list owns its configuration"))
+            .row_metadata
+            .entries();
+        ranges
+            .iter()
+            .map(|range| {
+                let end = range.start + range.count;
+                let mut count =
+                    self.visible_before(list, end) - self.visible_before(list, range.start);
+                let first = entries.partition_point(|entry| entry.index() < range.start);
+                for entry in entries
+                    .iter()
+                    .skip(first)
+                    .take_while(|entry| entry.index() < end)
+                {
+                    if entry.kind() != tansy_core::ListRowKind::Item {
+                        count -= self.visible_before(list, entry.index() + 1)
+                            - self.visible_before(list, entry.index());
+                    }
+                }
+                count
+            })
+            .sum()
+    }
+
+    fn extension_base(
+        &self,
+        list: NodeId,
+        revision: u64,
+        rows_revision: u64,
+        fallback: &[SelectionRange],
+    ) -> Vec<SelectionRange> {
+        self.pointer_selection
+            .as_ref()
+            .and_then(|state| state.extension.as_ref())
+            .filter(|extension| {
+                extension.list == list
+                    && extension.revision == revision
+                    && extension.rows_revision == rows_revision
+            })
+            .map_or_else(|| fallback.to_vec(), |extension| extension.base.clone())
+    }
+
+    fn selection_item(&self, tree: &Tree, list: NodeId, row: NodeId) -> Option<u32> {
+        if !self.shown(tree, row) || tree.get(row)?.parent()?.id() != list {
+            return None;
+        }
+        let index = self.list_row_index(list, row)?;
+        let entries = config(tree, list)?.row_metadata.entries();
+        entries
+            .binary_search_by_key(&index, |entry| entry.index())
+            .ok()
+            .and_then(|position| entries.get(position))
+            .is_none_or(|entry| entry.kind() == tansy_core::ListRowKind::Item)
+            .then_some(index)
+    }
+
+    /// Collapses a still-valid deferred press only on an eligible primary release.
+    pub(super) fn release_list_selection(
+        &mut self,
+        tree: &mut Tree,
+        position: Point<Pixels>,
+        primary: bool,
+    ) {
+        let Some(deferred) = self
+            .pointer_selection
+            .as_mut()
+            .and_then(|state| state.deferred.take())
+        else {
+            return;
+        };
+        if !primary
+            || self.focus.inactive
+            || tree
+                .list_selection(deferred.list)
+                .is_none_or(|selection| selection.revision() != deferred.revision)
+            || tree
+                .list_rows(deferred.list)
+                .is_none_or(|rows| rows.revision() != deferred.rows_revision)
+            || self.list_press_target(tree, position, true)
+                != Some((deferred.list, Some(deferred.row)))
+        {
+            return;
+        }
+        if let Some(index) = self.selection_item(tree, deferred.list, deferred.row) {
+            self.replace_selection(
+                tree,
+                deferred.list,
+                vec![SelectionRange {
+                    start: index,
+                    count: 1,
+                }],
+                Some(index),
+                Some(index),
+            );
+        }
+    }
+
+    fn replace_selection(
+        &mut self,
+        tree: &mut Tree,
+        list: NodeId,
+        ranges: Vec<SelectionRange>,
+        anchor: Option<u32>,
+        cursor: Option<u32>,
+    ) {
+        if tree.select_rows(list, ranges.into_boxed_slice(), anchor, cursor) == Ok(true) {
+            self.a11y_dirty = true;
+            let (Some(selection), Some(rows)) = (tree.list_selection(list), tree.list_rows(list))
+            else {
+                unreachable!("native selection changed a live declared list");
+            };
+            self.focus.post(Event {
+                node: list,
+                kind: EventKind::SelectionChange(Box::new(
+                    selection.snapshot(rows.revision(), false),
+                )),
+            });
+        }
+    }
+}
+
+// Row-space declarations can rebind identities independently of logical edits.
+// Detect detached survivors before using old coordinates; these commits rebuild.
+fn removed_rows_match(
+    tree: &Tree,
+    list: NodeId,
+    old: &super::list::RowIndex,
+    items: &LogicalRows,
+    changes: &ChangeSet,
+    splices: &[Splice],
+) -> bool {
+    let map = items
+        .splice_map(splices)
+        .unwrap_or_else(|_| unreachable!("core validates splices"));
+    changes
+        .destroyed
+        .iter()
+        .copied()
+        .chain(
+            changes
+                .live
+                .iter()
+                .filter(|change| change.parent)
+                .map(|change| change.id),
+        )
+        .all(|id| {
+            let Some(position) = old.core_position(id) else {
+                return true;
+            };
+            let row =
+                LogicalRow(u32::try_from(position).unwrap_or_else(|_| unreachable!("row cap")));
+            !matches!(map.map_row(row), Mapped::Kept(_))
+                || tree.get(id).and_then(NodeRef::parent).map(NodeRef::id) == Some(list)
+        })
+}
+
+fn edit_selection_index(
+    items: &mut LogicalRows,
+    tree: &Tree,
+    list: NodeId,
+    rows: Vec<NodeId>,
+    splices: &[Splice],
+    old: &super::list::RowIndex,
+    windowed: bool,
+) -> bool {
+    let map = items
+        .splice_map(splices)
+        .unwrap_or_else(|_| unreachable!("core validates list splices"));
+    let mut positions = BTreeMap::new();
+    // Moves within one parent need not invalidate the row itself. Splice insertion
+    // ranges, rather than row flags, are authoritative for their final visibility.
+    let mut collapses = if windowed {
+        Vec::new()
+    } else {
+        let Some(collapses) = inserted_visibility(tree, list, old, &map, splices) else {
+            return false;
+        };
+        collapses
+    };
+    for row in rows {
+        let index = windowed.then_some(()).map_or_else(
+            || changed_row_position(tree, row, old, &map, &mut positions),
+            |()| {
+                let slot = old
+                    .core_position(row)
+                    .unwrap_or_else(|| unreachable!("mounted row"));
+                let mut remaining = u32::try_from(slot).unwrap_or_else(|_| unreachable!("row cap"));
+                let declaration = tree
+                    .list_rows(list)
+                    .unwrap_or_else(|| unreachable!("row declaration"));
+                let mut logical = None;
+                for run in declaration.mounted() {
+                    if remaining < run.count {
+                        logical = Some(run.start + remaining);
+                        break;
+                    }
+                    remaining -= run.count;
+                }
+                logical
+            },
+        );
+        let Some(index) = index.filter(|index| *index < map.new_count()) else {
+            return false;
+        };
+        let hidden = props(tree.get(row).unwrap_or_else(|| unreachable!("live row")))
+            .is_some_and(|props| props.hidden);
+        let nonitem = config(tree, list).is_some_and(|config| {
+            config
+                .row_metadata
+                .entries()
+                .binary_search_by_key(&index, |entry| entry.index())
+                .is_ok_and(|position| {
+                    config
+                        .row_metadata
+                        .entries()
+                        .get(position)
+                        .is_some_and(|entry| entry.kind() != tansy_core::ListRowKind::Item)
+                })
+        });
+        collapses.push((LogicalRow(index), hidden || nonitem));
+    }
+    collapses.sort_unstable_by_key(|(row, _)| *row);
+    collapses.dedup_by_key(|(row, _)| *row);
+    note_index_work();
+    items
+        .splice_local(splices)
+        .unwrap_or_else(|_| unreachable!("core validates list splices"));
+    items
+        .set_collapsed_many(collapses)
+        .unwrap_or_else(|_| unreachable!("live row positions are bounded"));
+    true
+}
+
+fn inserted_visibility(
+    tree: &Tree,
+    list: NodeId,
+    old: &super::list::RowIndex,
+    map: &SpliceMap,
+    splices: &[Splice],
+) -> Option<Vec<(LogicalRow, bool)>> {
+    let mut inserted = BTreeMap::new();
+    let mut collapses = Vec::new();
+    for splice in splices.iter().filter(|splice| splice.insert > 0) {
+        let mut cursor = if let Some(previous) = splice.at.checked_sub(1) {
+            let id = match map.origin(LogicalRow(previous)) {
+                Origin::Survived(row) => old.logical_node(row)?,
+                Origin::Inserted { .. } => *inserted.get(&previous)?,
+            };
+            let predecessor = tree.get(id)?;
+            if predecessor.parent().map(NodeRef::id) != Some(list) {
+                return None;
+            }
+            predecessor.next_sibling()
+        } else {
+            tree.get(list)
+                .unwrap_or_else(|| unreachable!("live list"))
+                .children()
+                .next()
+        };
+        for index in splice.at..splice.at + splice.insert {
+            let row = cursor?;
+            if let Some(position) = old.core_position(row.id()) {
+                let index = u32::try_from(position).ok()?;
+                if index >= map.old_count()
+                    || matches!(map.map_row(LogicalRow(index)), Mapped::Kept(_))
+                {
+                    return None;
+                }
+            }
+            inserted.insert(index, row.id());
+            collapses.push((
+                LogicalRow(index),
+                props(row).is_some_and(|props| props.hidden),
+            ));
+            cursor = row.next_sibling();
+        }
+    }
+    Some(collapses)
+}
+
+// The old mounted index and the splice map locate surviving rows without updating
+// every sibling's coordinate. Newly inserted runs walk forward once: memoized suffix
+// positions bound total work by changed rows, even for a reversed invalidation order.
+fn changed_row_position(
+    tree: &Tree,
+    row: NodeId,
+    old: &super::list::RowIndex,
+    map: &SpliceMap,
+    positions: &mut BTreeMap<NodeId, u32>,
+) -> Option<u32> {
+    let mut pending = Vec::new();
+    let mut cursor = Some(row);
+    let mut position = loop {
+        let Some(id) = cursor else {
+            break map.new_count();
+        };
+        if let Some(position) = positions.get(&id) {
+            break *position;
+        }
+        if let Some(index) = old.core_position(id)
+            && let Mapped::Kept(index) = map.map_row(LogicalRow(
+                u32::try_from(index).unwrap_or_else(|_| unreachable!("row cap")),
+            ))
+        {
+            break index.0;
+        }
+        pending.push(id);
+        cursor = tree.get(id)?.next_sibling().map(NodeRef::id);
+    };
+    for id in pending.into_iter().rev() {
+        position = position.checked_sub(1)?;
+        positions.insert(id, position);
+    }
+    Some(position)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TREE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CANDIDATE_INSERTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INDEX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn note_candidate() {
+    #[cfg(test)]
+    CANDIDATE_INSERTS.with(|work| work.set(work.get() + 1));
+}
+
+fn note_index_work() {
+    #[cfg(test)]
+    INDEX_WORK.with(|work| work.set(work.get() + 1));
+}
+
+fn cursor_neighbor(items: &LogicalRows, cursor: Option<u32>, after: bool) -> Option<u32> {
+    let rank = if let Some(cursor) = cursor {
+        let rank = items
+            .rank(LogicalRow(cursor))
+            .unwrap_or_else(|_| unreachable!("core cursor is bounded"));
+        if after {
+            Some(
+                rank + u32::from(
+                    items
+                        .row_info(LogicalRow(cursor))
+                        .is_ok_and(|info| info.visible),
+                ),
+            )
+        } else {
+            rank.checked_sub(1)
+        }
+    } else if after {
+        Some(0)
+    } else {
+        items.visible_count().checked_sub(1)
+    };
+    rank.and_then(|rank| items.select(rank)).map(|row| row.0)
+}
+
+fn union(ranges: &[SelectionRange], added: SelectionRange) -> Vec<SelectionRange> {
+    let mut result = Vec::<SelectionRange>::with_capacity(ranges.len() + 1);
+    let split = ranges.partition_point(|range| range.start < added.start);
+    for range in ranges
+        .iter()
+        .take(split)
+        .chain(std::iter::once(&added))
+        .chain(ranges.iter().skip(split))
+    {
+        if let Some(last) = result
+            .last_mut()
+            .filter(|last| last.start + last.count >= range.start)
+        {
+            last.count = (last.start + last.count).max(range.start + range.count) - last.start;
+        } else {
+            result.push(*range);
+        }
+    }
+    result
+}
+
+fn toggle(ranges: &[SelectionRange], index: u32) -> Vec<SelectionRange> {
+    if !ranges
+        .iter()
+        .any(|range| index >= range.start && index - range.start < range.count)
+    {
+        return union(
+            ranges,
+            SelectionRange {
+                start: index,
+                count: 1,
+            },
+        );
+    }
+    let mut result = Vec::with_capacity(ranges.len() + 1);
+    for range in ranges {
+        let end = range.start + range.count;
+        if index < range.start || index >= end {
+            result.push(*range);
+            continue;
+        }
+        if index > range.start {
+            result.push(SelectionRange {
+                start: range.start,
+                count: index - range.start,
+            });
+        }
+        if index + 1 < end {
+            result.push(SelectionRange {
+                start: index + 1,
+                count: end - index - 1,
+            });
+        }
+    }
+    result
+}
+
+// This sparse retained rank index shares LogicalRows' bounded prefix/select machinery.
+// Placeholders are items unless metadata excludes them; hidden state is mounted-only,
+// matching the layout index's rebind policy. No key rebuilds or walks logical rows.
+fn selection_index(tree: &Tree, list: NodeId) -> LogicalRows {
+    let declaration = tree
+        .list_rows(list)
+        .unwrap_or_else(|| unreachable!("selectable row space"));
+    let config = config(tree, list).unwrap_or_else(|| unreachable!("selectable configuration"));
+    let mut items = LogicalRows::new(declaration.count(), 1.0)
+        .unwrap_or_else(|_| unreachable!("core bounds logical counts"));
+    let mut excluded: Vec<_> = config
+        .row_metadata
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind() != tansy_core::ListRowKind::Item)
+        .map(|entry| entry.index())
+        .collect();
+    let logical = declaration
+        .mounted()
+        .iter()
+        .flat_map(|run| run.start..run.start + run.count);
+    for (index, node) in logical.zip(
+        tree.get(list)
+            .unwrap_or_else(|| unreachable!("live list"))
+            .children(),
+    ) {
+        if props(node).is_some_and(|props| props.hidden) {
+            excluded.push(index);
+        }
+    }
+    excluded.sort_unstable();
+    excluded.dedup();
+    items
+        .set_collapsed_many(excluded.into_iter().map(|index| (LogicalRow(index), true)))
+        .unwrap_or_else(|_| unreachable!("sorted bounded metadata and mounted rows"));
+    items
+}
+
+#[cfg(test)]
+#[path = "../tests/list_selection_index.rs"]
+mod tests;
