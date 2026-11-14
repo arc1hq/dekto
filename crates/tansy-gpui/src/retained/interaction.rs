@@ -146,9 +146,15 @@ pub(super) struct Interaction {
     cursor: Option<Cursor>,
     tooltip_owner: Option<NodeId>,
     button_held: bool,
+    pub(super) divider: super::split::DividerInput,
 }
 
 impl Interaction {
+    /// Latest pointer position in window coordinates; `None` while outside the window.
+    pub(super) fn pointer_position(&self) -> Option<Point<Pixels>> {
+        self.pointer
+    }
+
     /// Whether `id` is hovered and whether it is pressed.
     pub(super) fn activity(&self, id: NodeId) -> Activity {
         Activity {
@@ -197,7 +203,8 @@ impl Renderer {
         let focus_changed = self.menu_pointer_focus(tree, position, target);
         let hover = self.hover(tree, target).repaint;
         let tooltip_changed = self.move_tooltip(position);
-        hover || focus_changed || tooltip_changed
+        let divider_changed = self.hover_divider(position);
+        hover || focus_changed || tooltip_changed || divider_changed
     }
 
     /// The pointer left the window: nothing is hovered. Returns whether a frame must be
@@ -246,11 +253,12 @@ impl Renderer {
         self.input_drag = None;
         self.end_text_drag();
         self.end_slider_drag(tree);
+        let divider = self.end_split_drag(true);
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
         Release {
             target,
-            repaint: effect.repaint,
+            repaint: effect.repaint || divider,
         }
     }
 
@@ -271,11 +279,12 @@ impl Renderer {
         self.input_drag = None;
         self.end_text_drag();
         self.end_slider_drag(tree);
+        let divider = self.end_split_drag(true);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.set_pressed(tree, None, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
-        effect.repaint
+        effect.repaint || divider
     }
 
     /// The cursor the latest state resolves to.
@@ -557,6 +566,7 @@ impl Renderer {
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
         self.commit_text_selection(tree, changes);
         self.commit_slider_drag(tree);
+        self.commit_split_drag(tree);
         let tooltip_changed = changes
             .live
             .iter()
@@ -641,7 +651,9 @@ impl Renderer {
         let root = self.nodes.get(self.root).id;
         let mut cursor = tree.get(id);
         while let Some(node) = cursor {
-            if props(node).is_some_and(|props| props.hidden || super::layer_closed(props)) {
+            if props(node).is_some_and(|props| {
+                props.hidden || super::layer_closed(props) || node.pane_concealed()
+            }) {
                 return false;
             }
             if node.id() == root {

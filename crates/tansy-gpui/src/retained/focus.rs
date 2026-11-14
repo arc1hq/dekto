@@ -1351,12 +1351,16 @@ enum Walk {
 
 fn is_group(node: NodeRef<'_>) -> bool {
     props(node).is_some_and(|props| {
-        props.focus_group.is_some() && !props.hidden && !super::layer_closed(props)
+        props.focus_group.is_some()
+            && !props.hidden
+            && !super::layer_closed(props)
+            && !node.pane_concealed()
     })
 }
 
 fn descends(node: NodeRef<'_>, root: NodeRef<'_>, walk: Walk) -> bool {
-    !props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
+    !props(node)
+        .is_some_and(|props| props.hidden || super::layer_closed(props) || node.pane_concealed())
         && (walk == Walk::Nodes || node.id() == root.id() || !is_group(node))
 }
 
@@ -1406,8 +1410,12 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>, walk: Walk) -> No
 
 pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
     role(node).is_some()
-        && props(node)
-            .is_some_and(|props| props.focusable && !props.hidden && !super::layer_closed(props))
+        && props(node).is_some_and(|props| {
+            props.focusable
+                && !props.hidden
+                && !super::layer_closed(props)
+                && !node.pane_concealed()
+        })
 }
 
 /// Whether `node`'s declared accessibility state is `checked: true`; `mixed` is not.

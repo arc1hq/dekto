@@ -80,6 +80,7 @@ impl Mounted5k {
 
 fn difference(before: Counters, after: Counters) -> Counters {
     Counters {
+        split_computes: after.split_computes - before.split_computes,
         a11y_builds: after.a11y_builds - before.a11y_builds,
         a11y_listeners: after.a11y_listeners - before.a11y_listeners,
         styled: after.styled - before.styled,

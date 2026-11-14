@@ -7,7 +7,9 @@
 //! moves, exits, wheel deltas and press-down change native hover, press, scroll,
 //! input selection and slider value state and at most request a repaint. The cursor goes through GPUI's own per-hitbox cursor requests,
 //! as `div` sets `mouse_cursor`: one hitbox covers the surface and each frame requests
-//! the cursor the renderer resolved for the pointer.
+//! the cursor the renderer resolved for the pointer. A divider band shows a resize
+//! cursor; while a divider drag is held its cursor is requested window-wide instead,
+//! so it stays over other content.
 use crate::application::Surface;
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
@@ -114,7 +116,7 @@ impl Element for SurfaceElement {
             .as_ref()
             .map(|snapshot| snapshot.take_targets(window.is_a11y_active()))
             .unwrap_or_default();
-        let (cursor, input) = self.surface.update(cx, |surface, cx| {
+        let (cursor, divider, input) = self.surface.update(cx, |surface, cx| {
             let fill = crate::style::color(surface.background);
             let Surface { tree, renderer, .. } = surface;
             renderer.paint(tree, fill, bounds, window, cx);
@@ -133,6 +135,7 @@ impl Element for SurfaceElement {
                 )
             });
             let cursor = renderer.cursor();
+            let divider = renderer.divider_cursor(tree);
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);
@@ -148,9 +151,14 @@ impl Element for SurfaceElement {
                     }
                 });
             }
-            (cursor, input)
+            (cursor, divider, input)
         });
-        window.set_cursor_style(cursor_style(cursor), hitbox);
+        match divider {
+            // A held drag keeps its cursor over other content and outside the window.
+            Some(divider) if divider.held => window.set_window_cursor_style(divider.style),
+            Some(divider) => window.set_cursor_style(divider.style, hitbox),
+            None => window.set_cursor_style(cursor_style(cursor), hitbox),
+        }
         if let Some((focus_handle, content)) = input {
             window.handle_input(
                 &focus_handle,
@@ -237,6 +245,11 @@ impl Element for SurfaceElement {
                     let Surface { tree, renderer, .. } = surface;
                     let hidden = renderer.tooltip_button_held(event.pressed_button.is_some());
                     let mut repaint = renderer.pointer_moved(tree, event.position) || hidden;
+                    repaint |= renderer.drag_split(
+                        tree,
+                        event.position,
+                        event.pressed_button == Some(MouseButton::Left),
+                    );
                     if renderer.reordering() {
                         // A reorder press claimed the gesture, so no input, slider or
                         // text drag is running.
@@ -359,6 +372,11 @@ impl Element for SurfaceElement {
                         // first, so the input method may already have committed it.
                         surface.commit_composition(cx);
                         let Surface { tree, renderer, .. } = surface;
+                        // A divider drag focuses, presses, selects and arms nothing.
+                        if renderer.press_divider(tree, event.position) {
+                            renderer.cancel_selection_press();
+                            return (renderer.focus_events(), surface.event.clone());
+                        }
                         renderer.press(tree, event.position);
                         // Focus moved first, so a press focuses an input and places
                         // its caret in one gesture.

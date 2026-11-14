@@ -25,6 +25,10 @@
 //! a paragraph to the innermost span under the pointer that has a hover overlay or a
 //! cursor; the renderer's hover chain is that node and its ancestors.
 //!
+//! A split's divider bands are occluding regions recorded right after its panes, so
+//! they lie above the panes and below anything painted later; they take no press, and
+//! hover resolves on them to the split.
+//!
 //! The frame also records each painted scroll container with the nearest scroll
 //! container around it, which is the chain wheel input is routed along.
 use super::{nodes::Ticket, text::TextHit};
@@ -52,11 +56,17 @@ pub(super) enum PopoverPress {
     Box,
 }
 
+/// What a region does beyond hover and press. One byte of `Region`'s padding holds
+/// it: a `RegionKind` variant would need a tag and widen every region to 64 bytes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PopoverRegion {
-    None,
+enum Role {
+    Plain,
+    /// The full-window region of the topmost blocking popover.
     Dismiss,
-    Box,
+    /// A blocking popover's own box.
+    PopoverBox,
+    /// A split divider's pointer band, which presses start a native drag on.
+    Divider(super::split::BandIndex),
 }
 
 pub(super) struct Region {
@@ -67,7 +77,7 @@ pub(super) struct Region {
     /// Whether presses can resolve here; hover-only regions take none.
     press: bool,
     occludes: bool,
-    popover: PopoverRegion,
+    role: Role,
 }
 
 /// Cells of this size cover the viewport; most regions touch only a few of them.
@@ -230,7 +240,7 @@ impl HitIndex {
             kind,
             press,
             occludes: false,
-            popover: PopoverRegion::None,
+            role: Role::Plain,
         });
     }
 
@@ -261,7 +271,7 @@ impl HitIndex {
         self.regions
             .last_mut()
             .unwrap_or_else(|| unreachable!("occlude pushed a region"))
-            .popover = PopoverRegion::Dismiss;
+            .role = Role::Dismiss;
     }
 
     /// Prevents menu padding from resolving to the full-window dismiss region.
@@ -270,17 +280,48 @@ impl HitIndex {
         self.regions
             .last_mut()
             .unwrap_or_else(|| unreachable!("occlude pushed a region"))
-            .popover = PopoverRegion::Box;
+            .role = Role::PopoverBox;
     }
 
     /// Only the topmost region can consume a popover press; descendants win normally.
     pub(super) fn popover_press(&mut self, position: Point<Pixels>) -> Option<PopoverPress> {
         let index = self.under(position).first().copied()?;
         let region = self.region(index);
-        match region.popover {
-            PopoverRegion::Dismiss => Some(PopoverPress::Dismiss(region.node)),
-            PopoverRegion::Box => Some(PopoverPress::Box),
-            PopoverRegion::None => None,
+        match region.role {
+            Role::Dismiss => Some(PopoverPress::Dismiss(region.node)),
+            Role::PopoverBox => Some(PopoverPress::Box),
+            Role::Plain | Role::Divider(_) => None,
+        }
+    }
+
+    /// Records split `node`'s divider band `index` above the regions painted before it,
+    /// the split's panes among them. It occludes them and takes no press: a primary
+    /// press there starts a divider drag instead (`Renderer::press_divider`).
+    #[inline(never)]
+    pub(super) fn push_divider(
+        &mut self,
+        node: NodeId,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        index: super::split::BandIndex,
+    ) {
+        self.occlude_sticky(node, bounds, clip);
+        self.regions
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("occlude pushed a region"))
+            .role = Role::Divider(index);
+    }
+
+    /// The split and band of the divider region topmost at `position`, if that is one.
+    pub(super) fn divider_at(
+        &mut self,
+        position: Point<Pixels>,
+    ) -> Option<(NodeId, super::split::BandIndex)> {
+        let index = self.under(position).first().copied()?;
+        let region = self.region(index);
+        match region.role {
+            Role::Divider(band) => Some((region.node, band)),
+            Role::Plain | Role::Dismiss | Role::PopoverBox => None,
         }
     }
 
@@ -423,7 +464,7 @@ impl HitIndex {
 
     fn hover_node(&self, index: RegionIndex, position: Point<Pixels>) -> Option<NodeId> {
         let region = self.region(index);
-        if region.popover == PopoverRegion::Dismiss {
+        if region.role == Role::Dismiss {
             return None;
         }
         match &region.kind {

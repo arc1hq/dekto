@@ -46,11 +46,16 @@ mod popover;
 mod scroll;
 mod selection;
 mod slider;
+mod split;
 mod text;
 mod tooltip;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/split.rs"]
+mod split_tests;
 
 pub(crate) use element::SurfaceElement;
 pub(crate) use input::{KeyAction, key_action, multiline_key_action};
@@ -119,6 +124,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || scroll
             || list
             || list_rows
+            || change.split()
             || change.layer()
             || change.drop_style()
             || input
@@ -152,6 +158,8 @@ pub(crate) struct Counters {
     pub(crate) a11y_listeners: u64,
     /// Nodes whose layout style was converted for Taffy.
     pub(crate) styled: u64,
+    /// Additional root computes used to promote split holding tiers.
+    pub(crate) split_computes: u64,
     /// Taffy writes that dirty layout: changed styles, child lists, text leaves.
     pub(crate) layout_writes: u64,
     /// Children enumerated while re-reading changed child lists.
@@ -189,6 +197,7 @@ impl std::ops::Sub for Counters {
             a11y_builds: self.a11y_builds - earlier.a11y_builds,
             a11y_listeners: self.a11y_listeners - earlier.a11y_listeners,
             styled: self.styled - earlier.styled,
+            split_computes: self.split_computes - earlier.split_computes,
             layout_writes: self.layout_writes - earlier.layout_writes,
             child_reads: self.child_reads - earlier.child_reads,
             paragraphs: self.paragraphs - earlier.paragraphs,
@@ -353,6 +362,11 @@ pub(crate) struct Renderer {
     animation: animation::Animations,
     /// Every node with scroll state, clamped after each layout.
     scrollers: HashSet<Slot>,
+    splits: HashSet<Slot>,
+    split_layouts: HashMap<Slot, split::SplitLayout>,
+    split_pins: HashSet<NodeId>,
+    split_viewport: Option<split::Viewport>,
+    split_passes: usize,
     /// Every live node whose props declare `list`, realized or not. Empty means no list
     /// work at all, which keeps list checks off the ordinary paths.
     lists: HashSet<NodeId>,
@@ -448,6 +462,11 @@ impl Renderer {
             paint: paint::Scratch::default(),
             animation: animation::Animations::default(),
             scrollers: HashSet::new(),
+            splits: HashSet::new(),
+            split_layouts: HashMap::new(),
+            split_pins: HashSet::new(),
+            split_viewport: None,
+            split_passes: 0,
             lists: HashSet::new(),
             windowed_lists: HashMap::new(),
             windowed_configs: HashSet::new(),
@@ -709,6 +728,7 @@ impl Renderer {
             self.animation.remove(*id);
             self.ready_images.remove(id);
             self.resized_images.remove(id);
+            self.dormant_scroll.remove(id);
         }
     }
 
@@ -790,6 +810,7 @@ impl Renderer {
                 || change.tooltip
                 || change.hidden
                 || change.layer()
+                || change.split()
                 || change.scroll
                 || change.list
                 // An input's placeholder is part of its look.
@@ -800,7 +821,7 @@ impl Renderer {
                 self.refresh_props(
                     slot,
                     node,
-                    restyled || change.scroll || change.list || change.layer(),
+                    restyled || change.scroll || change.list || change.layer() || change.split(),
                     &mut pending,
                 );
             }
@@ -827,8 +848,8 @@ impl Renderer {
             }
         }
         self.update_list_visibility(tree, changes);
-        for id in &changes.destroyed {
-            self.dormant_scroll.remove(id);
+        if !self.splits.is_empty() || !self.split_layouts.is_empty() {
+            self.commit_splits(tree, changes, &mut pending);
         }
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
@@ -1006,6 +1027,11 @@ impl Renderer {
         if props.list.is_some() {
             self.lists.insert(node.id());
         }
+        if props.split.is_some() {
+            self.splits.insert(slot);
+        } else if !self.splits.is_empty() {
+            self.splits.remove(&slot);
+        }
         self.refresh_style(slot, node);
         let preserved_scroll = self.dormant_scroll.remove(&node.id());
         let state = self.nodes.get_mut(slot);
@@ -1019,7 +1045,7 @@ impl Renderer {
             props,
             matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
         );
-        let hidden = props.hidden || layer_closed(props);
+        let hidden = concealed(node);
         let hidden_changed = state.hidden != hidden;
         state.hidden = hidden;
         // Core keeps `scroll` at none on Text.
@@ -1044,6 +1070,15 @@ impl Renderer {
                 self.scrollers.remove(&slot);
             }
             (None, None) => {}
+        }
+        if hidden_changed
+            && !hidden
+            && node
+                .parent()
+                .and_then(crate::retained::props)
+                .is_some_and(|props| props.split.is_some())
+        {
+            self.split_pins.insert(node.id());
         }
         if restyle {
             self.queue_restyle(slot);
@@ -1272,6 +1307,10 @@ impl Renderer {
     /// Frees derived state whose children, if any, were already detached. A scroll
     /// offset goes with it.
     fn retire(&mut self, slot: Slot) {
+        if !self.splits.is_empty() || !self.split_layouts.is_empty() {
+            self.splits.remove(&slot);
+            self.split_layouts.remove(&slot);
+        }
         self.scrollers.remove(&slot);
         let state = self.nodes.remove(slot);
         if let Content::Paragraph(paragraph) = &state.content {
@@ -1378,11 +1417,12 @@ impl Renderer {
 
     /// Converts queued styles at the frame's scale and lays out the visible tree.
     /// Visits: queued nodes, then Taffy's dirtied paths and their direct children.
-    pub(crate) fn layout(&mut self, tree: &Tree, bounds: Bounds<Pixels>, window: &Window) {
+    pub(crate) fn layout(&mut self, tree: &mut Tree, bounds: Bounds<Pixels>, window: &Window) {
         let retry = self.measurement_retry.take();
         self.measurement_frame = retry.unwrap_or(self.frame);
         if retry.is_none() {
             self.row_work.reset();
+            self.split_passes = 0;
         }
         self.measurement_pending = false;
         let scale = window.scale_factor();
@@ -1400,27 +1440,11 @@ impl Renderer {
                 self.queue_restyle(slot);
             }
         }
-        self.prepare_popover_layout(bounds, scale);
-        self.convert_styles(tree, scale);
-        self.sync_multiline(tree, window);
-        let root = self.nodes.get(self.root).layout;
-        let Self {
-            nodes,
-            layout,
-            counters,
-            ..
-        } = self;
-        let text = window.text_system();
-        layout.compute(
-            root,
-            f32::from(bounds.size.width) * scale,
-            f32::from(bounds.size.height) * scale,
-            |TextLeaf(slot), known, available| {
-                nodes
-                    .get_mut(slot)
-                    .measure(known, available, scale, text, counters)
-            },
-        );
+        if self.splits.is_empty() {
+            self.compute_base_layout(tree, bounds, scale, window);
+        } else {
+            self.layout_splits(tree, bounds, scale, window);
+        }
         self.invalidate_resized_images(tree);
         self.layout_lists(tree, scale, window);
         self.clamp_scrollers(scale, window.text_system());
@@ -1463,6 +1487,36 @@ impl Renderer {
             self.focus.revealed = None;
             self.release_settled_list_scrolls();
         }
+    }
+
+    fn compute_base_layout(
+        &mut self,
+        tree: &Tree,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        window: &Window,
+    ) {
+        self.prepare_popover_layout(bounds, scale);
+        self.convert_styles(tree, scale);
+        self.sync_multiline(tree, window);
+        let root = self.nodes.get(self.root).layout;
+        let Self {
+            nodes,
+            layout,
+            counters,
+            ..
+        } = self;
+        let text = window.text_system();
+        layout.compute(
+            root,
+            f32::from(bounds.size.width) * scale,
+            f32::from(bounds.size.height) * scale,
+            |TextLeaf(slot), known, available| {
+                nodes
+                    .get_mut(slot)
+                    .measure(known, available, scale, text, counters)
+            },
+        );
     }
 
     /// Content or viewport sizes may have changed; keeps every non-list offset
@@ -1575,9 +1629,13 @@ impl Renderer {
                 }
                 None => {}
             }
-            self.counters.styled += 1;
-            let node = state.layout;
+            let layout_node = state.layout;
             let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));
+            if !self.splits.is_empty() {
+                split::override_style(node, &self.nodes, &self.split_layouts, scale, &mut style);
+            }
+            self.counters.styled += 1;
+            let node = layout_node;
             if self.layout.set_style(node, style) {
                 self.counters.layout_writes += 1;
             }
@@ -1869,4 +1927,9 @@ impl Renderer {
     pub(crate) fn blocking_test_focus_target(&self) -> Option<tansy_core::NodeId> {
         self.focus.target
     }
+}
+
+/// Visibility shared by layout and native traversal; collapse is inert outside a split.
+fn concealed(node: NodeRef<'_>) -> bool {
+    props(node).is_some_and(|props| props.hidden || layer_closed(props)) || node.pane_concealed()
 }

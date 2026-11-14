@@ -47,7 +47,9 @@ pub(super) fn valid_anchor(
         VALIDATION_STEPS.with(|steps| steps.set(steps.get() + 1));
         if !layer_valid(node.id())
             || node.id() == popover
-            || props(node).is_some_and(|props| props.hidden || super::layer_closed(props))
+            || props(node).is_some_and(|props| {
+                props.hidden || super::layer_closed(props) || node.pane_concealed()
+            })
         {
             return false;
         }

@@ -263,6 +263,14 @@ enum Visit {
         slot: Slot,
         context: Context,
     },
+    /// A split's dividers after its panes: the split's absolute origin, its accumulated
+    /// opacity and the clip in effect at it.
+    Dividers {
+        slot: Slot,
+        origin: Origin,
+        opacity: f32,
+        clip: Option<ClipId>,
+    },
     /// A border after the node's children, as GPUI's `div` did, or a scroll indicator.
     Quad(DeferredId),
 }
@@ -347,7 +355,7 @@ impl Renderer {
     /// overlay touched it, and one more recording.
     pub(crate) fn paint(
         &mut self,
-        tree: &Tree,
+        tree: &mut Tree,
         fill: Hsla,
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -484,6 +492,7 @@ impl Renderer {
             animation,
             list_indices,
             selection_look,
+            split_layouts,
             ..
         } = self;
         animation.begin_recording();
@@ -515,6 +524,7 @@ impl Renderer {
                 list_indices,
                 layout,
                 hits,
+                splits: split_layouts,
                 counters,
                 text,
                 tree,
@@ -602,6 +612,7 @@ impl Renderer {
             root,
             frame,
             selection_look,
+            split_layouts,
             ..
         } = self;
         let Some(preview) = super::drag::preview_frame(reorder.as_deref_mut()) else {
@@ -655,6 +666,7 @@ impl Renderer {
                     list_indices,
                     layout,
                     hits: &mut buffers.hits,
+                    splits: split_layouts,
                     counters,
                     text,
                     tree,
@@ -787,6 +799,8 @@ struct Traversal<'a> {
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
     hits: &'a mut HitIndex,
+    /// Registered split containers and their divider bands; empty without splits.
+    splits: &'a std::collections::HashMap<Slot, super::split::SplitLayout>,
     counters: &'a mut Counters,
     /// Shapes paragraphs whose hit geometry is recorded before the frame is emitted.
     text: &'a WindowTextSystem,
@@ -1122,6 +1136,93 @@ fn record_preview(
     scratch.stack = drain(traversal, scratch, stack, row);
 }
 
+/// Records the native content a node's `Interest::native` flag stands for: a slider's
+/// parts, and a split container's dividers queued to record after its panes, so they
+/// paint and take the pointer above them and below anything painted later.
+///
+/// One flag test in the per-node loop covers both, and the work is out of line. It
+/// takes the few values it reads by value rather than `&Visited`: handing the loop's
+/// `Visited` to an out-of-line call, or keeping its fields alive for a test placed
+/// later in the loop, made every node about 20% slower even without splits.
+// The loop passes scalars it already holds, so none has to be stored for the call.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn record_native(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    stack: &mut Vec<Visit>,
+    slot: Slot,
+    bounds: Bounds<Pixels>,
+    origin: Origin,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    let state = traversal.nodes.get(slot);
+    let interest = state.interest;
+    let container = !state.children.is_empty()
+        && matches!(
+            state.content,
+            Content::Root | Content::View | Content::Image(_)
+        );
+    if interest.slider() {
+        record_slider(traversal, scratch, slot, bounds, opacity, clip);
+    }
+    // Pushed before the children, so it pops after the panes.
+    if interest.split() && container && traversal.splits.contains_key(&slot) {
+        stack.push(Visit::Dividers {
+            slot,
+            origin,
+            opacity,
+            clip,
+        });
+    }
+}
+
+/// Fills each drawn divider and records each band of the split at `slot`, whose border
+/// box starts at `origin` (see `split::dividers`), under `clip`.
+#[inline(never)]
+fn record_dividers(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    origin: Origin,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    let id = traversal.nodes.get(slot).id;
+    let clipped = scratch
+        .clips
+        .bounds(clip)
+        .unwrap_or(traversal.hits.viewport());
+    let hits = &mut *traversal.hits;
+    super::split::dividers(
+        traversal.splits,
+        traversal.nodes,
+        traversal.layout,
+        slot,
+        origin,
+        traversal.scale,
+        |divider| {
+            if let Some((bounds, color)) = divider.fill {
+                let mut clear = color;
+                clear.a = 0.0;
+                scratch.quad(ClippedQuad {
+                    quad: quad(
+                        bounds,
+                        Corners::default(),
+                        color.opacity(opacity),
+                        Edges::default(),
+                        clear,
+                        BorderStyle::default(),
+                    ),
+                    clip,
+                });
+            }
+            hits.push_divider(id, divider.band, clipped, divider.index);
+        },
+    );
+}
+
 /// Records every visit queued on `stack` and returns it empty. The only caller of
 /// `record_node`, and never inlined, so the frame and the reorder preview share one
 /// copy of the per-node loop (see `record_node`). The stack moves in and out by value
@@ -1157,6 +1258,15 @@ fn drain(
                 continue;
             }
             Visit::Pinned { slot, context } => (slot, context, true),
+            Visit::Dividers {
+                slot,
+                origin,
+                opacity,
+                clip,
+            } => {
+                record_dividers(traversal, scratch, slot, origin, opacity, clip);
+                continue;
+            }
         };
         record_node(traversal, scratch, &mut stack, pass, slot, context, pinned);
     }
@@ -1266,6 +1376,10 @@ fn place_popover(
 /// `#[inline]`, while `slider::quads`, `Animations::path`, the `HitIndex` pushes and
 /// `InputState::record` are `#[inline(never)]`. None is `#[cold]`: marking the rare
 /// ones cold made the loop 13–17% slower per node.
+///
+/// The slider and split branches share one out-of-line `record_native` behind one flag
+/// test, called with scalars (see there). A split test of its own here, or a call taking
+/// `&Visited`, cost every node 5–25% whether or not the window had a split.
 // The single call site is `record`'s per-node loop; the doc comment above says why.
 #[allow(clippy::inline_always)]
 #[inline(always)]
@@ -1323,7 +1437,7 @@ fn record_node(
         opacity,
         context,
     };
-    record_native_leaf(traversal, scratch, &visited, looping);
+    record_native_leaf(traversal, scratch, stack, &visited, looping);
     let state = traversal.nodes.get_mut(slot);
     match &state.content {
         Content::Root | Content::View | Content::Image(_) => {
@@ -1408,14 +1522,24 @@ fn record_decoration(
 fn record_native_leaf(
     traversal: &mut Traversal<'_>,
     scratch: &mut Scratch,
+    stack: &mut Vec<Visit>,
     visited: &Visited,
     looping: bool,
 ) {
     if matches!(traversal.nodes.get(visited.slot).content, Content::Image(_)) {
         record_image(traversal, scratch, visited);
     }
-    if traversal.nodes.get(visited.slot).interest.slider() {
-        record_slider(traversal, scratch, visited);
+    if traversal.nodes.get(visited.slot).interest.native() {
+        record_native(
+            traversal,
+            scratch,
+            stack,
+            visited.slot,
+            visited.bounds,
+            visited.absolute,
+            visited.opacity,
+            visited.context.clip,
+        );
     }
     if looping {
         record_indicator(traversal, scratch, visited);
@@ -1426,26 +1550,26 @@ fn record_native_leaf(
 /// border, at the live value core holds, under the clip in effect at the node. The ring
 /// shows while the slider shows its focus style, unless it is disabled or declares a
 /// focus style of its own, which then is the indicator.
-fn record_slider(traversal: &Traversal<'_>, scratch: &mut Scratch, visited: &Visited) {
-    let state = traversal.nodes.get(visited.slot);
+fn record_slider(
+    traversal: &Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    let state = traversal.nodes.get(slot);
     let Some(tansy_core::NodeKind::Element(tansy_core::Kind::Slider(slider))) =
         traversal.tree.get(state.id).map(tansy_core::NodeRef::kind)
     else {
         unreachable!("slider interest is set only for live sliders");
     };
-    let content = super::slider::content_box(
-        traversal.layout,
-        state.layout,
-        visited.bounds,
-        traversal.scale,
-    );
+    let content =
+        super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
     let ring =
         traversal.ring == Some(state.id) && !slider.disabled && slider.props.focus_style.is_empty();
-    for quad in super::slider::quads(slider, content, visited.opacity, ring) {
-        scratch.quad(ClippedQuad {
-            quad,
-            clip: visited.context.clip,
-        });
+    for quad in super::slider::quads(slider, content, opacity, ring) {
+        scratch.quad(ClippedQuad { quad, clip });
     }
 }
 

@@ -68,58 +68,94 @@ pub(super) struct OrderedChild {
     pub(super) slot: Slot,
 }
 
-/// The pointer input a node takes a hit region for.
+/// The pointer input a node takes a hit region for, and whether paint visits it for
+/// native content beyond its decoration (a slider's parts, a split's dividers).
+///
+/// One byte of flags: paint tests the rare native-content flags with one mask test per
+/// node, so a declaration only split containers carry adds no per-node branch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// Independent input interests; context-menu declarations share hover-only interest.
-#[allow(clippy::struct_excessive_bools)]
 pub(super) struct Interest {
-    press: bool,
-    hover: bool,
-    slider: bool,
-    tooltip: bool,
+    flags: u8,
 }
 
 impl Interest {
+    const PRESS: u8 = 1;
+
+    const HOVER: u8 = 1 << 1;
+
+    const SLIDER: u8 = 1 << 2;
+
+    const TOOLTIP: u8 = 1 << 3;
+
+    /// Not pointer input: the node declares a split, whose dividers paint records.
+    const SPLIT: u8 = 1 << 4;
+
+    /// Interests that take a hit region.
+    const POINTER: u8 = Self::PRESS | Self::HOVER | Self::SLIDER | Self::TOOLTIP;
+
+    /// Interests whose node paint records native content for.
+    const NATIVE: u8 = Self::SLIDER | Self::SPLIT;
+
     pub(super) fn new(props: &tansy_core::Props, slider: bool) -> Self {
+        let flag = |set: bool, flag: u8| if set { flag } else { 0 };
         Self {
-            press: props.press,
-            // A drop target needs a region to resolve to, as a context-menu node does.
-            hover: props.focusable
-                || props.context_menu
-                || props.drop.is_some()
-                || crate::overlay::hover_relevant(props),
-            slider,
-            tooltip: props
-                .accessibility
-                .as_ref()
-                .is_some_and(|declaration| declaration.tooltip.is_some()),
+            flags: flag(props.press, Self::PRESS)
+                // A drop target needs a region to resolve to, as a context-menu node does.
+                | flag(
+                    props.focusable
+                        || props.context_menu
+                        || props.drop.is_some()
+                        || crate::overlay::hover_relevant(props),
+                    Self::HOVER,
+                )
+                | flag(slider, Self::SLIDER)
+                | flag(
+                    props
+                        .accessibility
+                        .as_ref()
+                        .is_some_and(|declaration| declaration.tooltip.is_some()),
+                    Self::TOOLTIP,
+                )
+                | flag(props.split.is_some(), Self::SPLIT),
         }
     }
 
     #[inline]
     pub(super) fn press(self) -> bool {
-        self.press
+        self.flags & Self::PRESS != 0
     }
 
     #[inline]
     pub(super) fn hover(self) -> bool {
-        self.hover
+        self.flags & Self::HOVER != 0
     }
 
     #[inline]
     pub(super) fn slider(self) -> bool {
-        self.slider
+        self.flags & Self::SLIDER != 0
     }
 
     #[inline]
     pub(super) fn tooltip(self) -> bool {
-        self.tooltip
+        self.flags & Self::TOOLTIP != 0
+    }
+
+    /// Whether the node declares a split. Takes no hit region of its own.
+    #[inline]
+    pub(super) fn split(self) -> bool {
+        self.flags & Self::SPLIT != 0
     }
 
     /// Tooltip and context-menu interest take hover without taking presses.
     #[inline]
     pub(super) fn any(self) -> bool {
-        self.press || self.hover || self.slider || self.tooltip
+        self.flags & Self::POINTER != 0
+    }
+
+    /// Whether paint records native content for the node: a slider or a split.
+    #[inline]
+    pub(super) fn native(self) -> bool {
+        self.flags & Self::NATIVE != 0
     }
 }
 
@@ -409,5 +445,34 @@ mod size_tests {
     #[test]
     fn node_state_size_stays_compact() {
         assert_eq!(size_of::<NodeState>(), 200);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Interest;
+
+    #[test]
+    fn a_split_declaration_is_native_paint_but_takes_no_hit_region() {
+        let split = tansy_core::Props {
+            view: tansy_core::ViewDeclarations {
+                split: Some(tansy_core::Split::default()),
+                ..tansy_core::ViewDeclarations::default()
+            }
+            .into(),
+            ..tansy_core::Props::default()
+        };
+        let interest = Interest::new(&split, false);
+        assert!(interest.split() && interest.native());
+        assert!(!interest.any() && !interest.press() && !interest.hover());
+        assert!(!interest.slider() && !interest.tooltip());
+
+        let slider = Interest::new(&tansy_core::Props::default(), true);
+        assert!(slider.slider() && slider.native() && slider.any());
+        assert!(!slider.split());
+
+        let plain = Interest::new(&tansy_core::Props::default(), false);
+        assert_eq!(plain, Interest::default());
+        assert!(!plain.native() && !plain.any());
     }
 }

@@ -985,6 +985,59 @@ pub(super) fn popover_style(style: &mut taffy::Style, window: gpui::Size<f32>, a
     }
 }
 
+/// Split declarations own the main direction and both gaps, independently of style.
+pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split, scale: f32) {
+    let row = split.direction == core::Direction::Row;
+    style.flex_direction = if row {
+        FlexDirection::Row
+    } else {
+        FlexDirection::Column
+    };
+    let gap = LengthPercentage::length(crate::style::number(split.thickness.get()) * scale);
+    style.gap = if row {
+        taffy::Size {
+            width: gap,
+            height: LengthPercentage::length(0.0),
+        }
+    } else {
+        taffy::Size {
+            width: LengthPercentage::length(0.0),
+            height: gap,
+        }
+    };
+}
+
+/// Replaces only pane main-axis sizing; cross-axis declarations remain effective.
+pub(super) fn split_pane_style(
+    style: &mut taffy::Style,
+    pane: core::SplitPane,
+    size: f32,
+    flexible: bool,
+    row: bool,
+    scale: f32,
+) {
+    style.flex_basis = Dimension::length(size * scale);
+    style.flex_grow = if flexible { size.max(1.0) } else { 0.0 };
+    style.flex_shrink = if flexible { 1.0 } else { 0.0 };
+    let minimum = LengthPercentageAuto::length(crate::style::number(pane.min.get()) * scale);
+    let maximum = pane.max.map_or(LengthPercentageAuto::auto(), |value| {
+        LengthPercentageAuto::length(crate::style::number(value.get()) * scale)
+    });
+    if row {
+        style.size.width = Dimension::auto();
+        style.min_size.width = minimum;
+        style.max_size.width = maximum;
+        style.margin.left = LengthPercentageAuto::length(0.0);
+        style.margin.right = LengthPercentageAuto::length(0.0);
+    } else {
+        style.size.height = Dimension::auto();
+        style.min_size.height = minimum;
+        style.max_size.height = maximum;
+        style.margin.top = LengthPercentageAuto::length(0.0);
+        style.margin.bottom = LengthPercentageAuto::length(0.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Intrinsic, Limits, natural_within};

@@ -3689,3 +3689,75 @@ their min and max, and the flex keys). The component imports only React and the
 reconciler host. There is no gallery card yet (SV-7), and native layout, drag and
 events arrive in SV-3 to SV-5. The `split-view` reconciler golden is applied by the
 core golden runner.
+
+## Split pane layout (SV-3)
+
+Split Views keep native pane sizes in `tansy-core`, keyed by pane identity. The
+retained renderer registers split containers and overrides their direction and
+divider gap in Taffy. Visible, in-flow children use the stored size as their flex
+basis, the pane's declared minimum and maximum, and zero main-axis margins. Their
+cross-axis styles remain effective. Hidden and collapsed children are detached
+while retaining their layout nodes and stored return sizes; absolute children are
+overlays and do not participate in split distribution.
+
+Unresolved panes share remaining space equally. Otherwise the lowest holding
+priority absorbs a resize in proportion to stored sizes. Commands and newly
+revealed panes form the last tier, preserving their requested or return size while
+siblings absorb the change. When a tier reaches its limits, resolution freezes it
+at Taffy's result and promotes the next tier. All splits, including nested ones,
+share at most three additional root computes per frame; paint-time layout retries
+share that budget. Remaining tiers continue on the next animation frame.
+
+Readback updates native state without changing the tree revision. It does not
+rewrite Taffy bases in a steady frame: the same layout inputs keep the same cached
+result, with no restyle, layout write or additional compute. Input changes rebase
+from native state before layout, so nested splits can resize together. Ordinary
+trees take one empty-registry branch at the layout entry. Split work is kept cold
+and out of line; deterministic `split_computes` counters track promotion cost.
+
+This stage supplies layout and concealment only. Divider visuals, pointer drags,
+split events and synthetic accessibility splitters belong to subsequent stages.
+
+## Split dividers and drags (SV-4)
+
+Each frame paints a split's dividers after its panes: one per gap between two
+consecutive in-flow panes, filled with `divider_color` at the split's accumulated
+opacity under the clip its children inherit. A zero thickness or a transparent
+colour paints nothing. Over each divider the frame records an occluding pointer band
+at least 7 points wide, centred on the gap and spanning the content box. It lies above
+the panes and below anything painted later, including popovers and modals. A collapsed
+first or last pane leaves an unpainted band of the same width at the content edge.
+That band is a grip that drags the pane back out. A collapsed middle pane has none.
+
+A primary press on a band starts a native drag before the press would focus, press,
+select a list row, start a text selection or arm a reorder, so it does none of these.
+The press changes no size. Each move resizes only the two panes on either side, which
+keep their combined span, and clamps to both panes' minimums and maximums. A
+collapsible pane collapses once it would be under half its minimum, keeping its
+stored size to return to, and the other pane takes the whole span up to its maximum.
+Coming back past that point within the same drag restores it at its minimum. Moves
+write native pane state and pin the two panes, so the next frame's layout keeps them
+rigid and any container resize goes to the other panes. Nothing runs in JS.
+
+Any button release ends the drag and records that the split owes a final
+`active: false` snapshot; events are posted from SV-5. A move without the primary
+button, a press while a drag is held and the cancel-held-press path (window
+deactivation, alert sheets) end it the same way. A commit that destroys, detaches or
+hides the split or either pane, removes the split declaration or resets a pane ends
+it silently.
+
+A row split's band shows `ResizeLeftRight`, or `ResizeRight` and `ResizeLeft` when the
+divider is at its minimum or maximum position. A column split's shows `ResizeUpDown`,
+`ResizeDown` and `ResizeUp`. A collapsible pane is never at that limit, because the
+divider can still move to collapse it. While a drag is held the cursor is requested
+window-wide, so it stays the drag's cursor over other content.
+
+Paint adds no per-node test. A split container carries a node flag that shares one
+mask test with the slider flag the loop already checked, and both are handled out
+of line. With no split, pointer moves and presses pay one empty-registry check.
+Cursor resolution pays one check per frame, and a release pays one check of the held
+drag. With splits, each split container does one map lookup, and each frame resolves
+the divider under the pointer once. The paint loop's speed depends on how the
+compiler lays it out, not only on the work it does. A separate per-node split test,
+or a call that takes the loop's per-node record by reference, cost every node 5–25%
+in release builds, even in windows with no split.
