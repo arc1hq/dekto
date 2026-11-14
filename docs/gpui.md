@@ -3344,3 +3344,23 @@ Tests use a counting `TestReader` global. GPUI's test window exposes its
 appearance callback only inside GPUI at this pin, so tests call the method the
 subscription calls. Whether the dynamic colours match NSTextView on screen across
 accents, appearances and Increase Contrast can only be checked on a real display.
+
+## Popover component (POP-1)
+
+`Popover` (`packages/tansy/src/popover.ts`) is a JS-only wrapper over the v24 popover
+layer; there is no wire or native change. It takes Menu's props (`anchor` as an element
+or a window point, `visible` defaulting to false, `placement` of type `MenuPlacement`
+defaulting to `"bottom-start"`, `offset`, `matchAnchorWidth`, `onRequestClose`, `style`
+over a white bordered box with 12-point padding, `accessibilityLabel`) and arbitrary
+children. The layer declares `navigation: "tab"`, so native gives it the Dialog role,
+modal initial focus and Tab wrapping inside it; the layer View is not focusable, so
+initial focus lands on its first control. Only an open popover mounts its layer, and
+JS owns closing: `request_close` (Escape, an outside press, deactivation, a lost anchor)
+only calls `onRequestClose`. Menu and Popover share `withAnchor` (the anchor View or
+point) and `usePopoverLayer` (validation, declaration, root portal) in `menu.ts`; errors
+name the component (`Popover placement must be …`). A Popover inside an open Popover
+anchors inside the outer layer and is appended after it when it opens in a later
+commit. Opening both in one commit appends the inner layer first, which native treats
+as an invalid anchor (this holds for nested Menus too). Gallery card 31 shows a rename
+form. The production package grows by 1,007 minified bytes (236 gzip); the gallery heap
+peak grew from 19,864,584 to 19,917,544 allocator bytes.

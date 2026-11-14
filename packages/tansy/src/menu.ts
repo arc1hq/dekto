@@ -99,23 +99,32 @@ const isAlign = (value: string): value is MenuAlign => ALIGNS.includes(value);
 // The wire bound on popover points and offsets.
 const MAX_POINTS = 2 ** 24;
 
+/** The public component a popover layer belongs to, named in its errors. */
+type PopoverComponent = "Menu" | "Popover";
+
 /** Wire side and align of a placement; anything else would fail the whole batch. */
 export function parsePlacement(
   placement: MenuPlacement,
+  component: PopoverComponent = "Menu",
 ): Pick<Required<PopoverLayer>, "side" | "align"> {
   const parts = typeof placement === "string" ? placement.split("-") : [];
   const [side, align = "center", ...rest] = parts;
   if (!isSide(side) || !isAlign(align) || rest.length)
     throw new TypeError(
-      `Menu placement must be "<side>" or "<side>-<align>" (top|bottom|left|right, start|center|end): ${JSON.stringify(placement)}`,
+      `${component} placement must be "<side>" or "<side>-<align>" (top|bottom|left|right, start|center|end): ${JSON.stringify(placement)}`,
     );
   return { side, align };
 }
 
-function bounded(name: string, value: number, minimum: number): number {
+function bounded(
+  component: PopoverComponent,
+  name: string,
+  value: number,
+  minimum: number,
+): number {
   if (!(typeof value === "number" && value >= minimum && value <= MAX_POINTS))
     throw new TypeError(
-      `Menu ${name} must be a number from ${minimum} to 2^24: ${String(value)}`,
+      `${component} ${name} must be a number from ${minimum} to 2^24: ${String(value)}`,
     );
   return value;
 }
@@ -141,6 +150,87 @@ export function anchorProps<Props extends ViewProps | PressableProps>(
   token: AnchorToken,
 ): Props {
   return { ...props, anchor: token };
+}
+
+/**
+ * Internal: `anchor` rendered inside one plain anchor View that carries `token` (or
+ * nothing for a point), followed by `layer` given what it anchors to. The layer keeps
+ * its place in the tree when the anchor kind changes, so it is patched, not remounted.
+ */
+export function withAnchor(
+  token: AnchorToken,
+  anchor: ReactNode | MenuPoint,
+  layer: (resolved: AnchorToken | MenuPoint) => ReactNode,
+): ReactNode {
+  const point = isPoint(anchor);
+  return createElement(
+    Fragment,
+    null,
+    point ? null : createElement("View", { anchor: token }, anchor),
+    layer(point ? anchor : token),
+  );
+}
+
+/**
+ * Internal: one popover layer as `usePopoverLayer` mounts it. Every field is required
+ * (possibly `undefined`) so a wrapper cannot forget to forward one.
+ */
+export interface PopoverLayerSpec {
+  component: PopoverComponent;
+  anchor: AnchorToken | MenuPoint;
+  visible: boolean | undefined;
+  placement: MenuPlacement | undefined;
+  offset: number | undefined;
+  matchAnchorWidth: boolean | undefined;
+  navigation: NonNullable<PopoverLayer["navigation"]>;
+  initialFocus: NonNullable<PopoverLayer["initial_focus"]> | undefined;
+  /** Style of the layer box, its default included. */
+  style: StyleInput<ViewStyle>;
+  focusable: boolean;
+  accessibilityLabel: string | undefined;
+  onRequestClose: (() => void) | undefined;
+  children: ReactNode;
+}
+
+/**
+ * Internal: the popover layer `spec` declares, portalled to the window root while
+ * visible. A hook (it reads the root portal context); it validates every field on
+ * each render, open or not, so a bad prop fails before any batch.
+ */
+export function usePopoverLayer(spec: PopoverLayerSpec): ReactNode {
+  const portal = useContext(RootPortalContext);
+  const { component, anchor, onRequestClose, initialFocus } = spec;
+  if (!portal)
+    throw new Error(
+      `${component} must be rendered inside a Tansy createRoot tree`,
+    );
+  const host: HostProps = {
+    layer: {
+      popover: {
+        anchor: isPoint(anchor)
+          ? {
+              point: [
+                bounded(component, "anchor x", anchor.x, -MAX_POINTS),
+                bounded(component, "anchor y", anchor.y, -MAX_POINTS),
+              ],
+            }
+          : anchor,
+        ...parsePlacement(spec.placement ?? "bottom-start", component),
+        offset: bounded(component, "offset", spec.offset ?? 0, 0),
+        match_width: spec.matchAnchorWidth === true,
+        navigation: spec.navigation,
+        // Omitted when unset, so a plain Menu's layer keeps its pre-v25 shape.
+        ...(initialFocus === undefined ? {} : { initial_focus: initialFocus }),
+      },
+    },
+    style: spec.style,
+  };
+  if (spec.focusable) host.focusable = true;
+  if (!spec.visible) return null;
+  if (spec.accessibilityLabel !== undefined)
+    host.accessibilityLabel = spec.accessibilityLabel;
+  if (onRequestClose) host.onRequestClose = onRequestClose;
+  return portal(createElement("Popover", host, spec.children));
 }
 
 /** Present inside a menu; `close` is the menu's `onRequestClose`. */
@@ -178,44 +268,27 @@ const styles = StyleSheet.create({
  * another package component whose own host element carries the token.
  */
 export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
-  const portal = useContext(RootPortalContext);
-  if (!portal)
-    throw new Error("Menu must be rendered inside a Tansy createRoot tree");
-  const { anchor, onRequestClose, initialFocus } = props;
-  const host: HostProps = {
-    layer: {
-      popover: {
-        anchor: isPoint(anchor)
-          ? {
-              point: [
-                bounded("anchor x", anchor.x, -MAX_POINTS),
-                bounded("anchor y", anchor.y, -MAX_POINTS),
-              ],
-            }
-          : anchor,
-        ...parsePlacement(props.placement ?? "bottom-start"),
-        offset: bounded("offset", props.offset ?? 0, 0),
-        match_width: props.matchAnchorWidth === true,
-        navigation: "menu",
-        // Omitted when unset, so a plain Menu's layer keeps its pre-v25 shape.
-        ...(initialFocus === undefined ? {} : { initial_focus: initialFocus }),
-      },
-    },
+  const { onRequestClose } = props;
+  return usePopoverLayer({
+    component: "Menu",
+    anchor: props.anchor,
+    placement: props.placement,
+    offset: props.offset,
+    matchAnchorWidth: props.matchAnchorWidth,
+    navigation: "menu",
+    initialFocus: props.initialFocus,
     style: [styles.menu, props.style],
     // Native focuses the menu itself on a pointer open, so no item is highlighted.
     focusable: true,
-  };
-  if (!props.visible) return null;
-  if (props.accessibilityLabel !== undefined)
-    host.accessibilityLabel = props.accessibilityLabel;
-  if (onRequestClose) host.onRequestClose = onRequestClose;
-  return portal(
-    createElement(
+    visible: props.visible,
+    accessibilityLabel: props.accessibilityLabel,
+    onRequestClose,
+    children: createElement(
       MenuContext.Provider,
       { value: { close: onRequestClose } },
-      createElement("Popover", host, props.children),
+      props.children,
     ),
-  );
+  });
 }
 
 /**
@@ -225,14 +298,8 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
 export function Menu(props: MenuProps): ReactNode {
   const token = useAnchorToken();
   const { anchor, ...options } = props;
-  // The menu keeps its place in the tree when the anchor kind changes, so the layer
-  // is patched rather than remounted.
-  const point = isPoint(anchor);
-  return createElement(
-    Fragment,
-    null,
-    point ? null : createElement("View", { anchor: token }, anchor),
-    createElement(AnchoredMenu, { ...options, anchor: point ? anchor : token }),
+  return withAnchor(token, anchor, (resolved) =>
+    createElement(AnchoredMenu, { ...options, anchor: resolved }),
   );
 }
 

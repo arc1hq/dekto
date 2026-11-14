@@ -71,6 +71,7 @@ export {
 } from "./menu-bar.js";
 export { Modal, type ModalProps } from "./modal.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
+export { Popover, type PopoverProps } from "./popover.js";
 export * from "./protocol.js";
 export {
   RadioGroup,
