@@ -78,6 +78,12 @@ export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
    * Evaluated natively; JS still receives only one `onPress`, on release.
    */
   pressedStyle?: StyleInput<ViewStyle>;
+  /**
+   * Applied natively over `style` while this View is inside a selected row of a
+   * selectable List that holds focus in the active window, as for white text on the
+   * accent highlight. Edges are completed from `style`, as for `hoverStyle`.
+   */
+  selectedStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
   onPress?: () => void;
   /**
@@ -255,6 +261,8 @@ export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
   hoverStyle?: StyleInput<TextStyle>;
   /** As `ViewProps.pressedStyle`; on a nested Text it applies to that span only. */
   pressedStyle?: StyleInput<TextStyle>;
+  /** As `ViewProps.selectedStyle`; on a nested Text it applies to that span only. */
+  selectedStyle?: StyleInput<TextStyle>;
   /** Declares paragraph selection; nested Text stores it without effect. */
   selectable?: boolean;
   hidden?: boolean;
@@ -428,6 +436,7 @@ function session(host: Host) {
         event.kind !== "change_text" &&
         event.kind !== "value_change" &&
         event.kind !== "list_range" &&
+        event.kind !== "selection_change" &&
         // A closing layer must still be removed when it is hidden, or it would stay
         // mounted with nothing left to dismiss it.
         event.kind !== "dismiss" &&
@@ -504,6 +513,34 @@ function session(host: Host) {
             drag: event.drag,
           };
           handler = () => callback(request);
+          break;
+        }
+        case "selection_change": {
+          const callback = props.onListSelectionChange;
+          if (instance.type !== "View" || !callback) break;
+          const snapshot = {
+            revision: event.revision,
+            rows_revision: event.rows_revision,
+            ranges: event.ranges,
+            anchor: event.anchor,
+            cursor: event.cursor,
+            sync: event.sync,
+          };
+          handler = () => callback(snapshot);
+          break;
+        }
+        case "row_action": {
+          const row = emitter.live.get(event.row);
+          const callback = props.onListRowAction;
+          // As for reorder: only a wrapper of this list at its committed index.
+          if (
+            instance.type === "View" &&
+            callback &&
+            row?.type === "View" &&
+            row.parent === instance &&
+            row.props.rowIndex === event.index
+          )
+            handler = () => callback(event.index);
           break;
         }
         case "drop_files": {

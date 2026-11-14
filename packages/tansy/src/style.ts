@@ -705,7 +705,8 @@ export type StyleProp =
   | "focusStyle"
   | "hoverStyle"
   | "pressedStyle"
-  | "dropStyle";
+  | "dropStyle"
+  | "selectedStyle";
 /** Inline objects take one own-key pass; registered objects reuse per-kind results. */
 export function normalizeStyle(
   input: StyleInput<ViewStyle | TextStyle>,
@@ -846,7 +847,7 @@ export function normalizeOverlay(
   base: StyleInput<ViewStyle | TextStyle>,
   overlay: StyleInput<ViewStyle | TextStyle>,
   component: string,
-  prop: "focusStyle" | "hoverStyle" | "pressedStyle" | "dropStyle",
+  prop: Exclude<StyleProp, "style">,
 ): Style {
   const own = normalizeStyle(overlay, component, prop);
   if (

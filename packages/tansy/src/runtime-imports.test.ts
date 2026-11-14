@@ -52,6 +52,15 @@ test("Menu reaches only React and the reconciler at runtime", () => {
   );
 });
 
+test("List selection reaches only React at runtime", () => {
+  expect(runtimeDependencies(new URL("./list.ts", import.meta.url))).toEqual(
+    new Set(["react"]),
+  );
+  expect(
+    runtimeDependencies(new URL("./list-selection.ts", import.meta.url)),
+  ).toEqual(new Set());
+});
+
 test("runtime scanner follows validation module into zod", () => {
   expect(
     runtimeDependencies(new URL("./validate.ts", import.meta.url)),

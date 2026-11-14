@@ -1,0 +1,363 @@
+{
+  "scenario": "list-selection",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "focusable": true,
+              "list": {
+                "axis": "vertical",
+                "item_extent": 20,
+                "selection": {
+                  "mode": "multiple"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text": {
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "raw": "a"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "b"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65540
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "text": {
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "raw": "c"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65544,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "list_rows",
+          "id": 65536,
+          "revision": 1,
+          "count": 3,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 3
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 3
+            }
+          ]
+        },
+        {
+          "op": "set_list_selection",
+          "id": 65536,
+          "expected_revision": 0,
+          "ranges": [
+            {
+              "start": 1,
+              "count": 1
+            }
+          ],
+          "anchor": 1,
+          "cursor": 1
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65542,
+          "text": "b*"
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65540
+        },
+        {
+          "op": "list_rows",
+          "id": 65536,
+          "revision": 2,
+          "count": 3,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 3
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 1
+            },
+            {
+              "at": 3,
+              "remove": 1,
+              "insert": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "text",
+          "id": 65542,
+          "text": "b"
+        },
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "focusable": {
+              "set": false
+            },
+            "list": {
+              "set": {
+                "axis": "vertical",
+                "item_extent": 20
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 34,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "text": {
+              "selected_style": {
+                "color": [255, 255, 255, 255]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "raw": "d"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65547,
+          "child": 65548
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65546
+        },
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "focusable": {
+              "set": true
+            },
+            "list": {
+              "set": {
+                "axis": "vertical",
+                "item_extent": 20,
+                "selection": {
+                  "mode": "multiple"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "list_rows",
+          "id": 65536,
+          "revision": 1,
+          "count": 4,
+          "mounted": [
+            {
+              "start": 0,
+              "count": 4
+            }
+          ],
+          "splices": [
+            {
+              "at": 0,
+              "remove": 0,
+              "insert": 4
+            }
+          ]
+        },
+        {
+          "op": "set_list_selection",
+          "id": 65536,
+          "expected_revision": 0,
+          "ranges": [
+            {
+              "start": 2,
+              "count": 1
+            }
+          ],
+          "anchor": 2,
+          "cursor": 2
+        }
+      ]
+    }
+  ]
+}

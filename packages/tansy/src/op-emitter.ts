@@ -22,6 +22,7 @@ import type {
   HostProps,
   ListRows,
   ListScrollRequest,
+  ListSelectionRequest,
 } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -32,6 +33,7 @@ import {
   type ParentNode,
   type RawNode,
   type SliderNode,
+  selectedOverlay,
   snapSlider,
   type TextInputNode,
   unlink,
@@ -330,6 +332,8 @@ export function createEmitter(
   const pendingScrolls = new Map<ElementNode, ListScrollRequest>();
   const pendingRows = new Set<ElementNode>();
   const committedRows = new Map<ElementNode, ListRows>();
+  // A list sends at most one request per batch, after its rows and list patch.
+  const pendingSelections = new Map<ElementNode, ListSelectionRequest>();
   // Visited at every flush: one entry per open token-anchored menu, never per child.
   const anchored = new Map<ElementNode, AnchoredLayer>();
   // Token-anchored layers appended to a root in this commit, with their append order.
@@ -371,7 +375,8 @@ export function createEmitter(
   function emitRows(): void {
     for (const instance of pendingRows) {
       const rows = instance.props.rows;
-      if (!instance.props.list?.windowed || !rows) continue;
+      const list = instance.props.list;
+      if (!(list?.windowed || list?.selection) || !rows) continue;
       const previous = committedRows.get(instance);
       if (
         previous &&
@@ -398,6 +403,18 @@ export function createEmitter(
       committedRows.set(instance, rows);
     }
     pendingRows.clear();
+  }
+  function emitSelections(): void {
+    for (const [instance, request] of pendingSelections)
+      ops.push({
+        op: "set_list_selection",
+        id: nativeId(instance),
+        expected_revision: request.expected_revision,
+        ranges: request.ranges.map(({ start, count }) => ({ start, count })),
+        ...(request.anchor === undefined ? {} : { anchor: request.anchor }),
+        ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
+      });
+    pendingSelections.clear();
   }
   function detach(child: ChildNode): void {
     if (child.attached) {
@@ -466,6 +483,8 @@ export function createEmitter(
           props.focus_style = current.focusStyle;
         if (Object.keys(current.pressedStyle).length)
           props.pressed_style = current.pressedStyle;
+        if (Object.keys(current.selectedStyle).length)
+          props.selected_style = current.selectedStyle;
         if (current.props.focusable) props.focusable = true;
         if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
@@ -603,6 +622,8 @@ export function createEmitter(
       });
       if (current.type === "View" && current.props.rows)
         pendingRows.add(current);
+      if (current.type === "View" && current.props.listSelectionRequest)
+        pendingSelections.set(current, current.props.listSelectionRequest);
       if (current.type === "View" && current.props.scrollMailbox) {
         current.props.scrollMailbox.binding = {
           queue: (command) => pendingScrolls.set(current, command),
@@ -678,6 +699,7 @@ export function createEmitter(
           placedLayers.delete(token);
         pendingRows.delete(current);
         committedRows.delete(current);
+        pendingSelections.delete(current);
       }
       if (current.type === "Slider") sliding.delete(current);
       if (current.type === "Raw") continue;
@@ -779,6 +801,13 @@ export function createEmitter(
             "pressedStyle",
           )
         : instance.pressedStyle;
+    const selectedStyle =
+      baseChanged || instance.props.selectedStyle !== props.selectedStyle
+        ? selectedOverlay(props, instance.type)
+        : instance.selectedStyle;
+    const selectedChanged =
+      selectedStyle !== instance.selectedStyle &&
+      !stylesEqual(selectedStyle, instance.selectedStyle);
     const styleChanged =
       style !== instance.style && !stylesEqual(style, instance.style);
     const hoverChanged =
@@ -811,11 +840,23 @@ export function createEmitter(
       list?.overscan !== previousList?.overscan ||
       list?.windowed !== previousList?.windowed ||
       list?.reorder !== previousList?.reorder ||
+      !sameSelectionConfig(list?.selection, previousList?.selection) ||
       !sameRowMetadata(list?.row_metadata, previousList?.row_metadata);
-    if (list?.windowed !== previousList?.windowed)
+    // Native drops a non-windowed list's row space with its selection.
+    if (
+      list?.windowed !== previousList?.windowed ||
+      (!list?.windowed &&
+        (list?.selection === undefined) !==
+          (previousList?.selection === undefined))
+    )
       committedRows.delete(instance);
     if (instance.type === "View" && instance.id !== null && props.rows)
       pendingRows.add(instance);
+    if (instance.type === "View" && instance.id !== null) {
+      if (props.listSelectionRequest)
+        pendingSelections.set(instance, props.listSelectionRequest);
+      else pendingSelections.delete(instance);
+    }
     const scrollChanged = scroll !== (instance.props.scroll ?? "none");
     const accessibility = accessibilityDeclaration(props);
     const accessibilityChanged = !accessibilityEqual(
@@ -904,6 +945,7 @@ export function createEmitter(
         hoverStyle,
         focusStyle,
         pressedStyle,
+        selectedStyle,
       });
       const previous = instance.source;
       if (
@@ -956,6 +998,7 @@ export function createEmitter(
     instance.hoverStyle = hoverStyle;
     instance.focusStyle = focusStyle;
     instance.pressedStyle = pressedStyle;
+    instance.selectedStyle = selectedStyle;
     instance.accessibility = accessibility;
     if (
       instance.id !== null &&
@@ -966,6 +1009,7 @@ export function createEmitter(
         focusChanged ||
         focusableChanged ||
         pressedChanged ||
+        selectedChanged ||
         pressChanged ||
         contextMenuChanged ||
         selectableChanged ||
@@ -1001,6 +1045,10 @@ export function createEmitter(
         patch.pressed_style = Object.keys(pressedStyle).length
           ? { set: pressedStyle }
           : "reset";
+      if (selectedChanged)
+        patch.selected_style = Object.keys(selectedStyle).length
+          ? { set: selectedStyle }
+          : "reset";
       if (pressChanged) patch.press = { set: Boolean(props.onPress) };
       if (selectableChanged)
         patch.selectable = props.selectable ? { set: true } : "reset";
@@ -1026,6 +1074,7 @@ export function createEmitter(
     emitDeclarations(ops);
     resolveAnchors();
     emitRows();
+    emitSelections();
     for (const [instance, command] of pendingScrolls) {
       if (instance.id !== null && live.has(instance.id) && instance.attached)
         ops.push({ op: "scroll_list", id: nativeId(instance), ...command });
@@ -1055,6 +1104,19 @@ export function createEmitter(
         ops.push({ op: "text", id: nativeId(instance), text });
     },
   };
+}
+
+/** Absent policy fields mean their native defaults. */
+function sameSelectionConfig(
+  left: import("./protocol.js").SelectionConfig | undefined,
+  right: import("./protocol.js").SelectionConfig | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return (
+    left.mode === right.mode &&
+    (left.allow_empty ?? true) === (right.allow_empty ?? true) &&
+    (left.highlight ?? "native") === (right.highlight ?? "native")
+  );
 }
 
 /** Empty metadata and absence have the same native meaning. */

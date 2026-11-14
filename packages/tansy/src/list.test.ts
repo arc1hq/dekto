@@ -91,8 +91,8 @@ test("List wraps every result in a keyed host View and carries viewport props", 
     expect(row.key).toBeTruthy();
   }
   expect(calls).toEqual([
-    { item: "a", index: 0 },
-    { item: "b", index: 1 },
+    { item: "a", index: 0, selected: false },
+    { item: "b", index: 1, selected: false },
   ]);
 });
 

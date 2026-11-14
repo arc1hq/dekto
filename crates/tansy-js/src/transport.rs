@@ -349,6 +349,9 @@ impl Handle {
     /// that value, in which case it is queued behind that event. Either kind wakes an
     /// idle JS thread. The ordering rules are in `docs/protocol.md`, Event delivery.
     ///
+    /// Selection snapshots use the independent `selection` channel on list nodes.
+    /// They coalesce by keeping the newest payload and combining `sync` with logical AND; retiring a
+    /// windowed selectable list discards both its `range` and `selection` channels.
     /// This is the one posting surface for every native producer, sliders included: a
     /// `value_change` snapshot ([`tansy_core::ValueChange`]) is latest on the node's
     /// `value` channel, and a replacement keeps `sync` only if both snapshots had it;

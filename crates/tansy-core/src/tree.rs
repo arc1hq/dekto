@@ -19,6 +19,9 @@ pub const MAX_TEXT_BYTES: usize = 1_048_576;
 /// Maximum retained raw UTF-8 bytes.
 pub const MAX_TOTAL_TEXT_BYTES: usize = 16_777_216;
 
+/// Maximum retained selection ranges across all lists, including detached lists.
+pub const MAX_TOTAL_SELECTION_RANGES: usize = 262_144;
+
 /// Maximum raw UTF-8 bytes carried in one commit.
 pub const MAX_BATCH_TEXT_BYTES: usize = 16_777_216;
 
@@ -305,6 +308,16 @@ impl ListChildCounts {
 // Large payloads are boxed so a structural inverse stays small for wide lists.
 #[derive(Debug, Clone, PartialEq)]
 enum Undo {
+    Selection {
+        id: NodeId,
+        slot: Slot,
+        previous: Option<crate::ListSelection>,
+        reset: bool,
+    },
+    SelectionReply {
+        id: NodeId,
+        reply: SelectionReply,
+    },
     MenuBar {
         root: NodeId,
         previous: Option<Box<crate::MenuBar>>,
@@ -415,6 +428,8 @@ pub struct ChangeSet {
     pub retired_channels: Vec<NodeId>,
     /// Controlled sync replies, then native range-patch snapshots in op order.
     pub slider_events: Vec<crate::Event>,
+    /// One final selection snapshot per surviving list, controlled replies first.
+    pub selection_events: Vec<crate::Event>,
     /// True if this commit created an Image, even if a later op destroyed it.
     /// False guarantees consumers can skip kind reads for created Images.
     pub created_images: bool,
@@ -494,6 +509,27 @@ impl NodeChange {
     const FOCUS_GROUP_CHANGED: u8 = 2;
     const DROP_STYLE_CHANGED: u8 = 4;
     const SELECTED_STYLE_CHANGED: u8 = 8;
+    const SELECTION_CHANGED: u8 = 16;
+    const SELECTION_ACK: u8 = 32;
+    const SELECTION_RESYNC: u8 = 64;
+
+    /// Why this list owes a controlled selection reply, including created lists.
+    #[must_use]
+    pub const fn selection_reply(self) -> Option<SelectionReply> {
+        if self.declaration_changes & Self::SELECTION_ACK != 0 {
+            Some(SelectionReply::Ack)
+        } else if self.declaration_changes & Self::SELECTION_RESYNC != 0 {
+            Some(SelectionReply::Resync)
+        } else {
+            None
+        }
+    }
+
+    /// Whether live list selection changed in this commit.
+    #[must_use]
+    pub const fn selection(self) -> bool {
+        self.declaration_changes & Self::SELECTION_CHANGED != 0
+    }
 
     /// Whether the selected-row overlay changed.
     #[must_use]
@@ -548,6 +584,15 @@ impl NodeChange {
             children: false,
         }
     }
+}
+
+/// Why a controlled list selection request needs a sync snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionReply {
+    /// The current request changed the selection and advanced its revision once.
+    Ack,
+    /// The request was stale; the retained selection is unchanged.
+    Resync,
 }
 
 /// Why a controlled input needs a `sync` snapshot after a commit. At most one
@@ -613,6 +658,8 @@ pub struct Tree {
     rows_requested: NodeSet,
     rows_touched: NodeSet,
     rows: NodeMap<crate::ListRowsState>,
+    selections: NodeMap<crate::ListSelection>,
+    total_selection_ranges: usize,
     free: Vec<Slot>,
     roots: Vec<Slot>,
     high_water: Option<NodeId>,
@@ -638,6 +685,8 @@ impl PartialEq for Tree {
             && self.child_counts == other.child_counts
             && self.list_metadata_entries == other.list_metadata_entries
             && self.rows == other.rows
+            && self.selections == other.selections
+            && self.total_selection_ranges == other.total_selection_ranges
             && self.slots == other.slots
             && self.ids == other.ids
             && self.free == other.free
@@ -879,13 +928,7 @@ impl Tree {
             charge_batch_image(op, &mut image_bytes).map_err(fail)?;
             charge_batch_metadata(op, &mut metadata_entries).map_err(fail)?;
             creates += usize::from(matches!(op, Op::Create { .. }));
-            created_images |= matches!(
-                op,
-                Op::Create {
-                    kind: Kind::Image(_),
-                    ..
-                }
-            );
+            created_images |= creates_image(op);
             let op_bytes = match op {
                 Op::Create {
                     kind: Kind::Raw(text),
@@ -952,7 +995,10 @@ impl Tree {
                 return Err(ApplyError::Op { op, reason });
             }
         }
-        if let Err(reason) = self.validate_list_counts() {
+        if let Err(reason) = self
+            .validate_list_counts()
+            .and_then(|()| self.apply_selection_requests(&mut journal))
+        {
             self.abort(journal, saved);
             return Err(fail(reason));
         }
@@ -1076,6 +1122,8 @@ impl Tree {
             return true;
         };
         config.selection.is_none()
+            || !crate::selection_ranges_valid(&request.ranges)
+            || request.expected_revision > crate::MAX_ID
             || request.ranges.iter().any(|range| {
                 u64::from(range.start) + u64::from(range.count) > u64::from(state.count)
             })
@@ -1170,6 +1218,7 @@ impl Tree {
                 destroyed: Vec::new(),
                 retired_channels: Vec::new(),
                 slider_events: Vec::new(),
+                selection_events: Vec::new(),
                 created_images: false,
                 list_splices: Vec::new(),
                 list_scrolls: Vec::new(),
@@ -1214,6 +1263,11 @@ impl Tree {
         // slot now holds a replacement. Each final live slot has one output index.
         for undo in journal.iter().rev() {
             match undo {
+                Undo::Selection {
+                    id, slot, previous, ..
+                } => {
+                    self.selection_change(*id, *slot, previous.as_ref(), &mut changes, is_created);
+                }
                 Undo::Rows {
                     id, slot, previous, ..
                 } => {
@@ -1241,6 +1295,9 @@ impl Tree {
                     self.reply_change(*slot, &mut changes, InputReply::Resync);
                 }
                 Undo::MenuBar { .. } | Undo::Window { .. } | Undo::SliderApplied { .. } => {}
+                Undo::SelectionReply { id, reply } => {
+                    self.selection_reply_change(*id, *reply, &mut changes);
+                }
                 Undo::SliderReply { slot, reply } => {
                     self.slider_reply_change(*slot, &mut changes, *reply);
                 }
@@ -1292,6 +1349,7 @@ impl Tree {
         }
         Self::rows_changes(journal, &mut changes, is_created);
         self.slider_events(journal, &mut changes);
+        self.selection_events(journal, &mut changes);
         changes.live.retain(has_changes);
         changes
     }
@@ -1317,6 +1375,17 @@ impl Tree {
                 if previous.is_some() && !is_created(*id) && retired.insert(*id) {
                     changes.retired_channels.push(*id);
                 }
+            }
+            if let Undo::Selection {
+                id,
+                previous: Some(_),
+                reset: true,
+                ..
+            } = undo
+                && !is_created(*id)
+                && retired.insert(*id)
+            {
+                changes.retired_channels.push(*id);
             }
         }
         for change in &mut changes.live {
@@ -1523,7 +1592,10 @@ impl Tree {
         if let Some(id) = mark.retired
             && !is_created(id)
             && !mark.channel_retired
-            && props.list.as_ref().is_some_and(|list| list.windowed)
+            && props
+                .list
+                .as_ref()
+                .is_some_and(|list| list.windowed || list.selection.is_some())
         {
             changes.retired_channels.push(id);
             mark.channel_retired = true;
@@ -1953,7 +2025,28 @@ impl Tree {
     }
 
     /// Rows live outside the inline arena so non-list node sizes stay fixed.
-    fn sync_rows_mode(&mut self, slot: Slot, journal: &mut Vec<Undo>) {
+    fn sync_rows_mode(&mut self, slot: Slot, journal: &mut Vec<Undo>, selection_changed: bool) {
+        let id = self.node(slot).id;
+        if selection_changed {
+            let mode = list_config(&self.node(slot).kind)
+                .and_then(|config| config.selection)
+                .map(|config| config.mode);
+            let previous_mode = self.selections.get(&id).map(|selection| selection.mode);
+            if mode != previous_mode {
+                let previous = self.selections.remove(&id);
+                self.total_selection_ranges -=
+                    previous.as_ref().map_or(0, |state| state.ranges().len());
+                if let Some(mode) = mode {
+                    self.selections.insert(id, crate::ListSelection::new(mode));
+                }
+                journal.push(Undo::Selection {
+                    id,
+                    slot,
+                    previous,
+                    reset: true,
+                });
+            }
+        }
         let id = self.node(slot).id;
         let windowed = matches!(
             &self.node(slot).kind,
@@ -1999,7 +2092,7 @@ impl Tree {
 
     fn apply_rows(
         &mut self,
-        request: crate::ListRowsRequest,
+        request: &crate::ListRowsRequest,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
         let id = request.id;
@@ -2024,16 +2117,39 @@ impl Tree {
             return Err(Reason::ListRows { id });
         }
         let previous = state.clone();
-        state.update(&request)?;
-        self.rows_touched.insert(id);
-        self.metadata_touched.insert(id);
+        state.update(request)?;
         journal.push(Undo::Rows {
             id,
             slot,
             previous: Some(previous),
             reset: false,
-            splices: request.splices,
+            splices: request.splices.clone(),
         });
+        if list_config(&self.node(slot).kind).is_some_and(|config| config.selection.is_some()) {
+            let selection = self
+                .selections
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("selectable list owns state"));
+            let previous = selection.clone();
+            journal.push(Undo::Selection {
+                id,
+                slot,
+                previous: Some(previous),
+                reset: false,
+            });
+            let previous_count = selection.ranges().len();
+            let budget =
+                MAX_TOTAL_SELECTION_RANGES - (self.total_selection_ranges - previous_count);
+            selection.remap(
+                id,
+                &request.splices,
+                budget.min(crate::MAX_SELECTION_RANGES),
+            )?;
+            self.total_selection_ranges =
+                self.total_selection_ranges - previous_count + selection.ranges().len();
+        }
+        self.rows_touched.insert(id);
+        self.metadata_touched.insert(id);
         Ok(())
     }
 
@@ -2103,9 +2219,169 @@ impl Tree {
             next: None,
         });
         journal.push(Undo::Created { slot, reused });
-        self.sync_rows_mode(slot, journal);
+        self.sync_rows_mode(
+            slot,
+            journal,
+            list_config(&self.node(slot).kind).is_some_and(|config| config.selection.is_some()),
+        );
         self.high_water = Some(id);
         Ok(())
+    }
+
+    /// Returns the retained range count across attached and detached lists in O(1).
+    #[must_use]
+    pub const fn total_selection_ranges(&self) -> usize {
+        self.total_selection_ranges
+    }
+
+    /// Reads native selection for a selectable list, including detached lists.
+    #[must_use]
+    pub fn list_selection(&self, id: NodeId) -> Option<&crate::ListSelection> {
+        self.selections.get(&id)
+    }
+
+    /// Applies a native replacement without advancing the tree revision.
+    ///
+    /// # Errors
+    /// Rejects missing/nonselectable targets, invalid ranges/endpoints/cardinality,
+    /// aggregate range budget overflow, and exhausted selection revisions.
+    /// Failure leaves the state unchanged.
+    pub fn select_rows(
+        &mut self,
+        id: NodeId,
+        ranges: Box<[crate::SelectionRange]>,
+        anchor: Option<u32>,
+        cursor: Option<u32>,
+    ) -> Result<bool, Reason> {
+        let slot = self.slot(id)?;
+        if list_config(&self.node(slot).kind).is_none_or(|config| config.selection.is_none()) {
+            return Err(Reason::Kind { id });
+        }
+        let request = crate::ListSelectionRequest::new(id, 0, ranges, anchor, cursor)
+            .map_err(|_| Reason::ListSelection { id })?;
+        if self.selection_request_invalid(&request) {
+            return Err(Reason::ListSelection { id });
+        }
+        let selection = self
+            .selections
+            .get_mut(&id)
+            .unwrap_or_else(|| unreachable!("selectable list owns state"));
+        let total = self.total_selection_ranges - selection.ranges().len() + request.ranges.len();
+        if total > MAX_TOTAL_SELECTION_RANGES {
+            return Err(Reason::ListSelection { id });
+        }
+        let changed = selection.replace(&request)?;
+        self.total_selection_ranges = total;
+        Ok(changed)
+    }
+
+    fn apply_selection_requests(&mut self, journal: &mut Vec<Undo>) -> Result<(), Reason> {
+        for request in std::mem::take(&mut self.selection_requests) {
+            let slot = self.slot(request.id)?;
+            let selection = self
+                .selections
+                .get_mut(&request.id)
+                .ok_or(Reason::ListSelection { id: request.id })?;
+            match request.expected_revision.cmp(&selection.revision()) {
+                std::cmp::Ordering::Less => {
+                    journal.push(Undo::SelectionReply {
+                        id: request.id,
+                        reply: SelectionReply::Resync,
+                    });
+                }
+                std::cmp::Ordering::Greater => {
+                    return Err(Reason::ListSelection { id: request.id });
+                }
+                std::cmp::Ordering::Equal => {
+                    let total = self.total_selection_ranges - selection.ranges().len()
+                        + request.ranges.len();
+                    if total > MAX_TOTAL_SELECTION_RANGES {
+                        return Err(Reason::ListSelection { id: request.id });
+                    }
+                    let previous = selection.clone();
+                    if selection.replace(&request)? {
+                        self.total_selection_ranges = total;
+                        journal.push(Undo::Selection {
+                            id: request.id,
+                            slot,
+                            previous: Some(previous),
+                            reset: false,
+                        });
+                        journal.push(Undo::SelectionReply {
+                            id: request.id,
+                            reply: SelectionReply::Ack,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn selection_events(&self, journal: &[Undo], changes: &mut ChangeSet) {
+        // Ordinary commits do not scan the journal for a feature the tree does not use.
+        if self.selections.is_empty() {
+            return;
+        }
+        let mut candidates = NodeSet::default();
+        let mut replies = NodeSet::default();
+        let mut ordered = Vec::new();
+        for undo in journal {
+            if let Undo::SelectionReply { id, reply } = undo {
+                debug_assert!(matches!(
+                    reply,
+                    SelectionReply::Ack | SelectionReply::Resync
+                ));
+                if replies.insert(*id) {
+                    ordered.push(*id);
+                }
+            }
+        }
+        candidates.extend(replies.iter().copied());
+        let mut selection_seen = NodeSet::default();
+        let mut rows_seen = NodeSet::default();
+        for undo in journal {
+            let id = match undo {
+                // A reset starts a new selection epoch even when its final value
+                // equals the old empty state; JS must replace its old revision.
+                Undo::Selection {
+                    id, reset: true, ..
+                } => Some(*id),
+                Undo::Selection { id, previous, .. }
+                    if selection_seen.insert(*id)
+                        && previous.as_ref() != self.selections.get(id) =>
+                {
+                    Some(*id)
+                }
+                Undo::Rows { id, previous, .. }
+                    if rows_seen.insert(*id)
+                        && previous.as_ref().map(crate::ListRowsState::revision)
+                            != self.rows.get(id).map(crate::ListRowsState::revision) =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            };
+            if let Some(id) = id
+                && candidates.insert(id)
+            {
+                ordered.push(id);
+            }
+        }
+        for id in ordered {
+            if let Some(selection) = self.selections.get(&id) {
+                let rows = self
+                    .rows
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("selectable list owns rows"));
+                changes.selection_events.push(crate::Event {
+                    node: id,
+                    kind: crate::EventKind::SelectionChange(Box::new(
+                        selection.snapshot(rows.revision(), replies.contains(&id)),
+                    )),
+                });
+            }
+        }
     }
 
     fn request_list_selection(
@@ -2116,11 +2392,76 @@ impl Tree {
         if list_config(&self.node(slot).kind).is_none_or(|config| config.selection.is_none()) {
             return Err(Reason::Kind { id: request.id });
         }
-        if request.expected_revision != 0 || !self.selection_requested.insert(request.id) {
+        let revision = self
+            .selections
+            .get(&request.id)
+            .unwrap_or_else(|| unreachable!("selectable list owns state"))
+            .revision();
+        if !self.selection_requested.insert(request.id) || request.expected_revision > revision {
             return Err(Reason::ListSelection { id: request.id });
         }
         self.selection_requests.push(request);
         Ok(())
+    }
+
+    fn apply_patch_and_modes(
+        &mut self,
+        id: NodeId,
+        props: crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(id)?;
+        let selection_changed = props
+            .list
+            .as_deref()
+            .is_some_and(|patch| !matches!(patch, Patch::Keep))
+            && (list_config(&self.node(slot).kind)
+                .is_some_and(|config| config.selection.is_some())
+                || matches!(props.list.as_deref(), Some(Patch::Set(config)) if config.selection.is_some()));
+        self.apply_props(id, props, journal)?;
+        self.sync_rows_mode(slot, journal, selection_changed);
+        Ok(())
+    }
+
+    fn selection_reply_change(
+        &mut self,
+        id: NodeId,
+        reply: SelectionReply,
+        changes: &mut ChangeSet,
+    ) {
+        let slot = self
+            .slot(id)
+            .unwrap_or_else(|_| unreachable!("applied selection request owns live state"));
+        self.update_change(
+            slot,
+            changes,
+            |_| false,
+            |change, _| {
+                debug_assert!(change.selection_reply().is_none());
+                change.declaration_changes |= match reply {
+                    SelectionReply::Ack => NodeChange::SELECTION_ACK,
+                    SelectionReply::Resync => NodeChange::SELECTION_RESYNC,
+                };
+            },
+        );
+    }
+
+    fn selection_change(
+        &mut self,
+        id: NodeId,
+        slot: Slot,
+        previous: Option<&crate::ListSelection>,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        let differs = previous != self.selections.get(&id);
+        self.update_change(slot, changes, is_created, |change, _| {
+            if differs {
+                change.declaration_changes |= NodeChange::SELECTION_CHANGED;
+            } else {
+                change.declaration_changes &= !NodeChange::SELECTION_CHANGED;
+            }
+        });
     }
 
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
@@ -2168,13 +2509,10 @@ impl Tree {
                 }
                 self.scrolls.push(request);
             }
-            Op::ListRows(request) => self.apply_rows(*request, journal)?,
+            Op::ListRows(request) => self.apply_rows(&request, journal)?,
             Op::SetListSelection(request) => self.request_list_selection(*request)?,
             Op::Create { id, kind } => self.apply_create(id, kind, journal)?,
-            Op::Patch { id, props } => {
-                self.apply_props(id, props, journal)?;
-                self.sync_rows_mode(self.slot(id)?, journal);
-            }
+            Op::Patch { id, props } => self.apply_patch_and_modes(id, props, journal)?,
             Op::Text { id, text } => {
                 let slot = self.slot(id)?;
                 let NodeKind::Element(Kind::Raw(old)) = &self.node(slot).kind else {
@@ -2401,6 +2739,19 @@ impl Tree {
                     previous: Some(previous),
                     reset: false,
                     splices: Box::default(),
+                });
+            }
+            if list_config(&self.node(slot).kind).is_some_and(|config| config.selection.is_some()) {
+                let previous = self
+                    .selections
+                    .remove(&id)
+                    .unwrap_or_else(|| unreachable!("selectable list owns state"));
+                self.total_selection_ranges -= previous.ranges().len();
+                journal.push(Undo::Selection {
+                    id,
+                    slot,
+                    previous: Some(previous),
+                    reset: false,
                 });
             }
             let node = self.slots.take(slot);
@@ -2644,6 +2995,16 @@ impl Tree {
         *target = props;
     }
 
+    fn restore_selection(&mut self, id: NodeId, previous: Option<crate::ListSelection>) {
+        if let Some(current) = self.selections.remove(&id) {
+            self.total_selection_ranges -= current.ranges().len();
+        }
+        if let Some(previous) = previous {
+            self.total_selection_ranges += previous.ranges().len();
+            self.selections.insert(id, previous);
+        }
+    }
+
     fn rollback(&mut self, journal: &mut Vec<Undo>) {
         for undo in journal.drain(..).rev() {
             match undo {
@@ -2653,6 +3014,7 @@ impl Tree {
                 Undo::Window { root, previous } => {
                     self.declarations.replace_window(root, previous);
                 }
+                Undo::Selection { id, previous, .. } => self.restore_selection(id, previous),
                 Undo::Rows { id, previous, .. } => {
                     self.rows.remove(&id);
                     if let Some(previous) = previous {
@@ -2736,13 +3098,25 @@ impl Tree {
                         .unwrap_or_else(|| unreachable!("input journal owns state"))
                         .restore_state(*replaced);
                 }
-                Undo::SliderReply { .. } | Undo::InputResync { .. } => {}
+                Undo::SelectionReply { .. }
+                | Undo::SliderReply { .. }
+                | Undo::InputResync { .. } => {}
             }
         }
         self.rows_touched.clear();
         self.rows_children_changed.clear();
         self.metadata_touched.clear();
     }
+}
+
+fn creates_image(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Create {
+            kind: Kind::Image(_),
+            ..
+        }
+    )
 }
 
 fn list_config(kind: &NodeKind) -> Option<&crate::ListConfig> {
@@ -2797,7 +3171,11 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         | (u8::from(props.focus_group != current.focus_group) * NodeChange::FOCUS_GROUP_CHANGED)
         | (u8::from(props.drop_style != current.drop_style) * NodeChange::DROP_STYLE_CHANGED)
         | (u8::from(props.selected_style != current.selected_style)
-            * NodeChange::SELECTED_STYLE_CHANGED);
+            * NodeChange::SELECTED_STYLE_CHANGED)
+        | (change.declaration_changes
+            & (NodeChange::SELECTION_CHANGED
+                | NodeChange::SELECTION_ACK
+                | NodeChange::SELECTION_RESYNC));
     // Classified only when a style or overlay changed; other edits pay nothing more.
     change.layout_style = (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
@@ -3012,9 +3390,10 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
 fn owns_latest_channel(kind: &NodeKind) -> bool {
     match kind {
         NodeKind::Element(Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_)) => true,
-        NodeKind::Element(Kind::View(props)) => {
-            props.list.as_ref().is_some_and(|list| list.windowed)
-        }
+        NodeKind::Element(Kind::View(props)) => props
+            .list
+            .as_ref()
+            .is_some_and(|list| list.windowed || list.selection.is_some()),
         _ => false,
     }
 }
@@ -3081,6 +3460,8 @@ fn has_changes(change: &NodeChange) -> bool {
         || change.focus_group()
         || change.drop_style()
         || change.selected_style()
+        || change.selection()
+        || change.selection_reply().is_some()
         || change.layer()
         || change.input_reply.is_some()
         || change.slider_reply.is_some()

@@ -42,8 +42,8 @@ export type {
 } from "./environment.js";
 export type {
   ContextMenuRequestEvent,
-  DroppedFileHandle,
   DroppedFile,
+  DroppedFileHandle,
   FileDropEvent,
 } from "./events.js";
 export type { Fatal, Host, HostApiErrorCode } from "./host.js";
@@ -52,8 +52,11 @@ export {
   List,
   type ListHandle,
   type ListProps,
+  type ListRenderItemInfo,
+  type ListSelectionProps,
   type SectionListHandle,
 } from "./list.js";
+export type { ListSelection } from "./list-selection.js";
 export {
   Menu,
   type MenuAlign,
@@ -105,6 +108,7 @@ export {
   type SectionItemInfo,
   SectionList,
   type SectionListProps,
+  type SectionListRenderItemInfo,
   type SectionSeparatorProps,
 } from "./section-list.js";
 export {

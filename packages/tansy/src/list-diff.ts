@@ -1,4 +1,4 @@
-import { MAX_REQUEST_ROWS } from "./protocol.js";
+import { MAX_REQUEST_ROWS, MAX_SELECTION_RANGES } from "./protocol.js";
 
 /** A nonempty edit in ascending final coordinates; inserted rows come from next. */
 export interface ListSplice {
@@ -249,4 +249,99 @@ export function mapWindow(
     focus,
     ...(window.drag === undefined ? {} : { drag }),
   };
+}
+
+/** A nonempty half-open run of logical rows, as the selection wire carries it. */
+export interface RowRange {
+  readonly start: number;
+  readonly count: number;
+}
+
+/**
+ * The original-coordinate rows each splice removes, and the shift of every row after
+ * them. Splices are ascending and disjoint in final coordinates, so these regions are
+ * ascending in original coordinates too.
+ */
+function removedRegions(
+  splices: readonly ListSplice[],
+): { start: number; end: number; shift: number }[] {
+  let shift = 0;
+  return splices.map(({ at, remove, insert }) => {
+    const start = at - shift;
+    shift += insert - remove;
+    return { start, end: start + remove, shift };
+  });
+}
+
+/**
+ * Maps canonical ranges through valid ascending splices exactly as native remaps a
+ * live selection: removed rows leave it, inserted rows are unselected (an insertion
+ * inside a range splits it) and ranges a removal makes adjacent merge. The result is
+ * canonical. If splitting exceeds the available range budget, bridge rightmost
+ * insertion gaps within an original range, preserving every selected survivor.
+ * Runs in O(ranges + splices); the budget must accommodate the original ranges.
+ */
+export function remapRanges(
+  ranges: readonly RowRange[],
+  splices: readonly ListSplice[],
+  rangeBudget = MAX_SELECTION_RANGES,
+): RowRange[] {
+  const regions = removedRegions(splices);
+  const mapped: { start: number; count: number }[] = [];
+  const bridges: boolean[] = [];
+  let previousSource: RowRange | undefined;
+  let next = 0;
+  for (const range of ranges) {
+    let position = range.start;
+    const end = range.start + range.count;
+    while (position < end) {
+      // A region ending at or before the row has already shifted it.
+      while (next < regions.length && (regions[next]?.end ?? 0) <= position)
+        next++;
+      const region = regions[next];
+      if (region !== undefined && region.start <= position) {
+        position = Math.min(end, region.end);
+        continue;
+      }
+      const shift = next === 0 ? 0 : (regions[next - 1]?.shift ?? 0);
+      const segmentEnd =
+        region === undefined ? end : Math.min(end, region.start);
+      const last = mapped.at(-1);
+      if (last !== undefined && last.start + last.count === position + shift)
+        last.count += segmentEnd - position;
+      else {
+        bridges.push(previousSource === range);
+        mapped.push({ start: position + shift, count: segmentEnd - position });
+      }
+      previousSource = range;
+      position = segmentEnd;
+    }
+  }
+  let excess = Math.max(0, mapped.length - rangeBudget);
+  for (let index = bridges.length - 1; index >= 0; index--) {
+    if (bridges[index] && excess > 0) excess--;
+    else bridges[index] = false;
+  }
+  const bounded: { start: number; count: number }[] = [];
+  for (const [index, range] of mapped.entries()) {
+    const previous = bounded.at(-1);
+    if (previous !== undefined && bridges[index])
+      previous.count = range.start + range.count - previous.start;
+    else bounded.push(range);
+  }
+  return bounded;
+}
+
+/** Maps one row through splices as `remapRanges` does; a removed row maps to null. */
+export function remapRow(
+  row: number | null,
+  splices: readonly ListSplice[],
+): number | null {
+  if (row === null) return null;
+  let shift = 0;
+  for (const region of removedRegions(splices)) {
+    if (region.end <= row) shift = region.shift;
+    else return region.start <= row ? null : row + shift;
+  }
+  return row + shift;
 }

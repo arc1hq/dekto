@@ -14,22 +14,37 @@ import type { AccessibilityProps } from "./accessibility.js";
 import {
   arrayRowSource,
   diffRows,
+  type ListSplice,
   type ListWindow,
   mapWindow,
   type RowSource,
+  remapRanges,
+  remapRow,
 } from "./list-diff.js";
 import {
-  type ListConfig,
-  type ListRowMetadata,
-  type ListRun,
-  MAX_LIST_COUNT,
+  type DesiredSelection,
+  type KeyIndex,
+  type ListSelection,
+  RangeSelection,
+  RowSpace,
+  resolveSelection,
+  sameSelection,
+} from "./list-selection.js";
+import type {
+  ListConfig,
+  ListRowMetadata,
+  ListRun,
+  SelectionChange,
+  SelectionConfig,
 } from "./protocol.js";
+import { MAX_LIST_COUNT, MAX_SELECTION_RANGES } from "./protocol.js";
 import type {
   HostProps,
   ListRangeRequest,
   ListRows,
   ListScrollMailbox,
   ListScrollRequest,
+  ListSelectionRequest,
 } from "./shadow-tree.js";
 import {
   MAX_LAYOUT_POINTS,
@@ -38,8 +53,43 @@ import {
   type ViewStyle,
 } from "./style.js";
 
+/**
+ * Native row selection, shared by List and SectionList. Native owns it: clicks and
+ * keys change and paint it at once, also while JS is busy, and JS hears one
+ * coalesced `onSelectionChange` per change. `selection` overrides it, as `value` does
+ * for TextInput: after each commit and each native change, a differing `selection`
+ * is sent back to native. Keys are the rows' `keyExtractor` keys.
+ */
+export interface ListSelectionProps<Info> {
+  /** Makes rows selectable and the list a Tab stop. A change starts a new selection. */
+  selectionMode?: "single" | "multiple";
+  /** Controlled selection: the value `onSelectionChange` gave, or keys. */
+  selection?: ListSelection | readonly string[];
+  /** Initial keys of an uncontrolled selection; sent once. Not with `selection`. */
+  defaultSelection?: readonly string[];
+  /** Called after each native selection change, never for JS's own requests. */
+  onSelectionChange?: (selection: ListSelection) => void;
+  /** Whether clicks may clear the selection; defaults to true. */
+  allowsEmptySelection?: boolean;
+  /** `"none"` keeps the selection but paints no native row highlight. */
+  selectionHighlight?: "native" | "none";
+  /**
+   * Called on a double-click on a selectable row, after its selection change. Rows
+   * whose content is a Pressable act on press instead; for Enter, use `onKeyDown`.
+   */
+  onRowAction?: (info: Info) => void;
+}
+
+/** What `renderItem` receives; `selected` mirrors native, at most one commit late. */
+export interface ListRenderItemInfo<T> {
+  item: T;
+  index: number;
+  readonly selected: boolean;
+}
+
 /** FlatList-shaped API with opt-in bounded React mounting. */
-interface ListCommonProps<T> {
+interface ListCommonProps<T>
+  extends ListSelectionProps<{ item: T; index: number }> {
   /** Imperative native scroll methods; do not call them during render. */
   ref?: Ref<ListHandle>;
   /** Initial logical row; consumed at the first commit with rows, once per mount. */
@@ -57,7 +107,7 @@ interface ListCommonProps<T> {
   /** Items retained by React in source order. */
   data: readonly T[];
   /** Renders the content of one row. */
-  renderItem: (info: { item: T; index: number }) => ReactNode;
+  renderItem: (info: ListRenderItemInfo<T>) => ReactNode;
   /** Returns a stable, unique key for each item. */
   keyExtractor: (item: T, index: number) => string;
   /** Accessibility declaration applied to each wrapper row, outside renderItem content. */
@@ -98,6 +148,8 @@ type IndexedListProps<T> = Omit<
     source: RowSource<T>;
     rowMetadata?: ListRowMetadata[];
     arrayKeyExtractor?: (item: T, index: number) => string;
+    /** The selection key of an item row; defaults to the source's row key. */
+    selectionKeyAt?: (source: RowSource<T>, index: number) => string;
   };
 
 function measurement(value: number, name: string, positive: boolean): void {
@@ -166,27 +218,131 @@ export function IndexedList<T>(props: IndexedListProps<T>): ReactNode {
     throw new TypeError(
       `windowed List data must contain at most ${MAX_LIST_COUNT} rows`,
     );
+  validateSelection(props);
   return createElement(ScrollableList<T>, props);
+}
+
+function validateSelection(props: ListSelectionProps<never>): void {
+  const mode = props.selectionMode;
+  if (mode !== undefined && mode !== "single" && mode !== "multiple")
+    throw new TypeError('selectionMode must be "single" or "multiple"');
+  if (props.selection !== undefined && props.defaultSelection !== undefined)
+    throw new TypeError(
+      "List takes selection or defaultSelection, not both; use selection with onSelectionChange",
+    );
+  if (
+    mode === undefined &&
+    (props.selection !== undefined || props.defaultSelection !== undefined)
+  )
+    throw new TypeError("List selection requires selectionMode");
+  const highlight = props.selectionHighlight;
+  if (highlight !== undefined && highlight !== "native" && highlight !== "none")
+    throw new TypeError('selectionHighlight must be "native" or "none"');
+  if (
+    props.allowsEmptySelection !== undefined &&
+    typeof props.allowsEmptySelection !== "boolean"
+  )
+    throw new TypeError("allowsEmptySelection must be boolean");
 }
 
 /** Internal pure declaration renderer; callers must validate through IndexedList first. */
 export function renderIndexedList<T>(
   props: IndexedListProps<T>,
   mailbox?: ListScrollMailbox,
+  plain?: PlainRowSpace,
 ): ReactNode {
   if (props.windowed) {
     // The component boundary makes a mode switch a fresh native list and reservoir.
     return createElement(WindowedList<T>, { ...props, scrollMailbox: mailbox });
   }
-  return renderList(props, undefined, undefined, mailbox);
+  return renderList(props, {
+    windowed: false,
+    rows: plain?.rows,
+    selection: plain?.selection,
+    scrollMailbox: mailbox,
+  });
+}
+
+/** What one list render sends besides its rows. */
+interface ListDeclaration {
+  windowed: boolean;
+  rows?: ListRows | undefined;
+  onListRange?: HostProps["onListRange"];
+  scrollMailbox?: ListScrollMailbox | undefined;
+  selection?: SelectionBinding | undefined;
+}
+
+/**
+ * The splices from the committed snapshot to this render's: every row inserted on a
+ * first declaration, none for the same snapshot, otherwise a key diff.
+ */
+function rowSplices<T>(
+  previous: { source: RowSource<T> } | null,
+  props: IndexedListProps<T>,
+): readonly ListSplice[] {
+  if (previous === null)
+    return props.source.count === 0
+      ? []
+      : [{ at: 0, remove: 0, insert: props.source.count }];
+  if (previous.source.snapshot === props.source.snapshot) return [];
+  return diffRows(
+    props.arrayKeyExtractor && previous.source.withKeyExtractor
+      ? previous.source.withKeyExtractor(props.arrayKeyExtractor)
+      : previous.source,
+    props.source,
+  );
+}
+
+/** The row space and selection of a selectable list that mounts every row. */
+interface PlainRowSpace {
+  rows: ListRows | undefined;
+  selection: SelectionBinding | undefined;
+}
+
+/**
+ * A list that mounts every row has no row space unless it is selectable. Then it
+ * declares one, so native and JS agree what each selection index means: one
+ * `list_rows` with this render's splices in the same batch as the child edits.
+ * Inactive (and reset) while the list is windowed, which owns its own.
+ */
+function usePlainRowSpace<T>(props: IndexedListProps<T>): PlainRowSpace {
+  const committed = useRef<{ source: RowSource<T>; revision: number } | null>(
+    null,
+  );
+  const active = !props.windowed && props.selectionMode !== undefined;
+  // Leaving selection drops native's row space; returning restarts it at revision 1.
+  const previous = active ? committed.current : null;
+  const splices = active ? rowSplices(previous, props) : [];
+  const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
+  const selection = useListSelection(props, active, revision, splices);
+  // An insertion effect, as in WindowedList, so a hidden Activity keeps the baseline.
+  useInsertionEffect(() => {
+    committed.current = active ? { source: props.source, revision } : null;
+  });
+  const count = props.source.count;
+  return {
+    rows: active
+      ? {
+          count,
+          revision,
+          runs: count === 0 ? [] : [{ start: 0, count }],
+          splices,
+        }
+      : undefined,
+    selection,
+  };
 }
 
 function renderList<T>(
   props: IndexedListProps<T>,
-  rowsState?: ListRows,
-  onListRange?: HostProps["onListRange"],
-  scrollMailbox?: ListScrollMailbox,
+  declaration: ListDeclaration,
 ): ReactNode {
+  const {
+    rows: rowsState,
+    onListRange,
+    scrollMailbox,
+    selection,
+  } = declaration;
   const list: ListConfig = {
     axis: props.horizontal ? "horizontal" : "vertical",
     ...("itemExtent" in props
@@ -198,7 +354,8 @@ function renderList<T>(
   if (props.overscan !== undefined) list.overscan = props.overscan;
   const keys =
     process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;
-  if (rowsState) list.windowed = true;
+  if (declaration.windowed) list.windowed = true;
+  if (selection) list.selection = selection.config;
   const rowProps = props.horizontal ? { style: rowStyles.horizontal } : {};
   const renderRow = (item: T, index: number): ReactNode => {
     const key = props.source.keyAt(index);
@@ -219,10 +376,17 @@ function renderList<T>(
                 : "Option-Up or Option-Down to move",
             }
           : {}),
+        ...(props.onRowAction ? { rowIndex: index } : {}),
         ...props.getItemAccessibility?.(item, index),
         key,
       },
-      props.renderItem({ item, index }),
+      props.renderItem({
+        item,
+        index,
+        get selected() {
+          return selection?.selected(index) ?? false;
+        },
+      }),
     );
   };
   const rows: ReactNode[] = [];
@@ -257,10 +421,260 @@ function renderList<T>(
       scroll: "none",
       style: props.style,
       hidden: props.hidden,
-      ...(rowsState ? { rows: rowsState, onListRange } : {}),
+      ...(rowsState ? { rows: rowsState } : {}),
+      ...(onListRange ? { onListRange } : {}),
+      ...(selection
+        ? {
+            focusable: true,
+            onListSelectionChange: selection.receive,
+            ...(selection.request
+              ? { listSelectionRequest: selection.request }
+              : {}),
+            ...(props.onRowAction ? { onListRowAction: selection.action } : {}),
+          }
+        : {}),
     },
     rows,
   );
+}
+
+/** What a selectable list adds to its declaration in one render. */
+interface SelectionBinding {
+  config: SelectionConfig;
+  /** This commit's `set_list_selection`, if JS owes native one. */
+  request: ListSelectionRequest | undefined;
+  /** Whether a row is selected in this render's mirror; reading it subscribes. */
+  selected(index: number): boolean;
+  receive(event: SelectionChange): void;
+  action(index: number): void;
+}
+
+/** The latest native snapshot JS observed, in the committed row space. */
+interface SelectionMirror {
+  value: RangeSelection;
+  revision: number;
+}
+
+interface CommittedSelection {
+  mode: "single" | "multiple";
+  rowsRevision: number;
+  space: RowSpace;
+  /** Selection revision of the last request sent this epoch, or null. */
+  requested: number | null;
+}
+
+/** Moves a mirror into a later row space as native remaps it; revision unchanged. */
+function advanceMirror(
+  mirror: SelectionMirror,
+  owner: object,
+  space: RowSpace,
+  revision: number,
+  splices: readonly ListSplice[],
+): SelectionMirror {
+  const value = mirror.value;
+  if (value.rowsRevision === revision) return mirror;
+  return {
+    revision: mirror.revision,
+    value: new RangeSelection(
+      owner,
+      space,
+      revision,
+      // Native alone knows aggregate pressure; its next rows-revision snapshot
+      // corrects any extra extension beyond this deterministic per-list remap.
+      remapRanges(value.ranges, splices, MAX_SELECTION_RANGES),
+      remapRow(value.anchorRow, splices),
+      remapRow(value.cursorRow, splices),
+    ),
+  };
+}
+
+const renewSelection = (_: object) => ({});
+
+// List builds a new row source each render around the same data array, so the key
+// index lives with the snapshot: keys are a stable function of the data, and a
+// controlled key array costs one O(rows) index per data version, not per render.
+const keyIndexes = new WeakMap<object, KeyIndex>();
+
+function keyIndexOf(snapshot: unknown): KeyIndex {
+  if (typeof snapshot !== "object" || snapshot === null) return {};
+  let index = keyIndexes.get(snapshot);
+  if (index === undefined) {
+    index = {};
+    keyIndexes.set(snapshot, index);
+  }
+  return index;
+}
+
+/**
+ * Native-owned selection with a controlled override. JS keeps the latest snapshot it
+ * observed (never a predicted one), moved through each of its own row edits exactly
+ * as native remaps it. A controlled `selection` that differs is requested once per
+ * observed revision; `defaultSelection` once, against revision 0, when a selection
+ * epoch (mount or mode change) starts. Snapshots of another row space are skipped:
+ * native follows every row edit with one in the new space.
+ */
+function useListSelection<T>(
+  props: IndexedListProps<T>,
+  active: boolean,
+  rowsRevision: number,
+  splices: readonly ListSplice[],
+): SelectionBinding | undefined {
+  const [owner] = useState(() => ({}));
+  const [, rerender] = useReducer(renewSelection, {});
+  const committed = useRef<CommittedSelection | null>(null);
+  const mirror = useRef<SelectionMirror | null>(null);
+  const subscribed = useRef(false);
+  const mode = active ? props.selectionMode : undefined;
+  const { source, rowMetadata, selectionKeyAt } = props;
+  // One row space per committed data version; its key index is built on demand.
+  const selectable = mode !== undefined;
+  const space = useMemo(
+    () =>
+      new RowSpace(
+        source.count,
+        selectable ? rowMetadata : undefined,
+        (index) =>
+          selectionKeyAt ? selectionKeyAt(source, index) : source.keyAt(index),
+        keyIndexOf(source.snapshot),
+      ),
+    [selectable, source, rowMetadata, selectionKeyAt],
+  );
+  const previous = committed.current;
+  const fresh = previous === null || previous.mode !== mode;
+  const observed = fresh ? null : mirror.current;
+  const base =
+    mode === undefined
+      ? undefined
+      : observed === null
+        ? {
+            revision: 0,
+            value: new RangeSelection(
+              owner,
+              space,
+              rowsRevision,
+              [],
+              null,
+              null,
+            ),
+          }
+        : advanceMirror(observed, owner, space, rowsRevision, splices);
+  let request: ListSelectionRequest | undefined;
+  const value = props.selection ?? (fresh ? props.defaultSelection : undefined);
+  // The value onSelectionChange gave, passed straight back, is the native state.
+  if (
+    mode !== undefined &&
+    base !== undefined &&
+    value !== undefined &&
+    value !== base.value
+  ) {
+    const current: DesiredSelection = {
+      ranges: space.cover(base.value.ranges),
+      anchor: base.value.anchorRow,
+      cursor: base.value.cursorRow,
+    };
+    const desired = resolveSelection(
+      value,
+      space,
+      owner,
+      rowsRevision,
+      current,
+      mode,
+    );
+    if (
+      !sameSelection(desired, current, Array.isArray(value)) &&
+      (fresh || previous?.requested !== base.revision)
+    )
+      request = {
+        expected_revision: base.revision,
+        ranges: desired.ranges,
+        ...(desired.anchor === null ? {} : { anchor: desired.anchor }),
+        ...(desired.cursor === null ? {} : { cursor: desired.cursor }),
+      };
+  }
+  useInsertionEffect(() => {
+    if (mode === undefined || base === undefined) {
+      committed.current = null;
+      mirror.current = null;
+      return;
+    }
+    committed.current = {
+      mode,
+      rowsRevision,
+      space,
+      requested: request
+        ? request.expected_revision
+        : fresh
+          ? null
+          : (previous?.requested ?? null),
+    };
+    // A snapshot received after this render was computed is newer than `base`.
+    const latest = mirror.current;
+    mirror.current =
+      fresh || latest === null || latest === observed
+        ? base
+        : advanceMirror(latest, owner, space, rowsRevision, splices);
+  });
+  if (mode === undefined || base === undefined) return undefined;
+  const controlled = props.selection !== undefined;
+  return {
+    config: {
+      mode,
+      ...(props.allowsEmptySelection === false ? { allow_empty: false } : {}),
+      ...(props.selectionHighlight === "none" ? { highlight: "none" } : {}),
+    },
+    request,
+    selected(index) {
+      subscribed.current = true;
+      return base.value.selects(index);
+    },
+    receive(event) {
+      const state = committed.current;
+      const latest = mirror.current;
+      if (
+        state === null ||
+        latest === null ||
+        event.rows_revision !== state.rowsRevision ||
+        event.revision < latest.revision
+      )
+        return;
+      const next = new RangeSelection(
+        owner,
+        state.space,
+        event.rows_revision,
+        event.ranges,
+        event.anchor,
+        event.cursor,
+      );
+      const advanced = event.revision > latest.revision;
+      const changed =
+        advanced ||
+        !sameSelection(
+          {
+            ranges: next.ranges,
+            anchor: next.anchorRow,
+            cursor: next.cursorRow,
+          },
+          {
+            ranges: latest.value.ranges,
+            anchor: latest.value.anchorRow,
+            cursor: latest.value.cursorRow,
+          },
+          false,
+        );
+      mirror.current = { value: next, revision: event.revision };
+      try {
+        if (advanced && !event.sync) props.onSelectionChange?.(next);
+      } finally {
+        // A controlled list re-renders to reassert `selection` even when the
+        // application rejected the change; it joins the handler's own commit.
+        if (changed && (controlled || subscribed.current)) rerender();
+      }
+    },
+    action(index) {
+      if (index < props.source.count && space.isItem(index))
+        props.onRowAction?.({ item: props.source.itemAt(index), index });
+    },
+  };
 }
 
 /**
@@ -384,19 +798,7 @@ function WindowedList<T>(
     window: initialWindow(props.source.count),
   }));
   const previous = committed.current;
-  const splices =
-    previous === null
-      ? props.source.count === 0
-        ? []
-        : [{ at: 0, remove: 0, insert: props.source.count }]
-      : previous.source.snapshot === props.source.snapshot
-        ? []
-        : diffRows(
-            props.arrayKeyExtractor && previous.source.withKeyExtractor
-              ? previous.source.withKeyExtractor(props.arrayKeyExtractor)
-              : previous.source,
-            props.source,
-          );
+  const splices = rowSplices(previous, props);
   // Requests name a committed revision. After an order edit, use the mapped
   // committed window until another request replaces it, without a second commit.
   const baseline =
@@ -413,6 +815,7 @@ function WindowedList<T>(
         ? initialWindow(props.source.count)
         : mapWindow(baseline, splices);
   const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
+  const selection = useListSelection(props, true, revision, splices);
   // The sticky pin is derived, never stored: this render's table and mapped window
   // are exactly what this commit sends, so section edits cannot leave it stale.
   const boundaries = useMemo(
@@ -430,15 +833,17 @@ function WindowedList<T>(
   useInsertionEffect(() => {
     committed.current = { source: props.source, revision, window };
   });
-  return renderList(
-    props,
-    {
+  return renderList(props, {
+    windowed: true,
+    rows: {
       count: props.source.count,
       revision,
       runs: listWindowRuns(window, stickyPin),
       splices,
     },
-    (request) => {
+    selection,
+    scrollMailbox: props.scrollMailbox,
+    onListRange: (request) => {
       const current = committed.current;
       if (current === null) return;
       if (request.revision !== current.revision) return;
@@ -459,8 +864,7 @@ function WindowedList<T>(
           : previousRequest;
       });
     },
-    props.scrollMailbox,
-  );
+  });
 }
 
 /** Native list scrolling without re-rendering rows. Calls during render are unsupported. */
@@ -569,6 +973,7 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
       spoken.current = "";
     }
   });
+  const plain = usePlainRowSpace(props);
   const initialConsumed = useRef(false);
   const location = useRef<ScrollLocation | null>(null);
   const latest = useRef(props);
@@ -673,6 +1078,7 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
         initialScrollIndex: initialConsumed.current ? undefined : initialIndex,
       },
       mailbox,
+      plain,
     ),
     props.onReorder
       ? createElement("View", {

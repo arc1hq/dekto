@@ -868,6 +868,203 @@ pub fn selection_ranges_valid(ranges: &[SelectionRange]) -> bool {
         })
 }
 
+#[cfg(test)]
+thread_local! {
+    static SELECTION_REMAP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Native retained selection; storage is bounded by ranges, never logical rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSelection {
+    pub(crate) mode: SelectionMode,
+    ranges: std::sync::Arc<[SelectionRange]>,
+    anchor: Option<u32>,
+    cursor: Option<u32>,
+    revision: u64,
+}
+
+impl ListSelection {
+    pub(crate) fn new(mode: SelectionMode) -> Self {
+        Self {
+            mode,
+            ranges: std::sync::Arc::default(),
+            anchor: None,
+            cursor: None,
+            revision: 0,
+        }
+    }
+
+    /// Canonical half-open selected logical ranges.
+    #[must_use]
+    pub fn ranges(&self) -> &[SelectionRange] {
+        &self.ranges
+    }
+
+    /// Fixed extension endpoint, if it survived the last row edit.
+    #[must_use]
+    pub fn anchor(&self) -> Option<u32> {
+        self.anchor
+    }
+
+    /// Active logical row, if it survived the last row edit.
+    #[must_use]
+    pub fn cursor(&self) -> Option<u32> {
+        self.cursor
+    }
+
+    /// Native revision; row remaps do not advance it.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Tests membership without expanding selected rows.
+    #[must_use]
+    pub fn contains(&self, index: u32) -> bool {
+        let position = self.ranges.partition_point(|range| range.start <= index);
+        position
+            .checked_sub(1)
+            .and_then(|position| self.ranges.get(position))
+            .is_some_and(|range| index - range.start < range.count)
+    }
+
+    pub(crate) fn replace(&mut self, request: &ListSelectionRequest) -> Result<bool, Reason> {
+        if self.ranges.as_ref() == request.ranges.as_ref()
+            && self.anchor == request.anchor
+            && self.cursor == request.cursor
+        {
+            return Ok(false);
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .filter(|revision| *revision <= MAX_ID)
+            .ok_or(Reason::ListSelection { id: request.id })?;
+        self.ranges = request.ranges.clone().into();
+        self.anchor = request.anchor;
+        self.cursor = request.cursor;
+        self.revision = revision;
+        Ok(true)
+    }
+
+    /// Snapshot in the caller's current logical row space.
+    #[must_use]
+    pub fn snapshot(&self, rows_revision: u64, sync: bool) -> SelectionChange {
+        SelectionChange {
+            revision: self.revision,
+            rows_revision,
+            ranges: self.ranges.to_vec().into_boxed_slice(),
+            anchor: self.anchor,
+            cursor: self.cursor,
+            sync,
+        }
+    }
+
+    pub(crate) fn remap(
+        &mut self,
+        id: NodeId,
+        splices: &[ListSplice],
+        range_budget: usize,
+    ) -> Result<(), Reason> {
+        debug_assert!(range_budget >= self.ranges.len());
+        let Some(first) = splices.first() else {
+            return Ok(());
+        };
+        // Appending after the entire selection preserves the shared range allocation.
+        if self
+            .ranges
+            .last()
+            .is_none_or(|range| range.start + range.count <= first.at)
+            && self.anchor.is_none_or(|index| index < first.at)
+            && self.cursor.is_none_or(|index| index < first.at)
+        {
+            return Ok(());
+        }
+        let mut ranges = Vec::<SelectionRange>::new();
+        let mut bridges = Vec::new();
+        let mut previous_source = None;
+        let mut source_index = 0;
+        let mut source_start = 0_i64;
+        let mut offset = 0_i64;
+        let mut selected = self.ranges.iter().peekable();
+        let mut anchor = None;
+        let mut cursor = None;
+        // Each survivor segment and selected range is visited once. Inserted rows
+        // lie between segments; budget overflow may bridge those gaps below.
+        for splice in splices.iter().map(Some).chain(std::iter::once(None)) {
+            let source_end = splice.map_or(i64::from(MAX_LIST_COUNT), |splice| {
+                i64::from(splice.at) - offset
+            });
+            while let Some(range) = selected.peek() {
+                #[cfg(test)]
+                SELECTION_REMAP_VISITS.with(|visits| visits.set(visits.get() + 1));
+                let start = i64::from(range.start).max(source_start);
+                let end = (i64::from(range.start) + i64::from(range.count)).min(source_end);
+                if start < end {
+                    let count =
+                        u32::try_from(end - start).map_err(|_| Reason::ListSelection { id })?;
+                    let start =
+                        u32::try_from(start + offset).map_err(|_| Reason::ListSelection { id })?;
+                    if let Some(previous) = ranges
+                        .last_mut()
+                        .filter(|previous| previous.start + previous.count == start)
+                    {
+                        previous.count += count;
+                    } else {
+                        bridges.push(previous_source == Some(source_index));
+                        ranges.push(SelectionRange { start, count });
+                    }
+                }
+                if start < end {
+                    previous_source = Some(source_index);
+                }
+                if i64::from(range.start) + i64::from(range.count) > source_end {
+                    break;
+                }
+                selected.next();
+                source_index += 1;
+            }
+            for (endpoint, mapped) in [(self.anchor, &mut anchor), (self.cursor, &mut cursor)] {
+                if let Some(index) = endpoint
+                    .map(i64::from)
+                    .filter(|index| *index >= source_start && *index < source_end)
+                {
+                    *mapped = Some(
+                        u32::try_from(index + offset).map_err(|_| Reason::ListSelection { id })?,
+                    );
+                }
+            }
+            if let Some(splice) = splice {
+                source_start = source_end + i64::from(splice.remove);
+                offset += i64::from(splice.insert) - i64::from(splice.remove);
+            }
+        }
+        // Reserve all surviving ranges first. If splitting exceeds either budget,
+        // bridge the rightmost insertion gaps within the same original range.
+        let mut excess = ranges.len().saturating_sub(range_budget);
+        for bridge in bridges.iter_mut().rev() {
+            if *bridge && excess > 0 {
+                excess -= 1;
+            } else {
+                *bridge = false;
+            }
+        }
+        debug_assert_eq!(excess, 0);
+        let mut bounded = Vec::<SelectionRange>::with_capacity(ranges.len().min(range_budget));
+        for (range, bridge) in ranges.into_iter().zip(bridges) {
+            if let Some(previous) = bounded.last_mut().filter(|_| bridge) {
+                previous.count = range.start + range.count - previous.start;
+            } else {
+                bounded.push(range);
+            }
+        }
+        self.anchor = anchor;
+        self.cursor = cursor;
+        self.ranges = bounded.into();
+        Ok(())
+    }
+}
+
 /// Conditional list-selection replacement, validated independently of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1299,5 +1496,200 @@ mod selection_wire_tests {
         assert_eq!(size_of::<crate::EventKind>(), 80);
         assert_eq!(size_of::<crate::NodeChange>(), 32);
         assert_eq!(size_of::<crate::SelectionRange>(), 8);
+    }
+}
+
+#[cfg(test)]
+mod retained_selection_tests {
+    use super::*;
+
+    #[test]
+    fn overflow_bridges_rightmost_insertions_first() -> Result<(), ValueError> {
+        let id = NodeId::new(65536)?;
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        let request = ListSelectionRequest::new(
+            id,
+            0,
+            Box::new([SelectionRange {
+                start: 0,
+                count: 10,
+            }]),
+            None,
+            None,
+        )?;
+        assert!(selection.replace(&request).is_ok());
+        assert!(
+            selection
+                .remap(
+                    id,
+                    &[
+                        ListSplice {
+                            at: 2,
+                            remove: 0,
+                            insert: 1
+                        },
+                        ListSplice {
+                            at: 5,
+                            remove: 0,
+                            insert: 1
+                        },
+                    ],
+                    2
+                )
+                .is_ok()
+        );
+        assert_eq!(
+            selection.ranges(),
+            &[
+                SelectionRange { start: 0, count: 2 },
+                SelectionRange { start: 3, count: 9 },
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_after_selection_reuses_ranges_without_visiting_them() -> Result<(), ValueError> {
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        selection.ranges = (0..4096)
+            .map(|index| SelectionRange {
+                start: index * 2,
+                count: 1,
+            })
+            .collect();
+        let previous = selection.clone();
+        SELECTION_REMAP_VISITS.with(|visits| visits.set(0));
+        assert!(
+            selection
+                .remap(
+                    NodeId::new(65536)?,
+                    &[ListSplice {
+                        at: 100_000,
+                        remove: 0,
+                        insert: 1
+                    }],
+                    MAX_SELECTION_RANGES,
+                )
+                .is_ok()
+        );
+        assert_eq!(SELECTION_REMAP_VISITS.with(std::cell::Cell::get), 0);
+        assert!(std::sync::Arc::ptr_eq(&selection.ranges, &previous.ranges));
+        Ok(())
+    }
+
+    #[test]
+    fn remap_visits_ranges_and_splices_without_expanding_rows() -> Result<(), ValueError> {
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        selection.ranges = (0..4096)
+            .map(|index| SelectionRange {
+                start: index * 20,
+                count: 10,
+            })
+            .collect();
+        let splices: Vec<_> = (0..256)
+            .map(|index| ListSplice {
+                at: index * 21 + 10,
+                remove: 0,
+                insert: 1,
+            })
+            .collect();
+        SELECTION_REMAP_VISITS.with(|visits| visits.set(0));
+        assert!(
+            selection
+                .remap(NodeId::new(65536)?, &splices, MAX_SELECTION_RANGES)
+                .is_ok()
+        );
+        assert!(SELECTION_REMAP_VISITS.with(std::cell::Cell::get) <= 4096 + 256);
+        assert_eq!(selection.ranges().len(), 4096);
+        Ok(())
+    }
+
+    #[test]
+    fn exhausted_selection_revision_refuses_real_change_but_accepts_echo() -> Result<(), ValueError>
+    {
+        let id = NodeId::new(65536)?;
+        let mut selection = ListSelection::new(SelectionMode::Multiple);
+        selection.revision = MAX_ID;
+        let echo = ListSelectionRequest::new(id, MAX_ID, Box::default(), None, None)?;
+        assert_eq!(selection.replace(&echo), Ok(false));
+        let request = ListSelectionRequest::new(
+            id,
+            MAX_ID,
+            Box::new([SelectionRange { start: 1, count: 1 }]),
+            None,
+            None,
+        )?;
+        let before = selection.clone();
+        assert_eq!(
+            selection.replace(&request),
+            Err(Reason::ListSelection { id })
+        );
+        assert_eq!(selection, before);
+        Ok(())
+    }
+
+    #[test]
+    fn interval_remap_matches_row_model_for_all_small_single_edits() -> Result<(), ValueError> {
+        let id = NodeId::new(65536)?;
+        for bits in 0_u32..256 {
+            for at in 0..=8 {
+                for remove in 0..=8 - at {
+                    for insert in 0..=2 {
+                        let mut selection = ListSelection::new(SelectionMode::Multiple);
+                        let mut ranges = Vec::<SelectionRange>::new();
+                        let mut rows = Vec::new();
+                        for index in 0..8 {
+                            let selected = bits & (1 << index) != 0;
+                            rows.push(selected);
+                            if selected {
+                                if let Some(previous) = ranges
+                                    .last_mut()
+                                    .filter(|range| range.start + range.count == index)
+                                {
+                                    previous.count += 1;
+                                } else {
+                                    ranges.push(SelectionRange {
+                                        start: index,
+                                        count: 1,
+                                    });
+                                }
+                            }
+                        }
+                        selection.ranges = ranges.into();
+                        selection.anchor = Some(3);
+                        selection.cursor = Some(6);
+                        let splice = ListSplice { at, remove, insert };
+                        assert!(selection.remap(id, &[splice], MAX_SELECTION_RANGES).is_ok());
+                        rows.splice(
+                            at as usize..(at + remove) as usize,
+                            std::iter::repeat_n(false, insert as usize),
+                        );
+                        for (index, expected) in rows.into_iter().enumerate() {
+                            assert_eq!(
+                                selection.contains(
+                                    u32::try_from(index).map_err(|_| ValueError::ListSelection)?
+                                ),
+                                expected,
+                                "bits={bits} splice={splice:?}"
+                            );
+                        }
+                        assert!(selection_ranges_valid(selection.ranges()));
+                        assert_eq!(selection.revision(), 0);
+                        let endpoint = |index| {
+                            if index < at {
+                                Some(index)
+                            } else if index < at + remove {
+                                None
+                            } else {
+                                Some(index - remove + insert)
+                            }
+                        };
+                        assert_eq!(selection.anchor(), endpoint(3));
+                        assert_eq!(selection.cursor(), endpoint(6));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

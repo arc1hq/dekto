@@ -27,7 +27,7 @@ use tansy_core::{Channel, Delivery, Event, EventKind, MAX_NODES, MAX_TOTAL_TEXT_
 /// than a lower one.
 pub const ENTRY_OVERHEAD_BYTES: usize = 128;
 
-/// Largest payload of a latest channel other than text. Text is bounded by the tree's text
+/// Largest fixed payload of a latest channel other than text or selection. Text is bounded by the tree's text
 /// budget instead. Image lifecycle, slider values and list ranges use fixed-size fields.
 /// The constant reserves headroom in [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the
 /// budget valid.
@@ -37,20 +37,27 @@ pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 /// past it is refused with [`QueueFullReason::StateBudget`].
 pub const SEALED_STATE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Most keys held after the seal line. Only a `TextInput`, Image, Slider or windowed
-/// list View owns a latest channel, and each owns exactly one; only a producer posting for
-/// destroyed nodes without retiring them reaches this cap.
-pub const MAX_TAIL_KEYS: usize = MAX_NODES;
+/// Most keys held after the seal line. Only a `TextInput`, Image, Slider, or a
+/// windowed or selectable list View owns latest channels. A windowed selectable
+/// list owns two. Only posting for destroyed nodes without retiring them reaches
+/// this cap.
+pub const MAX_TAIL_KEYS: usize = 2 * MAX_NODES;
 
 /// Most bytes of latest values held after the seal line: a backstop like
 /// [`MAX_TAIL_KEYS`].
-pub const MAX_TAIL_BYTES: usize = 48 * 1024 * 1024;
+pub const MAX_TAIL_BYTES: usize = MAX_TOTAL_TEXT_BYTES
+    + MAX_TAIL_KEYS * ENTRY_OVERHEAD_BYTES
+    + MAX_NODES * MAX_FIXED_PAYLOAD_BYTES
+    + tansy_core::MAX_TOTAL_SELECTION_RANGES * size_of::<tansy_core::SelectionRange>();
 
-// One tail value per live node, each a copy of state the tree already bounds, must always
+// Two tail values per live node, each a copy of state the tree already bounds, must always
 // fit. If this fails, a legitimate app could hit the backstop.
 const _: () = assert!(
     MAX_TAIL_BYTES
-        >= MAX_TOTAL_TEXT_BYTES + MAX_NODES * (ENTRY_OVERHEAD_BYTES + MAX_FIXED_PAYLOAD_BYTES)
+        >= MAX_TOTAL_TEXT_BYTES
+            + MAX_TAIL_KEYS * ENTRY_OVERHEAD_BYTES
+            + MAX_NODES * MAX_FIXED_PAYLOAD_BYTES
+            + tansy_core::MAX_TOTAL_SELECTION_RANGES * 8
 );
 
 // A single maximal text must not by itself refuse every ordered event.
@@ -597,6 +604,10 @@ fn coalesced(older: &EventKind, newer: Event) -> Event {
         }
         (EventKind::ValueChange(older), EventKind::ValueChange(next)) => {
             EventKind::ValueChange(older.coalesce(next))
+        }
+        (EventKind::SelectionChange(older), EventKind::SelectionChange(mut next)) => {
+            next.sync &= older.sync;
+            EventKind::SelectionChange(next)
         }
         (_, kind) => kind,
     };

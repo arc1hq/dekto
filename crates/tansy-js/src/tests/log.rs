@@ -730,3 +730,61 @@ fn destroyed_windowed_list_retires_sealed_and_tail_ranges() -> TestResult {
     log.audit()?;
     Ok(())
 }
+
+fn selection_snapshot(
+    node: u64,
+    revision: u64,
+    sync: bool,
+) -> Result<Event, Box<dyn std::error::Error>> {
+    Ok(Event {
+        node: NodeId::new(node)?,
+        kind: EventKind::SelectionChange(Box::new(tansy_core::SelectionChange {
+            revision,
+            rows_revision: 1,
+            ranges: Box::new([tansy_core::SelectionRange { start: 2, count: 3 }]),
+            anchor: None,
+            cursor: Some(2),
+            sync,
+        })),
+    })
+}
+
+#[test]
+fn selection_coalesces_sync_and_retires_both_list_channels() -> TestResult {
+    let mut log = EventLog::new(8);
+    for older_sync in [false, true] {
+        for newer_sync in [false, true] {
+            log.post(selection_snapshot(1, 1, older_sync)?)?;
+            log.post(selection_snapshot(1, 2, newer_sync)?)?;
+            assert_eq!(log.usage().tail_bytes, ENTRY_OVERHEAD_BYTES + 8);
+            assert_eq!(
+                log.pop(),
+                Some(selection_snapshot(1, 2, older_sync && newer_sync)?)
+            );
+        }
+    }
+    log.post(list_range(1, 1)?)?;
+    log.post(selection_snapshot(1, 3, false)?)?;
+    log.post(press(2)?)?;
+    log.post(list_range(1, 2)?)?;
+    log.post(selection_snapshot(1, 4, true)?)?;
+    assert_eq!(log.retire(&[NodeId::new(1)?]).len(), 4);
+    assert_eq!(log.pop(), Some(press(2)?));
+    assert_eq!(log.pop(), None);
+    log.audit()?;
+    Ok(())
+}
+
+#[test]
+fn selection_tail_budget_matches_documented_aggregate_arithmetic() {
+    assert_eq!(crate::MAX_TAIL_KEYS, 2 * tansy_core::MAX_NODES);
+    assert_eq!(tansy_core::MAX_TOTAL_SELECTION_RANGES, 262_144);
+    assert_eq!(crate::MAX_TAIL_BYTES, 57_274_368);
+    assert_eq!(
+        crate::MAX_TAIL_BYTES,
+        tansy_core::MAX_TOTAL_TEXT_BYTES
+            + crate::MAX_TAIL_KEYS * crate::ENTRY_OVERHEAD_BYTES
+            + tansy_core::MAX_NODES * crate::MAX_FIXED_PAYLOAD_BYTES
+            + tansy_core::MAX_TOTAL_SELECTION_RANGES * size_of::<tansy_core::SelectionRange>()
+    );
+}

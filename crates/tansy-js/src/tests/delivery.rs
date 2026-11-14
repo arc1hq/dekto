@@ -422,3 +422,30 @@ fn list_range_live_encoding_matches_core_including_null_and_pin() -> TestResult 
     );
     Ok(())
 }
+
+#[test]
+fn selection_snapshot_reaches_live_js_on_executor_clock() -> TestResult {
+    let event = Event {
+        node: NodeId::new(65536)?,
+        kind: EventKind::SelectionChange(Box::new(tansy_core::SelectionChange {
+            revision: 7,
+            rows_revision: 3,
+            ranges: Box::new([tansy_core::SelectionRange { start: 2, count: 4 }]),
+            anchor: None,
+            cursor: Some(5),
+            sync: false,
+        })),
+    };
+    let outputs = manual(
+        "__tansy.listen({event(event){console.log(JSON.stringify(event))},fatal(){}})",
+        vec![Step::Post(event.clone())],
+    )?;
+    assert_eq!(console_text(&outputs).len(), 1);
+    let encoded: serde_json::Value = serde_json::from_str(
+        console_text(&outputs)
+            .first()
+            .ok_or("missing selection event")?,
+    )?;
+    assert_eq!(encoded, serde_json::to_value(event)?);
+    Ok(())
+}

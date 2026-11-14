@@ -2120,7 +2120,20 @@ A non-windowed list that declares `selection` needs a revisioned row space too.
   flags `Ack`; an exact echo of the live value changes nothing and replies nothing.
   Rollback restores selection, revision and flags. The request is applied in the
   batch's final row space: core applies the batch's splices to the live selection
-  first, then the request.
+  first, then the request. Retained selections across all lists (attached and
+  detached) share a 262,144-range budget (2 MiB of range payload), maintained in
+  O(1) per replacement and restored by rollback. A current request exceeding it
+  fails atomically with `list_selection {id}`; a native replacement is refused
+  with that same typed error.
+  Row edits never fail because of selection fragmentation. Normally inserted rows
+  stay unselected. If splitting would exceed 4,096 ranges or the remaining
+  aggregate budget, extend over insertion gaps within an original selected range
+  instead: those inserted rows become selected and every selected survivor stays
+  selected. Reserve all surviving canonical ranges first, then bridge the
+  rightmost such gaps until the result fits. Removal can only merge or eliminate
+  ranges; remaps leave selection revision unchanged.
+  Under the aggregate budget the JS mirror (which applies the same rule with
+  the per-list cap only) may differ until the next authoritative native snapshot.
 - Counts toward the op cap; carries no text bytes.
 - New stable error code `list_selection` with payload `{id}` at op or batch level.
 
@@ -2144,6 +2157,13 @@ A non-windowed list that declares `selection` needs a revisioned row space too.
   below 2^24; add them to the null allowlist next to `list_range.focus/drag`. `ranges`
   has the op's bounds and canonical form. `revision` is the selection revision;
   `rows_revision` is the list's row-space revision when native computed the snapshot.
+- After a successful batch, every surviving selectable list whose selection,
+  anchor, cursor, selection revision or rows revision changed receives one final
+  snapshot. A selection revision reset (adding `selection` or changing mode) always
+  receives a snapshot, even when the selection remains empty or multiple mode
+  patches return to the original empty declaration. This replaces pre-reset JS
+  bookkeeping with revision 0. Controlled replies come first and carry `sync: true`;
+  other batch snapshots carry `sync: false`.
 - Latest delivery on a new `selection` channel of the list node. `ranges` is variable
   payload, charged 8 bytes per range plus the 128-byte entry overhead.
 - `SelectionChange::coalesce` keeps the newest payload and ANDs `sync`, as

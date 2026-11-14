@@ -28,6 +28,17 @@ export interface ListRows {
   splices: readonly ListSplice[];
 }
 
+/** A conditional selection replacement; the emitter adds the list's ID at flush. */
+export interface ListSelectionRequest {
+  readonly expected_revision: number;
+  readonly ranges: readonly {
+    readonly start: number;
+    readonly count: number;
+  }[];
+  readonly anchor?: number;
+  readonly cursor?: number;
+}
+
 /** A native range request: a window over the order named by `revision`. */
 export interface ListRangeRequest extends ListWindow {
   readonly revision: number;
@@ -60,6 +71,18 @@ export interface HostProps
   dropStyle?: StyleInput<ViewStyle>;
   /** Internal committed wrapper position; never serialized. */
   reorderIndex?: number;
+  /** Internal committed row index checked against `row_action`; never serialized. */
+  rowIndex?: number;
+  /** View and Text: applied natively inside an emphasized selected list row. */
+  selectedStyle?: StyleInput<ViewStyle | TextStyle>;
+  /** Set by a selectable List: receives every native `selection_change`. */
+  onListSelectionChange?: (
+    event: import("./protocol.js").SelectionChange,
+  ) => void;
+  /** Set by a selectable List: this commit's owed `set_list_selection`. */
+  listSelectionRequest?: ListSelectionRequest;
+  /** Set by a List with onRowAction, after the renderer validated the row. */
+  onListRowAction?: (index: number) => void;
   /** Called only after the renderer validates the committed wrapper identity. */
   onReorder?: (event: {
     from: number;
@@ -167,6 +190,7 @@ interface Styles {
   hoverStyle: Style;
   focusStyle: Style;
   pressedStyle: Style;
+  selectedStyle: Style;
 }
 /** Canonical wire accessibility declaration, kept to diff against the next props. */
 interface Semantics {
@@ -320,6 +344,7 @@ export function makeElement(
       type,
       "pressedStyle",
     ),
+    selectedStyle: selectedOverlay(props, type),
     accessibility: accessibilityDeclaration(props),
     id: null,
     parent: null,
@@ -364,6 +389,23 @@ export function makeElement(
       normalizedValue: null,
     };
   return { ...fields, type };
+}
+
+/** The normalized `selectedStyle`; View and Text only, as native requires. */
+export function selectedOverlay(props: HostProps, type: string): Style {
+  if (
+    props.selectedStyle !== undefined &&
+    props.selectedStyle !== null &&
+    type !== "View" &&
+    type !== "Text"
+  )
+    throw new TypeError(`${type} does not support selectedStyle`);
+  return normalizeOverlay(
+    props.style,
+    props.selectedStyle,
+    type,
+    "selectedStyle",
+  );
 }
 export function makeRaw(text: string): RawNode {
   return {

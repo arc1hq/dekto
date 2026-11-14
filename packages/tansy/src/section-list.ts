@@ -21,7 +21,7 @@ import type { ListRowMetadata } from "./protocol.js";
 export interface Section<T> {
   readonly key: string;
   readonly data: readonly T[];
-  readonly renderItem?: (info: SectionItemInfo<T>) => ReactNode;
+  readonly renderItem?: (info: SectionListRenderItemInfo<T>) => ReactNode;
   readonly keyExtractor?: (item: T, index: number) => string;
   readonly ItemSeparatorComponent?: ComponentType<ItemSeparatorProps<T>>;
 }
@@ -31,6 +31,11 @@ export interface SectionItemInfo<T> {
   item: T;
   index: number;
   section: Section<T>;
+}
+
+/** What `renderItem` receives; `selected` mirrors native, at most one commit late. */
+export interface SectionListRenderItemInfo<T> extends SectionItemInfo<T> {
+  readonly selected: boolean;
 }
 
 /** Separators between items receive their two neighbours and owning section. */
@@ -60,6 +65,7 @@ export type SectionListProps<T> = Omit<
   | "data"
   | "renderItem"
   | "getItemAccessibility"
+  | "onRowAction"
   | "stickyHeaderIndices"
   | "itemExtent"
   | "estimatedItemExtent"
@@ -67,7 +73,14 @@ export type SectionListProps<T> = Omit<
   ListSizing & {
     ref?: Ref<SectionListHandle>;
     sections: readonly Section<T>[];
-    renderItem: (info: SectionItemInfo<T>) => ReactNode;
+    /**
+     * With `selectionMode`, item keys are selection keys and must be unique across
+     * all sections, not only within one; header, footer and separator rows are never
+     * selected.
+     */
+    renderItem: (info: SectionListRenderItemInfo<T>) => ReactNode;
+    /** As `List.onRowAction`, with the item's section and index in it. */
+    onRowAction?: (info: SectionItemInfo<T>) => void;
     renderSectionHeader?: (info: { section: Section<T> }) => ReactNode;
     renderSectionFooter?: (info: { section: Section<T> }) => ReactNode;
     ItemSeparatorComponent?: ComponentType<ItemSeparatorProps<T>>;
@@ -318,10 +331,29 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
     () => sectionMetadata(index, sticky),
     [index, sticky],
   );
+  // Selection keys are item keys; only item rows are ever asked.
+  const selectionKeyAt = useMemo(
+    () => (rows: RowSource<SectionRow<T>>, row: number) => {
+      const { section, index: offset } = rows.itemAt(row);
+      return (section.keyExtractor ?? props.keyExtractor)(
+        section.data[offset] as T,
+        offset,
+      );
+    },
+    [props.keyExtractor],
+  );
+  const { onRowAction, ...listProps } = props;
   return createElement(IndexedList<SectionRow<T>>, {
-    ...props,
+    ...listProps,
     source,
     rowMetadata,
+    selectionKeyAt,
+    ...(onRowAction
+      ? {
+          onRowAction: ({ item: row }: { item: SectionRow<T> }) =>
+            onRowAction(itemInfo(row)),
+        }
+      : {}),
     locationToIndex: (location) => sectionLocation(index, location),
     getItemAccessibility: (row) =>
       row.kind === "header"
@@ -329,7 +361,8 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
         : row.kind === "item"
           ? (props.getItemAccessibility?.(itemInfo(row)) ?? {})
           : {},
-    renderItem: ({ item: row }) => {
+    renderItem: (info) => {
+      const row = info.item;
       const section = row.section;
       if (row.kind === "header")
         return props.renderSectionHeader?.({ section });
@@ -341,7 +374,12 @@ export function SectionList<T>(props: SectionListProps<T>): ReactNode {
         return createElement(
           Fragment,
           null,
-          (section.renderItem ?? props.renderItem)(itemInfo(row)),
+          (section.renderItem ?? props.renderItem)({
+            ...itemInfo(row),
+            get selected() {
+              return info.selected;
+            },
+          }),
           Separator && row.index + 1 < section.data.length
             ? createElement(Separator, {
                 key: "separator",
