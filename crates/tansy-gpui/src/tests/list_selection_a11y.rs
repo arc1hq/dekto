@@ -70,6 +70,7 @@ impl Fixture {
 
     fn config(&self) -> Result<ListConfig, Box<dyn Error>> {
         Ok(ListConfig {
+            outline: false,
             axis: ListAxis::Vertical,
             reorder: false,
             selection: self.selection,

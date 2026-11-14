@@ -146,6 +146,35 @@ fn encode_value_change(
     Ok("value_change")
 }
 
+fn encode_disclosure(
+    object: &Object<'_>,
+    intent: tansy_core::Disclosure,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "rows_revision", intent.rows_revision())?;
+    define_own(object, "index", intent.index())?;
+    define_own(object, "recursive", intent.recursive)?;
+    define_own(
+        object,
+        "action",
+        match intent.action {
+            tansy_core::DisclosureAction::Right => "right",
+            tansy_core::DisclosureAction::Left => "left",
+            tansy_core::DisclosureAction::Expand => "expand",
+            tansy_core::DisclosureAction::Collapse => "collapse",
+        },
+    )?;
+    define_own(
+        object,
+        "input",
+        match intent.input {
+            tansy_core::DisclosureInput::Keyboard => "keyboard",
+            tansy_core::DisclosureInput::Pointer => "pointer",
+            tansy_core::DisclosureInput::Accessibility => "accessibility",
+        },
+    )?;
+    Ok("disclosure")
+}
+
 pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
     let object = Object::new(ctx.clone())?;
     define_own(&object, "node", event.node.get())?;
@@ -155,6 +184,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
         match &event.kind {
             EventKind::DropFiles(drop) => encode_drop(ctx, &object, drop)?,
             EventKind::Reorder(reorder) => encode_reorder(&object, reorder)?,
+            EventKind::Disclosure(intent) => encode_disclosure(&object, *intent)?,
             EventKind::RowAction(action) => encode_row_action(&object, *action)?,
             EventKind::SelectionChange(change) => encode_selection(ctx, &object, change)?,
             EventKind::SplitChange(change) => encode_split(ctx, &object, change)?,
@@ -273,6 +303,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::ListRows { id } => node_reason(&object, *id, "list_rows")?,
         Reason::ListSelection { id } => node_reason(&object, *id, "list_selection")?,
         Reason::SplitRange { id } => node_reason(&object, *id, "split_range")?,
+        Reason::OutlineRow { id } => node_reason(&object, *id, "outline_row")?,
         Reason::SplitRequest { id } => node_reason(&object, *id, "split_request")?,
         Reason::Version { actual, expected } => {
             define_own(&object, "actual", *actual)?;
@@ -482,6 +513,9 @@ mod menu_tests {
             assert_eq!(encoded.get::<_, String>("reason")?, "duplicate_shortcut");
             let encoded = super::reason(&ctx, &Reason::WindowTitle {root})?;
             assert_eq!(encoded.get::<_, String>("code")?, "window_title");
+            let encoded = super::reason(&ctx, &Reason::OutlineRow { id: root })?;
+            assert_eq!(encoded.get::<_, String>("code")?, "outline_row");
+            assert_eq!(encoded.get::<_, u64>("id")?, root.get());
             Ok(())
         })
     }
@@ -497,6 +531,7 @@ mod selection_tests {
         context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
             for fixture in [
                 serde_json::json!({"node":65536,"kind":"selection_change","revision":2,"rows_revision":3,"ranges":[{"start":1,"count":2}],"anchor":null,"cursor":2,"sync":false,"priority":"discrete"}),
+                serde_json::json!({"node":65536,"kind":"disclosure","rows_revision":9_007_199_254_740_991_u64,"index":16_777_215,"action":"collapse","recursive":true,"input":"accessibility","priority":"discrete"}),
                 serde_json::json!({"node":65536,"kind":"row_action","row":65537,"index":1,"priority":"discrete"}),
                 serde_json::json!({"node":65536,"kind":"split_change","panes":[{"node":65537,"size":240.5,"collapsed":false},{"node":65538,"size":12.25,"collapsed":true}],"active":true,"priority":"continuous"}),
             ] {

@@ -76,6 +76,7 @@ impl Shape {
             ListMetadata::new(&entries)?
         };
         Ok(ListConfig {
+            outline: false,
             reorder: false,
             selection: None,
             row_metadata,

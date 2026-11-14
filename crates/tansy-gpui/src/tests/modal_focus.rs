@@ -401,6 +401,7 @@ fn modal_open_cancels_background_windowed_list_tab() -> TestResult {
                 PAGE,
                 Props {
                     list: Some(Box::new(ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
                         selection: None,

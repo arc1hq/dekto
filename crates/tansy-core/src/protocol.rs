@@ -422,6 +422,16 @@ pub struct ViewDeclarations {
         )
     )]
     pub split_pane: Option<crate::SplitPane>,
+    /// Mounted View row hierarchy, inert until outline native integration.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )
+    )]
+    pub outline_row: Option<crate::OutlineRow>,
 }
 
 #[cfg(feature = "serde")]
@@ -455,6 +465,8 @@ pub struct ViewPatch {
     pub split: Patch<crate::Split>,
     /// Keep, remove or replace the View-only pane declaration.
     pub split_pane: Patch<crate::SplitPane>,
+    /// Keep, remove or replace the mounted row declaration.
+    pub outline_row: Patch<crate::OutlineRow>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.
@@ -1133,6 +1145,7 @@ mod text_props {
             || props.focus_group.is_some()
             || props.drop.is_some()
             || !props.drop_style.is_empty()
+            || props.outline_row.is_some()
         {
             return Err(serde::ser::Error::custom(
                 "text has no scroll, list, layer or focus_group prop",
@@ -1307,6 +1320,8 @@ pub enum EventKind {
     SelectionChange(Box<crate::SelectionChange>),
     /// Ordered double-click on an item row.
     RowAction(crate::RowAction),
+    /// Ordered structural intent in a revisioned outline row space.
+    Disclosure(crate::Disclosure),
     /// Latest pane snapshot of a split View.
     SplitChange(Box<crate::SplitChange>),
     /// Ordered selection of a custom command, targeted at its native root.
@@ -1629,6 +1644,7 @@ impl EventKind {
             Self::DropFiles(_)
             | Self::Reorder(_)
             | Self::RowAction(_)
+            | Self::Disclosure(_)
             | Self::MenuSelect { .. }
             | Self::SlideStart
             | Self::SlideEnd
@@ -1662,6 +1678,7 @@ impl EventKind {
             Self::DropFiles(_)
             | Self::Reorder(_)
             | Self::RowAction(_)
+            | Self::Disclosure(_)
             | Self::MenuSelect { .. }
             | Self::SlideStart
             | Self::SlideEnd
@@ -1692,6 +1709,7 @@ impl EventKind {
             Self::SplitChange(change) => change.payload_bytes(),
             Self::Reorder(_)
             | Self::RowAction(_)
+            | Self::Disclosure(_)
             | Self::MenuSelect { .. }
             | Self::ListRange(_)
             | Self::ImageLoadStart { .. }
@@ -2121,6 +2139,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Reorder(Reorder),
             SelectionChange(Box<crate::SelectionChange>),
             RowAction(crate::RowAction),
+            /// Ordered structural intent in a revisioned outline row space.
+            Disclosure(crate::Disclosure),
             SplitChange(Box<crate::SplitChange>),
             MenuSelect {
                 item: crate::MenuItemToken,
@@ -2177,6 +2197,7 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::Reorder(reorder) => Self::Reorder(reorder),
             Input::SelectionChange(change) => Self::SelectionChange(change),
             Input::RowAction(action) => Self::RowAction(action),
+            Input::Disclosure(intent) => Self::Disclosure(intent),
             Input::SplitChange(change) => Self::SplitChange(change),
             Input::MenuSelect { item } => Self::MenuSelect { item },
             Input::ListRange(range) => Self::ListRange(range),
@@ -2476,6 +2497,8 @@ pub struct ListConfig {
     pub row_metadata: crate::ListMetadata,
     /// Mount only the logical rows declared by `list_rows`.
     pub windowed: bool,
+    /// Whether rows declare an outline hierarchy.
+    pub outline: bool,
     /// Whether native row reorder gestures are enabled.
     pub reorder: bool,
     /// Optional native row-selection declaration.
@@ -2515,6 +2538,12 @@ struct FixedListWire {
         skip_serializing_if = "std::ops::Not::not",
         deserialize_with = "decode_true"
     )]
+    outline: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "decode_true"
+    )]
     reorder: bool,
     #[serde(
         default,
@@ -2549,6 +2578,12 @@ struct EstimatedListWire {
         skip_serializing_if = "std::ops::Not::not",
         deserialize_with = "decode_true"
     )]
+    outline: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "decode_true"
+    )]
     reorder: bool,
     #[serde(
         default,
@@ -2576,6 +2611,7 @@ impl From<MapOnly<ListWire>> for ListConfig {
                 extent: ListExtent::Fixed(value.item_extent),
                 overscan: value.overscan,
                 windowed: value.windowed,
+                outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
             },
@@ -2585,6 +2621,7 @@ impl From<MapOnly<ListWire>> for ListConfig {
                 extent: ListExtent::Estimated(value.estimated_item_extent),
                 overscan: value.overscan,
                 windowed: value.windowed,
+                outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
             },
@@ -2602,6 +2639,7 @@ impl From<ListConfig> for ListWire {
                 item_extent,
                 overscan: value.overscan,
                 windowed: value.windowed,
+                outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
             }),
@@ -2611,6 +2649,7 @@ impl From<ListConfig> for ListWire {
                 estimated_item_extent,
                 overscan: value.overscan,
                 windowed: value.windowed,
+                outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
             }),
@@ -2728,6 +2767,8 @@ mod props_patch {
         split: Patch<crate::Split>,
         #[serde(default)]
         split_pane: Patch<crate::SplitPane>,
+        #[serde(default)]
+        outline_row: Patch<crate::OutlineRow>,
     }
 
     impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -2811,6 +2852,7 @@ mod props_patch {
                     selected_style: wire.selected_style,
                     split: wire.split,
                     split_pane: wire.split_pane,
+                    outline_row: wire.outline_row,
                 }
                 .into(),
             }
@@ -2897,6 +2939,7 @@ mod props_patch {
                 selected_style: patch.view.selected_style.clone(),
                 split: patch.view.split.clone(),
                 split_pane: patch.view.split_pane.clone(),
+                outline_row: patch.view.outline_row.clone(),
             }
         }
     }

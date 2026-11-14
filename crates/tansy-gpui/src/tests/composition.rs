@@ -471,6 +471,7 @@ fn kinds(events: &[Event]) -> Vec<&'static str> {
     events
         .iter()
         .map(|event| match &event.kind {
+            EventKind::Disclosure(_) => "disclosure",
             EventKind::ListRange(_) => "list_range",
             EventKind::KeyDown { .. } => "down",
             EventKind::KeyUp { .. } => "up",

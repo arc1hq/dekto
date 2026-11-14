@@ -2172,3 +2172,29 @@ fn searchbox_on_non_input_is_a_reported_decode_error() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn outline_rejects_explicit_undefined() -> TestResult {
+    for props in [
+        "{outline_row:undefined}",
+        "{outline_row:{level:undefined,expandable:true,expanded:false}}",
+        "{outline_row:{level:1,expandable:undefined,expanded:false}}",
+        "{outline_row:{level:1,expandable:true,expanded:undefined}}",
+        "{list:{axis:'vertical',item_extent:20,outline:undefined}}",
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}}); try {{ __tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{props}}}}}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .all(|output| !matches!(output, Output::Batch(_)))
+        );
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Console { text, .. } if text == "true"))
+        );
+    }
+    Ok(())
+}

@@ -3,7 +3,7 @@
   "steps": [
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "menu_bar",
@@ -57,7 +57,7 @@
     },
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "window",
@@ -78,7 +78,7 @@
     },
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "menu_bar",
@@ -98,7 +98,7 @@
     },
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "window",
@@ -119,7 +119,7 @@
     },
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "window",
@@ -140,7 +140,7 @@
     },
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "window",
@@ -161,7 +161,7 @@
     },
     {
       "batch": {
-        "version": 35,
+        "version": 36,
         "ops": [
           {
             "op": "menu_bar",

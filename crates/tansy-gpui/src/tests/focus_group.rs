@@ -410,6 +410,7 @@ fn pending_list_row_search_resolves_group_entry_in_both_directions() -> TestResu
                 65536,
                 Props {
                     list: Some(Box::new(ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
                         selection: None,

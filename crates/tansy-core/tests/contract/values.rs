@@ -468,6 +468,7 @@ fn delivery_and_priority_tables_cover_every_kind() {
         EventKind::DropFiles(_)
         | EventKind::Reorder(_)
         | EventKind::RowAction(_)
+        | EventKind::Disclosure(_)
         | EventKind::SlideStart
         | EventKind::SlideEnd
         | EventKind::Submit

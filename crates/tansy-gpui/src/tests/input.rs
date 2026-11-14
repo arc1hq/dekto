@@ -573,6 +573,7 @@ fn inputs_outside_a_list_window_are_never_shaped() -> TestResult {
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,

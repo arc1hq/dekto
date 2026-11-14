@@ -8,7 +8,7 @@ fn searchbox_kind_and_patch_rollback() -> Result<(), Box<dyn std::error::Error>>
     let mut tree = Tree::new();
     tree.add_root(NodeId::new(0)?)?;
     tree.apply(serde_json::from_value::<Batch>(
-        json!({"version": 35, "ops": [
+        json!({"version": 36, "ops": [
             {"op": "create", "id": 65536, "kind": {"view": {}}},
             {"op": "create", "id": 65537, "kind": {"text_input": {}}}
         ]}),
@@ -16,7 +16,7 @@ fn searchbox_kind_and_patch_rollback() -> Result<(), Box<dyn std::error::Error>>
     let before = tree.clone();
     let error = tree
         .apply(serde_json::from_value::<Batch>(
-            json!({"version": 35, "ops": [
+            json!({"version": 36, "ops": [
                 {"op": "patch", "id": 65536, "props": {"hidden": {"set": true}}},
                 {"op": "patch", "id": 65536, "props": {"accessibility": {"set": {"role": "searchbox"}}}}
             ]}),
@@ -29,7 +29,7 @@ fn searchbox_kind_and_patch_rollback() -> Result<(), Box<dyn std::error::Error>>
     );
     assert_eq!(tree, before);
     tree.apply(serde_json::from_value::<Batch>(
-        json!({"version": 35, "ops": [
+        json!({"version": 36, "ops": [
             {"op": "patch", "id": 65537, "props": {"accessibility": {"set": {"role": "searchbox"}}}}
         ]}),
     )?)?;
@@ -48,7 +48,7 @@ fn searchbox_kind_and_patch_rollback() -> Result<(), Box<dyn std::error::Error>>
         props["accessibility"] = json!({"role": "searchbox"});
         assert!(
             serde_json::from_value::<Batch>(
-                json!({"version": 35, "ops": [{"op": "create", "id": 65538, "kind": kind}]})
+                json!({"version": 36, "ops": [{"op": "create", "id": 65538, "kind": kind}]})
             )
             .is_err()
         );

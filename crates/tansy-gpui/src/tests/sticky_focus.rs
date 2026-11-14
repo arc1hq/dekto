@@ -120,6 +120,7 @@ impl Shape {
 
     fn config(&self) -> Result<ListConfig, Box<dyn Error>> {
         Ok(ListConfig {
+            outline: false,
             reorder: false,
             selection: None,
             row_metadata: headers(&self.header_rows)?,

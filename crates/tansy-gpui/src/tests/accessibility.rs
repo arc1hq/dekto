@@ -148,6 +148,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,
@@ -942,6 +943,7 @@ const TEXT_RAW: u64 = 400_000;
 
 fn list_config(extent: f64, overscan: Option<f64>) -> Result<ListConfig, Box<dyn Error>> {
     Ok(ListConfig {
+        outline: false,
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
         selection: None,

@@ -305,6 +305,7 @@ fn paint_and_hit_order_follow_tree_order_not_positioning() -> TestResult {
 
 fn list_config(extent: ListExtent) -> ListConfig {
     ListConfig {
+        outline: false,
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
         selection: None,

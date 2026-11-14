@@ -509,6 +509,7 @@ fn list_row_island_relayouts_on_readiness_and_keeps_its_extent() -> TestResult {
                 PARENT,
                 Props {
                     list: Some(Box::new(ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
                         selection: None,

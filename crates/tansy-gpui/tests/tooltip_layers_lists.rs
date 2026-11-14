@@ -202,6 +202,7 @@ fn mounted_list(native: &mut Headless, sticky: bool) -> TestResult {
             65536,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: None,

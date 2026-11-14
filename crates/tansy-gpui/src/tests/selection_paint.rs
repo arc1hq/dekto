@@ -339,6 +339,7 @@ fn fragments_are_culled_to_a_scroll_view_and_follow_its_offset() -> TestResult {
 #[test]
 fn fragments_follow_a_pinned_sticky_header() -> TestResult {
     let list = ListConfig {
+        outline: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(0.0)?),

@@ -1095,3 +1095,20 @@ test("searchbox patches reject known non-input kinds; unknown targets defer to R
   }
   expect(isBatch({ version: PROTOCOL_VERSION, ops: [patch] })).toBe(true);
 });
+
+test("outline declarations reject explicit undefined", () => {
+  for (const props of [
+    { outline_row: undefined },
+    { outline_row: { level: undefined, expandable: true, expanded: false } },
+    { outline_row: { level: 1, expandable: undefined, expanded: false } },
+    { outline_row: { level: 1, expandable: true, expanded: undefined } },
+    { list: { axis: "vertical", item_extent: 20, outline: undefined } },
+  ]) {
+    expect(
+      batchSchema.safeParse({
+        version: PROTOCOL_VERSION,
+        ops: [{ op: "create", id: 65536, kind: { view: props } }],
+      }).success,
+    ).toBe(false);
+  }
+});

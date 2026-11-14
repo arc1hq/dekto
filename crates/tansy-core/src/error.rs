@@ -104,6 +104,12 @@ pub enum Reason {
         /// Rejected list.
         id: NodeId,
     },
+    /// Reserved final-parent outline row validation error (O-W2).
+    #[error("invalid outline row at {id:?}")]
+    OutlineRow {
+        /// Rejected wrapper.
+        id: NodeId,
+    },
     /// A `split_pane` declaration's `max` is below its `min`.
     #[error("invalid split pane range at {id:?}")]
     SplitRange {
@@ -314,6 +320,9 @@ enum ReasonWire {
     ListSelection {
         id: NodeId,
     },
+    OutlineRow {
+        id: NodeId,
+    },
     SplitRange {
         id: NodeId,
     },
@@ -396,6 +405,7 @@ impl From<crate::protocol::MapOnly<ReasonWire>> for Reason {
             ReasonWire::ListMetadata { id } => Self::ListMetadata { id },
             ReasonWire::ListRows { id } => Self::ListRows { id },
             ReasonWire::ListSelection { id } => Self::ListSelection { id },
+            ReasonWire::OutlineRow { id } => Self::OutlineRow { id },
             ReasonWire::SplitRange { id } => Self::SplitRange { id },
             ReasonWire::SplitRequest { id } => Self::SplitRequest { id },
             ReasonWire::SliderMode { id } => Self::SliderMode { id },

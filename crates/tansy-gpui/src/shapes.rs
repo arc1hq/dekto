@@ -573,6 +573,7 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
                 } if *id == shape.viewport => {
                     props.scroll = Scroll::None;
                     props.list = Some(Box::new(tansy_core::ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
                         selection: None,
@@ -667,6 +668,7 @@ pub fn lean_list(
             }
             .into(),
             list: Some(Box::new(tansy_core::ListConfig {
+                outline: false,
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
                 selection: None,
@@ -1001,6 +1003,7 @@ fn windowed_list(
                     }
                     .into(),
                     list: Some(Box::new(tansy_core::ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
                         selection: None,

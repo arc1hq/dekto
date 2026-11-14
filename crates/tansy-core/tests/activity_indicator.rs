@@ -87,6 +87,7 @@ fn rust_declarations_reject_container_props() {
         },
         Props {
             list: Some(Box::new(ListConfig {
+                outline: false,
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
                 selection: None,

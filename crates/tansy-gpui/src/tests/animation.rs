@@ -372,6 +372,7 @@ fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
             },
             list: if virtualized {
                 Some(Box::new(tansy_core::ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,
@@ -946,6 +947,7 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
     let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let list = Props {
         list: Some(Box::new(tansy_core::ListConfig {
+            outline: false,
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
             selection: None,
@@ -1365,6 +1367,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
         let (view, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let list = Props {
             list: Some(Box::new(tansy_core::ListConfig {
+                outline: false,
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
                 selection: None,
@@ -1426,6 +1429,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
                     id: id(65536),
                     props: PropsPatch {
                         list: Some(Box::new(Patch::Set(tansy_core::ListConfig {
+                            outline: false,
                             row_metadata: tansy_core::ListMetadata::default(),
                             reorder: false,
                             selection: None,

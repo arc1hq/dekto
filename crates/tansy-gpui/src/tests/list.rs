@@ -11,6 +11,7 @@ fn config(
     overscan: Option<f64>,
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
+        outline: false,
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
         selection: None,
@@ -5260,6 +5261,7 @@ fn measured_config(
     overscan: f64,
 ) -> Result<Box<ListConfig>, Box<dyn Error>> {
     Ok(Box::new(ListConfig {
+        outline: false,
         row_metadata: tansy_core::ListMetadata::default(),
         reorder: false,
         selection: None,

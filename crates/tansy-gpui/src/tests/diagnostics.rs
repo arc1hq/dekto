@@ -29,6 +29,7 @@ fn over_cap_rows() -> Result<Vec<Op>, Box<dyn Error>> {
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,

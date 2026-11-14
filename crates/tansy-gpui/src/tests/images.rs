@@ -338,6 +338,7 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
             65536,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,

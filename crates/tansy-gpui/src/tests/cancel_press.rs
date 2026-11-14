@@ -640,6 +640,7 @@ fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
                 BUTTON,
                 Props {
                     list: Some(Box::new(tansy_core::ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         windowed: false,
                         reorder: true,

@@ -35,6 +35,7 @@ fn append(parent: u64, child: u64) -> Op {
 
 fn configuration(axis: ListAxis) -> Result<ListConfig, Box<dyn std::error::Error>> {
     Ok(ListConfig {
+        outline: false,
         axis,
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         reorder: true,

@@ -50,6 +50,7 @@ fn row(index: u32) -> u64 {
 
 fn config(windowed: bool, extent: ListExtent) -> ListConfig {
     ListConfig {
+        outline: false,
         reorder: true,
         selection: None,
         row_metadata: tansy_core::ListMetadata::default(),

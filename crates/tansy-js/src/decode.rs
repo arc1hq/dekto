@@ -258,6 +258,9 @@ pub(crate) struct Keys {
     files: Persistent<Atom<'static>>,
     selected_style: Persistent<Atom<'static>>,
     split: Persistent<Atom<'static>>,
+    outline: Persistent<Atom<'static>>,
+    outline_row: Persistent<Atom<'static>>,
+    expandable: Persistent<Atom<'static>>,
     split_pane: Persistent<Atom<'static>>,
     thickness: Persistent<Atom<'static>>,
     divider_color: Persistent<Atom<'static>>,
@@ -468,6 +471,9 @@ impl Keys {
             files: key("files")?,
             selected_style: key("selected_style")?,
             split: key("split")?,
+            outline: key("outline")?,
+            outline_row: key("outline_row")?,
+            expandable: key("expandable")?,
             split_pane: key("split_pane")?,
             thickness: key("thickness")?,
             divider_color: key("divider_color")?,
@@ -1562,6 +1568,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.selected_style,
             &self.keys.split,
             &self.keys.split_pane,
+            &self.keys.outline_row,
         ];
         let text_keys = [
             &self.keys.style,
@@ -1639,13 +1646,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .field("selected_style")?;
         }
         if matches!(scrollable, Scrollable::Yes) {
-            self.split_declarations(&object, present, &mut props)?;
+            self.view_declarations(&object, present, &mut props)?;
         }
         Ok(props)
     }
 
-    /// Decodes `split` and `split_pane` at presence bits 16 and 17 of the View shape.
-    fn split_declarations(
+    /// Decodes rare View declarations at presence bits 16 through 18.
+    fn view_declarations(
         &self,
         object: &Object<'_>,
         present: Presence,
@@ -1663,7 +1670,26 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("split_pane")?,
             );
         }
+        if present & (1 << 18) != 0 {
+            props.outline_row = Some(
+                self.outline_row(self.get(object, &self.keys.outline_row)?)
+                    .field("outline_row")?,
+            );
+        }
         Ok(())
+    }
+
+    fn outline_row(&self, value: Value<'_>) -> Result<tansy_core::OutlineRow, DecodeError> {
+        let object = self.fields(
+            value,
+            &[&self.keys.level, &self.keys.expandable, &self.keys.expanded],
+        )?;
+        let level = list_integer(self.get(&object, &self.keys.level)?).field("level")?;
+        let expandable = boolean(self.get(&object, &self.keys.expandable)?).field("expandable")?;
+        let expanded = boolean(self.get(&object, &self.keys.expanded)?).field("expanded")?;
+        tansy_core::OutlineRow::new(level, expandable, expanded)
+            .map_err(Reason::from)
+            .map_err(fail)
     }
 
     fn drop(&self, value: Value<'_>) -> Result<tansy_core::Drop, DecodeError> {
@@ -2416,6 +2442,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.row_metadata,
                 &self.keys.reorder,
                 &self.keys.selection,
+                &self.keys.outline,
             ],
         )?;
         let axis = match text(self.get(&object, &self.keys.axis).field("axis")?, 32)?.as_str() {
@@ -2465,6 +2492,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             None
         };
         Ok(Box::new(ListConfig {
+            outline: if present & (1 << 8) != 0 {
+                if !boolean(self.get(&object, &self.keys.outline)?).field("outline")? {
+                    return Err(fail(Reason::UnknownVariant)).field("outline");
+                }
+                true
+            } else {
+                false
+            },
             selection,
             row_metadata: if present & (1 << 5) != 0 {
                 self.metadata(self.get(&object, &self.keys.row_metadata)?)
@@ -2606,6 +2641,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.selected_style,
                 &self.keys.split,
                 &self.keys.split_pane,
+                &self.keys.outline_row,
             ],
         )
     }
@@ -2664,6 +2700,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |decoder, value| decoder.split_pane(value),
                 )
                 .field("split_pane")?;
+        }
+        if present & (1 << 42) != 0 {
+            result.outline_row = self
+                .patch(
+                    self.get(&object, &self.keys.outline_row)?,
+                    |decoder, value| decoder.outline_row(value),
+                )
+                .field("outline_row")?;
         }
         result.context_menu = self.context_menu_patch(&object, present)?;
         if present & (1 << 35) != 0 {

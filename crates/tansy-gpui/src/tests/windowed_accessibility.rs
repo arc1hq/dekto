@@ -37,6 +37,7 @@ fn fixture(start: u32, mounted: u32) -> Result<Vec<Op>, Box<dyn Error>> {
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,
@@ -477,6 +478,7 @@ fn measured(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) ->
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     row_metadata: tansy_core::ListMetadata::default(),
                     reorder: false,
                     selection: None,

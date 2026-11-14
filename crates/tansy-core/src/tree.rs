@@ -3429,6 +3429,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch(&mut current.drop_style, update.drop_style);
     patch(&mut current.selected_style, update.selected_style);
     patch_optional(&mut current.split, update.split);
+    patch_optional(&mut current.outline_row, update.outline_row);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     match update.layer.map(|layer| *layer).unwrap_or_default() {
         Patch::Keep => {}
@@ -3683,6 +3684,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.drop.is_some()
                 || !props.drop_style.is_empty()
                 || props.split.is_some()
+                || props.outline_row.is_some()
                 || props.split_pane.is_some()
         })
     {
@@ -3755,6 +3757,7 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.drop == Patch::Keep
         && props.split == Patch::Keep
+        && props.outline_row == Patch::Keep
         && props.split_pane == Patch::Keep
         && props.drop_style == Patch::Keep
         && props.focus_group == Patch::Keep
@@ -3826,6 +3829,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let extent = crate::ListExtent::Fixed(crate::ItemExtent::new(28.0)?);
         let config = |windowed, selectable: bool| crate::ListConfig {
+            outline: false,
             axis: crate::ListAxis::Vertical,
             extent,
             windowed,
@@ -3901,6 +3905,7 @@ mod tests {
                 id: parent,
                 kind: Kind::View(Props {
                     list: Some(Box::new(crate::ListConfig {
+                        outline: false,
                         axis: crate::ListAxis::Vertical,
                         extent: crate::ListExtent::Fixed(crate::ItemExtent::new(20.0)?),
                         windowed: false,
@@ -4087,6 +4092,7 @@ mod tests {
         for count in [2_000_u32, 20_000] {
             let mut tree = Tree::new();
             let config = crate::ListConfig {
+                outline: false,
                 row_metadata: crate::ListMetadata::default(),
                 reorder: false,
                 selection: None,
@@ -4156,6 +4162,7 @@ mod tests {
         let list = NodeId::new(FIRST_NODE_ID)?;
         for count in [100_u32, 2_000] {
             let config = crate::ListConfig {
+                outline: false,
                 row_metadata: crate::ListMetadata::default(),
                 reorder: false,
                 selection: None,

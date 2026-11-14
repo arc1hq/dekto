@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 35 as const;
+export const PROTOCOL_VERSION = 36 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -108,6 +108,8 @@ export type ListConfig = {
   axis: "vertical" | "horizontal";
   windowed?: true;
   reorder?: true;
+  /** Outline mode, validated with list conflicts at apply in O-W2. */
+  outline?: true;
   selection?: SelectionConfig;
   row_metadata?: ListRowMetadata[];
   overscan?: number;
@@ -220,6 +222,7 @@ export interface Props {
   split?: Split;
   /** View-only pane declaration, inert unless the parent declares `split`. */
   split_pane?: SplitPane;
+  outline_row?: OutlineRow;
 }
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
@@ -232,6 +235,7 @@ export type TextNodeProps = Omit<
   | "drop_style"
   | "split"
   | "split_pane"
+  | "outline_row"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -310,6 +314,7 @@ export interface PropsPatch {
   selected_style?: Patch<Style>;
   split?: Patch<Split>;
   split_pane?: Patch<SplitPane>;
+  outline_row?: Patch<OutlineRow>;
 }
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
@@ -647,7 +652,22 @@ export interface ReorderEvent {
   to: number;
   input: "pointer" | "keyboard";
 }
+/** Mounted row declaration; one-based level 1..4096 and no expanded leaves. */
+export interface OutlineRow {
+  level: number;
+  expandable: boolean;
+  expanded: boolean;
+}
+/** Ordered revision-bound intent; stale row spaces must be discarded. */
+export interface Disclosure {
+  rows_revision: number;
+  index: number;
+  action: "right" | "left" | "expand" | "collapse";
+  recursive: boolean;
+  input: "keyboard" | "pointer" | "accessibility";
+}
 export type Event =
+  | ({ node: NodeId; kind: "disclosure"; priority: "discrete" } & Disclosure)
   | ({
       node: NodeId;
       kind: "split_change";
@@ -744,6 +764,7 @@ export type Reason =
         | "list_selection"
         | "split_range"
         | "split_request"
+        | "outline_row"
         | "list_metadata"
         | "input_mode"
         | "input_text"

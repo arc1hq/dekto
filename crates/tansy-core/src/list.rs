@@ -713,6 +713,7 @@ mod metadata_tests {
         assert_ne!(tree, before);
         tree.apply(serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[{"op":"patch","id":65536,"props":{"list":{"set":{"axis":"vertical","item_extent":20}}}}]})).unwrap()).unwrap();
         let config = ListConfig {
+            outline: false,
             axis: crate::ListAxis::Vertical,
             reorder: false,
             selection: None,

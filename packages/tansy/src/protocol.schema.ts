@@ -131,6 +131,7 @@ export const list = z.union([
       windowed: z.literal(true).optional(),
       reorder: z.literal(true).optional(),
       selection: selectionConfig.optional(),
+      outline: z.literal(true).optional(),
       row_metadata: rowMetadata.optional(),
     })
     .refine(
@@ -138,6 +139,7 @@ export const list = z.union([
         (!("overscan" in value) || value.overscan !== undefined) &&
         (!("windowed" in value) || value.windowed !== undefined) &&
         (!("reorder" in value) || value.reorder !== undefined) &&
+        (!("outline" in value) || value.outline !== undefined) &&
         (!("selection" in value) || value.selection !== undefined) &&
         (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
@@ -149,6 +151,7 @@ export const list = z.union([
       windowed: z.literal(true).optional(),
       reorder: z.literal(true).optional(),
       selection: selectionConfig.optional(),
+      outline: z.literal(true).optional(),
       row_metadata: rowMetadata.optional(),
     })
     .refine(
@@ -156,6 +159,7 @@ export const list = z.union([
         (!("overscan" in value) || value.overscan !== undefined) &&
         (!("windowed" in value) || value.windowed !== undefined) &&
         (!("reorder" in value) || value.reorder !== undefined) &&
+        (!("outline" in value) || value.outline !== undefined) &&
         (!("selection" in value) || value.selection !== undefined) &&
         (!("row_metadata" in value) || value.row_metadata !== undefined),
     ),
@@ -329,6 +333,13 @@ export const focusGroup = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+export const outlineRow = z
+  .strictObject({
+    level: z.number().int().min(1).max(4096),
+    expandable: z.boolean(),
+    expanded: z.boolean(),
+  })
+  .refine((row) => row.expandable || !row.expanded);
 export const split = z
   .strictObject({
     direction,
@@ -374,6 +385,7 @@ export const props = z
     selected_style: styleSchema,
     split,
     split_pane: splitPane,
+    outline_row: outlineRow,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -554,6 +566,7 @@ export const propsPatch = z
     selected_style: patch(styleSchema),
     split: patch(split),
     split_pane: patch(splitPane),
+    outline_row: patch(outlineRow),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -1142,6 +1155,15 @@ const dropText = (cap: number) =>
     );
 export const eventSchema = z.union([
   z.strictObject({
+    ...eventBase,
+    kind: z.literal("disclosure"),
+    rows_revision: id,
+    index: selectionIndex,
+    action: z.enum(["right", "left", "expand", "collapse"]),
+    recursive: z.boolean(),
+    input: z.enum(["keyboard", "pointer", "accessibility"]),
+  }),
+  z.strictObject({
     node: id,
     priority: z.literal("continuous"),
     kind: z.literal("split_change"),
@@ -1373,6 +1395,7 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("list_selection"), id }),
   z.strictObject({ code: z.literal("split_range"), id }),
   z.strictObject({ code: z.literal("split_request"), id }),
+  z.strictObject({ code: z.literal("outline_row"), id }),
   z.strictObject({ code: z.literal("list_metadata"), id }),
   z.strictObject({ code: z.literal("input_mode"), id }),
   z.strictObject({

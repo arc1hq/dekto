@@ -578,6 +578,7 @@ fn first_list_realization_measures_live_multiline_text() -> TestResult {
     let input = NodeId::new(65_538)?;
     let mut list_props = Props {
         list: Some(Box::new(ListConfig {
+            outline: false,
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
             selection: None,

@@ -21,6 +21,7 @@ fn large_fixture() -> Result<(Tree, Renderer, NodeId), Box<dyn std::error::Error
             kind: Kind::View(Props {
                 focusable: true,
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     windowed: true,
@@ -138,6 +139,7 @@ fn keyboard_selection_skips_fifty_thousand_hidden_rows_and_headers_with_bounded_
 
 fn selectable_config(windowed: bool) -> Result<ListConfig, Box<dyn std::error::Error>> {
     Ok(ListConfig {
+        outline: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         windowed,

@@ -465,6 +465,7 @@ fn list(windowed: bool, headers: &[u32]) -> Result<ListConfig, Box<dyn Error>> {
         .map(|&row| ListRowMetadata::new(row, ListRowKind::Header, true))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ListConfig {
+        outline: false,
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(0.0)?),

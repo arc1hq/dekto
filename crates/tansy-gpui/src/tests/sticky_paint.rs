@@ -94,6 +94,7 @@ fn rows(
             LIST,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     reorder: false,
                     selection: None,
                     axis,
@@ -336,6 +337,7 @@ fn nested_list_clip_contains_overlay_and_its_hits() -> TestResult {
             300_000,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(40.0)?),
                     overscan: Some(Overscan::new(0.0)?),
@@ -483,6 +485,7 @@ fn wheel_over_pin_ignores_nested_scroller_in_underlying_row() -> TestResult {
             300_000,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
@@ -742,6 +745,7 @@ impl Measured {
 
     fn config(self) -> Result<ListConfig, Box<dyn Error>> {
         Ok(ListConfig {
+            outline: false,
             reorder: false,
             selection: None,
             axis: self.axis,
@@ -1154,6 +1158,7 @@ fn nested_scroller(declaration: Measured, parent: u64) -> Result<Vec<Op>, Box<dy
             NESTED,
             Props {
                 list: Some(Box::new(ListConfig {
+                    outline: false,
                     axis: declaration.axis,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),

@@ -1609,6 +1609,7 @@ mod frame_tests {
 
     fn frame_list_config() -> Result<Box<ListConfig>, tansy_core::ValueError> {
         Ok(Box::new(ListConfig {
+            outline: false,
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
             selection: None,
@@ -1796,6 +1797,7 @@ mod frame_tests {
             unreachable!("view fixture")
         };
         list_props.list = Some(Box::new(ListConfig {
+            outline: false,
             row_metadata: tansy_core::ListMetadata::default(),
             reorder: false,
             selection: None,
@@ -2722,6 +2724,7 @@ pub mod measurement {
                 SLIDER_LIST,
                 Kind::View(Props {
                     list: Some(Box::new(tansy_core::ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         axis: tansy_core::ListAxis::Vertical,
                         extent: tansy_core::ListExtent::Fixed(tansy_core::ItemExtent::new(20.0)?),

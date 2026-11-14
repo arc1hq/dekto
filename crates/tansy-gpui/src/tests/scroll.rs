@@ -804,6 +804,7 @@ fn precise_list_passes_fractional_edge_remainder_to_ordinary_scroll_view() -> Te
         {
             props.scroll = Scroll::None;
             props.list = Some(Box::new(tansy_core::ListConfig {
+                outline: false,
                 row_metadata: tansy_core::ListMetadata::default(),
                 reorder: false,
                 selection: None,

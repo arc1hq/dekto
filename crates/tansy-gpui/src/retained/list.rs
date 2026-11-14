@@ -6687,6 +6687,7 @@ mod sticky_tests {
 
     fn config(horizontal: bool, windowed: bool) -> ListConfig {
         ListConfig {
+            outline: false,
             reorder: false,
             selection: None,
             axis: if horizontal {
@@ -8006,6 +8007,7 @@ mod placement_memo_tests {
     /// 20 points; row 0 is 100 points tall and holds `nested` when given.
     fn measured_list(list: u64, parent: NodeId, windowed: bool, nested: Option<u64>) -> Vec<Op> {
         let config = ListConfig {
+            outline: false,
             reorder: false,
             selection: None,
             axis: ListAxis::Vertical,

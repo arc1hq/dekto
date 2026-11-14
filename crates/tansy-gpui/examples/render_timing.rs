@@ -2835,6 +2835,7 @@ impl StickyShape {
     fn config(self, sticky: bool, headers: &[u32]) -> Result<tansy_core::ListConfig> {
         use tansy_core::{ListAxis, ListConfig, ListRowKind, ListRowMetadata};
         let mut config = ListConfig {
+            outline: false,
             reorder: false,
             selection: None,
             windowed: true,
@@ -6511,6 +6512,7 @@ fn drag_list(
             id: list,
             kind: tansy_core::Kind::View(tansy_core::Props {
                 list: Some(Box::new(tansy_core::ListConfig {
+                    outline: false,
                     reorder: true,
                     selection: None,
                     row_metadata: tansy_core::ListMetadata::default(),

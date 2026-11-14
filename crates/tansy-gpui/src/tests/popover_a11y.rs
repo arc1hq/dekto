@@ -509,6 +509,7 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
                 LIST,
                 Props {
                     list: Some(Box::new(ListConfig {
+                        outline: false,
                         row_metadata: tansy_core::ListMetadata::default(),
                         reorder: false,
                         selection: None,
