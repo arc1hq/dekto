@@ -3219,3 +3219,45 @@ if the same focused row actually moved. Unrelated commits preserve the request;
 a rejected move, removed row or changed focus cannot leave a delayed reveal.
 With no request the commit path adds one Option check. Tests cover native queue
 routing without a responder and the production element's move/reveal lifecycle.
+
+## Reorder drag preview (DND-R5, protocol v33)
+
+While a reorder drag runs, the frame paints the source row's subtree once more,
+last: after every root child and layer (modals, popovers) and after the tooltip, so
+nothing covers it. Context menus are native menus and need nothing. The preview's
+top-left corner is the pointer minus the grab offset, recorded at drag start as the
+press-down position relative to the source's painted origin, so the row stays under
+the pointer where it was grabbed. It paints at 0.75 times the source's accumulated
+opacity: its own displayed (possibly animated) factor times every ancestor's and the
+modal motion of its layer. It is clipped to the window only. The in-place source
+keeps the 0.4 dim.
+
+The preview records through the frame's own per-node loop (`paint::drain`, the only
+caller of `record_node`, never inlined), into buffers the boxed session keeps for the
+whole drag: a `Scratch` emitted on its own after the tooltip, and a throwaway
+`HitIndex` that is never queried. So the preview takes no press, hover, scroll,
+tooltip or occlusion region, a press or hover over it resolves to what lies under it,
+and the accessibility tree, focus ring and caret (no focused node in its traversal)
+never see it. Recording a node stamps its painted bounds, which slider tracks,
+popover anchors, context menus and accessibility read, so the subtree's stamps are
+saved first (breadth first, the save list being its own queue) and restored after.
+A text input keeps one placement for painting and IME geometry, so during the
+preview's recording its content is swapped for a plain view: the preview draws the
+input's box without its line.
+
+A fixed list (windowed or not) keeps a dragged source that lies outside its layout
+window realized and laid out as one extra row in core order, so the preview has
+layout to paint; paint culls it like any row outside the viewport. A sticky list
+admits it through the same admission set as its pins; a full admission keeps it out.
+The first layout after the drag ends releases it with the other rows outside the
+window. A source with no layout to paint (not realized, as an estimated row scrolled
+out of its measured window or one in a windowed estimated list, never painted, layout
+dirty, or not yet measured) previews as a placeholder: the selection fill at the
+preview's opacity, at the source's latest painted size. No JS wait.
+
+With no session the frame's only addition is one `Option` check after the tooltip;
+frames record the same ops as before, and a drag adds only the gap line's quad to
+the frame's own ops. `render_timing -- --drag-only` adds
+`drag,fixed_20000_row_50,{quiet_frame,frame_with_preview}`: quiet frames of a fixed
+20,000-row list whose dragged row is a 50-node subtree, before the drag and with the
+pointer still during it. Tests: `tests/reorder.rs`.

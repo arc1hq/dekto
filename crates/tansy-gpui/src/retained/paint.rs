@@ -391,6 +391,10 @@ impl Renderer {
         // Not a paint op, so `emit` stays the same code for every frame (see
         // `tooltip.rs`); after it, so the box covers every root child and layer.
         self.paint_tooltip(tree, bounds, &text, window, cx);
+        if self.reorder.is_some() {
+            // Last, above every layer and the tooltip.
+            self.paint_reorder_preview(tree, &text, window, cx);
+        }
         #[cfg(test)]
         self.record_painted_selection();
         for id in self.animation.end_frame() {
@@ -515,6 +519,219 @@ impl Renderer {
             }
             !drawn
         });
+    }
+}
+
+/// What a reorder drag's preview records into, kept for the whole drag so its frames
+/// do not allocate once the buffers have grown.
+#[derive(Default)]
+pub(super) struct PreviewBuffers {
+    scratch: Scratch,
+    /// Takes the regions the preview's subtree would record; never queried, so the
+    /// preview takes no press, hover, scroll or tooltip.
+    hits: HitIndex,
+    /// The subtree's frame stamps and text inputs, put back after the recording.
+    saved: Vec<Saved>,
+}
+
+/// One preview node's state that recording it again would overwrite.
+struct Saved {
+    slot: Slot,
+    painted: Option<Painted>,
+    /// A text input's content, swapped for a plain view while the preview records.
+    input: Option<Content>,
+}
+
+impl Renderer {
+    /// Records and emits the preview of a reorder drag's source, above everything the
+    /// frame painted: the source's subtree at the pointer minus the grab offset, at
+    /// `REORDER_PREVIEW_OPACITY` of its accumulated opacity, clipped to the window only.
+    /// A source without layout to paint previews as a placeholder of its last painted
+    /// size. The recording leaves the frame as it found it: its regions go to a
+    /// throwaway index, its stamps are restored, and text inputs draw their box without
+    /// their line, since an input keeps one placement for painting and IME geometry.
+    #[cold]
+    #[inline(never)]
+    fn paint_reorder_preview(
+        &mut self,
+        tree: &Tree,
+        text: &WindowTextSystem,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Self {
+            reorder,
+            nodes,
+            layout,
+            list_indices,
+            animation,
+            counters,
+            root,
+            frame,
+            ..
+        } = self;
+        let Some(preview) = super::drag::preview_frame(reorder.as_deref_mut()) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let buffers = preview.buffers;
+        let scratch = &mut buffers.scratch;
+        scratch.ops.clear();
+        scratch.quads.clear();
+        scratch.deferred.clear();
+        scratch.clips.0.clear();
+        let Some(list) = nodes.slot(preview.list) else {
+            return;
+        };
+        let Some(inherited) = inherited_opacity(nodes, animation, list, *root) else {
+            // The layer holding the list is not drawn.
+            return;
+        };
+        let opacity = super::drag::REORDER_PREVIEW_OPACITY * inherited;
+        let row = nodes.slot(preview.row);
+        if let Some(painted) = row.and_then(|row| nodes.get(row).painted) {
+            *preview.size = painted.bounds.size;
+        }
+        if let Some(row) =
+            row.filter(|&row| preview_ready(nodes, layout, list_indices, preview.list, row))
+        {
+            buffers.saved.clear();
+            save_subtree(nodes, row, &mut buffers.saved);
+            buffers.hits.begin(window.content_mask().bounds);
+            let none = std::collections::HashMap::new();
+            let layers = std::collections::HashMap::new();
+            let context = Context {
+                parent: Origin {
+                    x: f32::from(preview.origin.x) * scale,
+                    y: f32::from(preview.origin.y) * scale,
+                },
+                row_root: true,
+                opacity,
+                clip: None,
+                scroller: None,
+            };
+            record_preview(
+                &mut Traversal {
+                    nodes,
+                    popovers: &none,
+                    topmost_blocking: None,
+                    layers: &layers,
+                    animation,
+                    list_indices,
+                    layout,
+                    hits: &mut buffers.hits,
+                    counters,
+                    text,
+                    tree,
+                    focused: None,
+                    ring: None,
+                    frame: *frame,
+                    scale,
+                    reorder_line: None,
+                },
+                scratch,
+                row,
+                context,
+            );
+            for saved in buffers.saved.drain(..) {
+                let state = nodes.get_mut(saved.slot);
+                state.painted = saved.painted;
+                if let Some(input) = saved.input {
+                    state.content = input;
+                }
+            }
+        } else {
+            // The selection fill, translucent, marks a row native has no layout for.
+            let placeholder = Decoration {
+                background: Some(super::text::selection_color()),
+                ..Decoration::NONE
+            };
+            let bounds = Bounds {
+                origin: preview.origin,
+                size: *preview.size,
+            };
+            if let Some(quad) = background(&placeholder, bounds, opacity) {
+                scratch.quad(ClippedQuad { quad, clip: None });
+            }
+        }
+        emit(nodes, counters, scratch, None, scale, window, cx);
+    }
+
+    /// Paint ops the latest frame recorded, outside any reorder preview.
+    #[cfg(test)]
+    pub(crate) fn paint_op_count(&self) -> (usize, usize) {
+        (self.paint.ops.len(), self.paint.quads.len())
+    }
+}
+
+/// The opacity `list`'s rows inherit: every ancestor's displayed factor, from the list
+/// up, and the modal motion of the layer holding it, as the frame's recording
+/// multiplied them down. `None` when that layer is not drawn. O(depth).
+fn inherited_opacity(
+    nodes: &Nodes,
+    animation: &mut super::animation::Animations,
+    list: Slot,
+    root: Slot,
+) -> Option<f32> {
+    let mut opacity = 1.0;
+    let mut cursor = Some(list);
+    while let Some(slot) = cursor {
+        let state = nodes.get(slot);
+        let modal = animation.modal_sample(state, root)?;
+        if !matches!(state.content, Content::Root) {
+            opacity *= animation.displayed(state.id, &state.decoration).opacity * modal.opacity;
+        }
+        cursor = state.parent;
+    }
+    Some(opacity)
+}
+
+/// Whether the realized source `row` of `list` has layout to paint: painted before,
+/// laid out since its last change and, in an estimated list, measured.
+fn preview_ready(
+    nodes: &Nodes,
+    layout: &LayoutTree,
+    list_indices: &std::collections::HashMap<tansy_core::NodeId, super::list::RowIndex>,
+    list: tansy_core::NodeId,
+    row: Slot,
+) -> bool {
+    let state = nodes.get(row);
+    if state.painted.is_none() || layout.dirty(state.layout) {
+        return false;
+    }
+    list_indices
+        .get(&list)
+        .is_some_and(|index| match index.mode {
+            super::list_index::ExtentMode::Fixed(_) => true,
+            super::list_index::ExtentMode::Estimated(_) => {
+                index.core_position(state.id).is_some() && index.measured(state.id)
+            }
+        })
+}
+
+/// Saves the frame stamp of `row` and of every node below it, breadth first, using
+/// `saved` itself as the queue, and swaps each text input's content for a plain view.
+fn save_subtree(nodes: &mut Nodes, row: Slot, saved: &mut Vec<Saved>) {
+    let save = |nodes: &mut Nodes, slot: Slot| {
+        let state = nodes.get_mut(slot);
+        let input = matches!(state.content, Content::Input(_))
+            .then(|| std::mem::replace(&mut state.content, Content::View));
+        Saved {
+            slot,
+            painted: state.painted,
+            input,
+        }
+    };
+    saved.push(save(nodes, row));
+    let mut next = 0;
+    while let Some(entry) = saved.get(next) {
+        let parent = entry.slot;
+        next += 1;
+        let mut position = 0;
+        while let Some(&child) = nodes.get(parent).children.get(position) {
+            position += 1;
+            saved.push(save(nodes, child));
+        }
     }
 }
 
@@ -806,6 +1023,39 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
     } else {
         Some(queue_layers(traversal, &mut stack, root, origin))
     };
+    let stack = drain(traversal, scratch, stack, root);
+    if let Some(children) = saved_children {
+        traversal.nodes.get_mut(root).children = children;
+    }
+    scratch.stack = stack;
+}
+
+/// Records a reorder preview: `row`'s subtree with `context`, which pins its origin.
+#[cold]
+#[inline(never)]
+fn record_preview(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    row: Slot,
+    context: Context,
+) {
+    let mut stack = std::mem::take(&mut scratch.stack);
+    stack.clear();
+    stack.push(Visit::Pinned { slot: row, context });
+    scratch.stack = drain(traversal, scratch, stack, row);
+}
+
+/// Records every visit queued on `stack` and returns it empty. The only caller of
+/// `record_node`, and never inlined, so the frame and the reorder preview share one
+/// copy of the per-node loop (see `record_node`). The stack moves in and out by value
+/// so the loop owns it as a local, as it did before the preview shared the loop.
+#[inline(never)]
+fn drain(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    mut stack: Vec<Visit>,
+    root: Slot,
+) -> Vec<Visit> {
     let pass = Pass {
         root,
         scale: traversal.scale,
@@ -833,10 +1083,7 @@ fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, orig
         };
         record_node(traversal, scratch, &mut stack, pass, slot, context, pinned);
     }
-    if let Some(children) = saved_children {
-        traversal.nodes.get_mut(root).children = children;
-    }
-    scratch.stack = stack;
+    stack
 }
 
 // Only a surface with popovers takes this path; the ordinary node loop is unchanged.
@@ -1590,6 +1837,8 @@ struct Selected<'a> {
 /// compare while a selection exists.
 // One arm per op kind keeps replay a single loop; the selection arm added the last lines.
 #[allow(clippy::too_many_lines)]
+// Two callers, the frame and the reorder preview; one copy of the emit loop.
+#[inline(never)]
 fn emit(
     nodes: &mut Nodes,
     counters: &mut Counters,

@@ -30,7 +30,10 @@
 //! 100,000-row list with 64 rows mounted and no responder, is dragged, alternating
 //! between two insertion gaps. Rows are `drag,<shape>,<metric>,<median ms>,<p95 ms>,
 //! <samples>`; a sample is `Window::dispatch_event` alone, without the frame it causes.
-//! The run fails when the press does not become a drag. Timing is never asserted.
+//! Then (DND-R5) a quiet frame of a fixed 20,000-row list whose dragged row is a
+//! 50-node subtree, without a session (`quiet_frame`) and with the pointer still during
+//! the drag (`frame_with_preview`). The run fails when the press does not become a
+//! drag. Timing is never asserted.
 //!
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
@@ -6482,8 +6485,14 @@ fn report_selection() -> Result<()> {
 }
 
 /// A 400 × 400 reorderable list of 20-point rows: `count` mounted pressable rows, or
-/// a windowed list of `count` logical rows with the first 64 mounted.
-fn drag_list(window: &mut Headless, count: u32, windowed: bool) -> Result<tansy_core::NodeId> {
+/// a windowed list of `count` logical rows with the first 64 mounted. With `rich`, row
+/// 1 holds 49 filled 2-point boxes, a 50-node subtree for the preview to paint.
+fn drag_list(
+    window: &mut Headless,
+    count: u32,
+    windowed: bool,
+    rich: bool,
+) -> Result<tansy_core::NodeId> {
     let list = shapes::node(0)?;
     let mounted = if windowed { 64 } else { count };
     let mut ops = vec![
@@ -6530,6 +6539,9 @@ fn drag_list(window: &mut Headless, count: u32, windowed: bool) -> Result<tansy_
             child: node,
         });
     }
+    if rich {
+        rich_row(&mut ops, shapes::node(2)?, usize::try_from(mounted)? + 1)?;
+    }
     if windowed {
         ops.push(tansy_core::Op::ListRows(Box::new(
             tansy_core::ListRowsRequest::new(
@@ -6554,6 +6566,56 @@ fn drag_list(window: &mut Headless, count: u32, windowed: bool) -> Result<tansy_
     Ok(list)
 }
 
+/// Fills `source` with 49 filled 2-point boxes in a row, nodes `first` onwards, so
+/// it is a 50-node subtree.
+fn rich_row(ops: &mut Vec<tansy_core::Op>, source: tansy_core::NodeId, first: usize) -> Result<()> {
+    let points = |value: f64| -> Result<tansy_core::Length> {
+        Ok(tansy_core::Length::Points(tansy_core::NonNegative::new(
+            value,
+        )?))
+    };
+    for child in 0..49 {
+        let node = shapes::node(first + child)?;
+        ops.push(tansy_core::Op::Create {
+            id: node,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                style: tansy_core::Style {
+                    width: Some(points(2.0)?),
+                    height: Some(points(2.0)?),
+                    background: Some(tansy_core::Color {
+                        r: 52,
+                        g: 120,
+                        b: 246,
+                        a: 255,
+                    }),
+                    ..tansy_core::Style::default()
+                }
+                .into(),
+                ..tansy_core::Props::default()
+            }),
+        });
+        ops.push(tansy_core::Op::Append {
+            parent: source,
+            child: node,
+        });
+    }
+    ops.push(tansy_core::Op::Patch {
+        id: source,
+        props: tansy_core::PropsPatch {
+            style: tansy_core::Patch::Set(
+                tansy_core::Style {
+                    direction: Some(tansy_core::Direction::Row),
+                    gap: Some(tansy_core::NonNegative::new(1.0)?),
+                    ..tansy_core::Style::default()
+                }
+                .into(),
+            ),
+            ..tansy_core::PropsPatch::default()
+        },
+    });
+    Ok(())
+}
+
 /// The DND-R4 reorder move dispatch shapes; see the module documentation.
 fn report_drag() -> Result<()> {
     println!("bench,shape,metric,median_ms,p95_ms,samples");
@@ -6562,7 +6624,7 @@ fn report_drag() -> Result<()> {
         ("windowed_100000", 100_000, true),
     ] {
         let mut window = Headless::new()?;
-        let list = drag_list(&mut window, count, windowed)?;
+        let list = drag_list(&mut window, count, windowed, false)?;
         window.render_pass();
         let bounds = window.painted_bounds(list).ok_or("list was not painted")?;
         let (x, y) = (bounds.x + 20.0, bounds.y + 30.0);
@@ -6587,5 +6649,41 @@ fn report_drag() -> Result<()> {
         );
         window.release((x, bounds.y + 251.0));
     }
+    report_preview_frame()
+}
+
+/// DND-R5: quiet frames of a fixed 20,000-row list whose row 1 is a 50-node subtree,
+/// without a session and then while that row is dragged with the pointer still, which
+/// adds the gap's line, the source's dim and the preview of its subtree.
+fn report_preview_frame() -> Result<()> {
+    let mut window = Headless::new()?;
+    let list = drag_list(&mut window, 20_000, false, true)?;
+    window.render_pass();
+    let bounds = window.painted_bounds(list).ok_or("list was not painted")?;
+    let (x, y) = (bounds.x + 200.0, bounds.y + 30.0);
+    let mut samples = quiet_frames(&mut window);
+    samples.drain(..SELECTION_WARMUP);
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "drag,fixed_20000_row_50,quiet_frame,{median:.4},{p95:.4},{}",
+        samples.len()
+    );
+    window.press_down((x, y));
+    if window.pressed().is_empty() {
+        return Err("preview: the row press did not land".into());
+    }
+    window.timed_drag((x, y + 6.0));
+    if !window.pressed().is_empty() {
+        return Err("preview: the press did not become a drag".into());
+    }
+    window.timed_drag((x, bounds.y + 101.0));
+    let mut samples = quiet_frames(&mut window);
+    samples.drain(..SELECTION_WARMUP);
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "drag,fixed_20000_row_50,frame_with_preview,{median:.4},{p95:.4},{}",
+        samples.len()
+    );
+    window.release((x, bounds.y + 101.0));
     Ok(())
 }

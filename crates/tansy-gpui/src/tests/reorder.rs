@@ -7,8 +7,9 @@ use super::{fixtures::*, *};
 use gpui::{Hsla, Pixels, Point, ScrollDelta, ScrollEvent, VisualTestContext};
 use tansy_core::{
     Color, EstimatedItemExtent, ItemExtent, Layer, ListAxis, ListConfig, ListExtent, ListRowKind,
-    ListRowMetadata, ListRowsRequest, ListRun, ListSplice, ModalLayer, Patch, PropsPatch, Reorder,
-    ReorderInput,
+    ListRowMetadata, ListRowsRequest, ListRun, ListSplice, ModalLayer, Patch, PopoverAlign,
+    PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, PropsPatch,
+    Reorder, ReorderInput,
 };
 
 type View = gpui::Entity<Surface>;
@@ -27,6 +28,13 @@ const ROW: u64 = 70_000;
 const LAYER: u64 = 90_000;
 const INPUT: u64 = 90_001;
 const ADDED: u64 = 90_002;
+/// A filled box painted after the list, where the preview is dragged over it.
+const COVER: u64 = 90_003;
+const ANCHOR: u64 = 90_004;
+const POPOVER: u64 = 90_005;
+/// A half-transparent view around the list.
+const WRAP: u64 = 90_006;
+const MODAL: u64 = 90_007;
 
 /// Fill of every row; the source paints it at 0.4 of its opacity while dragged.
 const FILL: Color = Color {
@@ -507,6 +515,10 @@ fn cancelled(cancel: &str) -> TestResult {
         Some((true, Some((Some(4), None)))),
         "{cancel}"
     );
+    assert!(
+        previews(&window.quads()),
+        "{cancel}: the drag paints its preview"
+    );
     let hide = |node| {
         patch(
             node,
@@ -575,6 +587,7 @@ fn cancelled(cancel: &str) -> TestResult {
     }
     // Every cancel takes effect by the frame it causes, before the release.
     assert_eq!(window.probe(), None, "{cancel}");
+    assert!(!previews(&window.quads()), "{cancel}: the preview is gone");
     window.drag(end);
     window.release(end);
     let events = window.take();
@@ -886,5 +899,420 @@ fn keyboard_move_reveals_after_commit_once_and_pointer_session_blocks_it() -> Te
     option_arrow(&mut window, "down");
     assert!(reorders(&window.take()).is_empty());
     window.release(at);
+    Ok(())
+}
+
+/// The fill a row's preview paints: the row's own at 0.75 of its opacity.
+fn preview_fill() -> Hsla {
+    crate::style::color(FILL).opacity(0.75)
+}
+
+/// Whether the latest frame painted a row preview.
+fn previews(quads: &[(Bounds<Pixels>, Option<Hsla>)]) -> bool {
+    quads.iter().any(|(_, fill)| *fill == Some(preview_fill()))
+}
+
+/// The placeholder a source without layout previews as: the selection fill at 0.75.
+fn placeholder_fill() -> Hsla {
+    gpui::hsla(0.58, 0.9, 0.55, 0.35).opacity(0.75)
+}
+
+/// Every quad of the latest frame with its solid fill and scene draw order.
+fn ordered_quads(window: &mut Window) -> Vec<(Bounds<Pixels>, Option<Hsla>, u32)> {
+    window.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .map(|quad| {
+                let logical = |value: gpui::ScaledPixels| px(value.0 / scale);
+                (
+                    Bounds {
+                        origin: point(logical(quad.bounds.origin.x), logical(quad.bounds.origin.y)),
+                        size: size(
+                            logical(quad.bounds.size.width),
+                            logical(quad.bounds.size.height),
+                        ),
+                    },
+                    quad.background.as_solid(),
+                    quad.order,
+                )
+            })
+            .collect()
+    })
+}
+
+const COVER_FILL: Color = Color {
+    r: 200,
+    g: 40,
+    b: 40,
+    a: 255,
+};
+
+/// `page` with every root child moved into `parent`, which `layer` creates (after the
+/// page and a cover, since identities are created in increasing order), then a filled
+/// 200 × 100 cover after them in `parent`, below the list.
+fn page_in(parent: u64, layer: Vec<Op>, cover: bool) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = Vec::new();
+    let mut moved = Vec::new();
+    for op in page(config(false, fixed(20.0)?), 5, false, &Style::default())? {
+        match op {
+            Op::Append {
+                parent: root,
+                child,
+            } if root == id(0) => moved.push(Op::Append {
+                parent: id(parent),
+                child,
+            }),
+            op => ops.push(op),
+        }
+    }
+    if cover {
+        ops.push(view(
+            COVER,
+            Props {
+                style: Style {
+                    background: Some(COVER_FILL),
+                    ..sized(200.0, 100.0)
+                }
+                .into(),
+                ..Props::default()
+            },
+        ));
+    }
+    ops.extend(layer);
+    ops.extend(moved);
+    if cover {
+        ops.push(append(parent, COVER));
+    }
+    Ok(ops)
+}
+
+/// Grabs row 1 ten points into it, drags it over the cover's centre and checks the
+/// preview: the row's box moved by the pointer's travel, at 0.75 opacity, drawn after
+/// every quad it overlaps (the cover included), then gone after the drop.
+fn preview_above_cover(mut window: Window) -> TestResult {
+    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let cover = painted(&mut window.cx, &window.view, id(COVER)).ok_or("cover not painted")?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = cover.origin + point(px(60.0), px(50.0));
+    window.drag(end);
+    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    let expected = Bounds {
+        origin: source.origin + (end - start),
+        size: source.size,
+    };
+    let quads = ordered_quads(&mut window);
+    let preview: Vec<_> = quads
+        .iter()
+        .filter(|(_, fill, _)| *fill == Some(preview_fill()))
+        .collect();
+    assert_eq!(preview.len(), 1, "{quads:?}");
+    let &&(bounds, _, order) = preview.first().ok_or("no preview")?;
+    assert_eq!(bounds, expected);
+    let cover_fill = crate::style::color(COVER_FILL);
+    let under = quads
+        .iter()
+        .find(|(_, fill, _)| *fill == Some(cover_fill))
+        .ok_or("cover not drawn")?;
+    assert!(under.0.intersects(&bounds));
+    for (other, _, other_order) in &quads {
+        if *other_order != order && other.intersects(&bounds) {
+            assert!(
+                *other_order < order,
+                "{other:?} at {other_order} over the preview"
+            );
+        }
+    }
+    window.release(end);
+    assert!(!previews(&window.quads()), "the drop ends the preview");
+    Ok(())
+}
+
+#[test]
+fn the_preview_follows_the_pointer_above_a_modal() -> TestResult {
+    let ops = page_in(
+        MODAL,
+        vec![
+            view(
+                MODAL,
+                Props {
+                    view: Layer::Modal(ModalLayer::default()).into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, MODAL),
+        ],
+        true,
+    )?;
+    preview_above_cover(Window::open(ops)?)
+}
+
+#[test]
+fn the_preview_follows_the_pointer_above_a_popover() -> TestResult {
+    let ops = page_in(
+        POPOVER,
+        vec![
+            view(ANCHOR, styled(sized(20.0, 20.0))),
+            append(0, ANCHOR),
+            view(
+                POPOVER,
+                Props {
+                    view: Layer::Popover(PopoverLayer {
+                        anchor: PopoverAnchor::Node(id(ANCHOR)),
+                        side: PopoverSide::Bottom,
+                        align: PopoverAlign::Start,
+                        offset: NonNegative::ZERO,
+                        match_width: false,
+                        navigation: PopoverNavigation::Tab,
+                        initial_focus: PopoverInitialFocus::First,
+                    })
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, POPOVER),
+        ],
+        true,
+    )?;
+    preview_above_cover(Window::open(ops)?)
+}
+
+#[test]
+fn the_preview_multiplies_ancestor_opacity() -> TestResult {
+    let ops = page_in(
+        WRAP,
+        vec![
+            view(
+                WRAP,
+                Props {
+                    style: Style {
+                        opacity: Some(tansy_core::Opacity::new(0.5)?),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, WRAP),
+        ],
+        false,
+    )?;
+    let mut window = Window::open(ops)?;
+    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(150.0)?;
+    window.drag(end);
+    let fill = crate::style::color(FILL);
+    let quads = window.quads();
+    let preview = quads
+        .iter()
+        .find(|(bounds, _)| bounds.origin == source.origin + (end - start))
+        .ok_or("no preview")?;
+    // 0.75 of the row's accumulated opacity: its own 1 under the wrapper's 0.5.
+    assert_eq!(preview.1, Some(fill.opacity(0.375)));
+    window.release(end);
+    Ok(())
+}
+
+#[test]
+fn the_preview_records_no_regions() -> TestResult {
+    let mut window = Window::fixed(5, true)?;
+    let regions = window.read(|surface| surface.renderer.hit_regions());
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    // The preview covers row 3 under the pointer.
+    let end = window.list(70.0)?;
+    window.drag(end);
+    assert!(previews(&window.quads()));
+    assert_eq!(
+        window.read(|surface| surface.renderer.hit_regions()),
+        regions
+    );
+    // Hover resolves to the row under the preview, not to the preview's copy.
+    let hovered = window.read(|surface| surface.renderer.hovered());
+    assert_eq!(hovered.last(), Some(&id(row(3))), "{hovered:?}");
+    assert!(!hovered.contains(&id(row(1))), "{hovered:?}");
+    window.release(end);
+    Ok(())
+}
+
+/// A 200 × 100 list of `rows` 20-point rows, row 1 grabbed and dragged 4 points, then
+/// the list wheeled 400 points down under the still pointer.
+fn dragged_out_of_window(
+    list: ListConfig,
+    rows: u32,
+    mounted: Option<u32>,
+) -> Result<Dragged, Box<dyn Error>> {
+    let style = Style {
+        height: Some(points(20.0)),
+        ..Style::default()
+    };
+    let mut ops = page(list, mounted.unwrap_or(rows), false, &style)?;
+    if let Some(mounted) = mounted {
+        ops.push(declaration(rows, mounted, true)?);
+    }
+    let mut window = Window::open(ops)?;
+    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    let end = start + point(px(0.0), px(4.0));
+    window.drag(end);
+    wheel(&mut window, end, 400.0);
+    assert_eq!(window.probe().map(|(dragging, _)| dragging), Some(true));
+    let expected = Bounds {
+        origin: source.origin + (end - start),
+        size: source.size,
+    };
+    Ok(Dragged {
+        window,
+        end,
+        expected,
+    })
+}
+
+/// A drag `dragged_out_of_window` left running.
+struct Dragged {
+    window: Window,
+    /// Where the pointer is held.
+    end: Point<Pixels>,
+    /// The source's painted box moved by the pointer's travel: where its preview goes.
+    expected: Bounds<Pixels>,
+}
+
+#[test]
+fn a_source_outside_the_layout_window_stays_realized_until_the_drag_ends() -> TestResult {
+    for end_drag in ["drop", "escape"] {
+        let Dragged {
+            mut window,
+            end,
+            expected,
+        } = dragged_out_of_window(config(false, fixed(20.0)?), 50, None)?;
+        let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
+        assert!(
+            !realized.contains(&id(row(0))),
+            "the window moved: {realized:?}"
+        );
+        assert!(realized.contains(&id(row(1))), "{end_drag}: {realized:?}");
+        let quads = window.quads();
+        assert!(
+            quads
+                .iter()
+                .any(|quad| *quad == (expected, Some(preview_fill()))),
+            "{end_drag}: {quads:?}"
+        );
+        match end_drag {
+            "drop" => window.release(end),
+            _ => window.key("escape", true),
+        }
+        assert_eq!(window.probe(), None);
+        let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
+        assert!(!realized.contains(&id(row(1))), "{end_drag}: {realized:?}");
+        assert!(!previews(&window.quads()));
+        if end_drag == "escape" {
+            window.release(end);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_source_without_layout_previews_as_a_placeholder() -> TestResult {
+    let estimated = ListExtent::Estimated(EstimatedItemExtent::new(20.0)?);
+    for (name, list, mounted) in [
+        ("estimated", config(false, estimated), None),
+        ("windowed", config(true, estimated), Some(64)),
+    ] {
+        let Dragged {
+            mut window,
+            end,
+            expected,
+        } = dragged_out_of_window(list, 200, mounted)?;
+        let realized = window.read(|surface| surface.renderer.list_window(id(LIST)));
+        assert!(!realized.contains(&id(row(1))), "{name}: {realized:?}");
+        let quads = window.quads();
+        assert!(
+            quads
+                .iter()
+                .any(|quad| *quad == (expected, Some(placeholder_fill()))),
+            "{name}: {quads:?}"
+        );
+        assert!(!previews(&quads), "{name}");
+        window.release(end);
+        let quads = window.quads();
+        assert!(
+            !quads
+                .iter()
+                .any(|(_, fill)| *fill == Some(placeholder_fill())),
+            "{name}: the drop ends the placeholder"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn frames_record_the_preview_outside_the_frame_ops() -> TestResult {
+    let mut window = Window::fixed(5, false)?;
+    let quiet = window.read(|surface| surface.renderer.paint_op_count());
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(55.0)?;
+    window.drag(end);
+    assert!(previews(&window.quads()));
+    let (ops, quads) = window.read(|surface| surface.renderer.paint_op_count());
+    // The frame itself gains only the gap's line; the preview records elsewhere.
+    assert_eq!(quads, quiet.1 + 1);
+    assert!(ops <= quiet.0 + 1, "{ops} ops against {}", quiet.0);
+    window.release(end);
+    assert_eq!(
+        window.read(|surface| surface.renderer.paint_op_count()),
+        quiet
+    );
+    Ok(())
+}
+
+#[test]
+fn the_preview_leaves_the_source_in_place() -> TestResult {
+    let mut window = Window::fixed(5, false)?;
+    // An input narrower than the press's 50-point inset, so the press arms.
+    window.commit(vec![
+        Op::Create {
+            id: id(INPUT),
+            kind: Kind::TextInput(Box::new(tansy_core::TextInputProps {
+                props: styled(sized(40.0, 20.0)),
+                ..tansy_core::TextInputProps::default()
+            })),
+        },
+        append(row(1), INPUT),
+    ])?;
+    let source = painted(&mut window.cx, &window.view, id(row(1))).ok_or("row not painted")?;
+    let input = |window: &mut Window| {
+        window.read(|surface| {
+            surface
+                .renderer
+                .painted_input(id(INPUT))
+                .map(|painted| painted.origin)
+        })
+    };
+    let placed = input(&mut window).ok_or("input not painted")?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(80.0)?;
+    window.drag(end);
+    assert!(previews(&window.quads()));
+    // The frame's stamps and the input's one placement stay where the row is.
+    assert_eq!(
+        painted(&mut window.cx, &window.view, id(row(1))),
+        Some(source)
+    );
+    assert_eq!(input(&mut window), Some(placed));
+    window.release(end);
     Ok(())
 }

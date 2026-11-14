@@ -24,7 +24,7 @@
 //! session itself holds no per-node state.
 use super::{Renderer, interaction::Effect, props};
 use crate::overlay::State;
-use gpui::{Pixels, Point};
+use gpui::{Bounds, Pixels, Point};
 use tansy_core::{NodeId, NodeRef, Tree};
 
 /// The state of one file drag over the window.
@@ -132,6 +132,10 @@ pub(super) const REORDER_THRESHOLD: f32 = 4.0;
 /// Opacity factor of the source row in place while it is dragged.
 pub(super) const REORDER_SOURCE_OPACITY: f32 = 0.4;
 
+/// Opacity factor of the preview that follows the pointer, on top of the source's
+/// accumulated opacity.
+pub(super) const REORDER_PREVIEW_OPACITY: f32 = 0.75;
+
 /// The row a reorder gesture moves and what it was pressed under.
 #[derive(Clone, Copy)]
 pub(super) struct ReorderSource {
@@ -158,14 +162,29 @@ pub(super) enum ReorderSession {
         source: ReorderSource,
         origin: Point<Pixels>,
     },
-    /// Dragging: the press was cancelled, the source paints dimmed in place and an
-    /// indicator marks the gap a release would insert it at.
+    /// Dragging: the press was cancelled, the source paints dimmed in place, an
+    /// indicator marks the gap a release would insert it at, and a preview of the
+    /// source follows the pointer.
     Dragging {
         source: ReorderSource,
         pointer: Point<Pixels>,
         /// The gap under `pointer`, at the latest move or frame.
         gap: Option<super::list::ReorderGap>,
+        preview: ReorderPreview,
     },
+}
+
+/// Where the preview of a dragged row paints and what it paints with.
+pub(super) struct ReorderPreview {
+    /// The press-down position relative to the source's painted origin at drag start,
+    /// so the row stays under the pointer where it was grabbed.
+    pub(super) grab: Point<Pixels>,
+    /// The source's latest painted size: a source that has no layout to paint (an
+    /// unrealized or unmeasured row) previews as a placeholder of this size.
+    pub(super) size: gpui::Size<Pixels>,
+    /// Buffers reused by every frame of this drag, allocated when the drag starts (an
+    /// armed press has none) and boxed so the session itself stays small.
+    pub(super) buffers: Box<super::paint::PreviewBuffers>,
 }
 
 /// Logical index the source at `from` takes after a drop into `gap`, or `None` when
@@ -188,6 +207,17 @@ pub(super) struct ReorderPaint {
     pub(super) source: Option<super::nodes::Slot>,
     /// The list and the gap its indicator marks.
     pub(super) line: Option<(super::nodes::Slot, super::list::ReorderGap)>,
+}
+
+/// The preview a frame paints last, above every layer, and the buffers it records
+/// into; borrowed from the session for one frame.
+pub(super) struct PreviewFrame<'a> {
+    pub(super) list: NodeId,
+    pub(super) row: NodeId,
+    /// Where the source's top-left corner goes: the pointer minus the grab offset.
+    pub(super) origin: Point<Pixels>,
+    pub(super) size: &'a mut gpui::Size<Pixels>,
+    pub(super) buffers: &'a mut super::paint::PreviewBuffers,
 }
 
 impl Renderer {
@@ -338,7 +368,7 @@ impl Renderer {
                 if along * along + across * across < REORDER_THRESHOLD * REORDER_THRESHOLD {
                     return false;
                 }
-                self.start_reorder(tree, source, position)
+                self.start_reorder(tree, source, origin, position)
             }
             ReorderSession::Dragging { source, .. } => self.drag_reorder(tree, source, position),
         }
@@ -350,6 +380,7 @@ impl Renderer {
         &mut self,
         tree: &Tree,
         source: ReorderSource,
+        origin: Point<Pixels>,
         position: Point<Pixels>,
     ) -> bool {
         if self.reorder_from(tree, source).is_none() {
@@ -357,12 +388,24 @@ impl Renderer {
             return false;
         }
         self.cancel_press(tree);
+        // The press landed in the source, so a frame painted it; a row armed before any
+        // frame stamped it would grab at its corner and preview at zero size.
+        let painted = self
+            .nodes
+            .slot(source.row)
+            .and_then(|slot| self.nodes.get(slot).painted)
+            .map_or_else(Bounds::default, |painted| painted.bounds);
         self.reorder = Some(Box::new(ReorderSession::Dragging {
             source,
             pointer: position,
             gap: self
                 .reorder_gap(tree, source.list, position)
                 .map(|(gap, _)| gap),
+            preview: ReorderPreview {
+                grab: origin - painted.origin,
+                size: painted.size,
+                buffers: Box::default(),
+            },
         }));
         true
     }
@@ -495,6 +538,27 @@ impl Renderer {
             line: list.zip(*gap),
         })
     }
+}
+
+/// Splits a dragging session into the preview this frame paints, leaving the rest of
+/// the renderer free to borrow.
+pub(super) fn preview_frame(session: Option<&mut ReorderSession>) -> Option<PreviewFrame<'_>> {
+    let ReorderSession::Dragging {
+        source,
+        pointer,
+        preview,
+        ..
+    } = session?
+    else {
+        return None;
+    };
+    Some(PreviewFrame {
+        list: source.list,
+        row: source.row,
+        origin: *pointer - preview.grab,
+        size: &mut preview.size,
+        buffers: &mut preview.buffers,
+    })
 }
 
 /// The logical rows before and after a reorder gap, for tests.

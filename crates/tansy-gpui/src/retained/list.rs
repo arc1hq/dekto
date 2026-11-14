@@ -3083,7 +3083,10 @@ impl Renderer {
         } else {
             self.fixed_desired(id, geometry, offset, scale, usize::MAX)
         };
-        let desired = self.admit_fixed_sticky(tree, id, geometry, offset, scale, desired);
+        let mut desired = self.admit_fixed_sticky(tree, id, geometry, offset, scale, desired);
+        if let Some(source) = self.reorder_source(id) {
+            self.keep_reorder_source(id, source, geometry, offset, scale, sticky, &mut desired);
+        }
         let pin = if sticky {
             self.list_indices
                 .get(&id)
@@ -3148,6 +3151,51 @@ impl Renderer {
                 },
             );
         }
+    }
+
+    /// Keeps the source row of a reorder drag over fixed list `list` realized and laid
+    /// out while it lies outside the layout window, as one extra row in core order, so
+    /// the drag's preview has its subtree to paint. Paint culls it like any row outside
+    /// the viewport. Only while a drag runs: the first placement after the drag ends
+    /// releases it with the other rows outside the window. O(log k) over `desired`.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)] // The placement's own inputs, passed through.
+    fn keep_reorder_source(
+        &mut self,
+        list: NodeId,
+        row: NodeId,
+        geometry: ListGeometry,
+        offset: f64,
+        scale: f32,
+        sticky: bool,
+        desired: &mut Vec<(NodeId, f32)>,
+    ) {
+        let index = self
+            .list_indices
+            .get(&list)
+            .unwrap_or_else(|| unreachable!("list index"));
+        // A commit since the last frame may have detached or hidden the source; that
+        // frame's revalidation ends the drag, and until then nothing is kept.
+        let Some(position) = index.core_position(row) else {
+            return;
+        };
+        if !index.row_info(row).is_some_and(|(visible, _)| visible) {
+            return;
+        }
+        // `desired` is unique and in core order (see `admit_fixed_sticky`).
+        let Err(at) =
+            desired.binary_search_by_key(&Some(position), |&(node, _)| index.core_position(node))
+        else {
+            return;
+        };
+        let start = self.mounted_row_start(list, row, index, geometry);
+        // A sticky list releases what its admission set leaves out; a full admission
+        // keeps the source out, and its preview is then a placeholder.
+        if sticky && !self.row_work.admit(list, row) {
+            return;
+        }
+        desired.insert(at, (row, device_position(start, offset, scale)));
     }
 
     fn constrain_list(&mut self, tree: &Tree, id: NodeId, geometry: ListGeometry, window: &Window) {
