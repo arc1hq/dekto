@@ -547,7 +547,9 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
     pending.source !== props.source.snapshot &&
     pending.count === props.source.count &&
     props.source.keyAt(pending.to) === pending.key &&
-    props.source.keyAt(pending.from) === pending.destinationKey;
+    // Removal shifts the destination neighbour even when native skips rows.
+    props.source.keyAt(pending.to + (pending.to > pending.from ? -1 : 1)) ===
+      pending.destinationKey;
   const announcement = moved
     ? (props.getReorderAnnouncement?.(
         pending.item,

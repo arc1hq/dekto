@@ -49,6 +49,7 @@ function Counter(){const [count,setCount]=useState(0); return h(View,{onPress:()
 globalThis.api={
  dndView(props){root.render(h(View,props))},
  dndList(data, options={}){root.render(h(List,{data,keyExtractor:String,itemExtent:20,renderItem:({item})=>h(Text,null,item),...options}))},
+ dndHiddenList(data, options={}){root.render(h(List,{data,keyExtractor:String,itemExtent:20,renderItem:({item})=>h(View,{hidden:item.startsWith('hidden')},h(Text,null,item)),...options}))},
  selectable(value){root.render(h(Text,{selectable:value},h(Text,{selectable:true},"span")))},
  windowList(values,options={}){const {reconciler,root}=windowRenderer(); reconciler.updateContainer(h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}),root,null,null)},
  sessionList(values,options={},wrap={}){root.render(h(View,{hidden:wrap.hidden ?? false},h(Text,null,wrap.label ?? 'label'),h(Activity,{mode:wrap.mode ?? 'visible'},h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}))))},
@@ -105,6 +106,10 @@ if (!script) throw new Error("Missing test bundle");
 type API = {
   dndView(props: Record<string, unknown>): void;
   dndList(data: readonly string[], options?: Record<string, unknown>): void;
+  dndHiddenList(
+    data: readonly string[],
+    options?: Record<string, unknown>,
+  ): void;
   selectable(value?: boolean): void;
   windowList(
     values: (string | { id: string; label: string })[],
@@ -3234,6 +3239,66 @@ test("pointer moves and rejected keyboard moves announce nothing; accepted keybo
   runtime.drain();
   expect(JSON.stringify(runtime.batches.at(-1))).toContain(
     "Moved to position 2 of 3",
+  );
+});
+
+test.each([
+  { from: 0, to: 2, next: ["hidden", "b", "a"] },
+  { from: 2, to: 0, next: ["b", "a", "hidden"] },
+])(
+  "keyboard move $from → $to across a hidden row announces the accepted destination",
+  ({ from, to, next }) => {
+    const runtime = realm(script);
+    const options = { onReorder: () => {} };
+    runtime.api.dndHiddenList(["a", "hidden", "b"], options);
+    runtime.drain();
+    const { list, rows } = listDeclaration(runtime);
+    const row = rows[from];
+    if (row === undefined) throw new Error("Missing source row");
+    runtime.event({
+      node: list,
+      kind: "reorder",
+      row,
+      from,
+      to,
+      input: "keyboard",
+      priority: "discrete",
+    });
+    const before = runtime.batches.length;
+    runtime.api.dndHiddenList(next, options);
+    runtime.drain();
+    expect(JSON.stringify(runtime.batches.slice(before))).toContain(
+      `Moved to position ${to + 1} of 3`,
+    );
+  },
+);
+
+test.each([
+  { from: 0, to: 2 },
+  { from: 2, to: 0 },
+])("keyboard move $from → $to rejects a non-adjacent swap", ({ from, to }) => {
+  const runtime = realm(script);
+  const options = { onReorder: () => {} };
+  runtime.api.dndHiddenList(["a", "hidden", "b"], options);
+  runtime.drain();
+  const { list, rows } = listDeclaration(runtime);
+  const row = rows[from];
+  if (row === undefined) throw new Error("Missing source row");
+  runtime.event({
+    node: list,
+    kind: "reorder",
+    row,
+    from,
+    to,
+    input: "keyboard",
+    priority: "discrete",
+  });
+  const before = runtime.batches.length;
+  // A swap puts the source at `to`, but does not shift the destination neighbour.
+  runtime.api.dndHiddenList(["b", "hidden", "a"], options);
+  runtime.drain();
+  expect(JSON.stringify(runtime.batches.slice(before))).not.toContain(
+    "Moved to position",
   );
 });
 
