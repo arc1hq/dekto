@@ -730,7 +730,7 @@ impl Default for TextInputProps {
 
 /// A created node'value content; roots can only be registered by native code.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Kind {
     /// Native uncontrolled numeric leaf.
@@ -755,6 +755,51 @@ pub enum Kind {
     Text(Props),
     /// React text instance, containing no children.
     Raw(String),
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Kind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Wire {
+            Slider(Box<crate::SliderProps>),
+            ActivityIndicator(Box<ActivityIndicatorProps>),
+            Image(Box<ImageProps>),
+            View(Props),
+            TextInput(Box<TextInputProps>),
+            Text(#[serde(deserialize_with = "text_props::deserialize")] Props),
+            Raw(String),
+        }
+
+        let kind = match Wire::deserialize(deserializer)? {
+            Wire::Slider(props) => Self::Slider(props),
+            Wire::ActivityIndicator(props) => Self::ActivityIndicator(props),
+            Wire::Image(props) => Self::Image(props),
+            Wire::View(props) => Self::View(props),
+            Wire::TextInput(props) => Self::TextInput(props),
+            Wire::Text(props) => Self::Text(props),
+            Wire::Raw(text) => Self::Raw(text),
+        };
+        let props = match &kind {
+            Self::View(props) | Self::Text(props) => props,
+            Self::Image(props) => &props.props,
+            Self::Slider(props) => &props.props,
+            Self::ActivityIndicator(props) => &props.props,
+            Self::TextInput(_) | Self::Raw(_) => return Ok(kind),
+        };
+        if props
+            .accessibility
+            .as_ref()
+            .and_then(|declaration| declaration.role)
+            == Some(crate::AccessibilityRole::SearchBox)
+        {
+            return Err(serde::de::Error::custom(
+                "searchbox role requires TextInput",
+            ));
+        }
+        Ok(kind)
+    }
 }
 
 /// Sequential operation; structural moves require removal first.

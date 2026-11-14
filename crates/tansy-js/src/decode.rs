@@ -1481,7 +1481,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.slider,
             ],
         )?;
-        match present {
+        let kind = match present {
             64 => self
                 .slider(self.get(&object, &self.keys.slider)?)
                 .map(|slider| Kind::Slider(Box::new(slider)))
@@ -1520,7 +1520,23 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("raw")?,
             )),
             _ => Err(fail(Reason::VariantCount)),
+        }?;
+        let props = match &kind {
+            Kind::View(props) | Kind::Text(props) => props,
+            Kind::Image(props) => &props.props,
+            Kind::Slider(props) => &props.props,
+            Kind::ActivityIndicator(props) => &props.props,
+            Kind::TextInput(_) | Kind::Raw(_) => return Ok(kind),
+        };
+        if props
+            .accessibility
+            .as_ref()
+            .and_then(|declaration| declaration.role)
+            == Some(AccessibilityRole::SearchBox)
+        {
+            return Err(fail(Reason::Type("searchbox role requires TextInput")));
         }
+        Ok(kind)
     }
 
     /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
@@ -3552,6 +3568,7 @@ fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
         "toolbar" => Ok(AccessibilityRole::Toolbar),
         "alert" => Ok(AccessibilityRole::Alert),
         "textbox" => Ok(AccessibilityRole::TextBox),
+        "searchbox" => Ok(AccessibilityRole::SearchBox),
         "dialog" => Ok(AccessibilityRole::Dialog),
         "alertdialog" => Ok(AccessibilityRole::AlertDialog),
         "combobox" => Ok(AccessibilityRole::ComboBox),

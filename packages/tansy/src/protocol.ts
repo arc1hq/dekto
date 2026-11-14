@@ -49,6 +49,7 @@ export type AccessibilityRole =
   | "menuitemradio"
   | "toolbar"
   | "alert"
+  | "searchbox"
   | "textbox"
   | "dialog"
   | "alertdialog"

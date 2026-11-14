@@ -945,6 +945,7 @@ fn declared_role(role: AccessibilityRole) -> Option<Role> {
         AccessibilityRole::Toolbar => Role::Toolbar,
         AccessibilityRole::Alert => Role::Alert,
         AccessibilityRole::TextBox => Role::TextInput,
+        AccessibilityRole::SearchBox => Role::SearchInput,
         AccessibilityRole::Dialog => Role::Dialog,
         AccessibilityRole::AlertDialog => Role::AlertDialog,
         AccessibilityRole::ComboBox => Role::ComboBox,

@@ -2094,3 +2094,83 @@ fn adjust_actions_are_inert_on_disabled_stale_hidden_and_other_targets() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn searchbox_publishes_search_input_with_normal_editing_semantics() -> TestResult {
+    let mut app = TestAppContext::single();
+    for declared in [None, Some(tansy_core::AccessibilityRole::SearchBox)] {
+        let mut input = TextInputProps {
+            default_value: "query".into(),
+            ..TextInputProps::default()
+        };
+        input.props.accessibility = declared.map(|role| {
+            Box::new(Accessibility {
+                role: Some(role),
+                ..Accessibility::default()
+            })
+        });
+        let (entity, cx, _) = mounted(
+            &mut app,
+            vec![
+                Op::Create {
+                    id: id(73_000),
+                    kind: Kind::TextInput(Box::new(input)),
+                },
+                append(0, 73_000),
+            ],
+        )?;
+        let tree = consumer(cx, &entity);
+        let field = ak(&tree, 73_000);
+        assert_eq!(
+            field.role(),
+            if declared.is_some() {
+                Role::SearchInput
+            } else {
+                Role::TextInput
+            }
+        );
+        assert_eq!(field.value().as_deref(), Some("query"));
+        let mut expected = field.data().clone();
+        expected.clear_actions();
+        expected.add_action(Action::Click);
+        expected.add_action(Action::Focus);
+        assert_eq!(field.data(), &expected);
+        assert!(!field.is_read_only());
+    }
+    Ok(())
+}
+
+#[test]
+fn search_cancel_is_skipped_by_tab_but_currently_blurs_the_field_on_pointer_press() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (entity, cx, events) = mounted(
+        &mut app,
+        vec![
+            input_node(73_000, false, true),
+            append(0, 73_000),
+            view(
+                73_001,
+                Props {
+                    press: true,
+                    style: sized(20.0, 20.0).into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, 73_001),
+        ],
+    )?;
+    key(cx, "tab");
+    assert_eq!(focus_target(cx, &entity), Some(id(73_000)));
+    taken(&events);
+    // The root stacks its children: input is 30 points tall, then cancel.
+    cx.simulate_click(point(px(10.0), px(40.0)), gpui::Modifiers::default());
+    // Known gap: nonfocusable press targets clear focus in pointer_focus today.
+    // A future native focus-policy fix must flip these assertions.
+    assert_eq!(focus_target(cx, &entity), None);
+    let recorded = taken(&events);
+    assert!(recorded.contains(&(id(73_001), EventKind::Press)));
+    assert!(recorded.contains(&(id(73_000), EventKind::Blur)));
+    key(cx, "tab");
+    assert_eq!(focus_target(cx, &entity), Some(id(73_000)));
+    Ok(())
+}

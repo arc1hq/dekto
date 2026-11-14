@@ -104,3 +104,9 @@ test("selection components reach only React and the reconciler at runtime", () =
       new Set(["react", "react-reconciler"]),
     );
 });
+
+test("SearchField reaches only React and the reconciler at runtime", () => {
+  expect(
+    runtimeDependencies(new URL("./search-field.ts", import.meta.url)),
+  ).toEqual(new Set(["react", "react-reconciler"]));
+});

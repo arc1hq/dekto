@@ -1905,6 +1905,7 @@ impl Tree {
             .as_deref()
             .is_some_and(|update| *update != Patch::Keep);
         let slot = self.slot(id)?;
+        validate_searchbox_patch(id, &self.node(slot).kind, props.accessibility.as_deref())?;
         let old_metadata = metadata_len(&self.node(slot).kind);
         self.apply_leaf_props(id, slot, &mut props, journal)?;
         let node = self.node_mut(slot);
@@ -3398,6 +3399,20 @@ fn list_config(kind: &NodeKind) -> Option<&crate::ListConfig> {
 
 fn metadata_len(kind: &NodeKind) -> usize {
     list_config(kind).map_or(0, |config| config.row_metadata.entries().len())
+}
+
+fn validate_searchbox_patch(
+    id: NodeId,
+    kind: &NodeKind,
+    update: Option<&Patch<crate::Accessibility>>,
+) -> Result<(), Reason> {
+    if matches!(update, Some(Patch::Set(declaration))
+        if declaration.role == Some(crate::AccessibilityRole::SearchBox))
+        && !matches!(kind, NodeKind::Element(Kind::TextInput(_)))
+    {
+        return Err(Reason::Kind { id });
+    }
+    Ok(())
 }
 
 fn patch<T: Default>(target: &mut T, update: Patch<T>) {

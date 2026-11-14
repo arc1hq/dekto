@@ -1,0 +1,138 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 35,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "default_value": "a\ud83d\ude00",
+                "placeholder": "Hint",
+                "max_length_utf16": 8,
+                "change_text": true,
+                "submit": true,
+                "accessibility": {
+                  "role": "searchbox"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "a\ud83d\ude00",
+              "placeholder": "Hint",
+              "editable": true,
+              "max_length_utf16": 8,
+              "change_text": true,
+              "submit": true,
+              "accessibility": {
+                "role": "searchbox"
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 35,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {
+                "accessibility": {
+                  "role": "searchbox"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 35,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "accessibility": {
+                "set": {
+                  "role": "searchbox",
+                  "label": "Find"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text_input": {
+              "style": {},
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "a\ud83d\ude00",
+              "placeholder": "Hint",
+              "editable": true,
+              "max_length_utf16": 8,
+              "change_text": true,
+              "submit": true,
+              "accessibility": {
+                "role": "searchbox",
+                "label": "Find"
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

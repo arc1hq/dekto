@@ -109,7 +109,7 @@ may parent it.
 - `role` is closed: `none`, `button`, `link`, `text`, `header`, `image`, `checkbox`,
   `switch`, `radio`, `radiogroup`, `tab`, `tablist`, `list`, `menu`, `menuitem`,
   `menuitemcheckbox`, `menuitemradio`, `toolbar`, `alert`, `textbox`, `dialog`,
-  `alertdialog`, `combobox`, `progressbar` (`dialog` and `alertdialog` from v20, the two menu-item
+  `alertdialog`, `combobox`, `progressbar`, `searchbox` (`searchbox` from v35; `dialog` and `alertdialog` from v20, the two menu-item
   roles from v24, `combobox` from v25, `progressbar` from v26). Unknown values (including other casings) fail
   decode. `combobox` is a closed select control that shows its chosen item as its
   `value` (AccessKit `ComboBox`, macOS `AXPopUpButton`), not an editable text field.
@@ -119,7 +119,12 @@ may parent it.
   value is `state.checked`, published like a checkbox's.
   `none` is not the same as absent: it makes a node that would get an implicit role
   transparent. `textbox` names an editable text field; a TextInput publishes that
-  role natively without declaring it.
+  role natively without declaring it. `searchbox` is valid only on TextInput; other
+  node kinds fail decode on creation. An accessibility patch declaring it on a
+  non-TextInput fails atomically with `kind`; the TS validator checks targets
+  created in the same batch and otherwise defers target-kind checks to Rust.
+  It publishes AccessKit `SearchInput` (macOS AXTextField
+  with subrole AXSearchField), retaining normal TextInput editing behavior.
 - `label`, `hint`, `tooltip` and `value.text` are UTF-8 strings of at most 4096 bytes
   each (`MAX_ACCESSIBILITY_TEXT_BYTES`). Live decoding checks the length against that cap and
   the remaining batch text budget before copying.

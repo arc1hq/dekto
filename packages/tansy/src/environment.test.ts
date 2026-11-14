@@ -546,8 +546,8 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
       platform: "neutral",
       minify: true,
       define: { "process.env.NODE_ENV": '"production"' },
-      // SplitView reads the colour scheme; both sides omit it so `added` measures
-      // the facades alone.
+      // SplitView and SearchField read the colour scheme; omit both on each side
+      // so `added` measures the facades alone.
       plugins: [
         {
           name: "omit-environment",
@@ -558,8 +558,8 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
               return {
                 contents: source.replace(
                   strip
-                    ? /export \{[^}]*\} from "\.\/(appearance|dimensions|split-view)\.js";\n/g
-                    : /export \{[^}]*\} from "\.\/split-view\.js";\n/g,
+                    ? /export \{[^}]*\} from "\.\/(appearance|dimensions|split-view|search-field)\.js";\n/g
+                    : /export \{[^}]*\} from "\.\/(split-view|search-field)\.js";\n/g,
                   "",
                 ),
                 loader: "ts",

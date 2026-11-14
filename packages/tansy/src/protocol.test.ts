@@ -1078,3 +1078,20 @@ test("file-drop event bounds include the combined byte cap", () => {
   first.name = "aa";
   expect(eventSchema.safeParse(event(entries)).success).toBe(false);
 });
+
+test("searchbox patches reject known non-input kinds; unknown targets defer to Rust", () => {
+  const patch = {
+    op: "patch",
+    id: 65536,
+    props: { accessibility: { set: { role: "searchbox" } } },
+  };
+  for (const kind of [{ view: {} }, { text_input: {} }]) {
+    expect(
+      isBatch({
+        version: PROTOCOL_VERSION,
+        ops: [{ op: "create", id: 65536, kind }, patch],
+      }),
+    ).toBe("text_input" in kind);
+  }
+  expect(isBatch({ version: PROTOCOL_VERSION, ops: [patch] })).toBe(true);
+});

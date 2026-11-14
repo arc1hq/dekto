@@ -2155,3 +2155,20 @@ fn overlay_values_and_set_patches_require_maps() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn searchbox_on_non_input_is_a_reported_decode_error() -> TestResult {
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version}); try { __tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{accessibility:{role:'searchbox'}}}}]}); } catch(error) { console.log(error.message); }",
+    )?;
+    assert!(outputs.iter().any(|output| {
+        matches!(output, Output::Console { text, .. }
+            if text.contains("searchbox role requires TextInput"))
+    }));
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_)))
+    );
+    Ok(())
+}

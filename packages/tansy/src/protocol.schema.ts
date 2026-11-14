@@ -210,6 +210,7 @@ export const accessibilityRole = z.enum([
   "menuitemradio",
   "toolbar",
   "alert",
+  "searchbox",
   "textbox",
   "dialog",
   "alertdialog",
@@ -556,15 +557,30 @@ export const propsPatch = z
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
-export const kind = z.union([
-  z.strictObject({ slider: sliderProps }),
-  z.strictObject({ activity_indicator: activityIndicatorProps }),
-  z.strictObject({ image: imageProps }),
-  z.strictObject({ text_input: textInputProps }),
-  z.strictObject({ view: props }),
-  z.strictObject({ text: textProps }),
-  z.strictObject({ raw: z.string() }),
-]);
+export const kind = z
+  .union([
+    z.strictObject({ slider: sliderProps }),
+    z.strictObject({ activity_indicator: activityIndicatorProps }),
+    z.strictObject({ image: imageProps }),
+    z.strictObject({ text_input: textInputProps }),
+    z.strictObject({ view: props }),
+    z.strictObject({ text: textProps }),
+    z.strictObject({ raw: z.string() }),
+  ])
+  .refine((kind) => {
+    if ("text_input" in kind || "raw" in kind) return true;
+    const declaration =
+      "view" in kind
+        ? kind.view
+        : "text" in kind
+          ? kind.text
+          : "image" in kind
+            ? kind.image
+            : "slider" in kind
+              ? kind.slider
+              : kind.activity_indicator;
+    return declaration.accessibility?.role !== "searchbox";
+  }, "searchbox role requires TextInput");
 const setInputStateFields = {
   op: z.literal("set_input_state"),
   id,
@@ -933,7 +949,18 @@ export const batchSchema = z
   })
   .refine((batch) => {
     let entries = 0;
+    // Only identities created in this batch have a known kind; existing arena
+    // identities are checked by Rust when applying the patch.
+    const inputKinds = new Map<number, boolean>();
     for (const operation of batch.ops) {
+      if (operation.op === "create")
+        inputKinds.set(operation.id, "text_input" in operation.kind);
+      if (operation.op === "destroy") inputKinds.delete(operation.id);
+      if (operation.op === "patch" && inputKinds.get(operation.id) === false) {
+        const update = operation.props.accessibility;
+        if (typeof update === "object" && update.set.role === "searchbox")
+          return false;
+      }
       if (operation.op === "create" && "view" in operation.kind)
         entries += operation.kind.view.list?.row_metadata?.length ?? 0;
       if (
