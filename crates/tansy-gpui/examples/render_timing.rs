@@ -34,9 +34,16 @@
 //! 50-node subtree, without a session (`quiet_frame`) and with the pointer still during
 //! the drag (`frame_with_preview`). Then (DND-R6) one drawn frame of the first drag
 //! after 16 ms of executor time, with the pointer still mid-list (`drag_frame`) and 31
-//! points into the bottom auto-scroll band (`autoscroll_frame`). The run fails when the
-//! press does not become a drag or a frame scrolls other than as named. Timing is never
-//! asserted.
+//! points into the bottom auto-scroll band (`autoscroll_frame`). Then (DESIGN §7) a file
+//! drag from another app over 5,000 absolutely placed sibling drop targets
+//! (`file_5000_siblings`): a quiet frame without a session, moves alternating between
+//! two targets and one-point moves inside one target, each as its dispatch
+//! (`file_move_dispatch`, `file_move_same_target_dispatch`) and the one frame it draws
+//! (`..._frame`, the whole step minus the dispatch), and a quiet frame with the session
+//! still (`file_drag_frame`). The run fails when the press does not become a drag, a
+//! frame scrolls other than as named, a file-drag move draws other than one frame,
+//! resolves the wrong target, or restyles other than two nodes (a target change) or
+//! none (the same target). Timing is never asserted.
 //!
 //! Release CPU benchmark:
 //! `cargo run --release -p tansy-gpui --features test-support --example render_timing`,
@@ -6718,5 +6725,247 @@ fn report_preview_frame() -> Result<()> {
         samples.len()
     );
     window.release((x, bounds.y + 101.0));
+    report_file_drag()
+}
+
+/// Columns and rows of the file-drag grid: 5,000 sibling drop targets.
+const FILE_TARGET_COLUMNS: u16 = 100;
+const FILE_TARGET_ROWS: u16 = 50;
+
+/// Pitch and side of one drop target of the file-drag grid, in logical points.
+const FILE_TARGET_PITCH: f32 = 6.0;
+const FILE_TARGET_SIDE: f64 = 5.0;
+
+/// A 600 × 300 View holding 5,000 absolutely placed 5 × 5 siblings in a 100 × 50
+/// grid, each declaring `drop: {files: true}` with a `drop_style` fill, so every
+/// target is painted and takes a hit region. Returns the container.
+fn file_drop_grid(window: &mut Headless) -> Result<tansy_core::NodeId> {
+    let points = |value: f64| -> Result<tansy_core::Length> {
+        Ok(tansy_core::Length::Points(tansy_core::NonNegative::new(
+            value,
+        )?))
+    };
+    let inset = |value: f32| -> Result<tansy_core::SignedLength> {
+        Ok(tansy_core::SignedLength::Points(tansy_core::Finite::new(
+            f64::from(value),
+        )?))
+    };
+    let grid = shapes::node(0)?;
+    let mut ops = vec![
+        tansy_core::Op::Create {
+            id: grid,
+            kind: tansy_core::Kind::View(tansy_core::Props {
+                style: tansy_core::Style {
+                    width: Some(points(600.0)?),
+                    height: Some(points(300.0)?),
+                    shrink: Some(tansy_core::NonNegative::new(0.0)?),
+                    ..tansy_core::Style::default()
+                }
+                .into(),
+                ..tansy_core::Props::default()
+            }),
+        },
+        tansy_core::Op::Append {
+            parent: window.root(),
+            child: grid,
+        },
+    ];
+    for row in 0..FILE_TARGET_ROWS {
+        for column in 0..FILE_TARGET_COLUMNS {
+            let index = usize::from(row) * usize::from(FILE_TARGET_COLUMNS) + usize::from(column);
+            let node = shapes::node(index + 1)?;
+            ops.push(tansy_core::Op::Create {
+                id: node,
+                kind: tansy_core::Kind::View(tansy_core::Props {
+                    style: tansy_core::Style {
+                        position: Some(tansy_core::Position::Absolute),
+                        inset: Some(tansy_core::Edges {
+                            top: inset(f32::from(row) * FILE_TARGET_PITCH)?,
+                            right: tansy_core::SignedLength::Auto,
+                            bottom: tansy_core::SignedLength::Auto,
+                            left: inset(f32::from(column) * FILE_TARGET_PITCH)?,
+                        }),
+                        width: Some(points(FILE_TARGET_SIDE)?),
+                        height: Some(points(FILE_TARGET_SIDE)?),
+                        background: Some(tansy_core::Color {
+                            r: 240,
+                            g: 240,
+                            b: 240,
+                            a: 255,
+                        }),
+                        ..tansy_core::Style::default()
+                    }
+                    .into(),
+                    view: tansy_core::ViewDeclarations {
+                        drop: Some(tansy_core::Drop { files: true }),
+                        drop_style: tansy_core::Overlay::new(tansy_core::Style {
+                            background: Some(tansy_core::Color {
+                                r: 10,
+                                g: 132,
+                                b: 255,
+                                a: 255,
+                            }),
+                            ..tansy_core::Style::default()
+                        }),
+                        ..tansy_core::ViewDeclarations::default()
+                    }
+                    .into(),
+                    ..tansy_core::Props::default()
+                }),
+            });
+            ops.push(tansy_core::Op::Append {
+                parent: grid,
+                child: node,
+            });
+        }
+    }
+    selection_commit(window, ops)?;
+    Ok(grid)
+}
+
+/// One timed file-drag move: `Window::dispatch_event` alone, and the one frame the
+/// move draws (the whole step minus the dispatch).
+struct FileMove {
+    dispatch: Duration,
+    frame: Duration,
+}
+
+/// Moves the file drag to `at`, failing unless the move draws exactly one frame,
+/// resolves `expected` and restyles exactly `expected_restyles` nodes.
+fn file_move(
+    window: &mut Headless,
+    at: (f32, f32),
+    expected: tansy_core::NodeId,
+    expected_restyles: usize,
+) -> Result<FileMove> {
+    let frames = window.frames();
+    let _ = window.take_restyles();
+    let start = Instant::now();
+    let dispatch = window.timed_file_drag(at);
+    let elapsed = start.elapsed();
+    let restyled_nodes = window.take_restyles();
+    if window.frames() != frames + 1 {
+        return Err("a file-drag move must draw exactly one frame".into());
+    }
+    if window.drop_target() != Some(expected) {
+        return Err(format!("the file drag did not resolve {expected:?}").into());
+    }
+    // A move restyles at most the target it left and the one it entered.
+    if restyled_nodes != expected_restyles {
+        return Err(format!(
+            "a file-drag move restyled {restyled_nodes} nodes, not {expected_restyles}"
+        )
+        .into());
+    }
+    Ok(FileMove {
+        dispatch,
+        frame: elapsed.saturating_sub(dispatch),
+    })
+}
+
+/// The DESIGN §7 file-drag shape: a file drag from another app over 5,000 sibling
+/// drop targets. A quiet frame without a session, then moves that alternate between
+/// two targets (each restyles the one left and the one entered) and moves that stay
+/// in one target (restyle nothing), each as its dispatch and its frame, then a quiet
+/// frame while the session runs with the pointer still.
+fn report_file_drag() -> Result<()> {
+    let shape = "file_5000_siblings";
+    let mut window = Headless::new()?;
+    let grid = file_drop_grid(&mut window)?;
+    window.render_pass();
+    let bounds = window.painted_bounds(grid).ok_or("grid was not painted")?;
+    let centre = |column: u16, row: u16| {
+        (
+            bounds.x + f32::from(column) * FILE_TARGET_PITCH + 2.5,
+            bounds.y + f32::from(row) * FILE_TARGET_PITCH + 2.5,
+        )
+    };
+    let target = |column: u16, row: u16| -> Result<tansy_core::NodeId> {
+        Ok(shapes::node(
+            usize::from(row) * usize::from(FILE_TARGET_COLUMNS) + usize::from(column) + 1,
+        )?)
+    };
+    let (first, second) = ((10, 10), (60, 30));
+    let first_at = centre(first.0, first.1);
+    let second_at = centre(second.0, second.1);
+    let first_target = target(first.0, first.1)?;
+    let second_target = target(second.0, second.1)?;
+
+    let mut samples = quiet_frames(&mut window);
+    samples.drain(..SELECTION_WARMUP);
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "drag,{shape},quiet_frame,{median:.4},{p95:.4},{}",
+        samples.len()
+    );
+
+    window.file_drag_enter(first_at);
+    if window.drop_target() != Some(first_target) {
+        return Err(format!("{shape}: entering resolved no target").into());
+    }
+    let mut dispatches = Vec::with_capacity(SELECTION_WARMUP + SELECTION_SAMPLES);
+    let mut frames = Vec::with_capacity(SELECTION_WARMUP + SELECTION_SAMPLES);
+    for step in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+        let (at, expected) = if step % 2 == 0 {
+            (second_at, second_target)
+        } else {
+            (first_at, first_target)
+        };
+        let moved = file_move(&mut window, at, expected, 2)?;
+        dispatches.push(moved.dispatch);
+        frames.push(moved.frame);
+    }
+    for (metric, samples) in [
+        ("file_move_dispatch", &mut dispatches),
+        ("file_move_frame", &mut frames),
+    ] {
+        samples.drain(..SELECTION_WARMUP);
+        let (median, p95) = quantiles(samples)?;
+        println!(
+            "drag,{shape},{metric},{median:.4},{p95:.4},{}",
+            samples.len()
+        );
+    }
+
+    // The loop ended over the first target; one-point steps inside it keep it.
+    let mut dispatches = Vec::with_capacity(SELECTION_WARMUP + SELECTION_SAMPLES);
+    let mut frames = Vec::with_capacity(SELECTION_WARMUP + SELECTION_SAMPLES);
+    for step in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+        let offset = if step % 2 == 0 { 1.0 } else { -1.0 };
+        let moved = file_move(
+            &mut window,
+            (first_at.0 + offset, first_at.1),
+            first_target,
+            0,
+        )?;
+        dispatches.push(moved.dispatch);
+        frames.push(moved.frame);
+    }
+    for (metric, samples) in [
+        ("file_move_same_target_dispatch", &mut dispatches),
+        ("file_move_same_target_frame", &mut frames),
+    ] {
+        samples.drain(..SELECTION_WARMUP);
+        let (median, p95) = quantiles(samples)?;
+        println!(
+            "drag,{shape},{metric},{median:.4},{p95:.4},{}",
+            samples.len()
+        );
+    }
+
+    let mut samples = quiet_frames(&mut window);
+    if window.drop_target() != Some(first_target) {
+        return Err(format!("{shape}: a still frame lost the target").into());
+    }
+    samples.drain(..SELECTION_WARMUP);
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "drag,{shape},file_drag_frame,{median:.4},{p95:.4},{}",
+        samples.len()
+    );
+    window.file_drag_exit();
+    if window.drop_target().is_some() {
+        return Err(format!("{shape}: the drag did not end on exit").into());
+    }
     Ok(())
 }

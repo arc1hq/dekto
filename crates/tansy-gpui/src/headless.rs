@@ -1083,6 +1083,60 @@ mod scale_tests {
     }
 
     #[test]
+    fn file_drag_hooks_resolve_the_target_and_count_its_restyles()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = super::Headless::new()?;
+        let target = crate::shapes::node(0)?;
+        let side = tansy_core::Length::Points(tansy_core::NonNegative::new(50.0)?);
+        window.handle().submit(tansy_core::Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops: vec![
+                tansy_core::Op::Create {
+                    id: target,
+                    kind: tansy_core::Kind::View(tansy_core::Props {
+                        style: tansy_core::Style {
+                            width: Some(side),
+                            height: Some(side),
+                            ..tansy_core::Style::default()
+                        }
+                        .into(),
+                        view: tansy_core::ViewDeclarations {
+                            drop: Some(tansy_core::Drop { files: true }),
+                            drop_style: tansy_core::Overlay::new(tansy_core::Style {
+                                background: Some(tansy_core::Color::from([10, 132, 255, 255])),
+                                ..tansy_core::Style::default()
+                            }),
+                            ..tansy_core::ViewDeclarations::default()
+                        }
+                        .into(),
+                        ..tansy_core::Props::default()
+                    }),
+                },
+                tansy_core::Op::Append {
+                    parent: window.root(),
+                    child: target,
+                },
+            ],
+        })?;
+        window.apply_next()?;
+        let _ = window.take_restyles();
+        window.file_drag_enter((10.0, 10.0));
+        assert_eq!(window.drop_target(), Some(target));
+        assert_eq!(window.take_restyles(), 1);
+        // A move that keeps the target restyles nothing; the read cleared the count.
+        window.timed_file_drag((20.0, 20.0));
+        assert_eq!(window.drop_target(), Some(target));
+        assert_eq!(window.take_restyles(), 0);
+        // Leaving the target restyles it once more.
+        window.timed_file_drag((200.0, 200.0));
+        assert_eq!(window.drop_target(), None);
+        assert_eq!(window.take_restyles(), 1);
+        window.file_drag_exit();
+        assert_eq!(window.drop_target(), None);
+        Ok(())
+    }
+
+    #[test]
     fn headless_reports_requested_display_scale() -> Result<(), Box<dyn std::error::Error>> {
         let mut window = super::Headless::new()?;
         window.set_scale_factor(1.0)?;
@@ -1220,6 +1274,18 @@ pub(crate) fn record_scroll_work(prefix_walks: usize, placements: usize, tree_vi
     });
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static RESTYLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one node restyled for an interaction state (hover, pressed, focus or drop
+/// target) on the calling thread.
+#[cfg(feature = "test-support")]
+pub(crate) fn record_restyle() {
+    RESTYLES.with(|count| count.set(count.get() + 1));
+}
+
 /// Pending layout request and measured settling hold for a list.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug)]
@@ -1253,6 +1319,43 @@ impl Headless {
             let (waiting, holding) = self.view.read(cx).renderer.list_scroll_state(list);
             ListScrollState { waiting, holding }
         })
+    }
+
+    /// Returns and clears the number of nodes restyled for an interaction state
+    /// (hover, pressed, focus or drop target) on the calling thread since the last read.
+    #[must_use]
+    pub fn take_restyles(&self) -> usize {
+        RESTYLES.with(std::cell::Cell::take)
+    }
+
+    /// A file drag from another app enters the window at window point `(x, y)`, as
+    /// GPUI's platform layer reports it, carrying no paths. Draws the frame it causes.
+    pub fn file_drag_enter(&mut self, (x, y): (f32, f32)) {
+        self.context.simulate_event(gpui::FileDropEvent::Entered {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+            paths: gpui::ExternalPaths::default(),
+        });
+    }
+
+    /// Moves an entered file drag to window point `(x, y)` through GPUI's input
+    /// dispatch and draws the frame it causes before returning. Returns the dispatch
+    /// alone, without the frame, as `timed_drag` does.
+    pub fn timed_file_drag(&mut self, (x, y): (f32, f32)) -> Duration {
+        self.timed_dispatch(gpui::FileDropEvent::Pending {
+            position: gpui::point(gpui::px(x), gpui::px(y)),
+        })
+    }
+
+    /// The file drag leaves the window, as GPUI's platform layer reports it.
+    pub fn file_drag_exit(&mut self) {
+        self.context.simulate_event(gpui::FileDropEvent::Exited);
+    }
+
+    /// The node a file drag over the window resolves to now; `None` with no drag or
+    /// over no target.
+    pub fn drop_target(&mut self) -> Option<NodeId> {
+        self.context
+            .update(|_, cx| self.view.read(cx).renderer.drop_target())
     }
 
     /// Reads logical chunk storage sizes without traversing rows.

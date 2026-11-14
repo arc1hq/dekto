@@ -3068,7 +3068,12 @@ handles and the `drop_files` event are DND-F3.
 Costs, from `tests/file_drag.rs`: moves that keep the target convert no style,
 write no layout, rebuild no paragraph and shape nothing (GPUI still draws a frame
 for every move of an active drag; Tansy paints it from its caches). After the
-session ends, the window draws no further frames.
+session ends, the window draws no further frames. `render_timing -- --drag-only` adds
+`drag,file_5000_siblings,...`: a file drag over 5,000 absolutely placed sibling drop
+targets, timing a quiet frame, moves that alternate targets or stay in one (dispatch
+and the frame each draws) and a quiet frame during the session. It fails unless each
+move draws one frame, resolves the expected target and restyles two nodes on a target
+change and none otherwise, counted by the test-support `Headless::take_restyles`.
 
 ## Per-frame allocations of a shown selection (SEL-ALLOC)
 

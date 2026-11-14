@@ -461,6 +461,8 @@ impl Renderer {
         pending: &mut Pending,
         effect: &mut Effect,
     ) {
+        #[cfg(feature = "test-support")]
+        crate::headless::record_restyle();
         // Destroyed nodes and the root have no style to change.
         let Some(node) = tree.get(id) else {
             return;
