@@ -800,3 +800,43 @@ fn created_rows_report_outline_bit_only_for_final_declarations()
     assert!(live(&changes, 65542).is_none());
     Ok(())
 }
+
+#[test]
+fn trailing_failure_restores_outline_rows_and_selection_without_ack()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut session = Session::mounted()?;
+    session.apply(
+        vec![json!({
+            "op": "set_list_selection", "id": LIST, "expected_revision": 0,
+            "ranges": [{"start": 1, "count": 1}], "anchor": 1, "cursor": 1
+        })],
+        &[],
+    )?;
+    let before = session.tree.clone();
+    let request = json!({
+        "op": "set_list_selection", "id": LIST, "expected_revision": 1,
+        "ranges": [{"start": 0, "count": 1}], "anchor": 0, "cursor": 0
+    });
+    let ops = vec![patch(65537, &set_row(4)), request];
+    let (mut rejected, _) = session.batch(ops.clone(), &[(LIST, &[[0, 1, 1]])])?;
+    rejected.ops.push(tansy_core::Op::Destroy {
+        id: NodeId::new(80000)?,
+    });
+    assert!(session.tree.apply(rejected).is_err());
+    assert_eq!(session.tree, before);
+    let quiet = session.apply(vec![], &[])?;
+    assert!(quiet.selection_events.is_empty());
+    assert!(quiet.live.is_empty());
+    // The rejected request must not consume its expected revision or suppress its ack.
+    let accepted = session.apply(ops, &[])?;
+    assert_eq!(accepted.selection_events.len(), 1);
+    assert_eq!(
+        session
+            .tree
+            .list_selection(NodeId::new(LIST)?)
+            .ok_or("selection")?
+            .cursor(),
+        Some(0)
+    );
+    Ok(())
+}

@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
-import { diffRows } from "./list-diff.js";
+import { diffRows, remapRanges } from "./list-diff.js";
 import {
   OutlineIndex,
   type OutlineItem,
@@ -317,29 +317,36 @@ describe("persistent visible outline", () => {
     const roots: Item[] = Array.from({ length: 999999 }, (_, index) =>
       item(String(index)),
     );
-    roots[500000] = item("500000", [item("child")]);
+    roots[500000] = item(
+      "500000",
+      Array.from({ length: 10 }, (_, index) => item(`child-${index}`)),
+    );
     const source = OutlineSource.from(roots);
     const rankWork = work();
     expect(source.rankOf("999998", rankWork)).toBe(999998);
     expect(rankWork.sequenceNodes).toBeLessThanOrEqual(20);
     const expandWork = work();
     const expanded = source.expand("500000", expandWork);
-    expect(expanded.source.count).toBe(1000000);
-    expect(expanded.splice).toEqual({ index: 500001, removed: 0, inserted: 1 });
+    expect(expanded.source.count).toBe(1000009);
+    expect(expanded.splice).toEqual({
+      index: 500001,
+      removed: 0,
+      inserted: 10,
+    });
     expect(expandWork.sequenceNodes).toBeLessThanOrEqual(256 + 1);
     expect(expandWork.expansionNodes).toBeLessThanOrEqual(73);
     const collapseWork = work();
     const collapsed = expanded.source.collapse("500000", collapseWork);
     expect(collapsed.splice).toEqual({
       index: 500001,
-      removed: 1,
+      removed: 10,
       inserted: 0,
     });
     expect(collapseWork.sequenceNodes).toBeLessThanOrEqual(256 + 1);
     expect(collapseWork.expansionNodes).toBeLessThanOrEqual(49);
     expect(source.count).toBe(999999);
-    expect(source.rankOf("child")).toBeUndefined();
-    expect(expanded.source.rankOf("child")).toBe(500001);
+    expect(source.rankOf("child-0")).toBeUndefined();
+    expect(expanded.source.rankOf("child-0")).toBe(500001);
     const cursorWork = work();
     const reader = expanded.source.cursor(499990, cursorWork);
     for (let index = 499990; index < 500030; index++)
@@ -788,4 +795,51 @@ test("recursive range deletion prunes a large unaligned subtree in bounded work"
   expect(visits.expansionNodes).toBeLessThanOrEqual(97);
   expect(visits.sequenceNodes).toBeLessThanOrEqual(256);
   console.info("outline large subtree clear visits", visits);
+});
+
+test.each([10_000, 100_000])(
+  "%i siblings initialise with one linear input pass",
+  (count) => {
+    let slotReads = 0;
+    const children = new Proxy(
+      Array.from({ length: count }, (_, index) => item(`wide-${index}`)),
+      {
+        get(target, property, receiver) {
+          if (typeof property === "string" && /^\d+$/.test(property))
+            slotReads++;
+          return Reflect.get(target, property, receiver);
+        },
+      },
+    );
+    const roots = [item("root", children)];
+    const index = OutlineIndex.from(roots);
+    expect(index.count).toBe(count + 1);
+    expect(slotReads).toBe(count);
+    expect(index.at(count).parent).toBe("root");
+    expect(index.at(0).subtreeSize).toBe(count + 1);
+    const source = OutlineSource.from(roots, ["root"]);
+    expect(source.count).toBe(count + 1);
+    expect(source.keyAt(count)).toBe(`wide-${count - 1}`);
+    // Range and toggle work reuse the validated topology, without input revalidation.
+    source.collapse("root").source.expand("root");
+    expect(slotReads).toBe(count);
+  },
+);
+
+test("collapsing a million selected rows reads ranges once rather than enumerating rows", () => {
+  let reads = 0;
+  const range = {
+    get start() {
+      reads++;
+      return 0;
+    },
+    get count() {
+      reads++;
+      return 1_000_002;
+    },
+  };
+  expect(
+    remapRanges([range], [{ at: 1, remove: 1_000_000, insert: 0 }]),
+  ).toEqual([{ start: 0, count: 2 }]);
+  expect(reads).toBeLessThanOrEqual(4);
 });

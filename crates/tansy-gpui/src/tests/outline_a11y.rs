@@ -758,3 +758,168 @@ fn a_declaration_change_updates_only_that_rows_node() -> TestResult {
         Ok(())
     })
 }
+
+#[::core::prelude::v1::test]
+fn million_row_outline_keeps_working_while_the_event_consumer_is_stalled() -> TestResult {
+    let mut native = crate::headless::Headless::new()?;
+    native.handle().submit(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops: Fixture {
+            outline: true,
+            windowed: true,
+            count: 1_000_000,
+        }
+        .ops()?,
+    })?;
+    native.apply_next()?;
+    native.render_pass();
+    native.focus_steps(1, false);
+    native.take_events();
+    // Match the windowed stalled-fling harness: no consumer drains events or
+    // answers range requests until all native input and render passes finish.
+    for name in ["down", "right", "down", "right", "left"] {
+        native.key(name, tansy_core::Modifiers::default(), true, false);
+    }
+    native.scroll_at((50.0, 50.0), 0.0, -10_000.0);
+    native.render_pass();
+    assert!(native.scroll_offset(id(LIST)).ok_or("scroll offset")?.y > 0.0);
+    assert!(
+        native.painted_bounds(id(FIRST)).is_none(),
+        "unmounted viewport must not paint old rows"
+    );
+    let events = native.take_events();
+    let disclosures: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event.kind {
+            EventKind::Disclosure(intent) => Some(intent),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(disclosures.len(), 3);
+    assert_eq!(
+        disclosures
+            .iter()
+            .map(|intent| (intent.index(), intent.action))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, DisclosureAction::Right),
+            (1, DisclosureAction::Right),
+            (1, DisclosureAction::Left)
+        ]
+    );
+    assert!(disclosures.iter().all(|intent| intent.rows_revision() == 1));
+    assert!(events.iter().any(|event| matches!(&event.kind,
+        EventKind::SelectionChange(snapshot) if snapshot.cursor == Some(1))));
+    assert!(events.iter().any(|event| matches!(&event.kind,
+        EventKind::ListRange(range) if range.start() > 4)));
+    // Native reveal must also work without a mounted target or a JS reply.
+    native.timed_placeholder_reveal(id(LIST), 700_000);
+    assert!(native.scroll_offset(id(LIST)).ok_or("revealed offset")?.y > 1_000_000.0);
+    native.render_pass();
+    Ok(())
+}
+
+fn collapse_anchor_fixture() -> Result<crate::headless::Headless, Box<dyn Error>> {
+    let mut native = crate::headless::Headless::new()?;
+    let mut ops = Fixture {
+        outline: true,
+        windowed: true,
+        count: 1_000_000,
+    }
+    .ops()?;
+    ops.retain(|op| !matches!(op, Op::ListRows(_)));
+    ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+        id(LIST),
+        1,
+        1_000_000,
+        vec![ListRun {
+            start: 500_000,
+            count: 4,
+        }]
+        .into(),
+        vec![ListSplice {
+            at: 0,
+            remove: 0,
+            insert: 1_000_000,
+        }]
+        .into(),
+    )?)));
+    native.handle().submit(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    native.apply_next()?;
+    native.render_pass();
+    Ok(native)
+}
+
+fn collapse_anchor_subtree(native: &mut crate::headless::Headless) -> TestResult {
+    let mut ops = vec![patch_row(
+        FIRST,
+        outline_patch(OutlineRow::new(1, true, false)?),
+    )];
+    for row in FIRST + 1..FIRST + 4 {
+        ops.extend([
+            Op::Remove {
+                parent: id(LIST),
+                child: id(row),
+            },
+            Op::Destroy { id: id(row) },
+        ]);
+    }
+    ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+        id(LIST),
+        2,
+        900_000,
+        vec![ListRun {
+            start: 500_000,
+            count: 1,
+        }]
+        .into(),
+        vec![ListSplice {
+            at: 500_001,
+            remove: 100_000,
+            insert: 0,
+        }]
+        .into(),
+    )?)));
+    native.handle().submit(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    native.apply_next()?;
+    native.render_pass();
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn collapsing_a_large_subtree_preserves_a_surviving_keyed_scroll_anchor() -> TestResult {
+    let mut native = collapse_anchor_fixture()?;
+    native.scroll_at((50.0, 50.0), 0.0, -10_000_000.0);
+    let before = native.painted_bounds(id(FIRST)).ok_or("branch anchor")?;
+    collapse_anchor_subtree(&mut native)?;
+    assert!((native.scroll_offset(id(LIST)).ok_or("offset")?.y - 10_000_000.0).abs() < 1.0);
+    assert!(
+        (native
+            .painted_bounds(id(FIRST))
+            .ok_or("surviving branch")?
+            .y
+            - before.y)
+            .abs()
+            < 1.0
+    );
+    Ok(())
+}
+
+// O-Q1 gap: generic list anchoring prefers the next survivor; outline collapse needs its branch.
+#[::core::prelude::v1::test]
+#[ignore = "O-Q1: removed outline scroll anchor does not fall back to the collapsed branch"]
+fn collapsing_a_large_subtree_falls_back_to_the_branch_when_the_anchor_is_removed() -> TestResult {
+    let mut native = collapse_anchor_fixture()?;
+    native.scroll_at((50.0, 50.0), 0.0, -10_000_040.0);
+    assert!(native.painted_bounds(id(FIRST + 2)).is_some());
+    collapse_anchor_subtree(&mut native)?;
+    assert!((native.scroll_offset(id(LIST)).ok_or("offset")?.y - 10_000_000.0).abs() < 1.0);
+    assert!(native.painted_bounds(id(FIRST)).is_some());
+    Ok(())
+}

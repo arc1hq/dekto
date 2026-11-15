@@ -1033,3 +1033,62 @@ test("golden: outline-list mount, expand and collapse", () => {
     writeFileSync(path, `${JSON.stringify(golden, null, 2)}\n`);
   expect(golden).toEqual(JSON.parse(readFileSync(path, "utf8")));
 });
+
+test("100k descendant collapse remaps selection in one bounded commit", () => {
+  const runtime = realm();
+  const children = Array.from({ length: 100_000 }, (_, index) =>
+    item(`child-${index}`),
+  );
+  runtime.render("outline", {
+    items: [item("branch", children), item("survivor")],
+    defaultExpandedKeys: ["branch"],
+    selectionMode: "multiple",
+  });
+  runtime.snapshot(1, [{ start: 1, count: 100_001 }], { cursor: 50_000 });
+  const reads = runtime.api.reads.identity;
+  runtime.disclose("collapse", 0);
+  expect(runtime.batches).toHaveLength(2);
+  const batch = runtime.batches[1];
+  expect(opsOf(batch, "list_rows")[0]?.splices).toEqual([
+    { at: 1, remove: 100_000, insert: 0 },
+  ]);
+  expect(opsOf(batch, "set_list_selection")[0]).toMatchObject({
+    ranges: [{ start: 0, count: 2 }],
+    anchor: 0,
+    cursor: 0,
+  });
+  expect(runtime.api.reads.identity).toBe(reads);
+  expect(createdRows(batch).length).toBeLessThanOrEqual(10);
+});
+
+test("100k outline range replies keep the reservoir bounded across distant requests", () => {
+  const runtime = realm();
+  runtime.render("outline", {
+    items: Array.from({ length: 100_000 }, (_, index) => item(String(index))),
+  });
+  for (const start of [50_000, 99_488, 0, 75_000]) {
+    const renders = runtime.api.reads.renders;
+    const identities = runtime.api.reads.identity;
+    runtime.range(start, start + 512);
+    const rows = opsOf(runtime.batches.at(-1), "list_rows")[0];
+    expect(rows?.mounted.length).toBeLessThanOrEqual(16);
+    expect(
+      rows?.mounted.reduce((total, run) => total + run.count, 0),
+    ).toBeLessThanOrEqual(512);
+    expect(runtime.api.reads.renders - renders).toBeLessThanOrEqual(512);
+    expect(runtime.api.reads.identity).toBe(identities);
+  }
+});
+
+test("a queued intent for a deleted item cannot expand its replacement at the old index", () => {
+  const runtime = realm();
+  runtime.render("outline", { items: ITEMS });
+  const revision = runtime.rowsRevision;
+  runtime.render("outline", { items: [ITEMS[1], ITEMS[2]] });
+  const batches = runtime.batches.length;
+  const callbacks = runtime.api.log.length;
+  runtime.disclose("expand", 0, { revision });
+  expect(runtime.batches).toHaveLength(batches);
+  expect(runtime.api.log).toHaveLength(callbacks);
+  expect(runtime.errors).toEqual([]);
+});
