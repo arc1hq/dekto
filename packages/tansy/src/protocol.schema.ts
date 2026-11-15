@@ -428,6 +428,8 @@ export const textProps = leafProps
   .safeExtend({
     context_menu: z.boolean().optional(),
     selectable: z.boolean().optional(),
+    number_of_lines: z.number().int().min(1).max(65535).optional(),
+    ellipsize_mode: z.enum(["tail", "middle", "head", "clip"]).optional(),
     selected_style: styleSchema.optional(),
   })
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -589,6 +591,8 @@ export const propsPatch = z
     press: patch(z.boolean()),
     context_menu: patch(z.boolean()),
     selectable: patch(z.boolean()),
+    number_of_lines: patch(z.number().int().min(1).max(65535)),
+    ellipsize_mode: patch(z.enum(["tail", "middle", "head", "clip"])),
     focusable: patch(z.boolean()),
     hidden: patch(z.boolean()),
     scroll: patch(scroll),

@@ -19,6 +19,7 @@ import {
   type Table,
   type TableCell,
   type TextInputNodeProps,
+  type TextNodeProps,
   type TextSelection,
 } from "./protocol.js";
 import type {
@@ -618,7 +619,7 @@ export function createEmitter(
         throw new Error("Tansy identity space exhausted; restart runtime");
       current.id = nextId++;
       liveNodes.set(String(nativeId(current)), current);
-      const props: TextInputNodeProps & Props & { selectable?: boolean } = {};
+      const props: TextInputNodeProps & Props & TextNodeProps = {};
       if (current.type !== "Raw") {
         const focusGroup = normalizeFocusGroup(
           current.type,
@@ -672,6 +673,13 @@ export function createEmitter(
             props.max_length_utf16 = current.props.maxLength;
           if (current.props.onChangeText) props.change_text = true;
           if (current.props.onSubmit) props.submit = true;
+        }
+        validateTextLines(current.type, current.props);
+        if (current.type === "Text") {
+          if (current.props.numberOfLines !== undefined)
+            props.number_of_lines = current.props.numberOfLines;
+          if (current.props.ellipsizeMode !== undefined)
+            props.ellipsize_mode = current.props.ellipsizeMode;
         }
         if (current.type === "Text" && current.props.selectable)
           props.selectable = true;
@@ -1036,6 +1044,12 @@ export function createEmitter(
       Boolean(props.focusable) !== Boolean(instance.props.focusable);
     const pressChanged =
       Boolean(props.onPress) !== Boolean(instance.props.onPress);
+    validateTextLines(instance.type, props);
+    const numberOfLinesChanged =
+      props.numberOfLines !== instance.props.numberOfLines;
+    const ellipsizeModeChanged =
+      (props.ellipsizeMode ?? "tail") !==
+      (instance.props.ellipsizeMode ?? "tail");
     const selectableChanged =
       instance.type === "Text" &&
       Boolean(props.selectable) !== Boolean(instance.props.selectable);
@@ -1249,6 +1263,8 @@ export function createEmitter(
         pressChanged ||
         contextMenuChanged ||
         selectableChanged ||
+        numberOfLinesChanged ||
+        ellipsizeModeChanged ||
         hiddenChanged ||
         scrollChanged ||
         listChanged ||
@@ -1291,6 +1307,16 @@ export function createEmitter(
           ? { set: selectedStyle }
           : "reset";
       if (pressChanged) patch.press = { set: Boolean(props.onPress) };
+      if (numberOfLinesChanged)
+        patch.number_of_lines =
+          props.numberOfLines === undefined
+            ? "reset"
+            : { set: props.numberOfLines };
+      if (ellipsizeModeChanged)
+        patch.ellipsize_mode =
+          props.ellipsizeMode === undefined
+            ? "reset"
+            : { set: props.ellipsizeMode };
       if (selectableChanged)
         patch.selectable = props.selectable ? { set: true } : "reset";
       if (contextMenuChanged)
@@ -1431,4 +1457,28 @@ function equalLayer(
     previous.navigation === next.navigation &&
     (previous.initial_focus ?? "first") === (next.initial_focus ?? "first")
   );
+}
+
+export function validateTextLines(type: string, props: HostProps): void {
+  if (
+    type !== "Text" &&
+    (props.numberOfLines !== undefined || props.ellipsizeMode !== undefined)
+  )
+    throw new TypeError(`${type} does not support Text line limits`);
+  if (
+    props.numberOfLines !== undefined &&
+    (!Number.isInteger(props.numberOfLines) ||
+      props.numberOfLines < 1 ||
+      props.numberOfLines > 65535)
+  )
+    throw new TypeError(
+      "Text numberOfLines must be an integer from 1 through 65535",
+    );
+  if (
+    props.ellipsizeMode !== undefined &&
+    !["tail", "middle", "head", "clip"].includes(props.ellipsizeMode)
+  )
+    throw new TypeError(
+      "Text ellipsizeMode must be tail, middle, head or clip",
+    );
 }

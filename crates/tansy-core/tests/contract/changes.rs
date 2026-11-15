@@ -27,7 +27,9 @@ fn assert_layout_style(change: &NodeChange, old: &NodeKind, new: &NodeKind) {
                 && old.hover_style.same_layout(&new.hover_style)
                 && old.pressed_style.same_layout(&new.pressed_style)
                 && old.focus_style.same_layout(&new.focus_style)
-                && old.drop_style.same_layout(&new.drop_style))
+                && old.drop_style.same_layout(&new.drop_style)
+                && old.number_of_lines == new.number_of_lines
+                && old.ellipsize_mode == new.ellipsize_mode)
         }
         _ => false,
     };
@@ -138,6 +140,8 @@ impl Mirror {
                 update_declarations(change, old, new);
                 if change.style {
                     old.style.clone_from(&new.style);
+                    old.number_of_lines = new.number_of_lines;
+                    old.ellipsize_mode = new.ellipsize_mode;
                 }
                 if change.focusable {
                     old.focusable = new.focusable;

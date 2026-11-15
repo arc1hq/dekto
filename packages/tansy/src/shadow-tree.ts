@@ -159,6 +159,10 @@ export interface HostProps
   pressedStyle?: StyleInput<ViewStyle | TextStyle>;
   /** Declares paragraph selection; nested Text stores it without effect. */
   selectable?: boolean;
+  /** Maximum visible paragraph rows, 1 through 65535; inert on nested Text. */
+  numberOfLines?: number;
+  /** Native truncation; head/middle use tail for multiple rows or selectable Text. */
+  ellipsizeMode?: "tail" | "middle" | "head" | "clip";
   hidden?: boolean;
   onPress?: () => void;
   /** View and Text only: sets the retained `context_menu` interest while present. */

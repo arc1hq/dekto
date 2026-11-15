@@ -3,7 +3,7 @@
 //!
 //! GPUI keeps shaped layouts for two frames only (`LineLayoutCache::finish_frame`), so
 //! the renderer holds the `WrappedLine`s it painted. An unchanged paragraph is never
-//! shaped again; a changed one is shaped once per distinct wrap width it is measured at.
+//! shaped again; a changed one rebuilds its memo once per distinct measured wrap width.
 use super::{Counters, layout};
 use crate::{
     overlay::{self, Activity},
@@ -146,6 +146,8 @@ pub(super) struct TextHit {
     targets: Rc<Targets>,
     content: SharedString,
     line_tops: OnceCell<Vec<LineTop>>,
+    /// Only truncated displays need an offset translation back to source text.
+    display: Option<Rc<Display>>,
 }
 
 /// Built only by selection queries; ordinary press/hover hits allocate no index.
@@ -271,6 +273,23 @@ impl TextHit {
     /// queries use O(log hard lines) lookup plus GPUI's glyph search in the chosen
     /// hard line.
     pub(super) fn pointer_boundaries(
+        &self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) -> Option<PointerBoundaries> {
+        let boundaries = self.display_boundaries(bounds, position)?;
+        let source = |offset| {
+            self.display.as_ref().map_or(offset, |display| {
+                display.source_offset(DisplayOffset(offset)).0
+            })
+        };
+        Some(PointerBoundaries {
+            nearest: source(boundaries.nearest),
+            under: source(boundaries.under),
+        })
+    }
+
+    fn display_boundaries(
         &self,
         bounds: Bounds<Pixels>,
         position: Point<Pixels>,
@@ -413,7 +432,12 @@ impl TextHit {
                 return line
                     .index_for_position(local, self.line_height)
                     .ok()
-                    .map(|index| line_start + index);
+                    .map(|index| {
+                        let offset = line_start + index;
+                        self.display.as_ref().map_or(offset, |display| {
+                            display.source_offset(DisplayOffset(offset)).0
+                        })
+                    });
             }
         }
         None
@@ -594,6 +618,10 @@ pub(super) struct ParagraphState {
     interest: Interest,
     metrics: Metrics,
     align: TextAlign,
+    number_of_lines: Option<std::num::NonZeroU16>,
+    ellipsize_mode: tansy_core::EllipsizeMode,
+    /// Both memo maps share one rare allocation, created only by actual truncation.
+    displays: Option<Box<DisplayMaps>>,
     /// Max-content shaping, also reused for every width it fits in.
     unwrapped: Option<Shaped>,
     /// The most recent shaping at a definite wrap width.
@@ -602,9 +630,9 @@ pub(super) struct ParagraphState {
     pub(super) painted: Option<PaintedLines>,
 }
 
-// Selection interest occupies existing padding; production paragraphs must not grow.
+// The cap fits padding; both memo display maps share one optional allocation.
 #[cfg(not(test))]
-const _: () = assert!(size_of::<ParagraphState>() == 192);
+const _: () = assert!(size_of::<ParagraphState>() == 200);
 
 /// What the last paint drew, for comparing against the element renderer in tests.
 #[cfg(test)]
@@ -673,7 +701,7 @@ impl ParagraphState {
         self.interest.select
     }
 
-    /// Visible flattened text, already maintained by paragraph rebuilds.
+    /// Full flattened source text, retained independently of any truncated display.
     pub(super) fn content(&self) -> &str {
         &self.content
     }
@@ -698,6 +726,9 @@ impl ParagraphState {
             interest: Interest::default(),
             metrics: Metrics::of(&tansy_core::Style::default()),
             align: TextAlign::Left,
+            number_of_lines: None,
+            ellipsize_mode: tansy_core::EllipsizeMode::Tail,
+            displays: None,
             unwrapped: None,
             wrapped: None,
             #[cfg(test)]
@@ -740,7 +771,20 @@ impl ParagraphState {
                 },
             ),
         };
-        let shaping_changed = built.content != self.content.as_ref()
+        let ellipsize_mode =
+            if props.selectable || props.number_of_lines.is_some_and(|limit| limit.get() > 1) {
+                match props.ellipsize_mode {
+                    tansy_core::EllipsizeMode::Head | tansy_core::EllipsizeMode::Middle => {
+                        tansy_core::EllipsizeMode::Tail
+                    }
+                    mode => mode,
+                }
+            } else {
+                props.ellipsize_mode
+            };
+        let shaping_changed = props.number_of_lines != self.number_of_lines
+            || (props.number_of_lines.is_some() && ellipsize_mode != self.ellipsize_mode)
+            || built.content != self.content.as_ref()
             || metrics != self.metrics
             || built.runs.len() != self.runs.len()
             || built
@@ -753,6 +797,7 @@ impl ParagraphState {
             self.content = built.content.into();
             self.unwrapped = None;
             self.wrapped = None;
+            self.displays = None;
             Rebuild::Remeasure
         } else if colours_changed || align != self.align || targets != *self.targets {
             for shaped in [&mut self.unwrapped, &mut self.wrapped]
@@ -768,6 +813,8 @@ impl ParagraphState {
         };
         self.runs = built.runs;
         self.metrics = metrics;
+        self.number_of_lines = props.number_of_lines;
+        self.ellipsize_mode = ellipsize_mode;
         self.align = align;
         if *self.targets != targets {
             self.targets = Rc::new(targets);
@@ -808,6 +855,7 @@ impl ParagraphState {
         let align = self.align;
         let targets = self.targets.clone();
         let content = self.content.clone();
+        let display = self.display(which).cloned();
         let shaped = self.entry(which);
         shaped
             .hit
@@ -817,7 +865,10 @@ impl ParagraphState {
                     line_height,
                     align,
                     targets,
-                    content,
+                    content: display
+                        .as_ref()
+                        .map_or(content, |display| display.content.clone()),
+                    display,
                     line_tops: OnceCell::new(),
                 })
             })
@@ -838,9 +889,9 @@ impl ParagraphState {
             .as_ref()
             .filter(|shaped| shaped.wrap_width == Some(wrap_width))
             .or_else(|| {
-                self.unwrapped
-                    .as_ref()
-                    .filter(|shaped| shaped.size.width <= wrap_width)
+                self.unwrapped.as_ref().filter(|shaped| {
+                    self.number_of_lines.is_none() && shaped.size.width <= wrap_width
+                })
             });
         if let Some(hit) = shaped.and_then(|shaped| shaped.hit.as_ref()) {
             return Rc::clone(hit);
@@ -852,6 +903,7 @@ impl ParagraphState {
     pub(super) fn forget_shapes(&mut self) {
         self.unwrapped = None;
         self.wrapped = None;
+        self.displays = None;
     }
 
     /// GPUI's text measure function in device pixels: wrap at the known or definite
@@ -903,8 +955,9 @@ impl ParagraphState {
                 let shaped = self.entry(which);
                 (shaped.wrap_width, shaped.size)
             };
-            let mut recoloured = self.shape(shape_width, &text, scale, counters);
+            let (mut recoloured, display) = self.shape(shape_width, &text, scale, counters);
             recoloured.size = size;
+            self.store_display(which, display);
             *self.entry(which) = recoloured;
         }
         let line_height = self.metrics.snapped_line_height(scale);
@@ -947,10 +1000,11 @@ impl ParagraphState {
         let hit = match wrap_width {
             None => self.unwrapped.is_some().then_some(Memo::Unwrapped),
             Some(width) => {
-                if self
-                    .unwrapped
-                    .as_ref()
-                    .is_some_and(|shaped| shaped.fits(width))
+                if self.number_of_lines.is_none()
+                    && self
+                        .unwrapped
+                        .as_ref()
+                        .is_some_and(|shaped| shaped.fits(width))
                 {
                     Some(Memo::Unwrapped)
                 } else {
@@ -964,13 +1018,41 @@ impl ParagraphState {
         if let Some(memo) = hit {
             return memo;
         }
-        let shaped = self.shape(wrap_width, text, scale, counters);
+        let (shaped, display) = self.shape(wrap_width, text, scale, counters);
+        let memo = if wrap_width.is_some() {
+            Memo::Wrapped
+        } else {
+            Memo::Unwrapped
+        };
+        self.store_display(memo, display);
         if wrap_width.is_some() {
             self.wrapped = Some(shaped);
             Memo::Wrapped
         } else {
             self.unwrapped = Some(shaped);
             Memo::Unwrapped
+        }
+    }
+
+    fn display(&self, memo: Memo) -> Option<&Rc<Display>> {
+        let displays = self.displays.as_ref()?;
+        match memo {
+            Memo::Unwrapped => displays.unwrapped.as_ref(),
+            Memo::Wrapped => displays.wrapped.as_ref(),
+        }
+    }
+
+    fn store_display(&mut self, memo: Memo, display: Option<Rc<Display>>) {
+        if self.displays.is_none() && display.is_none() {
+            return;
+        }
+        let displays = self.displays.get_or_insert_with(Box::default);
+        match memo {
+            Memo::Unwrapped => displays.unwrapped = display,
+            Memo::Wrapped => displays.wrapped = display,
+        }
+        if displays.unwrapped.is_none() && displays.wrapped.is_none() {
+            self.displays = None;
         }
     }
 
@@ -991,10 +1073,10 @@ impl ParagraphState {
         text: &WindowTextSystem,
         scale: f32,
         counters: &mut Counters,
-    ) -> Shaped {
+    ) -> (Shaped, Option<Rc<Display>>) {
         counters.shapes += 1;
         // GPUI's text element treats a shaping failure as empty text of zero size.
-        let lines = text
+        let mut lines = text
             .shape_text(
                 self.content.clone(),
                 self.metrics.font_size,
@@ -1004,6 +1086,38 @@ impl ParagraphState {
             )
             .map(|lines| lines.into_iter().collect::<Vec<WrappedLine>>())
             .unwrap_or_default();
+        let display = self
+            .number_of_lines
+            .zip(wrap_width)
+            .and_then(|(limit, width)| {
+                if fits_lines(&lines, width, usize::from(limit.get())) {
+                    return None;
+                }
+                let display =
+                    truncate_display(&self.content, &self.runs, self.ellipsize_mode, |display| {
+                        text.shape_text(
+                            display.content.clone(),
+                            self.metrics.font_size,
+                            &display.runs,
+                            Some(width),
+                            None,
+                        )
+                        .is_ok_and(|candidate| {
+                            fits_lines(&candidate, width, usize::from(limit.get()))
+                        })
+                    });
+                lines = text
+                    .shape_text(
+                        display.content.clone(),
+                        self.metrics.font_size,
+                        &display.runs,
+                        Some(width),
+                        None,
+                    )
+                    .map(|lines| lines.into_iter().collect())
+                    .unwrap_or_default();
+                Some(Rc::new(display))
+            });
         let line_height = self.metrics.snapped_line_height(scale);
         let mut size = gpui::Size::<Pixels>::default();
         for line in &lines {
@@ -1011,14 +1125,243 @@ impl ParagraphState {
             size.height += line_size.height;
             size.width = size.width.max(line_size.width).ceil();
         }
-        Shaped {
-            wrap_width,
-            size,
-            lines,
-            colours_current: true,
-            hit: None,
+        if let Some(limit) = self.number_of_lines {
+            size.height = size.height.min(line_height * usize::from(limit.get()));
+        }
+        (
+            Shaped {
+                wrap_width,
+                size,
+                lines,
+                colours_current: true,
+                hit: None,
+            },
+            display,
+        )
+    }
+}
+
+#[derive(Default)]
+struct DisplayMaps {
+    unwrapped: Option<Rc<Display>>,
+    wrapped: Option<Rc<Display>>,
+}
+
+/// Tests derive display text from the exact retained lines the painter used, without
+/// adding test-only storage to paragraphs or their painted geometry.
+#[cfg(test)]
+impl super::Renderer {
+    /// Reconstructs the last painted display from retained lines without shaping.
+    pub(crate) fn displayed_text(&self, id: NodeId) -> Option<String> {
+        let paragraph = self.nodes.get(self.nodes.slot(id)?).paragraph_ref()?;
+        let painted = paragraph.painted.as_ref()?;
+        [&paragraph.unwrapped, &paragraph.wrapped]
+            .into_iter()
+            .flatten()
+            .find(|shaped| {
+                shaped.lines.len() == painted.lines.len()
+                    && shaped
+                        .lines
+                        .iter()
+                        .zip(&painted.lines)
+                        .all(|(line, painted)| Arc::ptr_eq(line, painted))
+            })
+            .map(|shaped| {
+                shaped
+                    .lines
+                    .iter()
+                    .map(|line| line.text.as_ref())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+    }
+}
+
+/// A display assembled from source ranges; generated ellipses map to the cut.
+struct Display {
+    content: SharedString,
+    runs: Vec<TextRun>,
+    prefix: usize,
+    suffix: usize,
+    affix: usize,
+    source_len: usize,
+}
+
+/// A byte offset into generated display text, distinct from core source offsets.
+#[derive(Clone, Copy)]
+struct DisplayOffset(usize);
+
+impl Display {
+    fn source_offset(&self, DisplayOffset(offset): DisplayOffset) -> ByteOffset {
+        ByteOffset(
+            if self.prefix == 0 && self.suffix < self.source_len && offset <= self.affix {
+                self.suffix
+            } else if offset <= self.prefix {
+                offset
+            } else if offset < self.prefix + self.affix {
+                self.prefix
+            } else if self.suffix < self.source_len {
+                self.suffix + offset.saturating_sub(self.prefix + self.affix)
+            } else {
+                self.prefix
+            },
+        )
+    }
+}
+
+fn fits_lines(lines: &[WrappedLine], width: Pixels, limit: usize) -> bool {
+    lines
+        .iter()
+        .map(|line| line.wrap_boundaries().len() + 1)
+        .sum::<usize>()
+        <= limit
+        && lines.iter().all(|line| {
+            (0..=line.wrap_boundaries().len()).all(|row| {
+                let range = wrapped_row(line, row);
+                line.unwrapped_layout.x_for_index(range.end)
+                    - line.unwrapped_layout.x_for_index(range.start)
+                    <= width
+            })
+        })
+}
+
+/// Copy only intersections with retained source ranges, preserving every run attribute.
+fn slice_runs(runs: &[TextRun], range: Range<usize>, output: &mut Vec<TextRun>) {
+    let mut start = 0;
+    for run in runs {
+        let end = start + run.len;
+        let len = end.min(range.end).saturating_sub(start.max(range.start));
+        if len > 0 {
+            let mut retained = run.clone();
+            retained.len = len;
+            output.push(retained);
+        }
+        start = end;
+        if start >= range.end {
+            break;
         }
     }
+}
+
+/// Offsets are source grapheme boundaries, including zero and EOF. Only this type
+/// indexes its storage; callers use cluster counts bounded by `offsets.len() - 1`.
+struct GraphemeBoundaries<'a> {
+    source: &'a str,
+    offsets: Vec<usize>,
+}
+
+impl<'a> GraphemeBoundaries<'a> {
+    fn new(source: &'a str) -> Self {
+        let mut offsets = vec![0];
+        let mut next = 0;
+        for (index, scalar) in source.char_indices() {
+            if index < next {
+                continue;
+            }
+            next = editing::grapheme_range(source, ByteOffset(index + scalar.len_utf8()))
+                .end
+                .0;
+            debug_assert!(next > index);
+            offsets.push(next);
+        }
+        Self { source, offsets }
+    }
+
+    // Cluster counts come from the binary search bounded by this storage's length.
+    #[allow(clippy::indexing_slicing)]
+    fn at(&self, cluster: usize) -> usize {
+        debug_assert!(cluster < self.offsets.len());
+        self.offsets[cluster]
+    }
+
+    // `at` returns a valid source boundary maintained by the constructor.
+    #[allow(clippy::indexing_slicing)]
+    fn prefix(&self, cluster: usize) -> &str {
+        &self.source[..self.at(cluster)]
+    }
+
+    // `at` returns a valid source boundary maintained by the constructor.
+    #[allow(clippy::indexing_slicing)]
+    fn suffix(&self, cluster: usize) -> &str {
+        &self.source[self.at(cluster)..]
+    }
+}
+
+/// Search grapheme boundaries using actual multi-font shaping, rather than a single
+/// font's estimated character widths. Work is restricted to capped paragraphs.
+fn truncate_display(
+    source: &str,
+    runs: &[TextRun],
+    mode: tansy_core::EllipsizeMode,
+    fits: impl Fn(&Display) -> bool,
+) -> Display {
+    use tansy_core::EllipsizeMode;
+    let boundaries = GraphemeBoundaries::new(source);
+    let clusters = boundaries.offsets.len() - 1;
+    let make = |retained: usize, ellipsis: bool| {
+        let (prefix_count, suffix_count) = match mode {
+            EllipsizeMode::Tail | EllipsizeMode::Clip => (retained, 0),
+            EllipsizeMode::Head => (0, retained),
+            EllipsizeMode::Middle => (retained.div_ceil(2), retained / 2),
+        };
+        // Counts are bounded by `clusters`; boundaries contains both ends.
+        let prefix = boundaries.at(prefix_count);
+        let suffix = boundaries.at(clusters - suffix_count);
+        let affix = if ellipsis { "…" } else { "" };
+        let mut display_runs = Vec::new();
+        slice_runs(runs, 0..prefix, &mut display_runs);
+        if !affix.is_empty() {
+            let mut start = 0;
+            let adjacent = if prefix == 0 && suffix < source.len() {
+                suffix + 1
+            } else {
+                prefix.max(1)
+            };
+            let style = runs.iter().find(|run| {
+                start += run.len;
+                start >= adjacent
+            });
+            let style = style.unwrap_or_else(|| {
+                unreachable!("nonempty paragraph runs cover every truncation cut")
+            });
+            let mut run = style.clone();
+            run.len = affix.len();
+            display_runs.push(run);
+        }
+        slice_runs(runs, suffix..source.len(), &mut display_runs);
+        let content = format!(
+            "{}{affix}{}",
+            boundaries.prefix(prefix_count),
+            boundaries.suffix(clusters - suffix_count)
+        )
+        .into();
+        Display {
+            content,
+            runs: display_runs,
+            prefix,
+            suffix,
+            affix: affix.len(),
+            source_len: source.len(),
+        }
+    };
+    let ellipsis = mode != EllipsizeMode::Clip;
+    let mut best = make(0, ellipsis);
+    if !fits(&best) {
+        return make(0, false);
+    }
+    let mut low = 0;
+    let mut high = clusters.saturating_sub(usize::from(ellipsis));
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        let candidate = make(middle, ellipsis);
+        if fits(&candidate) {
+            low = middle;
+            best = candidate;
+        } else {
+            high = middle - 1;
+        }
+    }
+    best
 }
 
 #[cfg(test)]
@@ -1083,6 +1426,7 @@ mod selection_geometry_tests {
             line_height: px(20.0),
             align,
             content: source.to_owned().into(),
+            display: None,
             line_tops: OnceCell::new(),
             targets: Rc::new(Targets {
                 own: None,
@@ -1338,5 +1682,68 @@ mod selection_geometry_tests {
                 Ok(())
             })
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod truncation_tests {
+    use super::*;
+    use tansy_core::EllipsizeMode;
+
+    #[test]
+    fn truncation_preserves_clusters_runs_and_maps_generated_bytes() {
+        let source = "ae\u{301}👨‍👩‍👧🇯🇵\r\nxyz";
+        let runs = [
+            TextRun {
+                len: 4,
+                color: gpui::red(),
+                ..TextRun::default()
+            },
+            TextRun {
+                len: source.len() - 4,
+                color: gpui::blue(),
+                ..TextRun::default()
+            },
+        ];
+        for mode in [
+            EllipsizeMode::Tail,
+            EllipsizeMode::Head,
+            EllipsizeMode::Middle,
+            EllipsizeMode::Clip,
+        ] {
+            for budget in 0..=source.chars().count() {
+                let display = truncate_display(source, &runs, mode, |display| {
+                    display.content.chars().count() <= budget
+                });
+                assert!(display.content.chars().count() <= budget);
+                assert_eq!(
+                    display.runs.iter().map(|run| run.len).sum::<usize>(),
+                    display.content.len()
+                );
+                for boundary in [display.prefix, display.suffix] {
+                    assert!(source.is_char_boundary(boundary));
+                    let cluster = editing::grapheme_range(source, ByteOffset(boundary));
+                    assert_eq!(cluster.start, cluster.end);
+                }
+                for (offset, _) in display.content.char_indices() {
+                    let source_offset = display.source_offset(DisplayOffset(offset));
+                    assert!(source.is_char_boundary(source_offset.0));
+                }
+                for run in &display.runs {
+                    assert!(run.color == gpui::red() || run.color == gpui::blue());
+                }
+                if display.affix > 0 {
+                    let cut = if display.prefix == 0 && display.suffix < source.len() {
+                        display.suffix
+                    } else {
+                        display.prefix
+                    };
+                    assert_eq!(
+                        display.source_offset(DisplayOffset(display.prefix + 1)),
+                        ByteOffset(cut)
+                    );
+                }
+            }
+        }
     }
 }

@@ -50,6 +50,7 @@ globalThis.api={
  dndView(props){root.render(h(View,props))},
  dndList(data, options={}){root.render(h(List,{data,keyExtractor:String,itemExtent:20,renderItem:({item})=>h(Text,null,item),...options}))},
  dndHiddenList(data, options={}){root.render(h(List,{data,keyExtractor:String,itemExtent:20,renderItem:({item})=>h(View,{hidden:item.startsWith('hidden')},h(Text,null,item)),...options}))},
+ textLines(props){root.render(h(Text,props,h(Text,{numberOfLines:2,ellipsizeMode:"head"},"span")))},
  selectable(value){root.render(h(Text,{selectable:value},h(Text,{selectable:true},"span")))},
  windowList(values,options={}){const {reconciler,root}=windowRenderer(); reconciler.updateContainer(h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}),root,null,null)},
  sessionList(values,options={},wrap={}){root.render(h(View,{hidden:wrap.hidden ?? false},h(Text,null,wrap.label ?? 'label'),h(Activity,{mode:wrap.mode ?? 'visible'},h(List,{data:values,itemExtent:40,keyExtractor:item=>item.id ?? item,renderItem:info=>h(StatefulRow,info),windowed:true,...options}))))},
@@ -172,6 +173,7 @@ type API = {
   textScroll(): void;
   pressable(props: Record<string, unknown>): void;
   badOverlay(): void;
+  textLines(props: Record<string, unknown>): void;
   accessible(props: Record<string, Record<string, unknown>>): void;
 };
 function realm(
@@ -1460,7 +1462,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(64);
+  ).toHaveLength(65);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -3597,3 +3599,54 @@ test.each([
     "Moved to position",
   );
 });
+
+scenario("text-line-limit", (runtime) => {
+  runtime.api.textLines({ numberOfLines: 1, ellipsizeMode: "middle" });
+  runtime.drain();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches[0]?.ops[0]).toMatchObject({
+    kind: { text: { number_of_lines: 1, ellipsize_mode: "middle" } },
+  });
+  expect(runtime.batches[0]?.ops[1]).toMatchObject({
+    kind: { text: { number_of_lines: 2, ellipsize_mode: "head" } },
+  });
+  runtime.api.textLines({ numberOfLines: 1, ellipsizeMode: "middle" });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.textLines({ numberOfLines: 3, ellipsizeMode: "clip" });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { number_of_lines: { set: 3 }, ellipsize_mode: { set: "clip" } },
+    },
+  ]);
+  runtime.api.textLines({});
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { number_of_lines: "reset", ellipsize_mode: "reset" },
+    },
+  ]);
+});
+
+for (const props of [
+  ...[0, -1, 1.5, 65536, Infinity, NaN, "1", null].map((numberOfLines) => ({
+    numberOfLines,
+  })),
+  ...["Tail", "invalid", 1, null].map((ellipsizeMode) => ({ ellipsizeMode })),
+])
+  test(`Text line props reject ${JSON.stringify(props)}`, () => {
+    const runtime = realm(script);
+    runtime.api.textLines(props);
+    runtime.drain();
+    expect(runtime.batches).toEqual([]);
+    expect(
+      runtime.errors
+        .flat()
+        .some((error) => String(error).includes("TypeError")),
+    ).toBe(true);
+  });

@@ -1,0 +1,83 @@
+{
+  "scenario": "text-line-limit",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 41,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "text": {
+              "number_of_lines": 1,
+              "ellipsize_mode": "middle"
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "number_of_lines": 2,
+              "ellipsize_mode": "head"
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "span"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 41,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "number_of_lines": {
+              "set": 3
+            },
+            "ellipsize_mode": {
+              "set": "clip"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "version": 41,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "number_of_lines": "reset",
+            "ellipsize_mode": "reset"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1038 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {}
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "text": {
+                "number_of_lines": 1
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65537
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text": {
+                "number_of_lines": 3
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 3
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "text": {
+                "number_of_lines": 1,
+                "ellipsize_mode": "tail"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65539
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65540,
+            "kind": {
+              "text": {
+                "number_of_lines": 1,
+                "ellipsize_mode": "middle"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1,
+              "ellipsize_mode": "middle"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65540
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65541,
+            "kind": {
+              "text": {
+                "number_of_lines": 1,
+                "ellipsize_mode": "head"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1,
+              "ellipsize_mode": "head"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65541
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65542,
+            "kind": {
+              "text": {
+                "number_of_lines": 1,
+                "ellipsize_mode": "clip"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65542,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1,
+              "ellipsize_mode": "clip"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "destroy",
+            "id": 65542
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": -1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": 1.5
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": 65536
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": 1e100
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": "1"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "ellipsize_mode": "Tail"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "ellipsize_mode": "bogus"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "ellipsize_mode": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "ellipsize_mode": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "ellipsize_mode": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "ellipsize_mode": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "unknown": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "view": {
+                "number_of_lines": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "view": {
+                "ellipsize_mode": "tail"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text_input": {
+                "number_of_lines": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text_input": {
+                "ellipsize_mode": "tail"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "activity_indicator": {
+                "number_of_lines": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "activity_indicator": {
+                "ellipsize_mode": "tail"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "slider": {
+                "number_of_lines": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "slider": {
+                "ellipsize_mode": "tail"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 70000,
+            "props": {
+              "number_of_lines": {
+                "set": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 70000,
+            "props": {
+              "number_of_lines": {
+                "set": 65536
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 70000,
+            "props": {
+              "ellipsize_mode": {
+                "set": "TAIL"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": []
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "create",
+            "id": 70000,
+            "kind": {
+              "text": {
+                "number_of_lines": 65535,
+                "ellipsize_mode": "clip"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 70000,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 65535,
+              "ellipsize_mode": "clip"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 70000,
+            "props": {
+              "number_of_lines": {
+                "set": 1
+              },
+              "ellipsize_mode": {
+                "set": "head"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 70000,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1,
+              "ellipsize_mode": "head"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 70000,
+            "props": {
+              "number_of_lines": "keep",
+              "ellipsize_mode": "keep"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 70000,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "number_of_lines": 1,
+              "ellipsize_mode": "head"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 41,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 70000,
+            "props": {
+              "number_of_lines": "reset",
+              "ellipsize_mode": "reset"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 70000,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

@@ -257,6 +257,8 @@ pub(crate) struct Keys {
     press: Persistent<Atom<'static>>,
     context_menu: Persistent<Atom<'static>>,
     selectable: Persistent<Atom<'static>>,
+    number_of_lines: Persistent<Atom<'static>>,
+    ellipsize_mode: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
     drop: Persistent<Atom<'static>>,
     files: Persistent<Atom<'static>>,
@@ -479,6 +481,8 @@ impl Keys {
             press: key("press")?,
             context_menu: key("context_menu")?,
             selectable: key("selectable")?,
+            number_of_lines: key("number_of_lines")?,
+            ellipsize_mode: key("ellipsize_mode")?,
             list: key("list")?,
             drop: key("drop")?,
             files: key("files")?,
@@ -1638,6 +1642,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.context_menu,
             &self.keys.selectable,
             &self.keys.selected_style,
+            &self.keys.number_of_lines,
+            &self.keys.ellipsize_mode,
         ];
         // Presence bits of `accessibility` and `context_menu` in each shape's list.
         let (allowed, accessibility, context_menu): (&[&Persistent<Atom<'static>>], u32, u32) =
@@ -1654,6 +1660,19 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("selectable")?,
             )
             .field("selectable")?;
+        }
+        if matches!(scrollable, Scrollable::No) {
+            if present & (1 << 11) != 0 {
+                props.number_of_lines = Some(
+                    number_of_lines(self.get(&object, &self.keys.number_of_lines)?)
+                        .field("number_of_lines")?,
+                );
+            }
+            if present & (1 << 12) != 0 {
+                props.ellipsize_mode =
+                    ellipsize_mode(self.get(&object, &self.keys.ellipsize_mode)?)
+                        .field("ellipsize_mode")?;
+            }
         }
         if present & (1 << context_menu) != 0 {
             props.context_menu = boolean(
@@ -2818,6 +2837,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.autorepeat,
                 &self.keys.table,
                 &self.keys.table_cell,
+                &self.keys.number_of_lines,
+                &self.keys.ellipsize_mode,
             ],
         )
     }
@@ -2882,6 +2903,21 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     |decoder, value| decoder.overlay(value),
                 )
                 .field("selected_style")?;
+        }
+        if present & (1 << 47) != 0 {
+            result.number_of_lines = self
+                .patch(
+                    self.get(&object, &self.keys.number_of_lines)?,
+                    |_, value| number_of_lines(value),
+                )
+                .field("number_of_lines")?;
+        }
+        if present & (1 << 48) != 0 {
+            result.ellipsize_mode = self
+                .patch(self.get(&object, &self.keys.ellipsize_mode)?, |_, value| {
+                    ellipsize_mode(value)
+                })
+                .field("ellipsize_mode")?;
         }
         self.view_declarations_patch(&object, present, &mut result)?;
         result.context_menu = self.context_menu_patch(&object, present)?;
@@ -4257,4 +4293,20 @@ fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError
     let label = text(value, 256usize.min(65_536usize.saturating_sub(*bytes)))?;
     *bytes += label.len();
     Ok(label)
+}
+
+fn number_of_lines(value: Value<'_>) -> Result<std::num::NonZeroU16, DecodeError> {
+    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
+    std::num::NonZeroU16::new(value).ok_or_else(|| fail(Reason::Integer))
+}
+
+fn ellipsize_mode(value: Value<'_>) -> Result<tansy_core::EllipsizeMode, DecodeError> {
+    use tansy_core::EllipsizeMode;
+    match text(value, 32)?.as_str() {
+        "tail" => Ok(EllipsizeMode::Tail),
+        "middle" => Ok(EllipsizeMode::Middle),
+        "head" => Ok(EllipsizeMode::Head),
+        "clip" => Ok(EllipsizeMode::Clip),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
 }

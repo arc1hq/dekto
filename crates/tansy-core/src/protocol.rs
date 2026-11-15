@@ -15,6 +15,22 @@ pub enum Patch<T> {
     Set(T),
 }
 
+/// Native ellipsis placement when a paragraph has a line limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum EllipsizeMode {
+    /// Preserve the beginning and append an ellipsis.
+    #[default]
+    Tail,
+    /// Preserve both ends of a single nonselectable line.
+    Middle,
+    /// Preserve the end of a single nonselectable line.
+    Head,
+    /// Cut overflowing text without an ellipsis.
+    Clip,
+}
+
 /// Axes along which a `View` scrolls its content. The scroll offset itself is native
 /// state owned by the renderer, never a prop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -364,11 +380,18 @@ impl<'de> serde::Deserialize<'de> for Drop {
     }
 }
 
-/// Rare declarations, including the View/Text selected-row overlay.
+/// Rare View and Text declarations, including line limits and selected-row overlays.
 /// Empty overlays have their usual canonical form.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ViewDeclarations {
+    /// Text-only line cap, 1 through 65535; absence leaves wrapping unlimited.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub number_of_lines: Option<std::num::NonZeroU16>,
+    /// Text-only truncation placement; inert without a line cap.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub ellipsize_mode: EllipsizeMode,
+
     /// Overlay layer declaration, valid only on a View that is a direct child of a
     /// root. Stored out of line like `list`, so nodes without one pay one pointer.
     #[cfg_attr(
@@ -473,6 +496,11 @@ fn decode_drop<'de, D: serde::Deserializer<'de>>(
 /// Rare replacement patches, including the View/Text selected-row overlay.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewPatch {
+    /// Keep, remove or replace the Text-only line cap.
+    pub number_of_lines: Patch<std::num::NonZeroU16>,
+    /// Keep, reset to tail or replace Text-only truncation placement.
+    pub ellipsize_mode: Patch<EllipsizeMode>,
+
     /// Keep, reset or replace the layer.
     pub layer: Option<Box<Patch<Layer>>>,
     /// Keep, reset or replace file-drop interest.
@@ -1122,6 +1150,10 @@ mod text_props {
         context_menu: bool,
         #[serde(default)]
         selectable: bool,
+        #[serde(default, deserialize_with = "super::present")]
+        number_of_lines: Option<std::num::NonZeroU16>,
+        #[serde(default)]
+        ellipsize_mode: super::EllipsizeMode,
         #[serde(default)]
         focusable: bool,
         #[serde(default)]
@@ -1148,10 +1180,20 @@ mod text_props {
         context_menu: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         selectable: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        number_of_lines: Option<std::num::NonZeroU16>,
+        #[serde(skip_serializing_if = "is_tail")]
+        ellipsize_mode: super::EllipsizeMode,
         focusable: bool,
         hidden: bool,
         #[serde(skip_serializing_if = "undeclared")]
         accessibility: &'a Option<Box<crate::Accessibility>>,
+    }
+
+    // Serde skip predicates receive a reference to the serialized field.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_tail(mode: &super::EllipsizeMode) -> bool {
+        *mode == super::EllipsizeMode::Tail
     }
 
     // serde passes a reference to the borrowed field.
@@ -1194,6 +1236,8 @@ mod text_props {
                 press: props.press,
                 context_menu: props.context_menu,
                 selectable: props.selectable,
+                number_of_lines: props.number_of_lines,
+                ellipsize_mode: props.ellipsize_mode,
                 focusable: props.focusable,
                 hidden: props.hidden,
                 accessibility: &props.accessibility,
@@ -1214,6 +1258,8 @@ mod text_props {
             press,
             context_menu,
             selectable,
+            number_of_lines,
+            ellipsize_mode,
             focusable,
             hidden,
             accessibility,
@@ -1232,6 +1278,8 @@ mod text_props {
             list: None,
             accessibility,
             view: super::ViewDeclarations {
+                number_of_lines,
+                ellipsize_mode,
                 selected_style,
                 ..super::ViewDeclarations::default()
             }
@@ -2802,6 +2850,10 @@ mod props_patch {
         #[serde(default)]
         selectable: Patch<bool>,
         #[serde(default)]
+        number_of_lines: Patch<std::num::NonZeroU16>,
+        #[serde(default)]
+        ellipsize_mode: Patch<super::EllipsizeMode>,
+        #[serde(default)]
         focusable: Patch<bool>,
         #[serde(default)]
         hidden: Patch<bool>,
@@ -2917,6 +2969,8 @@ mod props_patch {
                     drop: wire.drop,
                     drop_style: wire.drop_style,
                     selected_style: wire.selected_style,
+                    number_of_lines: wire.number_of_lines,
+                    ellipsize_mode: wire.ellipsize_mode,
                     split: wire.split,
                     split_pane: wire.split_pane,
                     outline_row: wire.outline_row,
@@ -3013,6 +3067,8 @@ mod props_patch {
                 drop: patch.view.drop.clone(),
                 drop_style: patch.view.drop_style.clone(),
                 selected_style: patch.view.selected_style.clone(),
+                number_of_lines: patch.view.number_of_lines.clone(),
+                ellipsize_mode: patch.view.ellipsize_mode.clone(),
                 split: patch.view.split.clone(),
                 split_pane: patch.view.split_pane.clone(),
                 outline_row: patch.view.outline_row.clone(),

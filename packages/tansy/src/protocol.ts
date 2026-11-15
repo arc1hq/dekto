@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 40 as const;
+export const PROTOCOL_VERSION = 41 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -247,11 +247,17 @@ export type TextNodeProps = Omit<
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
+  number_of_lines?: number;
+  ellipsize_mode?: "tail" | "middle" | "head" | "clip";
 };
 /** Leaf props exclude View-and-Text `context_menu` and Text-only `selectable`. */
 export type LeafNodeProps = Omit<
   TextNodeProps,
-  "context_menu" | "selectable" | "selected_style"
+  | "context_menu"
+  | "selectable"
+  | "selected_style"
+  | "number_of_lines"
+  | "ellipsize_mode"
 >;
 /** Presence selects creation-fixed multiline mode; omitted bounds default to 1/unbounded. */
 export interface Multiline {
@@ -310,6 +316,8 @@ export interface PropsPatch {
   context_menu?: Patch<boolean>;
   /** Anything but "keep" on a target other than Text is an apply `kind` error. */
   selectable?: Patch<boolean>;
+  number_of_lines?: Patch<number>;
+  ellipsize_mode?: Patch<"tail" | "middle" | "head" | "clip">;
   focusable?: Patch<boolean>;
   hidden?: Patch<boolean>;
   /** Anything but "keep" on a Text target is an apply `kind` error. */

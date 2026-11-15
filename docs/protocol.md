@@ -1,4 +1,4 @@
-# Tansy protocol version 40
+# Tansy protocol version 41
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":40}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":41}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -65,16 +65,16 @@
 A View carrying `layer` (see Layers) is the one exception to the View row: only a Root
 may parent it.
 
-| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                                                                  |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                |
-| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                 |
-| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                                         |
-| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                            |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list`, `layer` or `focus_group`, plus `selectable?: boolean`; View-only fields fail decode |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                                        |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                                       |
+| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                                                                                                                          |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                                                                        |
+| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                                                                         |
+| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                                                                                                 |
+| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                                                                                    |
+| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                                                                        |
+| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list`, `layer` or `focus_group`, plus `selectable?: boolean`, `number_of_lines?: integer`, `ellipsize_mode?: string`; View-only fields fail decode |
+| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                                                                                                |
+| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                                                                                               |
 
 - `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -1090,7 +1090,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":40,"ops":[]}`. Both fields are required.
+A Batch is `{"version":41,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1119,7 +1119,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 40,
+  "version": 41,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1857,7 +1857,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":40}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":41}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -2062,7 +2062,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 40,
+  "version": 41,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -2797,3 +2797,35 @@ cells JS mounts.
 
 Host interface remains 3. Version 40 adds `"semibold"` (600) to `font_weight`.
 Version 39 bundles and hosts are incompatible with version 40.
+
+## Version 41: text line limit
+
+Host interface remains 3. Version 41 adds Text-only `number_of_lines` and
+`ellipsize_mode`. Version 40 bundles and hosts are incompatible with version 41.
+
+| Text prop         | Values                                   | Default           |
+| ----------------- | ---------------------------------------- | ----------------- |
+| `number_of_lines` | integer 1–65535                          | absent: unlimited |
+| `ellipsize_mode`  | `"tail"`, `"middle"`, `"head"`, `"clip"` | `"tail"`          |
+
+Both declarations are retained, serialized, and patched with `keep`, `reset`, or
+`{"set": value}`. Reset removes the cap or restores tail. Other kinds reject them;
+non-keep patches on other kinds fail atomically with `kind`. Nested Text stores
+both without effect: only the outer paragraph controls wrapping and truncation.
+An ellipsis declaration without a cap has no display effect.
+
+At a definite width, native shaping limits the paragraph to at most the declared
+rows and replaces omitted text with `…`; clip omits the affix. Head and middle
+apply to one nonselectable row; multi-row and selectable paragraphs use tail.
+Max-content width remains the full source width. Width changes re-truncate
+natively without JS. All retained source ranges keep their original run styles.
+Accessibility names and values use the full source text.
+
+Pointer selection resolves displayed source offsets; the ellipsis maps to the
+prefix cut, a source grapheme boundary. Word/paragraph gestures, keyboard
+selection, Select All and Copy operate on the full source text, including hidden
+text; selection paint covers only displayed glyphs. This preserves native copy
+semantics without inventing offsets for the generated ellipsis.
+
+JS uses `numberOfLines` and `ellipsizeMode`, validated before native emission:
+`<Text numberOfLines={1} ellipsizeMode="tail" style={{ minWidth: 0 }}>Cell</Text>`.

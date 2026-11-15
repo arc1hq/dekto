@@ -300,3 +300,340 @@ fn paragraph_and_legacy_preserve_each_font_weight() -> TestResult {
     }
     Ok(())
 }
+
+/// The production element measures and paints the cached native display while AX
+/// continues to expose the unmodified source. Redraws must not enter shaping again.
+#[::core::prelude::v1::test]
+fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
+    use fixtures::{append, raw, text};
+    use tansy_core::{EllipsizeMode, NonNegative, Patch, PropsPatch};
+    let source = "01234567890123456789";
+    for (mode, expected) in [
+        (EllipsizeMode::Tail, "012…"),
+        (EllipsizeMode::Head, "…789"),
+        (EllipsizeMode::Middle, "01…9"),
+        (EllipsizeMode::Clip, "0123"),
+    ] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let style = |width| -> Result<Style, Box<dyn Error>> {
+            Ok(Style {
+                width: Some(points(width)),
+                font_size: Some(NonNegative::new(20.0)?),
+                line_height: Some(NonNegative::new(24.0)?),
+                ..Style::default()
+            })
+        };
+        let mut props = Props {
+            style: style(50.0)?.into(),
+            ..Props::default()
+        };
+        props.number_of_lines = std::num::NonZeroU16::new(1);
+        props.ellipsize_mode = mode;
+        commit(
+            cx,
+            &entity,
+            vec![
+                text(65536, props),
+                raw(65537, source),
+                append(65536, 65537),
+                append(0, 65536),
+            ],
+        )?;
+        let frame = cx
+            .update(|_, cx| entity.read(cx).renderer.painted_lines(id(65536)))
+            .ok_or("text frame")?;
+        let content = cx
+            .update(|_, cx| entity.read(cx).renderer.displayed_text(id(65536)))
+            .ok_or("display text")?;
+        assert_eq!(content.as_str(), expected, "{mode:?}");
+        assert_eq!(frame.bounds.size.height, px(24.0));
+        let ax = cx
+            .update(|window, cx| {
+                let surface = entity.read(cx);
+                surface.renderer.accessibility_node(
+                    &surface.tree,
+                    id(65536),
+                    Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
+                    window.scale_factor(),
+                )
+            })
+            .ok_or("AX text")?;
+        assert_eq!(ax.value(), Some(source));
+        let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            (cx.update(|_, cx| entity.read(cx).renderer.counters()) - before).shapes,
+            0
+        );
+        for (width, full) in [(30.0, false), (500.0, true), (50.0, false)] {
+            let before = cx.update(|_, cx| entity.read(cx).renderer.counters());
+            commit(
+                cx,
+                &entity,
+                vec![Op::Patch {
+                    id: id(65536),
+                    props: PropsPatch {
+                        style: Patch::Set(style(width)?.into()),
+                        ..PropsPatch::default()
+                    },
+                }],
+            )?;
+            let frame = cx
+                .update(|_, cx| entity.read(cx).renderer.painted_lines(id(65536)))
+                .ok_or("resized frame")?;
+            let content = cx
+                .update(|_, cx| entity.read(cx).renderer.displayed_text(id(65536)))
+                .ok_or("resized display text")?;
+            assert_eq!(content.as_str() == source, full, "{mode:?}, {width}");
+            assert_eq!(frame.bounds.size.height, px(24.0));
+            let work = cx.update(|_, cx| entity.read(cx).renderer.counters()) - before;
+            assert_eq!(work.shapes, 1, "{mode:?}, width {width}");
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn text_line_limits_wrap_spans_nested_inertness_and_selectable_fallback() -> TestResult {
+    use fixtures::{append, raw, text};
+    use tansy_core::{EllipsizeMode, NonNegative};
+    let _probe = probe::enable();
+    for (limit, selectable) in [(1, false), (1, true), (2, false)] {
+        for mode in [
+            EllipsizeMode::Tail,
+            EllipsizeMode::Head,
+            EllipsizeMode::Middle,
+        ] {
+            let mut app = TestAppContext::single();
+            let (entity, cx) =
+                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let mut props = Props {
+                selectable,
+                style: Style {
+                    width: Some(points(90.0)),
+                    font_size: Some(NonNegative::new(20.0)?),
+                    line_height: Some(NonNegative::new(24.0)?),
+                    ..Style::default()
+                }
+                .into(),
+                ..Props::default()
+            };
+            props.number_of_lines = std::num::NonZeroU16::new(limit);
+            props.ellipsize_mode = mode;
+            let mut span = Props {
+                view: tansy_core::ViewDeclarations {
+                    number_of_lines: std::num::NonZeroU16::new(1),
+                    ellipsize_mode: EllipsizeMode::Clip,
+                    ..tansy_core::ViewDeclarations::default()
+                }
+                .into(),
+                ..Props::default()
+            };
+            span.style.color = Some(tansy_core::Color::from([255, 0, 0, 255]));
+            span.style.font_weight = Some(tansy_core::FontWeight::Bold);
+            commit(
+                cx,
+                &entity,
+                vec![
+                    text(65536, props),
+                    raw(65537, "012"),
+                    text(65538, span),
+                    raw(65539, "345678901234567890123456789"),
+                    append(65538, 65539),
+                    append(65536, 65537),
+                    append(65536, 65538),
+                    append(0, 65536),
+                ],
+            )?;
+            let frame = cx
+                .update(|_, cx| entity.read(cx).renderer.painted_lines(id(65536)))
+                .ok_or("span frame")?;
+            assert_eq!(frame.bounds.size.height, px(24.0 * f32::from(limit)));
+            let content = cx
+                .update(|_, cx| entity.read(cx).renderer.displayed_text(id(65536)))
+                .ok_or("span display text")?;
+            assert!(content.contains('…'));
+            if selectable || limit > 1 || mode == EllipsizeMode::Tail {
+                assert!(content.starts_with("012"), "{content:?}");
+                assert!(content.ends_with('…'));
+            }
+            assert_truncated_colors(cx, !selectable && limit == 1 && mode == EllipsizeMode::Head);
+            if selectable {
+                let leaf = frame.bounds;
+                cx.simulate_mouse_down(
+                    point(leaf.left(), leaf.top() + px(2.0)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                cx.simulate_mouse_move(
+                    point(leaf.right() + px(30.0), leaf.top() + px(2.0)),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                let selected = cx
+                    .update(|_, cx| entity.read(cx).renderer.selected_text())
+                    .ok_or("selection")?;
+                let visible = content.strip_suffix('…').ok_or("tail")?;
+                assert_eq!(selected.1, 0..visible.len());
+                cx.simulate_mouse_up(
+                    point(leaf.right(), leaf.top() + px(2.0)),
+                    MouseButton::Left,
+                    Modifiers::default(),
+                );
+                assert_copy_and_select_all(cx, visible, "012345678901234567890123456789");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn text_line_limit_patches_remeasure_and_reset_to_full_display() -> TestResult {
+    use fixtures::{append, raw, text};
+    use tansy_core::{NonNegative, Patch, PropsPatch, ViewPatch};
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let props = Props {
+        style: Style {
+            width: Some(points(50.0)),
+            font_size: Some(NonNegative::new(20.0)?),
+            line_height: Some(NonNegative::new(24.0)?),
+            ..Style::default()
+        }
+        .into(),
+        ..Props::default()
+    };
+    let source = "01234567890123456789";
+    commit(
+        cx,
+        &entity,
+        vec![
+            text(65536, props),
+            raw(65537, source),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+    )?;
+    let original = painted(cx, &entity, id(65536)).ok_or("uncapped text")?;
+    for (update, height, full) in [
+        (
+            Patch::Set(std::num::NonZeroU16::new(1).ok_or("one line")?),
+            24.0,
+            false,
+        ),
+        (
+            Patch::Set(std::num::NonZeroU16::new(2).ok_or("two lines")?),
+            48.0,
+            false,
+        ),
+        (Patch::Reset, f32::from(original.size.height), true),
+    ] {
+        commit(
+            cx,
+            &entity,
+            vec![Op::Patch {
+                id: id(65536),
+                props: PropsPatch {
+                    view: ViewPatch {
+                        number_of_lines: update,
+                        ..ViewPatch::default()
+                    }
+                    .into(),
+                    ..PropsPatch::default()
+                },
+            }],
+        )?;
+        let frame = cx
+            .update(|_, cx| entity.read(cx).renderer.painted_lines(id(65536)))
+            .ok_or("patched text")?;
+        assert_eq!(frame.bounds.size.height, px(height));
+        let content = cx
+            .update(|_, cx| entity.read(cx).renderer.displayed_text(id(65536)))
+            .ok_or("patched display text")?;
+        assert_eq!(content.as_str() == source, full);
+    }
+    Ok(())
+}
+
+fn assert_copy_and_select_all(cx: &mut gpui::VisualTestContext, visible: &str, source: &str) {
+    cx.dispatch_action(crate::app_menu::Copy);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(visible));
+    cx.dispatch_action(crate::app_menu::SelectAll);
+    cx.dispatch_action(crate::app_menu::Copy);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(source));
+}
+
+fn assert_truncated_colors(cx: &mut gpui::VisualTestContext, head: bool) {
+    let colors: Vec<_> = cx
+        .update(|window, _| window.painted_underlines())
+        .iter()
+        .map(|underline| underline.color)
+        .collect();
+    assert!(colors.contains(&gpui::red()));
+    if head {
+        assert!(colors.iter().all(|color| *color == gpui::red()));
+    } else {
+        assert!(colors.contains(&gpui::black()));
+    }
+}
+
+#[::core::prelude::v1::test]
+fn text_line_limit_keeps_full_max_content_width() -> TestResult {
+    use fixtures::{append, raw, text, view};
+    use tansy_core::NonNegative;
+    let mut full_width = None;
+    for limit in [None, std::num::NonZeroU16::new(1)] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut props = Props {
+            style: Style {
+                font_size: Some(NonNegative::new(20.0)?),
+                line_height: Some(NonNegative::new(24.0)?),
+                ..Style::default()
+            }
+            .into(),
+            ..Props::default()
+        };
+        props.number_of_lines = limit;
+        commit(
+            cx,
+            &entity,
+            vec![
+                view(
+                    65536,
+                    Props {
+                        style: Style {
+                            width: Some(points(90.0)),
+                            direction: Some(tansy_core::Direction::Row),
+                            ..Style::default()
+                        }
+                        .into(),
+                        ..Props::default()
+                    },
+                ),
+                text(65537, props),
+                raw(65538, "0\n1234567890123456789"),
+                append(65537, 65538),
+                append(65536, 65537),
+                append(0, 65536),
+            ],
+        )?;
+        let leaf = painted(cx, &entity, id(65537)).ok_or("intrinsic text")?;
+        // The automatic min-content floor is the full max-content width, even
+        // when the widest hard line lies beyond the displayed line limit.
+        assert!(leaf.size.width > px(90.0));
+        if let Some(expected) = full_width {
+            assert_eq!(leaf.size.width, expected);
+        } else {
+            full_width = Some(leaf.size.width);
+        }
+        assert_eq!(
+            leaf.size.height,
+            px(if limit.is_some() { 24.0 } else { 48.0 })
+        );
+    }
+    Ok(())
+}

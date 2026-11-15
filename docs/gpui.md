@@ -4557,3 +4557,29 @@ published rows, including neighbours without layout. Cell groups keep their text
 children and use their column title unless they declare a label, giving column
 context when inspecting inside a row. Placeholders remain unnamed and busy, and
 header Splitters are unchanged. Surfaces without tables do no table naming work.
+
+## Text line limits (TX-1, protocol v41)
+
+Capped paragraph shapes are cached by exact available width, separately from the
+full max-content shape. Both memo display maps live behind one optional box,
+allocated only when text actually truncates. ParagraphState is 200 bytes in
+production (up from 192); the existing test layout is 288 bytes (up from 280).
+Display-string tests derive text from retained GPUI lines on demand and add no
+fields to ParagraphState. Width changes recompute truncation on the GPUI thread;
+quiet frames reuse the retained shape. Uncapped paragraphs retain the existing
+shape/paint path. Paragraph source content remains full for AX and selection.
+
+The pinned `WindowTextSystem::shape_text` accepts wrap width and line clamp
+(crates/gpui/src/text_system.rs:716), and `LineWrapper::truncate_line` preserves
+runs while estimating width with one font (text_system/line_wrapper.rs:348).
+TX-1 instead tests candidate source ranges with actual multi-font `shape_text`
+results, so differently weighted spans use their real advances. A binary search
+retains source grapheme boundaries and copies intersecting run attributes; the
+ellipsis inherits the adjacent retained run (the first surviving run for head). One capped shaping
+cache miss can perform multiple GPUI candidate shapes. The paragraph shape
+counter counts the resulting memo rebuild, as before.
+
+Tail and clip support multiple rows; head/middle become tail for multiple rows
+and selectable paragraphs. Pointer hits on generated ellipses map to the source
+cut. Word/paragraph and keyboard selection and copying still use the full source;
+only visible geometry paints. See the v41 protocol section for the public rule.

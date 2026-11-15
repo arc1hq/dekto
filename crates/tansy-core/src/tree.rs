@@ -3792,6 +3792,8 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.drop, update.drop);
     patch(&mut current.drop_style, update.drop_style);
     patch(&mut current.selected_style, update.selected_style);
+    patch_optional(&mut current.number_of_lines, update.number_of_lines);
+    patch(&mut current.ellipsize_mode, update.ellipsize_mode);
     patch_optional(&mut current.split, update.split);
     patch_optional(&mut current.outline_row, update.outline_row);
     patch_optional(&mut current.table, update.table);
@@ -3844,7 +3846,9 @@ fn split_range_valid(props: &Props) -> bool {
 }
 
 fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
-    change.style = props.style != current.style;
+    let text_layout_changed = props.number_of_lines != current.number_of_lines
+        || props.ellipsize_mode != current.ellipsize_mode;
+    change.style = props.style != current.style || text_layout_changed;
     change.hover_style = props.hover_style != current.hover_style;
     change.focus_style = props.focus_style != current.focus_style;
     change.pressed_style = props.pressed_style != current.pressed_style;
@@ -3880,7 +3884,8 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
                 | NodeChange::SELECTION_ACK
                 | NodeChange::SELECTION_RESYNC));
     // Classified only when a style or overlay changed; other edits pay nothing more.
-    change.layout_style = (change.style && !props.style.same_layout(&current.style))
+    change.layout_style = text_layout_changed
+        || (change.style && !props.style.same_layout(&current.style))
         || (change.hover_style && !props.hover_style.same_layout(&current.hover_style))
         || (change.focus_style && !props.focus_style.same_layout(&current.focus_style))
         || (change.pressed_style && !props.pressed_style.same_layout(&current.pressed_style))
@@ -4053,7 +4058,13 @@ fn charge_batch_image(op: &Op, image_bytes: &mut usize) -> Result<(), Reason> {
 }
 
 fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
-    if !matches!(kind, Kind::Text(_)) && kind_props(kind).is_some_and(|props| props.selectable) {
+    if !matches!(kind, Kind::Text(_))
+        && kind_props(kind).is_some_and(|props| {
+            props.selectable
+                || props.number_of_lines.is_some()
+                || props.ellipsize_mode != crate::EllipsizeMode::Tail
+        })
+    {
         return Err(Reason::Kind { id });
     }
     if !matches!(kind, Kind::View(_))
@@ -4116,7 +4127,7 @@ fn patch_target<'kind>(
     props: &crate::PropsPatch,
 ) -> Option<&'kind mut Props> {
     match kind {
-        NodeKind::Element(Kind::View(current)) if props.selectable == Patch::Keep => Some(current),
+        NodeKind::Element(Kind::View(current)) if keeps_text_only(props) => Some(current),
         NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_leaf_only(props) => {
             Some(&mut indicator.props)
         }
@@ -4232,13 +4243,18 @@ fn keeps_view_only(props: &crate::PropsPatch) -> bool {
             .is_none_or(|update| *update == Patch::Keep)
 }
 
-/// Whether a patch leaves View-only props, `context_menu` and Text-only `selectable`
-/// unchanged, as a patch must on a leaf kind (`TextInput`, `Image`,
-/// `ActivityIndicator`, `Slider`).
+/// Whether a patch leaves every Text-only declaration unchanged.
+fn keeps_text_only(props: &crate::PropsPatch) -> bool {
+    props.selectable == Patch::Keep
+        && props.number_of_lines == Patch::Keep
+        && props.ellipsize_mode == Patch::Keep
+}
+
+/// Whether a leaf patch leaves View/Text-only declarations unchanged.
 fn keeps_leaf_only(props: &crate::PropsPatch) -> bool {
     keeps_view_only(props)
         && props.context_menu == Patch::Keep
-        && props.selectable == Patch::Keep
+        && keeps_text_only(props)
         && props.selected_style == Patch::Keep
 }
 

@@ -157,3 +157,9 @@ snapshots and a v37 batch rejected by the v38 host. `stepper-adjust.json` holds 
 golden native adjustment cases (AppKit parity: past an endpoint the value wraps to
 the opposite endpoint, or clamps when not wrapping), compared bitwise; Rust consumes
 it now and the JS Stepper's parity test will too.
+
+`text-line-limit.json` covers the v41 Text `number_of_lines` and `ellipsize_mode`
+declarations: absent, 1, N and the 65,535 upper bound; every ellipsis mode; zero,
+negative, fractional, huge, string, null and container errors; wrong case and unknown
+keys; rejection on non-Text kinds and non-map values; and set, keep and reset
+serialization. The TS, core and QuickJS suites all consume it.

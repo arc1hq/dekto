@@ -5,6 +5,7 @@ import type { SupportedHostConfig } from "./host-config-types.js";
 import {
   type createEmitter,
   validateContextMenu,
+  validateTextLines,
   normalizeFocusGroup,
 } from "./op-emitter.js";
 import type { HostProps } from "./shadow-tree.js";
@@ -100,6 +101,7 @@ export function createHostConfig(
           "Text cannot contain View; use nested Text for spans",
         );
       validateContextMenu(type, props);
+      validateTextLines(type, props);
       normalizeFocusGroup(type, props.focusGroup);
       if (type === "Text" && props.scroll !== undefined)
         throw new TypeError("Text cannot scroll; wrap it in a ScrollView");

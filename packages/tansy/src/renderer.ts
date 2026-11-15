@@ -270,6 +270,10 @@ export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
   selectedStyle?: StyleInput<TextStyle>;
   /** Declares paragraph selection; nested Text stores it without effect. */
   selectable?: boolean;
+  /** Maximum visible paragraph rows, 1 through 65535; inert on nested Text. */
+  numberOfLines?: number;
+  /** Native truncation; head/middle use tail for multiple rows or selectable Text. */
+  ellipsizeMode?: "tail" | "middle" | "head" | "clip";
   hidden?: boolean;
   onPress?: () => void;
   /** As `ViewProps.onContextMenu`; on a nested Text it applies to that span. */

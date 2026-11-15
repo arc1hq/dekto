@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn selection_record_sizes() {
         assert_eq!(size_of::<super::super::nodes::NodeState>(), 200);
-        assert_eq!(size_of::<super::super::text::ParagraphState>(), 280);
+        assert_eq!(size_of::<super::super::text::ParagraphState>(), 288);
         assert_eq!(size_of::<super::TextSelection>(), 232);
     }
 }
