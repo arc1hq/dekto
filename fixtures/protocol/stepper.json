@@ -9,53 +9,6 @@
             "op": "create",
             "id": 65536,
             "kind": {
-              "stepper": {}
-            }
-          }
-        ]
-      },
-      "error": {
-        "level": "op",
-        "op": 0,
-        "reason": {
-          "code": "kind",
-          "id": 65536
-        }
-      }
-    },
-    {
-      "batch": {
-        "version": 38,
-        "ops": [
-          {
-            "op": "create",
-            "id": 65536,
-            "kind": {
-              "stepper": {
-                "min": 4,
-                "max": 4
-              }
-            }
-          }
-        ]
-      },
-      "error": {
-        "level": "op",
-        "op": 0,
-        "reason": {
-          "code": "kind",
-          "id": 65536
-        }
-      }
-    },
-    {
-      "batch": {
-        "version": 38,
-        "ops": [
-          {
-            "op": "create",
-            "id": 65536,
-            "kind": {
               "stepper": {
                 "min": 10,
                 "max": 0
@@ -68,64 +21,7 @@
         "level": "op",
         "op": 0,
         "reason": {
-          "code": "kind",
-          "id": 65536
-        }
-      },
-      "st2_reason": {
-        "code": "stepper_range",
-        "id": 65536
-      }
-    },
-    {
-      "batch": {
-        "version": 38,
-        "ops": [
-          {
-            "op": "create",
-            "id": 65536,
-            "kind": {
-              "stepper": {
-                "value": 100,
-                "wraps": false,
-                "autorepeat": false
-              }
-            }
-          }
-        ]
-      },
-      "error": {
-        "level": "op",
-        "op": 0,
-        "reason": {
-          "code": "kind",
-          "id": 65536
-        }
-      }
-    },
-    {
-      "batch": {
-        "version": 38,
-        "ops": [
-          {
-            "op": "create",
-            "id": 65536,
-            "kind": {
-              "stepper": {
-                "min": -9007199254740991,
-                "max": 9007199254740991,
-                "step": 5e-324,
-                "default_value": -0.0
-              }
-            }
-          }
-        ]
-      },
-      "error": {
-        "level": "op",
-        "op": 0,
-        "reason": {
-          "code": "kind",
+          "code": "stepper_range",
           "id": 65536
         }
       }
@@ -150,45 +46,7 @@
         "level": "op",
         "op": 0,
         "reason": {
-          "code": "kind",
-          "id": 65536
-        }
-      },
-      "st2_reason": {
-        "code": "stepper_mode",
-        "id": 65536
-      }
-    },
-    {
-      "batch": {
-        "version": 38,
-        "ops": [
-          {
-            "op": "create",
-            "id": 65536,
-            "kind": {
-              "stepper": {
-                "style": {},
-                "hover_style": {},
-                "pressed_style": {},
-                "focus_style": {},
-                "hidden": false,
-                "focusable": true,
-                "accessibility": {
-                  "label": "Count"
-                },
-                "disabled": false,
-                "value_change": true
-              }
-            }
-          }
-        ]
-      },
-      "error": {
-        "level": "op",
-        "op": 0,
-        "reason": {
-          "code": "kind",
+          "code": "stepper_mode",
           "id": 65536
         }
       }
@@ -1331,7 +1189,7 @@
         "level": "op",
         "op": 0,
         "reason": {
-          "code": "kind",
+          "code": "missing",
           "id": 65536
         }
       }
@@ -2235,7 +2093,7 @@
         "level": "op",
         "op": 0,
         "reason": {
-          "code": "kind",
+          "code": "missing",
           "id": 65536
         }
       }
@@ -2251,6 +2109,1017 @@
           "code": "version",
           "actual": 37,
           "expected": 38
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "stepper": {
+                "min": 4,
+                "max": 4
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "stepper": {
+                "value": 100,
+                "wraps": false,
+                "autorepeat": false
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "stepper": {
+              "autorepeat": false,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": false,
+              "value": 100.0
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "stepper": {
+                "min": -9007199254740991,
+                "max": 9007199254740991,
+                "step": 5e-324,
+                "default_value": -0.0
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "stepper": {
+              "autorepeat": false,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": false,
+              "value": 100.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 9007199254740991.0,
+              "min": -9007199254740991.0,
+              "pressed_style": {},
+              "step": 5e-324,
+              "style": {},
+              "value_change": false,
+              "wraps": true,
+              "default_value": -0.0
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65540,
+            "kind": {
+              "stepper": {
+                "style": {},
+                "hover_style": {},
+                "pressed_style": {},
+                "focus_style": {},
+                "hidden": false,
+                "focusable": true,
+                "accessibility": {
+                  "label": "Count"
+                },
+                "disabled": false,
+                "value_change": true
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "stepper": {
+              "autorepeat": false,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": false,
+              "value": 100.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 9007199254740991.0,
+              "min": -9007199254740991.0,
+              "pressed_style": {},
+              "step": 5e-324,
+              "style": {},
+              "value_change": false,
+              "wraps": true,
+              "default_value": -0.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": true,
+              "wraps": true,
+              "accessibility": {
+                "label": "Count"
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65538,
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "stepper": {
+              "autorepeat": false,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": false,
+              "value": 100.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 9007199254740991.0,
+              "min": -9007199254740991.0,
+              "pressed_style": {},
+              "step": 5e-324,
+              "style": {},
+              "value_change": false,
+              "wraps": true,
+              "default_value": -0.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": true,
+              "wraps": true,
+              "accessibility": {
+                "label": "Count"
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ],
+      "slider_replies": [
+        {
+          "id": 65538,
+          "reply": "ack"
+        }
+      ],
+      "slider_events": [
+        {
+          "node": 65538,
+          "kind": "value_change",
+          "value": 7.5,
+          "revision": 1,
+          "sync": true,
+          "priority": "discrete"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65538,
+            "expected_revision": 0,
+            "value": 1
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "stepper": {
+              "autorepeat": false,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": false,
+              "value": 100.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 9007199254740991.0,
+              "min": -9007199254740991.0,
+              "pressed_style": {},
+              "step": 5e-324,
+              "style": {},
+              "value_change": false,
+              "wraps": true,
+              "default_value": -0.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": true,
+              "wraps": true,
+              "accessibility": {
+                "label": "Count"
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ],
+      "slider_replies": [
+        {
+          "id": 65538,
+          "reply": "resync"
+        }
+      ],
+      "slider_events": [
+        {
+          "node": 65538,
+          "kind": "value_change",
+          "value": 7.5,
+          "revision": 1,
+          "sync": true,
+          "priority": "discrete"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65538,
+            "expected_revision": 1,
+            "value": 7.5
+          },
+          {
+            "op": "set_stepper_value",
+            "id": 65538,
+            "expected_revision": 1,
+            "value": 7.5
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "stepper_revision",
+          "id": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "min": {
+                "set": 3
+              },
+              "wraps": {
+                "set": false
+              },
+              "value_change": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 3.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": true,
+              "wraps": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 4.0,
+              "min": 4.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": true
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "stepper": {
+              "autorepeat": false,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": false,
+              "wraps": false,
+              "value": 100.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 9007199254740991.0,
+              "min": -9007199254740991.0,
+              "pressed_style": {},
+              "step": 5e-324,
+              "style": {},
+              "value_change": false,
+              "wraps": true,
+              "default_value": -0.0
+            }
+          },
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "stepper": {
+              "autorepeat": true,
+              "disabled": false,
+              "focus_style": {},
+              "focusable": true,
+              "hidden": false,
+              "hover_style": {},
+              "max": 59.0,
+              "min": 0.0,
+              "pressed_style": {},
+              "step": 1.0,
+              "style": {},
+              "value_change": true,
+              "wraps": true,
+              "accessibility": {
+                "label": "Count"
+              }
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ],
+      "slider_events": [
+        {
+          "node": 65536,
+          "kind": "value_change",
+          "value": 3.0,
+          "revision": 1,
+          "sync": false,
+          "priority": "discrete"
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "step": {
+                "set": 0
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "stepper_range",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "slide": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
         }
       }
     }

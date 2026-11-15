@@ -147,3 +147,13 @@ patches and modal/sheet variant changes, strict create/patch decoding, View-only
 fields, direct-root attachment, and rollback of an earlier valid sheet edit when a
 later op fails with `kind` or `child_kind`. Change flags are asserted in the core
 layer tests; emitter equality is asserted in the TypeScript mutation tests.
+
+`stepper.json` covers the v38 arrows-only Stepper leaf: defaults, equal and reverse
+bounds (`stepper_range` at apply), magnitudes, fractional and subnormal numbers,
+strict create/patch decoding (null, wrong types, unknown and forbidden fields, step
+0 and −0), the exact `set_stepper_value` request with its accepted, stale, duplicate
+and missing-target outcomes, mode conflicts (`stepper_mode`), range-patch clamp
+snapshots and a v37 batch rejected by the v38 host. `stepper-adjust.json` holds the
+golden native adjustment cases (AppKit parity: past an endpoint the value wraps to
+the opposite endpoint, or clamps when not wrapping), compared bitwise; Rust consumes
+it now and the JS Stepper's parity test will too.

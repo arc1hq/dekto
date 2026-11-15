@@ -1638,10 +1638,39 @@ revision and ANDs sync. Native changes post sync false for subscribed or control
 leaves; request replies post sync true regardless of subscription. Destroy retires
 the value channel. There are no Stepper press or slide events.
 
-**Staging:** ST-1 implements decoding only. Until ST-2 supplies native state/apply,
-Stepper creates and requests return the typed `kind` error. Cross-field range,
-mode, revision, clamp and parent/child application semantics above are the ST-2
-contract; they are not implemented by this wire-only stage.
+Live state. Core owns the live value and a value revision (0..=9007199254740991,
+separate from the tree revision). The initial value is clamp(value, else
+default_value, else min) with revision 0. Negative zero is stored as positive zero
+everywhere. Exact f64 identity decides whether a value changed; only a change
+advances the revision, by one.
+
+- Patches: a min/max patch clamps the live value into the new range (clamping
+  never wraps) and advances the revision only if the clamped value differs. A
+  step, wraps, autorepeat, disabled or value_change patch alone never changes the
+  value. Reset restores min 0, max 59, step 1, wraps true, autorepeat true,
+  disabled false, value_change false. Rust validates the complete prospective
+  declaration before changing anything.
+- Native adjustment (an arrow press or repeat tick, never JS): with equal bounds the
+  value never moves. Otherwise increment computes value + step in f64; if that
+  exceeds max the value becomes min when wrapping, else max. Decrement mirrors it:
+  if value − step is below min the value becomes max when wrapping, else min.
+  Otherwise the sum is stored exactly, with no grid snapping and no remainder carry
+  across a wrap: with min 0, max 10, step 3, wrapping goes 0 → 3 → 6 → 9 → 0 and
+  10 → 0; without wrapping 9 → 10. A step too small to move the f64 value is no
+  change, also at an endpoint: max + step that rounds back to max does not exceed
+  max, so it neither wraps nor moves. Disabled Steppers refuse native adjustment; an exhausted value revision
+  refuses it and keeps the value. Each adjustment also reports whether another one
+  in the same direction would change the value now; a held arrow stops repeating
+  when it would not. `fixtures/protocol/stepper-adjust.json` holds the shared
+  numeric cases.
+- Requests: after the checks above, a stale expected_revision (below the live one)
+  resyncs; a current one clamps the requested value (never wrapping), and an exact
+  echo of the live value sends nothing; exhaustion returns `stepper_revision`;
+  otherwise the value is replaced, the revision advances once and one sync
+  snapshot follows. At most one request per Stepper per batch, even a stale or
+  echoed one. A destroyed Stepper sends no reply.
+- Event order within a commit matches Slider: controlled sync snapshots of both
+  kinds first, then native range-clamp snapshots in op order, then focus events.
 
 ### TextInput (v10; controlled mode v13; multiline v21)
 
@@ -1862,6 +1891,9 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
 - Slider patch: target existence → common slider kind restrictions → any non-keep value (`slider_mode`) → next numeric/range bounds → ignored default validation → native range re-snap and revision advance.
 - set_slider_value: target existence → Slider kind → controlled (`slider_mode`) → one request per slider (`slider_revision`) → ahead (`slider_revision`) → stale (resync, done) → clamp/snap → exact echo (done) → revision exhaustion (`slider_revision`) → replace (ack).
+- Stepper create: ID → node cap → numeric bounds, step > 0 and min ≤ max (`stepper_range`) → explicit value/default conflict (`stepper_mode`) → press/scroll/list (`kind`) → initialize clamped state.
+- Stepper patch: target existence → non-keep press or Slider-only field (`kind`) → string default_value set (`kind`; a default reset is ignored) → string value set or value reset (`stepper_mode`) → any non-keep numeric value (`stepper_mode`) → next numeric bounds, step > 0 and range (`stepper_range`) → ignored default validation (`stepper_range`) → min/max clamp and revision advance (`revision` when exhausted).
+- set_stepper_value: target existence → Stepper kind → controlled (`stepper_mode`) → one request per stepper (`stepper_revision`) → ahead (`stepper_revision`) → stale (resync, done) → clamp → exact echo (done) → revision exhaustion (`stepper_revision`) → replace (ack).
 - scroll_list: target existence → second request for the target in the batch (`scroll_request`) → record. Batch end, after touched list row and metadata totals: live target → View with list → index below the final count (`scroll_request`, smallest ID).
 - set_split_pane: target existence (`missing`) → a View carrying `split_pane` at this op (`kind`) → second request for that pane in the batch (`split_request`) → record. No batch-end check.
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode, byte size and `max_length_utf16` → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).

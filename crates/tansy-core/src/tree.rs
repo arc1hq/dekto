@@ -365,6 +365,11 @@ enum Undo {
         slot: Slot,
         props: Box<crate::SliderProps>,
     },
+    Stepper {
+        id: NodeId,
+        slot: Slot,
+        props: Box<crate::StepperProps>,
+    },
     Indicator {
         slot: Slot,
         animating: bool,
@@ -407,6 +412,12 @@ enum Undo {
         slot: Slot,
         props: Box<crate::SliderProps>,
     },
+    /// A controlled Stepper request, journalled like `SliderApplied`.
+    StepperApplied {
+        slot: Slot,
+        props: Box<crate::StepperProps>,
+    },
+    /// The reply a controlled Slider or Stepper request owes; both kinds share it.
     SliderReply {
         slot: Slot,
         reply: SliderReply,
@@ -452,7 +463,8 @@ pub struct ChangeSet {
     /// Identities whose latest-value channels were destroyed or left windowed mode.
     /// This subset excludes nodes created and destroyed in the same commit.
     pub retired_channels: Vec<NodeId>,
-    /// Controlled sync replies, then native range-patch snapshots in op order.
+    /// Slider and Stepper `value_change` snapshots: controlled sync replies, then
+    /// native range-patch snapshots in op order.
     pub slider_events: Vec<crate::Event>,
     /// One final selection snapshot per surviving list, controlled replies first.
     pub selection_events: Vec<crate::Event>,
@@ -517,7 +529,7 @@ pub struct NodeChange {
     pub image: bool,
     /// The activity indicator animation declaration changed.
     pub indicator: bool,
-    /// Slider declaration or live value changed.
+    /// Slider or Stepper declaration or live value changed.
     pub slider: bool,
     /// The accessibility declaration changed. It affects neither layout nor paint.
     pub accessibility: bool,
@@ -531,7 +543,7 @@ pub struct NodeChange {
     /// other flags it is reported for created nodes too, because JS cannot know the
     /// revision an accepted request produced.
     pub input_reply: Option<InputReply>,
-    /// A controlled slider request needs a current sync snapshot.
+    /// A controlled Slider or Stepper request needs a current sync snapshot.
     pub slider_reply: Option<SliderReply>,
     /// Raw text content changed.
     pub text: bool,
@@ -904,6 +916,36 @@ impl Tree {
             return Ok(false);
         }
         slider.state.set(slider.snap(value))
+    }
+
+    /// Returns live numeric state for a retained Stepper, including detached nodes.
+    #[must_use]
+    pub fn stepper_state(&self, id: NodeId) -> Option<&crate::StepperState> {
+        match &self.get(id)?.node.kind {
+            NodeKind::Element(Kind::Stepper(stepper)) => Some(&stepper.state),
+            _ => None,
+        }
+    }
+
+    /// Applies one native arrow adjustment (see [`crate::StepperDirection`]) without
+    /// changing the tree revision. O(1): one identity lookup and one state update.
+    /// Reports whether the value changed and whether a held arrow may repeat.
+    ///
+    /// # Errors
+    /// Refuses a missing node, another kind, a disabled Stepper and an exhausted
+    /// value revision, each leaving the tree unchanged.
+    pub fn adjust_stepper(
+        &mut self,
+        id: NodeId,
+        direction: crate::StepperDirection,
+    ) -> Result<crate::StepperAdjust, crate::StepperAdjustError> {
+        let slot = self
+            .slot(id)
+            .map_err(|_| crate::StepperAdjustError::Missing { id })?;
+        let NodeKind::Element(Kind::Stepper(stepper)) = &mut self.node_mut(slot).kind else {
+            return Err(crate::StepperAdjustError::Kind { id });
+        };
+        stepper.adjust(id, direction)
     }
 
     /// Replaces the selection of input `id` from a native pointer gesture. Not reachable
@@ -1433,16 +1475,17 @@ impl Tree {
                 Undo::Pane { .. }
                 | Undo::MenuBar { .. }
                 | Undo::Window { .. }
-                | Undo::SliderApplied { .. } => {}
+                | Undo::SliderApplied { .. }
+                | Undo::StepperApplied { .. } => {}
                 Undo::SelectionReply { id, reply } => {
                     self.selection_reply_change(*id, *reply, &mut changes);
                 }
                 Undo::SliderReply { slot, reply } => {
                     self.slider_reply_change(*slot, &mut changes, *reply);
                 }
-                Undo::Slider { slot, props, .. } => {
+                Undo::Slider { slot, .. } | Undo::Stepper { slot, .. } => {
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
-                        change.slider = slider_props_differ(&node.kind, props);
+                        change.slider = numeric_props_differ(&node.kind, undo);
                     });
                 }
                 Undo::Indicator { slot, animating } => {
@@ -1549,17 +1592,19 @@ impl Tree {
         }
     }
 
+    /// Slider and Stepper snapshots share one ordered collection: every controlled
+    /// sync reply first, then native range-patch snapshots of both kinds in op order.
     fn slider_events(&self, journal: &[Undo], changes: &mut ChangeSet) {
         for change in &changes.live {
             if change.slider_reply.is_some() {
-                let state = self
-                    .slider_state(change.id)
-                    .unwrap_or_else(|| unreachable!("slider reply owns state"));
+                let (value, revision) = self
+                    .numeric_state(change.id)
+                    .unwrap_or_else(|| unreachable!("slider or stepper reply owns state"));
                 changes.slider_events.push(crate::Event {
                     node: change.id,
                     kind: crate::EventKind::ValueChange(
-                        crate::ValueChange::new(state.value(), state.revision())
-                            .unwrap_or_else(|_| unreachable!("validated slider state"))
+                        crate::ValueChange::new(value, revision)
+                            .unwrap_or_else(|_| unreachable!("validated numeric state"))
                             .with_sync(true),
                     ),
                 });
@@ -1567,30 +1612,49 @@ impl Tree {
         }
         let mut emitted = NodeSet::default();
         for undo in journal {
-            if let Undo::Slider { id, props, .. } = undo {
-                let Some(node) = self.get(*id) else {
-                    continue;
-                };
-                let node = node.node;
-                let NodeKind::Element(Kind::Slider(current)) = &node.kind else {
-                    unreachable!("live slider journal identity changed kind");
-                };
-                if props.state.revision() != current.state.revision()
-                    && (current.value_change || current.value.is_some())
-                    && emitted.insert(node.id)
-                {
-                    changes.slider_events.push(crate::Event {
-                        node: node.id,
-                        kind: crate::EventKind::ValueChange(
-                            crate::ValueChange::new(
-                                current.state.value(),
-                                current.state.revision(),
-                            )
-                            .unwrap_or_else(|_| unreachable!("validated slider state")),
-                        ),
-                    });
-                }
+            let (id, previous_revision) = match undo {
+                Undo::Slider { id, props, .. } => (*id, props.state.revision()),
+                Undo::Stepper { id, props, .. } => (*id, props.state.revision()),
+                _ => continue,
+            };
+            let Some(node) = self.get(id) else {
+                continue;
+            };
+            let (value, revision, posts) = match &node.node.kind {
+                NodeKind::Element(Kind::Slider(current)) => (
+                    current.state.value(),
+                    current.state.revision(),
+                    current.value_change || current.value.is_some(),
+                ),
+                NodeKind::Element(Kind::Stepper(current)) => (
+                    current.state.value(),
+                    current.state.revision(),
+                    current.value_change || current.value.is_some(),
+                ),
+                _ => unreachable!("live numeric journal identity changed kind"),
+            };
+            if previous_revision != revision && posts && emitted.insert(id) {
+                changes.slider_events.push(crate::Event {
+                    node: id,
+                    kind: crate::EventKind::ValueChange(
+                        crate::ValueChange::new(value, revision)
+                            .unwrap_or_else(|_| unreachable!("validated numeric state")),
+                    ),
+                });
             }
+        }
+    }
+
+    /// Live value and value revision of a Slider or Stepper.
+    fn numeric_state(&self, id: NodeId) -> Option<(f64, u64)> {
+        match &self.get(id)?.node.kind {
+            NodeKind::Element(Kind::Slider(slider)) => {
+                Some((slider.state.value(), slider.state.revision()))
+            }
+            NodeKind::Element(Kind::Stepper(stepper)) => {
+                Some((stepper.state.value(), stepper.state.revision()))
+            }
+            _ => None,
         }
     }
 
@@ -1888,6 +1952,57 @@ impl Tree {
         Ok(())
     }
 
+    /// Validates the complete prospective Stepper declaration on a copy, then replaces
+    /// it. Only a min/max patch moves the live value (clamping, never wrapping); the
+    /// value revision advances only when the clamped value differs.
+    fn apply_stepper_props(
+        &mut self,
+        id: NodeId,
+        slot: Slot,
+        props: &crate::PropsPatch,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let Some(update) = props.slider.as_deref().filter(|update| !update.is_keep()) else {
+            return Ok(());
+        };
+        let NodeKind::Element(Kind::Stepper(current)) = &self.node(slot).kind else {
+            unreachable!("caller matched a stepper target");
+        };
+        if update.value != Patch::Keep {
+            return Err(Reason::StepperMode { id });
+        }
+        let defaults = crate::StepperProps::default();
+        let mut next = current.clone();
+        patch_or(&mut next.min, &update.min, defaults.min);
+        patch_or(&mut next.max, &update.max, defaults.max);
+        patch_or(&mut next.step, &update.step, defaults.step);
+        patch_or(&mut next.disabled, &update.disabled, defaults.disabled);
+        patch_or(
+            &mut next.value_change,
+            &update.value_change,
+            defaults.value_change,
+        );
+        if let Some(flags) = update.stepper.as_deref() {
+            patch_or(&mut next.wraps, &flags.wraps, defaults.wraps);
+            patch_or(&mut next.autorepeat, &flags.autorepeat, defaults.autorepeat);
+        }
+        if let Patch::Set(value) = update.default_value {
+            crate::slider::validate_number(value).map_err(|_| Reason::StepperRange { id })?;
+        }
+        next.validate(id)?;
+        if update.min != Patch::Keep || update.max != Patch::Keep {
+            let clamped = next.clamp(next.state.value());
+            next.state.set(clamped)?;
+        }
+        journal.push(Undo::Stepper {
+            id,
+            slot,
+            props: current.clone(),
+        });
+        self.node_mut(slot).kind = NodeKind::Element(Kind::Stepper(next));
+        Ok(())
+    }
+
     fn apply_leaf_props(
         &mut self,
         id: NodeId,
@@ -1895,7 +2010,15 @@ impl Tree {
         props: &mut crate::PropsPatch,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
-        if props
+        let numeric = match &self.node(slot).kind {
+            NodeKind::Element(Kind::Slider(_)) => Some(Reason::SliderMode { id }),
+            NodeKind::Element(Kind::Stepper(_)) => Some(Reason::StepperMode { id }),
+            _ => None,
+        };
+        let stepper = matches!(numeric, Some(Reason::StepperMode { .. }));
+        if stepper {
+            validate_stepper_patch_kind(id, props)?;
+        } else if props
             .slider
             .as_ref()
             .and_then(|numeric| numeric.stepper.as_ref())
@@ -1903,24 +2026,25 @@ impl Tree {
         {
             return Err(Reason::Kind { id });
         }
-        if matches!(self.node(slot).kind, NodeKind::Element(Kind::Slider(_)))
-            && let Some(input) = &mut props.input
-        {
-            match input.default_value {
-                Patch::Keep => {}
-                Patch::Reset => input.default_value = Patch::Keep,
-                Patch::Set(_) => return Err(Reason::Kind { id }),
+        if let Some(mode) = numeric {
+            // The TextInput half of the shared value fields: string sets are the wrong
+            // kind, a value reset is a mode change, a default reset is ignored.
+            if let Some(input) = &mut props.input {
+                match input.default_value {
+                    Patch::Keep => {}
+                    Patch::Reset => input.default_value = Patch::Keep,
+                    Patch::Set(_) => return Err(Reason::Kind { id }),
+                }
+                if input.value != Patch::Keep {
+                    return Err(mode);
+                }
             }
         }
-        if matches!(self.node(slot).kind, NodeKind::Element(Kind::Slider(_)))
-            && props
-                .input
-                .as_deref()
-                .is_some_and(|input| input.value != Patch::Keep)
-        {
-            return Err(Reason::SliderMode { id });
+        if stepper {
+            self.apply_stepper_props(id, slot, props, journal)?;
+        } else {
+            self.apply_slider_props(id, slot, props, journal)?;
         }
-        self.apply_slider_props(id, slot, props, journal)?;
         self.apply_input_props(id, slot, props, journal)?;
         self.apply_image_props(id, slot, props, journal)?;
         if props.animating != Patch::Keep {
@@ -1940,7 +2064,7 @@ impl Tree {
         }
         if matches!(
             self.node(slot).kind,
-            NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_))
+            NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_) | Kind::Stepper(_))
         ) && props.focusable == Patch::Reset
         {
             props.focusable = Patch::Set(true);
@@ -1962,30 +2086,8 @@ impl Tree {
         validate_searchbox_patch(id, &self.node(slot).kind, props.accessibility.as_deref())?;
         let old_metadata = metadata_len(&self.node(slot).kind);
         self.apply_leaf_props(id, slot, &mut props, journal)?;
-        let current = match &mut self.node_mut(slot).kind {
-            NodeKind::Element(Kind::View(current)) if props.selectable == Patch::Keep => current,
-            NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_leaf_only(&props) => {
-                &mut indicator.props
-            }
-            NodeKind::Element(Kind::Slider(slider)) if keeps_leaf_only(&props) => &mut slider.props,
-            NodeKind::Element(Kind::Image(image)) if keeps_leaf_only(&props) => &mut image.props,
-            NodeKind::Element(Kind::TextInput(input)) if keeps_leaf_only(&props) => {
-                &mut input.props
-            }
-            NodeKind::Element(Kind::Text(current)) if keeps_view_only(&props) => current,
-            NodeKind::Root
-            | NodeKind::Element(
-                Kind::View(_)
-                | Kind::Text(_)
-                | Kind::Raw(_)
-                | Kind::TextInput(_)
-                | Kind::Image(_)
-                | Kind::ActivityIndicator(_)
-                | Kind::Slider(_)
-                | Kind::Stepper(_),
-            ) => {
-                return Err(Reason::Kind { id });
-            }
+        let Some(current) = patch_target(&mut self.node_mut(slot).kind, &props) else {
+            return Err(Reason::Kind { id });
         };
         // Preserve reset history even when a later set restores the declaration.
         let retired_split = (current.split.is_some() && props.split == Patch::Reset).then_some(id);
@@ -2329,10 +2431,6 @@ impl Tree {
         mut kind: Kind,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
-        // ST-1 is wire-only: refuse creation until ST-2 supplies atomic native state.
-        if matches!(kind, Kind::Stepper(_)) {
-            return Err(Reason::Kind { id });
-        }
         if id.get() < FIRST_NODE_ID || self.high_water.is_some_and(|high_water| id <= high_water) {
             return Err(Reason::Id {
                 id,
@@ -2373,6 +2471,9 @@ impl Tree {
         };
         if let Kind::Slider(slider) = &mut kind {
             slider.initialize(id)?;
+        }
+        if let Kind::Stepper(stepper) = &mut kind {
+            stepper.initialize(id)?;
         }
         self.charge_declaration(&mut kind)?;
         let entries = kind_props_mut(&mut kind)
@@ -2892,7 +2993,7 @@ impl Tree {
                 self.destroy(id, journal)?;
             }
             Op::SetInputState(request) => self.set_input_state(request, journal)?,
-            Op::SetStepperValue(request) => return Err(Reason::Kind { id: request.id }),
+            Op::SetStepperValue(request) => self.request_stepper_value(&request, journal)?,
             Op::SetSliderValue(request) => self.request_slider_value(&request, journal)?,
         }
         Ok(())
@@ -2940,6 +3041,55 @@ impl Tree {
             reply: SliderReply::Ack,
         });
         self.node_mut(slot).kind = NodeKind::Element(Kind::Slider(next));
+        Ok(())
+    }
+
+    /// Applies one conditional controlled Stepper request in Slider's order (see
+    /// `docs/protocol.md`, "Stepper"): existence, kind, controlled mode, one request
+    /// per batch, not ahead, stale resync, clamp, exact echo, exhaustion, replace.
+    fn request_stepper_value(
+        &mut self,
+        request: &crate::StepperValueRequest,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let id = request.id;
+        let slot = self.slot(id)?;
+        let NodeKind::Element(Kind::Stepper(current)) = &self.node(slot).kind else {
+            return Err(Reason::Kind { id });
+        };
+        if current.value.is_none() {
+            return Err(Reason::StepperMode { id });
+        }
+        let current = current.clone();
+        if !self.requested.insert(id) || request.expected_revision > current.state.revision() {
+            return Err(Reason::StepperRevision { id });
+        }
+        if request.expected_revision < current.state.revision() {
+            journal.push(Undo::SliderReply {
+                slot,
+                reply: SliderReply::Resync,
+            });
+            return Ok(());
+        }
+        let mut next = current.clone();
+        let clamped = next.clamp(request.value);
+        if !next
+            .state
+            .set(clamped)
+            .map_err(|_| Reason::StepperRevision { id })?
+        {
+            return Ok(());
+        }
+        // Requests have their own journal entry: only range patches produce native events.
+        journal.push(Undo::StepperApplied {
+            slot,
+            props: current,
+        });
+        journal.push(Undo::SliderReply {
+            slot,
+            reply: SliderReply::Ack,
+        });
+        self.node_mut(slot).kind = NodeKind::Element(Kind::Stepper(next));
         Ok(())
     }
 
@@ -3153,6 +3303,7 @@ impl Tree {
                         | Kind::TextInput(_)
                         | Kind::Image(_)
                         | Kind::Slider(_)
+                        | Kind::Stepper(_)
                         | Kind::ActivityIndicator(_)
                 )
             ) | (
@@ -3408,6 +3559,13 @@ impl Tree {
         }
     }
 
+    fn restore_rows(&mut self, id: NodeId, previous: Option<crate::ListRowsState>) {
+        self.rows.remove(&id);
+        if let Some(previous) = previous {
+            self.rows.insert(id, previous);
+        }
+    }
+
     fn rollback_created(&mut self, slot: Slot, reused: bool) {
         let node = self.slots.take(slot);
         self.ids.remove(&node.id);
@@ -3432,15 +3590,8 @@ impl Tree {
                     self.declarations.replace_window(root, previous);
                 }
                 Undo::Selection { id, previous, .. } => self.restore_selection(id, previous),
-                Undo::Rows { id, previous, .. } => {
-                    self.rows.remove(&id);
-                    if let Some(previous) = previous {
-                        self.rows.insert(id, previous);
-                    }
-                }
-                Undo::Created { slot, reused } => {
-                    self.rollback_created(slot, reused);
-                }
+                Undo::Rows { id, previous, .. } => self.restore_rows(id, previous),
+                Undo::Created { slot, reused } => self.rollback_created(slot, reused),
                 Undo::Text { slot, text } => {
                     let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind
                     else {
@@ -3450,6 +3601,9 @@ impl Tree {
                 }
                 Undo::Slider { slot, props, .. } | Undo::SliderApplied { slot, props } => {
                     self.node_mut(slot).kind = NodeKind::Element(Kind::Slider(props));
+                }
+                Undo::Stepper { slot, props, .. } | Undo::StepperApplied { slot, props } => {
+                    self.node_mut(slot).kind = NodeKind::Element(Kind::Stepper(props));
                 }
                 Undo::Indicator { slot, animating } => {
                     let NodeKind::Element(Kind::ActivityIndicator(current)) =
@@ -3866,11 +4020,82 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     Ok(())
 }
 
-fn slider_props_differ(kind: &NodeKind, props: &crate::SliderProps) -> bool {
-    let NodeKind::Element(Kind::Slider(current)) = kind else {
-        unreachable!("slider journal changed kind");
+/// Whether a Slider or Stepper declaration or live state differs from its journal entry.
+fn numeric_props_differ(kind: &NodeKind, undo: &Undo) -> bool {
+    match (kind, undo) {
+        (NodeKind::Element(Kind::Slider(current)), Undo::Slider { props, .. }) => props != current,
+        (NodeKind::Element(Kind::Stepper(current)), Undo::Stepper { props, .. }) => {
+            props != current
+        }
+        _ => unreachable!("numeric journal changed kind"),
+    }
+}
+
+/// The common props a patch may edit on this node, or `None` when the patch
+/// touches a field the kind does not have (`kind`).
+fn patch_target<'kind>(
+    kind: &'kind mut NodeKind,
+    props: &crate::PropsPatch,
+) -> Option<&'kind mut Props> {
+    match kind {
+        NodeKind::Element(Kind::View(current)) if props.selectable == Patch::Keep => Some(current),
+        NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_leaf_only(props) => {
+            Some(&mut indicator.props)
+        }
+        NodeKind::Element(Kind::Slider(slider)) if keeps_leaf_only(props) => {
+            Some(&mut slider.props)
+        }
+        NodeKind::Element(Kind::Stepper(stepper))
+            if keeps_leaf_only(props) && props.press == Patch::Keep =>
+        {
+            Some(&mut stepper.props)
+        }
+        NodeKind::Element(Kind::Image(image)) if keeps_leaf_only(props) => Some(&mut image.props),
+        NodeKind::Element(Kind::TextInput(input)) if keeps_leaf_only(props) => {
+            Some(&mut input.props)
+        }
+        NodeKind::Element(Kind::Text(current)) if keeps_view_only(props) => Some(current),
+        NodeKind::Root
+        | NodeKind::Element(
+            Kind::View(_)
+            | Kind::Text(_)
+            | Kind::Raw(_)
+            | Kind::TextInput(_)
+            | Kind::Image(_)
+            | Kind::ActivityIndicator(_)
+            | Kind::Slider(_)
+            | Kind::Stepper(_),
+        ) => None,
+    }
+}
+
+/// Keep, reset to `default` or replace one declaration field.
+fn patch_or<Value: Copy>(target: &mut Value, update: &Patch<Value>, default: Value) {
+    match *update {
+        Patch::Keep => {}
+        Patch::Reset => *target = default,
+        Patch::Set(value) => *target = value,
+    }
+}
+
+/// Stepper's target-specific patch restrictions, checked before any field applies:
+/// a non-keep `press` or Slider-only field is the wrong kind, and a step patch must
+/// stay strictly positive (the shared envelope admits Slider's zero step).
+fn validate_stepper_patch_kind(id: NodeId, props: &crate::PropsPatch) -> Result<(), Reason> {
+    if props.press != Patch::Keep {
+        return Err(Reason::Kind { id });
+    }
+    let Some(numeric) = props.slider.as_deref() else {
+        return Ok(());
     };
-    props != current.as_ref()
+    if numeric.slide != Patch::Keep
+        || numeric.track_color != Patch::Keep
+        || numeric.fill_color != Patch::Keep
+        || numeric.thumb_color != Patch::Keep
+    {
+        return Err(Reason::Kind { id });
+    }
+    Ok(())
 }
 
 fn is_split(kind: &NodeKind) -> bool {
@@ -3880,7 +4105,9 @@ fn is_split(kind: &NodeKind) -> bool {
 // Leaf state owners and windowed Views are disjoint; each owns one latest channel.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Element(Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_)) => true,
+        NodeKind::Element(
+            Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_) | Kind::Stepper(_),
+        ) => true,
         NodeKind::Element(Kind::View(props)) => {
             props.split.is_some()
                 || props
@@ -5076,5 +5303,132 @@ mod outline_validation_tests {
         // Rollback's inverse links must not leave touched scratch for the next batch.
         assert!(apply(&mut tree, Vec::new()).is_ok());
         assert_eq!(visits(), 0);
+    }
+}
+
+#[cfg(test)]
+mod stepper_tests {
+    use super::*;
+
+    fn batch(ops: Vec<Op>) -> Batch {
+        Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        }
+    }
+
+    fn request(id: NodeId, expected_revision: u64, value: f64) -> Result<Op, crate::ValueError> {
+        Ok(Op::SetStepperValue(Box::new(
+            crate::StepperValueRequest::new(id, expected_revision, value)?,
+        )))
+    }
+
+    fn controlled(value: f64) -> Kind {
+        Kind::Stepper(Box::new(crate::StepperProps {
+            value: Some(value),
+            value_change: true,
+            ..crate::StepperProps::default()
+        }))
+    }
+
+    #[test]
+    fn exhausted_stepper_revision_refuses_every_change_atomically()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = NodeId::new(FIRST_NODE_ID)?;
+        let mut tree = Tree::new();
+        tree.apply(batch(vec![Op::Create {
+            id,
+            kind: controlled(5.0),
+        }]))?;
+        let slot = tree.slot(id)?;
+        let NodeKind::Element(Kind::Stepper(stepper)) = &mut tree.node_mut(slot).kind else {
+            unreachable!("test created a stepper");
+        };
+        stepper.state.set_revision_for_test(crate::MAX_ID);
+        let before = tree.clone();
+        assert_eq!(
+            tree.apply(batch(vec![request(id, crate::MAX_ID, 6.0)?])),
+            Err(ApplyError::Op {
+                op: 0,
+                reason: Reason::StepperRevision { id }
+            })
+        );
+        assert_eq!(tree, before);
+        assert_eq!(
+            tree.adjust_stepper(id, crate::StepperDirection::Increment),
+            Err(crate::StepperAdjustError::Revision { id })
+        );
+        assert_eq!(tree, before);
+        let clamp = Op::Patch {
+            id,
+            props: crate::PropsPatch {
+                slider: Some(Box::new(crate::SliderPatch {
+                    max: Patch::Set(4.0),
+                    ..crate::SliderPatch::default()
+                })),
+                ..crate::PropsPatch::default()
+            },
+        };
+        assert_eq!(
+            tree.apply(batch(vec![clamp])),
+            Err(ApplyError::Op {
+                op: 0,
+                reason: Reason::Revision
+            })
+        );
+        assert_eq!(tree, before);
+        // An exact echo needs no revision, so it still succeeds and replies nothing.
+        let changes = tree.apply(batch(vec![request(id, crate::MAX_ID, 5.0)?]))?;
+        assert!(changes.live.is_empty());
+        assert!(changes.slider_events.is_empty());
+        assert_eq!(
+            tree.stepper_state(id)
+                .map(|state| (state.value(), state.revision())),
+            Some((5.0, crate::MAX_ID))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adjust_and_request_touch_a_fixed_number_of_slots_among_siblings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut measured = Vec::new();
+        for count in [2_000_u64, 20_000] {
+            let mut tree = Tree::new();
+            let root = NodeId::new(0)?;
+            tree.add_root(root)?;
+            let mut ops = Vec::new();
+            for offset in 0..count {
+                let child = NodeId::new(FIRST_NODE_ID + offset)?;
+                ops.push(Op::Create {
+                    id: child,
+                    kind: controlled(1.0),
+                });
+                ops.push(Op::Append {
+                    parent: root,
+                    child,
+                });
+            }
+            tree.apply(batch(ops))?;
+            // A middle sibling: neither end of the child list is a shortcut.
+            let target = NodeId::new(FIRST_NODE_ID + count / 2)?;
+            STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+            let adjusted = tree.adjust_stepper(target, crate::StepperDirection::Increment)?;
+            let adjust_accesses = STORAGE_ACCESSES.with(std::cell::Cell::get);
+            assert!(adjusted.changed());
+            STORAGE_ACCESSES.with(|accesses| accesses.set(0));
+            let changes = tree.apply(batch(vec![request(target, 1, 7.0)?]))?;
+            let request_accesses = STORAGE_ACCESSES.with(std::cell::Cell::get);
+            assert_eq!(changes.slider_events.len(), 1);
+            measured.push((adjust_accesses, request_accesses));
+        }
+        assert_eq!(measured.first(), measured.last(), "{measured:?}");
+        assert!(
+            measured
+                .iter()
+                .all(|(adjust, request)| *adjust == 1 && *request <= 4),
+            "{measured:?}"
+        );
+        Ok(())
     }
 }

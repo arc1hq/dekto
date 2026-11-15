@@ -68,7 +68,9 @@ pub use protocol::*;
 pub use style::*;
 
 pub use slider::{SliderPatch, SliderProps, SliderState, ValueChange};
-pub use stepper::{StepperPatch, StepperProps};
+pub use stepper::{
+    StepperAdjust, StepperAdjustError, StepperDirection, StepperPatch, StepperProps, StepperState,
+};
 
 pub use tree::*;
 

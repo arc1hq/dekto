@@ -1,4 +1,125 @@
-use crate::{Patch, Props};
+use crate::{NodeId, Patch, Props, Reason};
+
+/// Direction of one native Stepper adjustment, owned by core so no renderer type
+/// crosses into the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepperDirection {
+    /// Add `step`; past `max` the value becomes `min` when wrapping, else `max`.
+    Increment,
+    /// Subtract `step`; past `min` the value becomes `max` when wrapping, else `min`.
+    Decrement,
+}
+
+/// Outcome of one accepted native adjustment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepperAdjust {
+    changed: bool,
+    repeatable: bool,
+}
+
+impl StepperAdjust {
+    /// Whether the live value (and its revision) changed.
+    #[must_use]
+    pub const fn changed(self) -> bool {
+        self.changed
+    }
+
+    /// Whether another adjustment in the same direction would change the value now.
+    /// False at a non-wrapping endpoint, for equal bounds and when the step no longer
+    /// moves the f64 value; a held arrow stops repeating then. Revision exhaustion is
+    /// not predicted here: the next adjustment reports it as an error.
+    #[must_use]
+    pub const fn repeatable(self) -> bool {
+        self.repeatable
+    }
+}
+
+/// Why a native Stepper adjustment was refused. Every refusal leaves the tree unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum StepperAdjustError {
+    /// No retained node has this identity.
+    #[error("missing stepper {id:?}")]
+    Missing {
+        /// Requested identity.
+        id: NodeId,
+    },
+    /// The node is not a Stepper.
+    #[error("{id:?} is not a stepper")]
+    Kind {
+        /// Requested identity.
+        id: NodeId,
+    },
+    /// The Stepper is disabled; native input never changes it.
+    #[error("stepper {id:?} is disabled")]
+    Disabled {
+        /// Requested identity.
+        id: NodeId,
+    },
+    /// The value revision reached 2^53−1; the value is kept.
+    #[error("stepper {id:?} value revision exhausted")]
+    Revision {
+        /// Requested identity.
+        id: NodeId,
+    },
+}
+
+/// Core-owned live value and monotonic value revision, independent of the tree revision.
+/// The value always lies within the declared range and is never negative zero.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StepperState {
+    value: f64,
+    revision: u64,
+}
+
+impl StepperState {
+    /// Current live value.
+    #[must_use]
+    pub const fn value(&self) -> f64 {
+        self.value
+    }
+
+    /// Revision in 0..=2^53−1.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_revision_for_test(&mut self, revision: u64) {
+        self.revision = revision;
+    }
+
+    fn initial(props: &StepperProps) -> Self {
+        Self {
+            value: positive_zero(
+                props.clamp(props.value.or(props.default_value).unwrap_or(props.min)),
+            ),
+            revision: 0,
+        }
+    }
+
+    /// Stores `value` (normalising negative zero) and advances the revision once if
+    /// it differs; an exhausted revision refuses a change and keeps the state.
+    // Value identity is exact: an epsilon would hide legitimate tiny steps.
+    #[allow(clippy::float_cmp)]
+    pub(crate) fn set(&mut self, value: f64) -> Result<bool, Reason> {
+        let value = positive_zero(value);
+        if self.value == value {
+            return Ok(false);
+        }
+        if self.revision == crate::MAX_ID {
+            return Err(Reason::Revision);
+        }
+        self.value = value;
+        self.revision += 1;
+        Ok(true)
+    }
+}
+
+/// `-0.0 + 0.0` is `+0.0` and every other value is unchanged.
+fn positive_zero(value: f64) -> f64 {
+    value + 0.0
+}
 
 /// Native leaf declaration with fixed controlled/uncontrolled mode; live state is excluded from the wire.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +151,8 @@ pub struct StepperProps {
     pub disabled: bool,
     /// Retained `value_change` declaration.
     pub value_change: bool,
+    /// Native state; Tree resets this at creation and owns all subsequent mutations.
+    pub state: StepperState,
 }
 
 impl Default for StepperProps {
@@ -48,7 +171,102 @@ impl Default for StepperProps {
             autorepeat: true,
             disabled: false,
             value_change: false,
+            state: StepperState::default(),
         }
+    }
+}
+
+impl StepperProps {
+    /// Programmatic clamp into the declared range; it never wraps. Requires a
+    /// validated declaration (`min <= max`, both finite).
+    #[must_use]
+    pub(crate) fn clamp(&self, value: f64) -> f64 {
+        debug_assert!(self.min <= self.max);
+        // `max`/`min` rather than `f64::clamp`, which panics on reversed bounds.
+        value.max(self.min).min(self.max)
+    }
+
+    /// The value one native adjustment from `value` produces, with `NSStepper`'s rule:
+    /// `value ± step` exactly (no grid snapping), and past an endpoint the opposite
+    /// endpoint when wrapping, else the crossed endpoint. Equal bounds never move.
+    /// Bounded operands keep every intermediate sum finite.
+    #[must_use]
+    pub(crate) fn adjusted(&self, value: f64, direction: StepperDirection) -> f64 {
+        if self.min >= self.max {
+            return self.min;
+        }
+        match direction {
+            StepperDirection::Increment => {
+                let next = value + self.step;
+                if next > self.max {
+                    if self.wraps { self.min } else { self.max }
+                } else {
+                    next
+                }
+            }
+            StepperDirection::Decrement => {
+                let next = value - self.step;
+                if next < self.min {
+                    if self.wraps { self.max } else { self.min }
+                } else {
+                    next
+                }
+            }
+        }
+    }
+
+    /// Applies one native adjustment to the live state.
+    // Exact identity decides whether a further adjustment would make progress.
+    #[allow(clippy::float_cmp)]
+    pub(crate) fn adjust(
+        &mut self,
+        id: NodeId,
+        direction: StepperDirection,
+    ) -> Result<StepperAdjust, StepperAdjustError> {
+        if self.disabled {
+            return Err(StepperAdjustError::Disabled { id });
+        }
+        let changed = self
+            .state
+            .set(self.adjusted(self.state.value, direction))
+            .map_err(|_| StepperAdjustError::Revision { id })?;
+        let value = self.state.value;
+        let repeatable = positive_zero(self.adjusted(value, direction)) != value;
+        Ok(StepperAdjust {
+            changed,
+            repeatable,
+        })
+    }
+
+    pub(crate) fn initialize(&mut self, id: NodeId) -> Result<(), Reason> {
+        self.validate(id)?;
+        self.state = StepperState::initial(self);
+        Ok(())
+    }
+
+    /// Checks a complete prospective declaration: numbers and range
+    /// (`stepper_range`), then fixed mode (`stepper_mode`), then forbidden common
+    /// fields (`kind`).
+    pub(crate) fn validate(&self, id: NodeId) -> Result<(), Reason> {
+        if [self.min, self.max, self.step]
+            .into_iter()
+            .chain(self.default_value)
+            .chain(self.value)
+            .any(|value| crate::slider::validate_number(value).is_err())
+            // Rejects negative zero too: `-0.0 <= 0.0`.
+            || self.step <= 0.0
+            || self.max < self.min
+        {
+            return Err(Reason::StepperRange { id });
+        }
+        if self.value.is_some() && self.default_value.is_some() {
+            return Err(Reason::StepperMode { id });
+        }
+        if self.props.press || self.props.scroll != crate::Scroll::None || self.props.list.is_some()
+        {
+            return Err(Reason::Kind { id });
+        }
+        Ok(())
     }
 }
 
@@ -181,6 +399,7 @@ mod wire {
                 autorepeat: wire.autorepeat,
                 disabled: wire.disabled,
                 value_change: wire.value_change,
+                state: super::StepperState::default(),
             }
         }
     }
