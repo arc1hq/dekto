@@ -129,3 +129,4 @@ export { StyleSheet } from "./style.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";
 
 export { SearchField, type SearchFieldProps } from "./search-field.js";
+export { OutlineList, type OutlineListProps } from "./outline-list.js";

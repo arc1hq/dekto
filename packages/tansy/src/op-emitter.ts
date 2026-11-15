@@ -9,6 +9,7 @@ import {
   type Layer,
   type Multiline,
   type Op,
+  type OutlineRow,
   PROTOCOL_VERSION,
   type Props,
   type PropsPatch,
@@ -264,6 +265,24 @@ function validateSplit(type: string, props: HostProps): void {
       props.splitPaneHandle !== undefined)
   )
     throw new TypeError(`${type} cannot be a split view or pane`);
+}
+
+/** Only a View can be an outline row; core checks its list parent at batch end. */
+function validateOutlineRow(type: string, props: HostProps): void {
+  if (type !== "View" && props.outlineRow !== undefined)
+    throw new TypeError(`${type} cannot be an outline row`);
+}
+
+function sameOutlineRow(
+  left: OutlineRow | undefined,
+  right: OutlineRow | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return (
+    left.level === right.level &&
+    left.expandable === right.expandable &&
+    left.expanded === right.expanded
+  );
 }
 
 /** Absent fields mean their native defaults, so canonical and full forms compare equal. */
@@ -613,6 +632,9 @@ export function createEmitter(
         validateSplit(current.type, current.props);
         if (current.props.split) props.split = current.props.split;
         if (current.props.splitPane) props.split_pane = current.props.splitPane;
+        validateOutlineRow(current.type, current.props);
+        if (current.props.outlineRow)
+          props.outline_row = current.props.outlineRow;
         const layer = current.type === "View" ? current.props.layer : undefined;
         if (layer) {
           if (anchorToken(layer))
@@ -827,6 +849,11 @@ export function createEmitter(
     if (instance.type === "ActivityIndicator") validateIndicator(props);
     validateContextMenu(instance.type, props);
     validateSplit(instance.type, props);
+    validateOutlineRow(instance.type, props);
+    const outlineRowChanged = !sameOutlineRow(
+      props.outlineRow,
+      instance.props.outlineRow,
+    );
     const splitChanged = !sameSplit(props.split, instance.props.split);
     const splitPaneChanged = !sameSplitPane(
       props.splitPane,
@@ -935,6 +962,7 @@ export function createEmitter(
       list?.overscan !== previousList?.overscan ||
       list?.windowed !== previousList?.windowed ||
       list?.reorder !== previousList?.reorder ||
+      list?.outline !== previousList?.outline ||
       !sameSelectionConfig(list?.selection, previousList?.selection) ||
       !sameRowMetadata(list?.row_metadata, previousList?.row_metadata);
     // Native drops a non-windowed list's row space with its selection.
@@ -1118,6 +1146,7 @@ export function createEmitter(
         focusGroupChanged ||
         splitChanged ||
         splitPaneChanged ||
+        outlineRowChanged ||
         layerChanged ||
         accessibilityChanged ||
         Object.keys(inputPatch).length > 0)
@@ -1162,6 +1191,10 @@ export function createEmitter(
         patch.split = props.split ? { set: props.split } : "reset";
       if (splitPaneChanged)
         patch.split_pane = props.splitPane ? { set: props.splitPane } : "reset";
+      if (outlineRowChanged)
+        patch.outline_row = props.outlineRow
+          ? { set: props.outlineRow }
+          : "reset";
       if (entry) entry.patched = patch;
       else if (layerChanged && props.layer)
         patch.layer = { set: wireLayer(props.layer) };

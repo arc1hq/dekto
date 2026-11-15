@@ -23,6 +23,7 @@ import {
 } from "./list-diff.js";
 import {
   type DesiredSelection,
+  inRanges,
   type KeyIndex,
   type ListSelection,
   RangeSelection,
@@ -31,6 +32,7 @@ import {
   sameSelection,
 } from "./list-selection.js";
 import type {
+  Disclosure,
   ListConfig,
   ListRowMetadata,
   ListRun,
@@ -152,7 +154,32 @@ type IndexedListProps<T> = Omit<
     arrayKeyExtractor?: (item: T, index: number) => string;
     /** The selection key of an item row; defaults to the source's row key. */
     selectionKeyAt?: (source: RowSource<T>, index: number) => string;
+    /** Declares `list.outline`; OutlineList only. */
+    outline?: true;
+    /** Internal declarations of each mounted wrapper; OutlineList only. */
+    getRowProps?: (item: T, index: number) => Pick<HostProps, "outlineRow">;
+    /** Called for a native `disclosure` naming the committed row space, only. */
+    onDisclosure?: (event: Disclosure) => void;
+    /** A selection one native intent asks for; requested in the commit that carries it. */
+    selectionIntent?: SelectionIntent | undefined;
   };
+
+/**
+ * A row that one native disclosure intent selects, anchors and focuses. Without
+ * `whenCursorRemoved` each render carrying it requests it, so the caller passes it
+ * in exactly one committed render; with it, it applies only in the render whose
+ * own splices removed the cursor. The reply that acknowledges the request reaches
+ * `onSelectionChange`: the change answers user input, not an application request.
+ */
+export interface SelectionIntent {
+  /** An item row in the row space of the render that carries this intent. */
+  row: number;
+  /**
+   * Only when this render's splices removed the observed cursor; surviving
+   * selected rows then stay selected in multiple mode.
+   */
+  whenCursorRemoved: boolean;
+}
 
 function measurement(value: number, name: string, positive: boolean): void {
   if (
@@ -262,6 +289,7 @@ export function renderIndexedList<T>(
     rows: plain?.rows,
     selection: plain?.selection,
     scrollMailbox: mailbox,
+    onListDisclosure: plain?.disclosure,
   });
 }
 
@@ -272,6 +300,30 @@ interface ListDeclaration {
   onListRange?: HostProps["onListRange"];
   scrollMailbox?: ListScrollMailbox | undefined;
   selection?: SelectionBinding | undefined;
+  onListDisclosure?: HostProps["onListDisclosure"] | undefined;
+}
+
+/**
+ * Forwards a native disclosure intent only when it names the committed row space:
+ * an intent computed before a structural commit is stale and must not be
+ * reinterpreted against the rows now at its index.
+ */
+function disclosureReceiver(
+  committed: {
+    current: { source: { count: number }; revision: number } | null;
+  },
+  receive: ((event: Disclosure) => void) | undefined,
+): HostProps["onListDisclosure"] | undefined {
+  if (receive === undefined) return undefined;
+  return (event) => {
+    const current = committed.current;
+    if (
+      current !== null &&
+      event.rows_revision === current.revision &&
+      event.index < current.source.count
+    )
+      receive(event);
+  };
 }
 
 /**
@@ -299,6 +351,7 @@ function rowSplices<T>(
 interface PlainRowSpace {
   rows: ListRows | undefined;
   selection: SelectionBinding | undefined;
+  disclosure: HostProps["onListDisclosure"] | undefined;
 }
 
 /**
@@ -332,6 +385,9 @@ function usePlainRowSpace<T>(props: IndexedListProps<T>): PlainRowSpace {
         }
       : undefined,
     selection,
+    disclosure: active
+      ? disclosureReceiver(committed, props.onDisclosure)
+      : undefined,
   };
 }
 
@@ -344,6 +400,7 @@ function renderList<T>(
     onListRange,
     scrollMailbox,
     selection,
+    onListDisclosure,
   } = declaration;
   const list: ListConfig = {
     axis: props.horizontal ? "horizontal" : "vertical",
@@ -354,6 +411,7 @@ function renderList<T>(
   if (props.onReorder) list.reorder = true;
   if (props.rowMetadata?.length) list.row_metadata = props.rowMetadata;
   if (props.overscan !== undefined) list.overscan = props.overscan;
+  if (props.outline) list.outline = true;
   const keys =
     process.env.NODE_ENV !== "production" ? new Set<string>() : undefined;
   if (declaration.windowed) list.windowed = true;
@@ -380,6 +438,7 @@ function renderList<T>(
           : {}),
         ...(props.onRowAction ? { rowIndex: index } : {}),
         ...props.getItemAccessibility?.(item, index),
+        ...props.getRowProps?.(item, index),
         key,
       },
       props.renderItem({
@@ -426,6 +485,7 @@ function renderList<T>(
       hidden: props.hidden,
       ...(rowsState ? { rows: rowsState } : {}),
       ...(onListRange ? { onListRange } : {}),
+      ...(onListDisclosure ? { onListDisclosure } : {}),
       ...(selection
         ? {
             focusable: true,
@@ -464,6 +524,8 @@ interface CommittedSelection {
   space: RowSpace;
   /** Selection revision of the last request sent this epoch, or null. */
   requested: number | null;
+  /** Selection revision of the last request a native intent asked for, or null. */
+  intended: number | null;
 }
 
 /** Moves a mirror into a later row space as native remaps it; revision unchanged. */
@@ -591,6 +653,51 @@ function useListSelection<T>(
         ...(desired.cursor === null ? {} : { cursor: desired.cursor }),
       };
   }
+  // A native intent replaces this commit's controlled request: it answers newer
+  // user input, and the reply reaches onSelectionChange so a controlled owner can
+  // accept it (or reassert its value after the reply).
+  const intent = fresh ? undefined : props.selectionIntent;
+  let intended = false;
+  if (mode !== undefined && base !== undefined && intent !== undefined) {
+    const removed =
+      observed !== null &&
+      observed.value.cursorRow !== null &&
+      base.value.cursorRow === null;
+    if (!intent.whenCursorRemoved || removed) {
+      const row = intent.row;
+      const survivors = base.value.ranges;
+      const ranges =
+        mode === "multiple" && intent.whenCursorRemoved
+          ? inRanges(survivors, row)
+            ? survivors
+            : space.cover(
+                [...survivors, { start: row, count: 1 }].sort(
+                  (left, right) => left.start - right.start,
+                ),
+              )
+          : [{ start: row, count: 1 }];
+      const desired = { ranges, anchor: row, cursor: row };
+      if (
+        !sameSelection(
+          desired,
+          {
+            ranges: space.cover(survivors),
+            anchor: base.value.anchorRow,
+            cursor: base.value.cursorRow,
+          },
+          false,
+        )
+      ) {
+        intended = true;
+        request = {
+          expected_revision: base.revision,
+          ranges,
+          anchor: row,
+          cursor: row,
+        };
+      }
+    }
+  }
   useInsertionEffect(() => {
     if (mode === undefined || base === undefined) {
       committed.current = null;
@@ -606,6 +713,11 @@ function useListSelection<T>(
         : fresh
           ? null
           : (previous?.requested ?? null),
+      intended: intended
+        ? base.revision
+        : request || fresh
+          ? null
+          : (previous?.intended ?? null),
     };
     // A snapshot received after this render was computed is newer than `base`.
     const latest = mirror.current;
@@ -662,8 +774,11 @@ function useListSelection<T>(
           false,
         );
       mirror.current = { value: next, revision: event.revision };
+      // The reply to an intent's request is the native answer to user input.
+      const answersIntent = state.intended === latest.revision;
       try {
-        if (advanced && !event.sync) props.onSelectionChange?.(next);
+        if (advanced && (!event.sync || answersIntent))
+          props.onSelectionChange?.(next);
       } finally {
         // A controlled list re-renders to reassert `selection` even when the
         // application rejected the change; it joins the handler's own commit.
@@ -843,6 +958,7 @@ function WindowedList<T>(
     },
     selection,
     scrollMailbox: props.scrollMailbox,
+    onListDisclosure: disclosureReceiver(committed, props.onDisclosure),
     onListRange: (request) => {
       const current = committed.current;
       if (current === null) return;

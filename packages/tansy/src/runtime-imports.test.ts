@@ -110,3 +110,9 @@ test("SearchField reaches only React and the reconciler at runtime", () => {
     runtimeDependencies(new URL("./search-field.ts", import.meta.url)),
   ).toEqual(new Set(["react", "react-reconciler"]));
 });
+
+test("OutlineList reaches only React at runtime", () => {
+  expect(
+    runtimeDependencies(new URL("./outline-list.ts", import.meta.url)),
+  ).toEqual(new Set(["react"]));
+});

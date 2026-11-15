@@ -108,6 +108,10 @@ export interface HostProps
   listSelectionRequest?: ListSelectionRequest;
   /** Set by a List with onRowAction, after the renderer validated the row. */
   onListRowAction?: (index: number) => void;
+  /** Set by OutlineList on its list View: receives every native `disclosure`. */
+  onListDisclosure?: (event: import("./protocol.js").Disclosure) => void;
+  /** Set by OutlineList on each row wrapper View: the `outline_row` declaration. */
+  outlineRow?: import("./protocol.js").OutlineRow;
   /** Called only after the renderer validates the committed wrapper identity. */
   onReorder?: (event: {
     from: number;

@@ -29,7 +29,8 @@ export interface OutlineRow<T> extends OutlineEntry<T> {
   readonly expanded: boolean;
 }
 
-const MAX_ITEMS = 2 ** 24;
+// A literal, not `2 ** 24`: bundlers keep exponentiation, which defeats tree-shaking.
+const MAX_ITEMS = 16_777_216;
 const MAX_DEPTH = 4096;
 const indexes = new WeakMap<object, OutlineIndex<unknown>>();
 
@@ -183,7 +184,7 @@ interface Bits {
   readonly zero: Bits | null;
   readonly one: Bits | null;
 }
-const PRESENT: Bits = Object.freeze({ zero: null, one: null });
+const PRESENT: Bits = /* @__PURE__ */ Object.freeze({ zero: null, one: null });
 function hasBit(
   root: Bits | null,
   position: number,

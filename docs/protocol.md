@@ -2478,3 +2478,34 @@ belong to the single atomic batch for their React commit. Stale intents, duplica
 explicit expansion and leaf/root no-ops emit no batch or manufactured revision.
 Callback-only changes emit nothing. VoiceOver expanded/level mapping needs an
 AccessKit macOS adapter patch, outside this stage and pending a user decision.
+
+### 5.4 `OutlineList` (JS)
+
+`OutlineList` is the package component for this wire. It takes immutable nested
+`items` (`{key, value, children?}`, keys globally unique and stable), `renderItem`
+(`{item, key, level, expandable, expanded, selected}`), a fixed `itemExtent`, a
+required `accessibilityLabel`, List's selection props keyed by item key (single by
+default) and `onRowAction({item, key})`. It is windowed by default; `windowed` is
+fixed at mount. Expansion is uncontrolled (`defaultExpandedKeys`, read at mount)
+or controlled (`expandedKeys` with `onExpandedKeysChange(keys, {key, expanded,
+recursive})`); passing both is a TypeError and the mode is fixed at mount. Unknown
+or leaf keys are a TypeError, except that uncontrolled expansion forgets items
+later deleted or left without children.
+
+The component consumes `disclosure` itself and applies it to the committed rows:
+an intent whose `rows_revision` or index does not match is dropped before any item
+is read. Right expands a collapsed branch and selects the first child of an
+expanded one; Left collapses an expanded branch and otherwise selects the parent;
+leaf Right, root Left and repeated explicit states change nothing and emit no
+batch. Recursive commands expand or clear the whole subtree (recursive Left never
+navigates) with one callback and one commit. A controlled list calls the callback
+and changes only when the owner passes keys back; a refusal emits nothing. Passing
+back the given set keeps a toggle on the recorded splice path, O(log rows + changed
+rows); any other set or new `items` array rebuilds in O(items). A collapse that
+removes the native cursor selects the collapsed item in the same batch (multiple
+mode keeps surviving selected rows). Selection moves an intent makes are reported
+through `onSelectionChange` when native acknowledges them.
+
+There is no type-select: native has no list type-select yet, and searching in JS
+would wait on JS and see only mounted rows. There are no lazy children, no
+reorder, no sticky rows and no estimated row heights in this version.

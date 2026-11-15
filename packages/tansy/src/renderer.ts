@@ -587,6 +587,20 @@ function session(host: Host) {
             handler = () => callback(event.index);
           break;
         }
+        case "disclosure": {
+          const callback = props.onListDisclosure;
+          if (instance.type !== "View" || !callback) break;
+          // Only the intent fields: node, kind and priority are routing.
+          const intent = {
+            rows_revision: event.rows_revision,
+            index: event.index,
+            action: event.action,
+            recursive: event.recursive,
+            input: event.input,
+          };
+          handler = () => callback(intent);
+          break;
+        }
         case "drop_files": {
           const callback = props.onFileDrop;
           if (instance.type === "View" && callback)

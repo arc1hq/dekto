@@ -387,19 +387,45 @@ test("wide expansion visits only exposed rows and keeps unrelated structure shar
   expect(source.identityAt(9999)).toBe(hidden.identityAt(9999));
 });
 
-test("the private outline source is absent from the package bundle", async () => {
-  const result = await build({
-    entryPoints: ["packages/tansy/src/index.ts"],
-    bundle: true,
-    write: false,
-    metafile: true,
-    platform: "neutral",
-    external: ["react", "react-reconciler"],
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  expect(Object.keys(result.metafile?.inputs ?? {})).not.toContain(
-    "packages/tansy/src/outline-source.ts",
+test("outline modules reach an app bundle only when it uses OutlineList", async () => {
+  // The minified app and the bytes each input contributes; tree-shaken inputs add 0.
+  const bundleOf = async (app: string) => {
+    const result = await build({
+      stdin: { contents: app, resolveDir: "packages/tansy/src" },
+      bundle: true,
+      write: false,
+      minify: true,
+      metafile: true,
+      platform: "neutral",
+      external: ["react", "react-reconciler"],
+      define: { "process.env.NODE_ENV": '"production"' },
+    });
+    const output = Object.values(result.metafile?.outputs ?? {})[0];
+    return {
+      text: result.outputFiles[0]?.text ?? "",
+      bytes: (file: string) =>
+        output?.inputs[`packages/tansy/src/${file}`]?.bytesInOutput ?? 0,
+    };
+  };
+  const viewOnly = await bundleOf(
+    `import {createElement} from 'react'; import {createRoot, View} from './index.ts';
+     createRoot(0).render(createElement(View));`,
   );
+  const outline = await bundleOf(
+    `import {createElement} from 'react'; import {createRoot, OutlineList} from './index.ts';
+     createRoot(0).render(createElement(OutlineList, {items: [], itemExtent: 20,
+       accessibilityLabel: 'Files', renderItem: () => null}));`,
+  );
+  expect(viewOnly.bytes("outline-source.ts")).toBe(0);
+  expect(outline.bytes("outline-source.ts")).toBeGreaterThan(0);
+  // outline-list.ts keeps only its external react import, as every component does.
+  for (const code of [
+    "OutlineList requires accessibilityLabel",
+    "Outline items must be an array",
+  ]) {
+    expect(viewOnly.text).not.toContain(code);
+    expect(outline.text).toContain(code);
+  }
 });
 
 test("edits preserve AVL balance and physically share untouched branches", () => {
