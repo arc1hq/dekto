@@ -619,6 +619,7 @@ impl Renderer {
     /// nothing hovered or pressed; otherwise two set lookups per changed node, plus
     /// O(depth) while a press is held or when a chain is affected.
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.commit_window_drag(tree);
         self.commit_selection_styles(tree, changes);
         self.commit_text_selection(tree, changes);
         self.commit_slider_drag(tree);

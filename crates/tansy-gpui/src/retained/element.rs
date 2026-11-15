@@ -210,7 +210,12 @@ impl Element for SurfaceElement {
                 if phase != DispatchPhase::Bubble {
                     return;
                 }
+                let mut effect = None;
                 let delivery = surface.update(cx, |surface, cx| {
+                    effect = surface.renderer.window_drag_moved(
+                        event.position,
+                        event.pressed_button == Some(MouseButton::Left),
+                    );
                     // Tansy never starts a GPUI drag, so an active one is a file drag
                     // from another app. It owns the move: no hover, input, slider or
                     // selection drag sees it.
@@ -290,6 +295,11 @@ impl Element for SurfaceElement {
                         callback(event);
                     }
                 }
+                // Outside the lease, while this drag event is the current one: AppKit's
+                // move loop runs inside the call.
+                if let Some(effect) = effect {
+                    effect.perform(window, cx);
+                }
             }
         });
         window.on_mouse_event({
@@ -351,10 +361,25 @@ impl Element for SurfaceElement {
                         if matches!(event.button, MouseButton::Left | MouseButton::Right) {
                             surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
                         }
-                        if surface.renderer.consume_popover_press(event.position) {
+                        surface.renderer.disarm_window_drag();
+                        let primary = event.button == MouseButton::Left && !event.modifiers.control;
+                        if let Some(consumed) = surface.renderer.consume_layer_press(event.position)
+                        {
                             surface.renderer.cancel_selection_press();
-                            if event.button == MouseButton::Left && !event.modifiers.control {
+                            if primary {
                                 surface.renderer.clear_text_selection();
+                            }
+                            // As with a transient NSPopover, the press that closes it
+                            // can go on to move the window (TL-0).
+                            if primary && consumed == super::LayerPress::Dismissed {
+                                let press = super::window_drag::Press::new(
+                                    surface,
+                                    window,
+                                    event.click_count,
+                                    true,
+                                );
+                                let Surface { tree, renderer, .. } = surface;
+                                renderer.claim_window_drag(tree, event.position, press);
                             }
                             return (surface.renderer.focus_events(), surface.event.clone());
                         }
@@ -371,6 +396,20 @@ impl Element for SurfaceElement {
                         if event.button != MouseButton::Left {
                             surface.renderer.cancel_selection_press();
                             return (Vec::new(), surface.event.clone());
+                        }
+                        // Before every press step: a claim takes no press, focus,
+                        // caret, selection or drag, and leaves a composition alone,
+                        // as a click on AppKit's titlebar does.
+                        let press = super::window_drag::Press::new(
+                            surface,
+                            window,
+                            event.click_count,
+                            false,
+                        );
+                        let Surface { tree, renderer, .. } = surface;
+                        if renderer.claim_window_drag(tree, event.position, press) {
+                            renderer.cancel_selection_press();
+                            return (renderer.focus_events(), surface.event.clone());
                         }
                         // A press anywhere ends a composition before it moves focus or
                         // the caret. AppKit offers the click to the input context
@@ -435,11 +474,17 @@ impl Element for SurfaceElement {
                 }
             }
         });
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
             let primary = event.button == MouseButton::Left;
+            // A claimed press marked nothing, so the release below completes nothing.
+            if let Ok(Some(effect)) = surface.update(cx, |surface, _| {
+                surface.renderer.window_drag_released(primary)
+            }) {
+                effect.perform(window, cx);
+            }
             // Only a file drop releases while GPUI holds a drag. The host div's
             // `ExternalPaths` listener owns it, whichever listener GPUI runs first, and
             // it completes no press.

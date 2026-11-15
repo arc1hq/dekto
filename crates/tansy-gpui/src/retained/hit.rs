@@ -36,6 +36,10 @@
 //! primary press on it is taken before ordinary press handling
 //! (`Renderer::press_disclosure`).
 //!
+//! A `window_drag` View takes a hover-only region: hover and occlusion treat it like
+//! any region, and it takes no press. A primary press-down asks `drag_hit` where a
+//! window-drag claim starts before any press step runs (`Renderer::claim_window_drag`).
+//!
 //! The frame also records each painted scroll container with the nearest scroll
 //! container around it, which is the chain wheel input is routed along.
 use super::{nodes::Ticket, text::TextHit};
@@ -55,6 +59,20 @@ pub(super) enum RegionKind {
         /// Hit geometry of the lines the paragraph paints in the same frame.
         text: Rc<TextHit>,
     },
+}
+
+/// What a window-drag claim finds at a press position (`Renderer::claim_window_drag`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DragHit {
+    /// No region: the walk starts at the root.
+    Nothing,
+    /// A divider or disclosure band, which its own press step takes, or a popover's
+    /// own box or full-window region.
+    Taken,
+    /// The full-window barrier of sheet `.0`, outside any region inside the sheet.
+    Backdrop(NodeId),
+    /// The node hover resolves to, where the claim's ancestor walk starts.
+    Node(NodeId),
 }
 
 /// A non-interactive popover region consuming a press before normal input handling.
@@ -515,6 +533,39 @@ impl HitIndex {
         target
     }
 
+    /// What a window-drag claim at `position` starts from: the topmost region, or with
+    /// `beneath_dismiss` the topmost one under the popover's full-window region the
+    /// press just light-dismissed. Its role decides as the divider, disclosure and
+    /// popover queries do; a plain region resolves to its hover node. O(regions
+    /// sharing the cell + large regions), as `hover_target`.
+    pub(super) fn drag_hit(&mut self, position: Point<Pixels>, beneath_dismiss: bool) -> DragHit {
+        let topmost = if beneath_dismiss {
+            let found = self.candidates(position);
+            let Some(dismiss) = found
+                .iter()
+                .position(|index| self.region(*index).role == Role::Dismiss)
+            else {
+                return DragHit::Taken;
+            };
+            found.get(dismiss + 1).copied()
+        } else {
+            self.under(position).first().copied()
+        };
+        let Some(index) = topmost else {
+            return DragHit::Nothing;
+        };
+        let region = self.region(index);
+        match region.role {
+            Role::Backdrop => DragHit::Backdrop(region.node),
+            Role::Divider(_) | Role::Disclosure | Role::Dismiss | Role::PopoverBox => {
+                DragHit::Taken
+            }
+            Role::Plain => self
+                .hover_node(index, position)
+                .map_or(DragHit::Nothing, DragHit::Node),
+        }
+    }
+
     /// Context-menu press at `position`: the innermost node under it that `live` says
     /// declares `context_menu` now. Walks regions topmost first through ones whose
     /// node `live` rejects and stops at the first occluder, as `under` does; in a
@@ -623,6 +674,15 @@ impl HitIndex {
     /// the first query of a frame: O(regions × covered cells, at most `LARGE_CELLS`).
     /// A query then costs O(regions sharing the cell + large regions).
     fn under(&mut self, position: Point<Pixels>) -> Vec<RegionIndex> {
+        let mut found = self.candidates(position);
+        if let Some(index) = found.iter().position(|index| self.region(*index).occludes) {
+            found.truncate(index + 1);
+        }
+        found
+    }
+
+    /// Every region containing `position`, topmost first, occluded ones included.
+    fn candidates(&mut self, position: Point<Pixels>) -> Vec<RegionIndex> {
         if !self.viewport.contains(&position) {
             return Vec::new();
         }
@@ -642,9 +702,6 @@ impl HitIndex {
             .filter(|index| self.region(*index).bounds.contains(&position))
             .collect();
         found.sort_unstable_by(|left, right| right.cmp(left));
-        if let Some(index) = found.iter().position(|index| self.region(*index).occludes) {
-            found.truncate(index + 1);
-        }
         found
     }
 

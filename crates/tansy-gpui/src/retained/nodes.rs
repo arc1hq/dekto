@@ -108,10 +108,12 @@ impl Interest {
         let flag = |set: bool, flag: u8| if set { flag } else { 0 };
         Self {
             flags: flag(props.press, Self::PRESS)
-                // A drop target needs a region to resolve to, as a context-menu node does.
+                // A drop target needs a region to resolve to, as a context-menu node and
+                // a window-drag region do.
                 | flag(
                     props.focusable
                         || props.context_menu
+                        || props.window_drag()
                         || props.drop.is_some()
                         || crate::overlay::hover_relevant(props),
                     Self::HOVER,

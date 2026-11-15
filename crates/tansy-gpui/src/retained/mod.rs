@@ -53,6 +53,7 @@ pub(crate) mod stepper;
 mod table;
 mod text;
 mod tooltip;
+pub(crate) mod window_drag;
 
 #[cfg(test)]
 mod tests;
@@ -358,6 +359,15 @@ struct Pending {
     retire: Vec<Slot>,
 }
 
+/// How a layer consumed a press-down before ordinary press handling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerPress {
+    /// Outside the topmost popover: it was asked to close.
+    Dismissed,
+    /// On a popover's padding, or while a blocking layer has not painted yet.
+    Absorbed,
+}
+
 pub(crate) struct Renderer {
     a11y_cache: a11y::Cache,
     a11y_dirty: bool,
@@ -371,6 +381,8 @@ pub(crate) struct Renderer {
     /// Scope represented by the last completed paint, independent of later commits.
     painted_blocking: Option<NodeId>,
     pointer_consumed: bool,
+    /// A press that claimed a window move, until its move, release or disarm.
+    window_drag: Option<window_drag::DragArm>,
     /// Root child order of popover layers, rebuilt only on relevant commits.
     layer_order: HashMap<NodeId, usize>,
     /// The root's painted layers in child order: the tail of the root's child slot list,
@@ -488,6 +500,7 @@ impl Renderer {
             topmost_blocking: None,
             painted_blocking: None,
             pointer_consumed: false,
+            window_drag: None,
             layer_order: HashMap::new(),
             root_layers: Vec::new(),
             popovers: HashMap::new(),
@@ -705,13 +718,23 @@ impl Renderer {
     }
 
     /// Consumes unpainted blocking scopes and popover padding/outside presses before focus.
+    #[cfg(test)]
     pub(crate) fn consume_popover_press(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
+        self.consume_layer_press(position).is_some()
+    }
+
+    /// `consume_popover_press`, telling a light dismiss, after which the same press may
+    /// still claim a window move, from a press absorbed whole.
+    pub(crate) fn consume_layer_press(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+    ) -> Option<LayerPress> {
         if self.topmost_blocking.is_some() && self.topmost_blocking != self.painted_blocking {
             self.pointer_consumed = true;
-            return true;
+            return Some(LayerPress::Absorbed);
         }
         if self.popovers.is_empty() {
-            return false;
+            return None;
         }
         match self.hits.popover_press(position) {
             Some(hit::PopoverPress::Dismiss(node)) if self.topmost_blocking == Some(node) => {
@@ -719,10 +742,10 @@ impl Renderer {
                     node,
                     kind: tansy_core::EventKind::RequestClose,
                 });
-                true
+                Some(LayerPress::Dismissed)
             }
-            Some(hit::PopoverPress::Box) => true,
-            _ => false,
+            Some(hit::PopoverPress::Box) => Some(LayerPress::Absorbed),
+            _ => None,
         }
     }
 

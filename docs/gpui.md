@@ -4709,3 +4709,62 @@ existing coalesced environment revisions and invalid-sample diagnostics.
 
 Visual positioning and first-frame/full-screen transitions require the separate
 on-screen acceptance pass; headless tests cover options, geometry and publication.
+
+## Window-drag press claim (TL-3)
+
+`retained/window_drag.rs` turns a primary press-down without Control into a native
+window move when the press lands on a `window_drag` View, or in the implicit titlebar
+strip of a transparent titlebar, and nothing on its hit path takes the press. JS sees
+no event, so a window moves while the JS thread is blocked and before the first
+commit.
+
+The element runs the claim after popover light dismiss and context-menu routing, and
+before the composition commit and every other press step (divider, disclosure,
+stepper, press, input, text, slider, list, reorder). It starts at the node hover
+resolves to (`HitIndex::drag_hit`) and walks the whole path to the root, O(depth),
+never visiting siblings. It claims nothing when it meets a layer, or a node that some
+press step takes. `window_drag::press_interactive` covers `press`, `context_menu`,
+`focus::can_focus`, TextInput, Slider, Stepper and selectable Text.
+`list_press_target`, the list steps' own resolver, covers a selecting list or a
+reordering one with a row under the pointer. A divider or disclosure band as the
+topmost region also claims nothing. The walk covers the whole path because focus goes
+to any eligible ancestor and a press marks every pressable region under the pointer.
+A region nested in a Pressable therefore never claims. With no interactive node and
+no layer on the path, the first `window_drag` View on it claims; failing that, the
+strip claims when the titlebar is transparent and `y < titlebar.height`. Full screen
+never claims.
+
+Layers. A region inside a modal, sheet or popover never claims. A press that hits a
+modal's own box (its backdrop) or a sheet's wash claims only inside the strip and,
+for a sheet, outside its painted panel. A blocking layer occludes every region below
+it, so no lower `window_drag` View claims while it is up. A press outside an open
+popover posts its `request_close` as before, and the same press may then claim from
+the region under the popover's full-window region, as a transient NSPopover's close
+continues into a move (TL-0). Padding inside the popover, and an unpainted blocking
+layer, still absorb the press whole.
+
+A claim records `DragArm { origin, click_count, claim, active }`. It focuses,
+presses, selects and arms nothing, so no focus or blur event is posted. It drops
+stale press marks, cancels a pending Tab traversal and leaves a composition alone. The
+first move with the primary button held at least `WINDOW_DRAG_THRESHOLD = 1.0` pt
+from the origin (AppKit's first 1 pt step, TL-0) disarms and calls
+`WindowControl::start_move`. A primary release with `click_count == 2` and no move
+calls `double_click`, which applies the system's titlebar setting through GPUI. The
+claim disarms on every press-down, on a move with the button up (AppKit's drag loop
+swallows the release), when a window that was active at press-down deactivates, and
+on a commit that destroys, detaches or hides the claiming View or resets its
+`window_drag` (`commit_window_drag`, one `Option` test when not armed).
+
+Effects go through the `WindowControl` trait. `Native` calls GPUI's
+`Window::start_window_move` and `Window::titlebar_double_click`; tests install a
+recorder as the `window_drag::Controls` global. The element makes the call after the
+surface lease ends and while the triggering event is still current, because AppKit's
+move loop and a zoom can call back into the window. A `window_drag` View takes a
+hover-only hit region (border box, clipped). It joins hover and occlusion like any
+region and takes no press, pressed state or `press` event. Nodes without the prop do
+no new work.
+
+The strip height is the environment's published `titlebar`, which the launch option
+sets; with the standard titlebar there is no strip, so only `window_drag` Views
+claim. `render_timing -- --window-drag-only` times press and release at depth 64 with
+a region and without one.

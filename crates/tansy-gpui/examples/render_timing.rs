@@ -64,6 +64,13 @@
 //! over a 10,000-row list, excluding mounting and the first two warm-up edits.
 //! `-- --sheet-only` measures frames of an open sheet over 5,000 siblings, mid-entry
 //! (`fade`, the clock held 100 ms in) and after it (`quiet`).
+//! `-- --window-drag-only` times a primary press-down and release, each with its
+//! drawn frame, at the bottom of a depth-64 chain under a `window_drag` View (the
+//! claim walks all 65 nodes) and under a plain View (the ordinary press pipeline).
+//! CSV is `shape,depth,metric,median_ms,p95_ms,samples`, 100 samples after 20
+//! warmups. Each claimed sample asserts that a paragraph selection survived it and
+//! each plain one that it was cleared, so a claim that silently fails is an error.
+//!
 //! `-- --stepper-only` measures native Stepper chrome (ST-4): quiet frames of 1,000 idle
 //! Steppers in 40 non-shrinking rows of 25 (about 450 on screen) beside the same grid of
 //! plain Views with one rounded 20 x 26 background each (`views_1000`), with a
@@ -1094,6 +1101,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--stepper-only") {
         return report_steppers();
+    }
+    if std::env::args().any(|argument| argument == "--window-drag-only") {
+        return report_window_drag();
     }
     run_existing_shapes()
 }
@@ -6702,6 +6712,125 @@ fn report_group_navigation(tab: bool) -> Result<()> {
         let shape = if tab { "group_tab" } else { "group_keys" };
         println!(
             "{shape},{members},dispatch,{median:.6},{p95:.6},{}",
+            samples.len()
+        );
+    }
+    Ok(())
+}
+
+/// A depth-64 chain under a `window_drag` View (or a plain View for the control row)
+/// beside one selectable paragraph, which tells a claim from an ordinary press.
+fn window_drag_page(window: &mut Headless, region: bool) -> Result<()> {
+    use tansy_core::{Batch, Kind, NodeId, Op, Overlay, Props, ViewDeclarations};
+    let mut ops = Vec::new();
+    let mut parent = window.root();
+    for depth in 0..64_u64 {
+        let id = NodeId::new(65_536 + depth)?;
+        let props = match depth {
+            0 => Props {
+                view: ViewDeclarations {
+                    window_drag: region,
+                    ..ViewDeclarations::default()
+                }
+                .into(),
+                ..Props::default()
+            },
+            // A hover tint gives the innermost node a region, so the walk starts there.
+            63 => Props {
+                hover_style: Overlay::new(tansy_core::Style {
+                    opacity: Some(tansy_core::Opacity::new(0.5)?),
+                    ..tansy_core::Style::default()
+                }),
+                style: tansy_core::Style {
+                    width: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                        20.0,
+                    )?)),
+                    height: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                        20.0,
+                    )?)),
+                    ..tansy_core::Style::default()
+                }
+                .into(),
+                ..Props::default()
+            },
+            _ => Props::default(),
+        };
+        ops.push(Op::Create {
+            id,
+            kind: Kind::View(props),
+        });
+        ops.push(Op::Append { parent, child: id });
+        parent = id;
+    }
+    let paragraph = NodeId::new(70_000)?;
+    let content = NodeId::new(70_001)?;
+    ops.extend([
+        Op::Create {
+            id: paragraph,
+            kind: Kind::Text(Props {
+                selectable: true,
+                ..Props::default()
+            }),
+        },
+        Op::Create {
+            id: content,
+            kind: Kind::Raw("Selected words stay selected".into()),
+        },
+        Op::Append {
+            parent: paragraph,
+            child: content,
+        },
+        Op::Append {
+            parent: window.root(),
+            child: paragraph,
+        },
+    ]);
+    window.handle().submit(Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    })?;
+    window.apply_next()?;
+    Ok(())
+}
+
+/// See the module documentation for `--window-drag-only`.
+fn report_window_drag() -> Result<()> {
+    const SAMPLES: usize = 100;
+    const WARMUP: usize = 20;
+    println!("shape,depth,metric,median_ms,p95_ms,samples");
+    for (shape, region) in [("window_drag_claim", true), ("plain_press", false)] {
+        let mut window = Headless::new()?;
+        window_drag_page(&mut window, region)?;
+        let word = (4.0, 30.0);
+        window.press_down_with(word, 2, false);
+        window.release(word);
+        if window.text_selection().is_none() {
+            return Err("window drag benchmark failed to select its paragraph".into());
+        }
+        let mut samples = Vec::new();
+        for sample in 0..SAMPLES + WARMUP {
+            let start = Instant::now();
+            window.press_down((10.0, 10.0));
+            window.release((10.0, 10.0));
+            let elapsed = start.elapsed();
+            // A claim leaves the selection alone; an ordinary press clears it.
+            if window.text_selection().is_some() != region {
+                return Err("window drag benchmark press resolved the wrong way".into());
+            }
+            if !region {
+                window.press_down_with(word, 2, false);
+                window.release(word);
+            }
+            if sample >= WARMUP {
+                samples.push(elapsed);
+            }
+        }
+        if !window.take_events().is_empty() {
+            return Err("window drag benchmark posted events".into());
+        }
+        let (median, p95) = quantiles(&mut samples)?;
+        println!(
+            "{shape},64,press_release,{median:.6},{p95:.6},{}",
             samples.len()
         );
     }
