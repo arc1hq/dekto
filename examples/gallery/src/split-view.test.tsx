@@ -118,12 +118,37 @@ function labelled(batch: Batch | undefined, label: string): number {
   return node.id;
 }
 
+/** Ids in the subtree of the card titled `title` (its View holds the title Text). */
+function cardSubtree(batch: Batch | undefined, title: string): Set<number> {
+  const children = new Map<number, number[]>();
+  const parents = new Map<number, number>();
+  for (const op of batch?.ops ?? [])
+    if (op.op === "append" || op.op === "insert") {
+      children.set(op.parent, [...(children.get(op.parent) ?? []), op.child]);
+      parents.set(op.child, op.parent);
+    }
+  const raw = opsOf(batch, "create").find((op) => op.kind.raw === title);
+  const card = parents.get(parents.get(raw?.id ?? -1) ?? -1);
+  if (card === undefined) throw new Error(`Missing gallery card: ${title}`);
+  const ids = new Set<number>();
+  const visit = (id: number) => {
+    ids.add(id);
+    for (const child of children.get(id) ?? []) visit(child);
+  };
+  visit(card);
+  return ids;
+}
+
 test("SplitView card mounts nested splits and toggles the sidebar in one batch", () => {
   const runtime = realm();
   const first = runtime.batches[0];
   expect(runtime.caught).toEqual([]);
   expect(JSON.stringify(first)).toContain("36 · SplitView");
-  const splits = opsOf(first, "create").filter((op) => op.kind.view?.split);
+  // Card 36's own splits: other cards (the Table header) use splits too.
+  const card = cardSubtree(first, "36 · SplitView");
+  const splits = opsOf(first, "create").filter(
+    (op) => op.kind.view?.split && card.has(op.id),
+  );
   expect(splits).toHaveLength(2);
   expect(splits.map((op) => op.kind.view?.split)).toEqual([
     { split_change: true },

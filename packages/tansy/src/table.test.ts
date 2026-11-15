@@ -328,7 +328,7 @@ test("mount emits the container, header, rule and body in one batch", () => {
   expect(runtime.batches).toHaveLength(1);
   const table = tableNode(runtime);
   expect(table.props).toEqual({
-    style: { direction: "column", overflow: "hidden" },
+    style: { direction: "column", overflow: "hidden", padding: [0, 10, 0, 10] },
     table: {},
   });
   // Header, rule and body are the table's only children, in that order.
@@ -339,7 +339,12 @@ test("mount emits the container, header, rule and body in one batch", () => {
     bodyNode(runtime).id,
   ]);
   expect(children[1]?.props).toEqual({
-    style: { height: { points: 1 }, shrink: 0, background: [0, 0, 0, 25] },
+    style: {
+      height: { points: 1 },
+      shrink: 0,
+      margin: [0, -10, 0, -10],
+      background: [0, 0, 0, 25],
+    },
   });
   // Light divider colour, thickness 1 (the wire default), the widths subscription,
   // and AppKit's column drag (trading with the last column) and 6-point inset.
@@ -358,6 +363,7 @@ test("mount emits the container, header, rule and body in one batch", () => {
       shrink: 1,
       basis: { points: 0 },
       min_height: { points: 0 },
+      padding: [5, 0, 0, 0],
     },
     accessibility: { label: "Files" },
     list: { axis: "vertical", item_extent: 24 },
@@ -888,6 +894,46 @@ test("one batch per commit and none for an unchanged render", () => {
   expect(runtime.errors).toEqual([]);
 });
 
+test("the inset style: equal 10-point gutters once, a full-width rule and a scrolled 5-point top", () => {
+  const runtime = realm();
+  // App padding cannot move the gutters off the rule's margins; its top and
+  // bottom still apply.
+  runtime.render(
+    files({
+      alternatingRowBackgrounds: true,
+      style: { height: 200, padding: 4, paddingHorizontal: 30, paddingLeft: 2 },
+    }),
+  );
+  expect(runtime.errors).toEqual([]);
+  expect(tableNode(runtime).props.style).toEqual({
+    direction: "column",
+    overflow: "hidden",
+    height: { points: 200 },
+    padding: [4, 10, 4, 10],
+  });
+  // The gutters are the container's only: header and body add no side padding,
+  // so both sit exactly 10 points in and cells align natively (TB-2).
+  expect(headerNode(runtime).props.style).not.toHaveProperty("padding");
+  expect(headerNode(runtime).props.style).not.toHaveProperty("margin");
+  expect(bodyNode(runtime).props.style).not.toHaveProperty("margin");
+  // The top inset is list padding, which native lays out as scrolled content
+  // ahead of row 0 (protocol: content length is start padding plus the rows).
+  expect(bodyNode(runtime).props.style?.padding).toEqual([5, 0, 0, 0]);
+  expect(ruleNode(runtime).props.style?.margin).toEqual([0, -10, 0, -10]);
+  // No spacer row: the first child is row 0, so stripe parity starts there.
+  const rows = views(runtime).filter(
+    (view) => view.parent === bodyNode(runtime).id,
+  );
+  expect(rows.map((row) => row.props)).toEqual([{}, {}, {}]);
+  expect(texts(runtime.batches[0]).slice(-12, -8)).toEqual([
+    "name:3",
+    "size:3",
+    "kind:3",
+    "date:3",
+  ]);
+  expect(tableNode(runtime).props.table).toEqual({ alternating: true });
+});
+
 test("headerHeight 0 keeps the header split but drops its rule", () => {
   const runtime = realm();
   runtime.render(files({ headerHeight: 0 }));
@@ -955,6 +1001,7 @@ test("dark appearance picks the dark separator, rule, title and pressed colours"
         set: {
           height: { points: 1 },
           shrink: 0,
+          margin: [0, -10, 0, -10],
           background: [255, 255, 255, 29],
         },
       },
@@ -1094,7 +1141,7 @@ test("golden: table-mount and table-sort-resize", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-test("Table adds at most 2,000 B gzip and is eliminated when unused", async () => {
+test("Table adds at most 2,100 B gzip and is eliminated when unused", async () => {
   const { gzipSync } = await import("node:zlib");
   async function bundle(contents: string, strip: boolean) {
     const result = await build({
@@ -1137,7 +1184,8 @@ test("Table adds at most 2,000 B gzip and is eliminated when unused", async () =
   console.log(
     `Table public entry gzip: full=${gzipSync(full.code).length}, without=${gzipSync(baseline.code).length}, added=${added}`,
   );
-  expect(added).toBeLessThanOrEqual(2000);
+  // 2,000 B design budget plus the AppKit inset style the Table owns (TB-7b, ~90 B).
+  expect(added).toBeLessThanOrEqual(2100);
   expect(full.code).toContain("columnResizing must be");
   expect(baseline.code).not.toContain("columnResizing must be");
   const unused = await bundle(

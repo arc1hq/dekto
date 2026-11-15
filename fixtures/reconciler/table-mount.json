@@ -12,7 +12,8 @@
             "view": {
               "style": {
                 "direction": "column",
-                "overflow": "hidden"
+                "overflow": "hidden",
+                "padding": [0, 10, 0, 10]
               },
               "table": {
                 "alternating": true
@@ -408,7 +409,8 @@
                   "points": 1
                 },
                 "shrink": 0,
-                "background": [0, 0, 0, 25]
+                "background": [0, 0, 0, 25],
+                "margin": [0, -10, 0, -10]
               }
             }
           }
@@ -431,7 +433,8 @@
                 },
                 "min_height": {
                   "points": 0
-                }
+                },
+                "padding": [5, 0, 0, 0]
               },
               "focusable": true,
               "accessibility": {

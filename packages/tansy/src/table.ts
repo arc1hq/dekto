@@ -67,6 +67,10 @@ export interface SortDescriptor {
 /**
  * A native table: a header whose dividers resize columns natively, also while JS is
  * busy, over a windowed List of rows. Cells align to the header natively.
+ *
+ * Every Table has AppKit's inset style (macOS 11+), its only style: header and rows
+ * sit 10 points in from both sides while the rule under the header spans the full
+ * width, and 5 points of space above the first row scroll away with the rows.
  */
 export interface TableProps<T>
   extends ListSelectionProps<{ item: T; index: number }> {
@@ -110,7 +114,10 @@ export interface TableProps<T>
   initialNumToRender?: number;
   /** Accessible name of the native list of rows; required. */
   accessibilityLabel: string;
-  /** Container style; give the Table a height or flex. Its direction is a column. */
+  /**
+   * Container style; give the Table a height or flex. Its direction is a column.
+   * Its left and right padding are always the table's 10-point inset.
+   */
   style?: StyleInput<ViewStyle>;
   /** Hides the table and its descendants without unmounting them. */
   hidden?: boolean;
@@ -165,6 +172,14 @@ const DEFAULT_MIN_WIDTH = 10;
 /** Header separator inset at both ends, in points, as AppKit draws it. */
 const HEADER_DIVIDER_INSET = 6;
 
+/**
+ * AppKit's inset style (TB-4, measured on macOS 26.5): 10-point side gutters for the
+ * header and rows alike, and 5 points above row 0 inside the scrolled content.
+ */
+const INSET_GUTTER = 10;
+
+const INSET_TOP = 5;
+
 /** SplitView's default holding priority; the last column holds one less. */
 const HOLDING_PRIORITY = 250;
 
@@ -174,8 +189,19 @@ const DESCENDING_INDICATOR = "▼";
 
 const styles = StyleSheet.create({
   container: { flexDirection: "column", overflow: "hidden" },
+  // Side-specific keys, applied after the app's style, so no padding there
+  // moves the gutters away from the rule's full-width margins.
+  gutters: { paddingLeft: INSET_GUTTER, paddingRight: INSET_GUTTER },
   header: { flexShrink: 0 },
-  body: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0 },
+  // List padding is scrolled content: the top inset scrolls away, and rows,
+  // and so stripes, start below it.
+  body: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    minHeight: 0,
+    paddingTop: INSET_TOP,
+  },
   headerCell: {
     flexGrow: 1,
     flexDirection: "row",
@@ -195,7 +221,13 @@ const textStyles = StyleSheet.create({
 
 function schemeStyles(colors: (typeof TABLE_COLORS)["light" | "dark"]) {
   return StyleSheet.create({
-    rule: { height: 1, flexShrink: 0, backgroundColor: colors.rule },
+    // AppKit's rule runs under the gutters to the table's edges.
+    rule: {
+      height: 1,
+      flexShrink: 0,
+      marginHorizontal: -INSET_GUTTER,
+      backgroundColor: colors.rule,
+    },
     pressed: { backgroundColor: colors.pressed },
     title: { color: colors.title },
     indicator: { color: colors.indicator },
@@ -581,7 +613,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     : {};
   const container: HostProps = {
     table,
-    style: [styles.container, props.style],
+    style: [styles.container, props.style, styles.gutters],
   };
   if (props.hidden !== undefined) container.hidden = props.hidden;
   // Positional children: the header, the rule and the body never reorder.
