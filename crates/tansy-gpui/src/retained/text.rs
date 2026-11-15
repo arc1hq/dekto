@@ -144,10 +144,38 @@ pub(super) struct TextHit {
     line_height: Pixels,
     align: TextAlign,
     targets: Rc<Targets>,
-    content: SharedString,
+    text: HitText,
     line_tops: OnceCell<Vec<LineTop>>,
-    /// Only truncated displays need an offset translation back to source text.
-    display: Option<Rc<Display>>,
+}
+
+// TX-1's separate display pointer grew this to 96 bytes; the display now shares the
+// content slot, so hits on text that never truncates carry no truncation state.
+const _: () = assert!(size_of::<TextHit>() == 88);
+
+/// The text whose byte offsets a hit's lines are laid out in: the source itself, or a
+/// truncated display that maps its offsets back to source offsets. One enum in the
+/// slot the content always used, so `TextHit` stays its pre-truncation size.
+enum HitText {
+    Source(SharedString),
+    Truncated(Rc<Display>),
+}
+
+impl HitText {
+    /// The laid-out text.
+    fn laid_out(&self) -> &str {
+        match self {
+            Self::Source(content) => content,
+            Self::Truncated(display) => &display.content,
+        }
+    }
+
+    /// The source offset for byte `offset` of the laid-out text.
+    fn source_offset(&self, offset: usize) -> usize {
+        match self {
+            Self::Source(_) => offset,
+            Self::Truncated(display) => display.source_offset(DisplayOffset(offset)).0,
+        }
+    }
 }
 
 /// Built only by selection queries; ordinary press/hover hits allocate no index.
@@ -278,14 +306,9 @@ impl TextHit {
         position: Point<Pixels>,
     ) -> Option<PointerBoundaries> {
         let boundaries = self.display_boundaries(bounds, position)?;
-        let source = |offset| {
-            self.display.as_ref().map_or(offset, |display| {
-                display.source_offset(DisplayOffset(offset)).0
-            })
-        };
         Some(PointerBoundaries {
-            nearest: source(boundaries.nearest),
-            under: source(boundaries.under),
+            nearest: self.text.source_offset(boundaries.nearest),
+            under: self.text.source_offset(boundaries.under),
         })
     }
 
@@ -300,8 +323,9 @@ impl TextHit {
         {
             return None;
         }
+        let content = self.text.laid_out();
         let local = position - bounds.origin;
-        let paragraph_end = PointerBoundaries::at(self.content.len());
+        let paragraph_end = PointerBoundaries::at(content.len());
         if local.y < Pixels::ZERO {
             return Some(PointerBoundaries::at(0));
         }
@@ -331,7 +355,7 @@ impl TextHit {
         let row_range = wrapped_row(line, row);
         let shift = row_shift(line, row, bounds.size.width, self.align);
         let x = local.x - shift + line.unwrapped_layout.x_for_index(row_range.start);
-        let source = self.content.get(entry.start..entry.start + line.len())?;
+        let source = content.get(entry.start..entry.start + line.len())?;
         // The row's centre keeps GPUI's own row choice equal to `row`.
         let centre = self.line_height * row + self.line_height / 2.0;
         let estimate = line
@@ -380,7 +404,7 @@ impl TextHit {
         let global = |offset: usize| {
             if offset == line.len()
                 && source.ends_with('\r')
-                && entry.start + offset < self.content.len()
+                && entry.start + offset < content.len()
             {
                 entry.start + offset - 1
             } else {
@@ -432,12 +456,7 @@ impl TextHit {
                 return line
                     .index_for_position(local, self.line_height)
                     .ok()
-                    .map(|index| {
-                        let offset = line_start + index;
-                        self.display.as_ref().map_or(offset, |display| {
-                            display.source_offset(DisplayOffset(offset)).0
-                        })
-                    });
+                    .map(|index| self.text.source_offset(line_start + index));
             }
         }
         None
@@ -591,7 +610,12 @@ enum Memo {
 
 /// One GPUI shaping of the whole paragraph at one wrap width.
 struct Shaped {
-    wrap_width: Option<Pixels>,
+    /// The wrap width when `wraps`; meaningless otherwise. Read through
+    /// `wrap_width()`. A bare width and a flag instead of `Option<Pixels>` put the flag
+    /// in padding after `colours_current`: 48 bytes instead of 56 per memo entry,
+    /// which keeps `ParagraphState` small enough to carry the truncation box.
+    width: Pixels,
+    wraps: bool,
     /// Logical size exactly as GPUI's text element measured it, before device snapping.
     size: gpui::Size<Pixels>,
     lines: Vec<WrappedLine>,
@@ -601,6 +625,11 @@ struct Shaped {
 }
 
 impl Shaped {
+    /// The width GPUI wrapped this shaping at; `None` for max-content shaping.
+    fn wrap_width(&self) -> Option<Pixels> {
+        self.wraps.then_some(self.width)
+    }
+
     fn fits(&self, width: Pixels) -> bool {
         self.lines
             .iter()
@@ -618,10 +647,8 @@ pub(super) struct ParagraphState {
     interest: Interest,
     metrics: Metrics,
     align: TextAlign,
-    number_of_lines: Option<std::num::NonZeroU16>,
-    ellipsize_mode: tansy_core::EllipsizeMode,
-    /// Both memo maps share one rare allocation, created only by actual truncation.
-    displays: Option<Box<DisplayMaps>>,
+    /// `Some` exactly when the paragraph declares `number_of_lines`.
+    truncation: Option<Box<Truncation>>,
     /// Max-content shaping, also reused for every width it fits in.
     unwrapped: Option<Shaped>,
     /// The most recent shaping at a definite wrap width.
@@ -630,9 +657,10 @@ pub(super) struct ParagraphState {
     pub(super) painted: Option<PaintedLines>,
 }
 
-// The cap fits padding; both memo display maps share one optional allocation.
+// TX-1's inline cap, mode and display box made this 200 bytes and quiet frames over
+// many paragraphs slower; all of it now sits behind the one optional box.
 #[cfg(not(test))]
-const _: () = assert!(size_of::<ParagraphState>() == 200);
+const _: () = assert!(size_of::<ParagraphState>() == 184);
 
 /// What the last paint drew, for comparing against the element renderer in tests.
 #[cfg(test)]
@@ -726,9 +754,7 @@ impl ParagraphState {
             interest: Interest::default(),
             metrics: Metrics::of(&tansy_core::Style::default()),
             align: TextAlign::Left,
-            number_of_lines: None,
-            ellipsize_mode: tansy_core::EllipsizeMode::Tail,
-            displays: None,
+            truncation: None,
             unwrapped: None,
             wrapped: None,
             #[cfg(test)]
@@ -771,8 +797,8 @@ impl ParagraphState {
                 },
             ),
         };
-        let ellipsize_mode =
-            if props.selectable || props.number_of_lines.is_some_and(|limit| limit.get() > 1) {
+        let cap = props.number_of_lines.map(|limit| {
+            let mode = if props.selectable || limit.get() > 1 {
                 match props.ellipsize_mode {
                     tansy_core::EllipsizeMode::Head | tansy_core::EllipsizeMode::Middle => {
                         tansy_core::EllipsizeMode::Tail
@@ -782,8 +808,9 @@ impl ParagraphState {
             } else {
                 props.ellipsize_mode
             };
-        let shaping_changed = props.number_of_lines != self.number_of_lines
-            || (props.number_of_lines.is_some() && ellipsize_mode != self.ellipsize_mode)
+            Cap { limit, mode }
+        });
+        let shaping_changed = cap != self.truncation.as_ref().map(|truncation| truncation.cap)
             || built.content != self.content.as_ref()
             || metrics != self.metrics
             || built.runs.len() != self.runs.len()
@@ -795,9 +822,7 @@ impl ParagraphState {
         let colours_changed = built.runs != self.runs;
         let result = if shaping_changed {
             self.content = built.content.into();
-            self.unwrapped = None;
-            self.wrapped = None;
-            self.displays = None;
+            self.forget_shapes();
             Rebuild::Remeasure
         } else if colours_changed || align != self.align || targets != *self.targets {
             for shaped in [&mut self.unwrapped, &mut self.wrapped]
@@ -813,8 +838,15 @@ impl ParagraphState {
         };
         self.runs = built.runs;
         self.metrics = metrics;
-        self.number_of_lines = props.number_of_lines;
-        self.ellipsize_mode = ellipsize_mode;
+        // A changed cap is a shaping change, so a kept box has no stale display.
+        match cap {
+            None => self.truncation = None,
+            Some(cap) => {
+                self.truncation
+                    .get_or_insert_with(|| Box::new(Truncation::new(cap)))
+                    .cap = cap;
+            }
+        }
         self.align = align;
         if *self.targets != targets {
             self.targets = Rc::new(targets);
@@ -854,8 +886,10 @@ impl ParagraphState {
         let line_height = self.metrics.snapped_line_height(scale);
         let align = self.align;
         let targets = self.targets.clone();
-        let content = self.content.clone();
-        let display = self.display(which).cloned();
+        let laid_out = match self.display(which) {
+            Some(display) => HitText::Truncated(Rc::clone(display)),
+            None => HitText::Source(self.content.clone()),
+        };
         let shaped = self.entry(which);
         shaped
             .hit
@@ -865,10 +899,7 @@ impl ParagraphState {
                     line_height,
                     align,
                     targets,
-                    content: display
-                        .as_ref()
-                        .map_or(content, |display| display.content.clone()),
-                    display,
+                    text: laid_out,
                     line_tops: OnceCell::new(),
                 })
             })
@@ -887,11 +918,11 @@ impl ParagraphState {
         let shaped = self
             .wrapped
             .as_ref()
-            .filter(|shaped| shaped.wrap_width == Some(wrap_width))
+            .filter(|shaped| shaped.wrap_width() == Some(wrap_width))
             .or_else(|| {
-                self.unwrapped.as_ref().filter(|shaped| {
-                    self.number_of_lines.is_none() && shaped.size.width <= wrap_width
-                })
+                self.unwrapped
+                    .as_ref()
+                    .filter(|shaped| self.truncation.is_none() && shaped.size.width <= wrap_width)
             });
         if let Some(hit) = shaped.and_then(|shaped| shaped.hit.as_ref()) {
             return Rc::clone(hit);
@@ -903,7 +934,9 @@ impl ParagraphState {
     pub(super) fn forget_shapes(&mut self) {
         self.unwrapped = None;
         self.wrapped = None;
-        self.displays = None;
+        if let Some(truncation) = &mut self.truncation {
+            truncation.forget();
+        }
     }
 
     /// GPUI's text measure function in device pixels: wrap at the known or definite
@@ -953,11 +986,10 @@ impl ParagraphState {
             // Colour never moves glyphs, so the size layout used stays authoritative.
             let (shape_width, size) = {
                 let shaped = self.entry(which);
-                (shaped.wrap_width, shaped.size)
+                (shaped.wrap_width(), shaped.size)
             };
-            let (mut recoloured, display) = self.shape(shape_width, &text, scale, counters);
+            let mut recoloured = self.shape(shape_width, &text, scale, counters);
             recoloured.size = size;
-            self.store_display(which, display);
             *self.entry(which) = recoloured;
         }
         let line_height = self.metrics.snapped_line_height(scale);
@@ -989,7 +1021,8 @@ impl ParagraphState {
 
     /// The memoised shaping for `wrap_width`, shaping once on a miss. Unwrapped lines
     /// answer every width they fit in: GPUI wraps only past the wrap width, so shaping
-    /// again at that width would produce the same lines and size.
+    /// again at that width would produce the same lines and size. A capped paragraph
+    /// never paints its max-content shaping, which is not truncated.
     fn shaped(
         &mut self,
         wrap_width: Option<Pixels>,
@@ -1000,7 +1033,7 @@ impl ParagraphState {
         let hit = match wrap_width {
             None => self.unwrapped.is_some().then_some(Memo::Unwrapped),
             Some(width) => {
-                if self.number_of_lines.is_none()
+                if self.truncation.is_none()
                     && self
                         .unwrapped
                         .as_ref()
@@ -1010,7 +1043,7 @@ impl ParagraphState {
                 } else {
                     self.wrapped
                         .as_ref()
-                        .is_some_and(|shaped| shaped.wrap_width == Some(width))
+                        .is_some_and(|shaped| shaped.wrap_width() == Some(width))
                         .then_some(Memo::Wrapped)
                 }
             }
@@ -1018,50 +1051,30 @@ impl ParagraphState {
         if let Some(memo) = hit {
             return memo;
         }
-        if wrap_width.is_some()
-            && self.number_of_lines.is_some_and(|limit| limit.get() == 1)
-            && self.unwrapped.is_none()
-        {
-            self.shaped(None, text, scale, counters);
-        }
-        let (shaped, display) = self.shape(wrap_width, text, scale, counters);
-        let memo = if wrap_width.is_some() {
-            Memo::Wrapped
-        } else {
-            Memo::Unwrapped
-        };
-        self.store_display(memo, display);
         if wrap_width.is_some() {
-            self.wrapped = Some(shaped);
+            // Single-row truncation measures its cuts on the max-content shaping.
+            if self.unwrapped.is_none()
+                && self
+                    .truncation
+                    .as_ref()
+                    .is_some_and(|truncation| truncation.cap.limit.get() == 1)
+            {
+                self.unwrapped = Some(self.shape(None, text, scale, counters));
+            }
+            self.wrapped = Some(self.shape(wrap_width, text, scale, counters));
             Memo::Wrapped
         } else {
-            self.unwrapped = Some(shaped);
+            self.unwrapped = Some(self.shape(None, text, scale, counters));
             Memo::Unwrapped
         }
     }
 
+    /// The truncated display `memo` paints, if it is truncated. Max-content shaping
+    /// has no width to truncate at, so only the wrapped memo ever has one.
     fn display(&self, memo: Memo) -> Option<&Rc<Display>> {
-        let displays = self.displays.as_ref()?;
         match memo {
-            Memo::Unwrapped => displays.unwrapped.as_ref(),
-            Memo::Wrapped => displays.wrapped.as_ref(),
-        }
-    }
-
-    fn store_display(&mut self, memo: Memo, display: Option<Rc<Display>>) {
-        if self.displays.is_none() && display.is_none() {
-            return;
-        }
-        let displays = self.displays.get_or_insert_with(Box::default);
-        match memo {
-            Memo::Unwrapped => displays.unwrapped = display,
-            Memo::Wrapped => displays.wrapped = display,
-        }
-        if displays.unwrapped.is_none()
-            && displays.wrapped.is_none()
-            && displays.ellipses.is_empty()
-        {
-            self.displays = None;
+            Memo::Unwrapped => None,
+            Memo::Wrapped => self.truncation.as_ref()?.display.as_ref(),
         }
     }
 
@@ -1076,60 +1089,34 @@ impl ParagraphState {
         }
     }
 
+    /// Shapes the paragraph at `wrap_width`. A capped paragraph shaped at a width also
+    /// records the display it truncated to, which belongs to the wrapped memo.
     fn shape(
         &mut self,
         wrap_width: Option<Pixels>,
         text: &WindowTextSystem,
         scale: f32,
         counters: &mut Counters,
-    ) -> (Shaped, Option<Rc<Display>>) {
+    ) -> Shaped {
         counters.shapes += 1;
-        let single =
-            self.number_of_lines.is_some_and(|limit| limit.get() == 1) && wrap_width.is_some();
-        let (lines, display) = if single {
-            let source = self
-                .unwrapped
-                .take()
-                .unwrap_or_else(|| unreachable!("single-line shaping primes max-content first"));
-            let width = wrap_width.unwrap_or_else(|| unreachable!("single-line path has a width"));
-            let result = if fits_lines(&source.lines, width, 1) {
-                (
-                    shape_source(
-                        text,
-                        self.content.clone(),
-                        self.metrics.font_size,
-                        &self.runs,
-                        wrap_width,
-                    ),
-                    None,
-                )
-            } else {
-                let (display, lines) = self.single_line_display(width, text, &source.lines);
-                (lines, Some(Rc::new(display)))
-            };
-            self.unwrapped = Some(source);
-            result
-        } else {
-            let mut lines = shape_source(
+        // Out of `self` while it is filled, so the shaping helpers can borrow `self`.
+        let mut truncation = self.truncation.take();
+        let lines = match (truncation.as_deref_mut(), wrap_width) {
+            (Some(truncation), Some(width)) => {
+                let (lines, display) = self.truncated_lines(truncation, width, text);
+                truncation.display = display;
+                lines
+            }
+            (_, wrap_width) => shape_source(
                 text,
                 self.content.clone(),
                 self.metrics.font_size,
                 &self.runs,
                 wrap_width,
-            );
-            let display = self
-                .number_of_lines
-                .zip(wrap_width)
-                .and_then(|(limit, width)| {
-                    if fits_lines(&lines, width, usize::from(limit.get())) {
-                        return None;
-                    }
-                    let display = self.search_display(width, usize::from(limit.get()), text);
-                    lines = truncation_shape(text, &display, self.metrics.font_size, width);
-                    Some(Rc::new(display))
-                });
-            (lines, display)
+            ),
         };
+        let limit = truncation.as_ref().map(|truncation| truncation.cap.limit);
+        self.truncation = truncation;
         let line_height = self.metrics.snapped_line_height(scale);
         let mut size = gpui::Size::<Pixels>::default();
         for line in &lines {
@@ -1137,23 +1124,75 @@ impl ParagraphState {
             size.height += line_size.height;
             size.width = size.width.max(line_size.width).ceil();
         }
-        if let Some(limit) = self.number_of_lines {
+        if let Some(limit) = limit {
             size.height = size.height.min(line_height * usize::from(limit.get()));
         }
-        (
-            Shaped {
-                wrap_width,
-                size,
-                lines,
-                colours_current: true,
-                hit: None,
-            },
-            display,
-        )
+        Shaped {
+            width: wrap_width.unwrap_or(Pixels::ZERO),
+            wraps: wrap_width.is_some(),
+            size,
+            lines,
+            colours_current: true,
+            hit: None,
+        }
     }
 
-    fn search_display(&self, width: Pixels, limit: usize, text: &WindowTextSystem) -> Display {
-        truncate_display(&self.content, &self.runs, self.ellipsize_mode, |display| {
+    /// The lines of a capped paragraph at `width`, and the display they show when the
+    /// source does not fit in the cap.
+    fn truncated_lines(
+        &mut self,
+        truncation: &mut Truncation,
+        width: Pixels,
+        text: &WindowTextSystem,
+    ) -> (Vec<WrappedLine>, Option<Rc<Display>>) {
+        let limit = usize::from(truncation.cap.limit.get());
+        if limit == 1 {
+            let source = self
+                .unwrapped
+                .take()
+                .unwrap_or_else(|| unreachable!("single-line shaping primes max-content first"));
+            let result = if fits_lines(&source.lines, width, 1) {
+                (
+                    shape_source(
+                        text,
+                        self.content.clone(),
+                        self.metrics.font_size,
+                        &self.runs,
+                        Some(width),
+                    ),
+                    None,
+                )
+            } else {
+                let (display, lines) =
+                    self.single_line_display(width, text, &source.lines, truncation);
+                (lines, Some(Rc::new(display)))
+            };
+            self.unwrapped = Some(source);
+            return result;
+        }
+        let lines = shape_source(
+            text,
+            self.content.clone(),
+            self.metrics.font_size,
+            &self.runs,
+            Some(width),
+        );
+        if fits_lines(&lines, width, limit) {
+            return (lines, None);
+        }
+        let display = self.search_display(width, limit, truncation.cap.mode, text);
+        let lines = truncation_shape(text, &display, self.metrics.font_size, width);
+        (lines, Some(Rc::new(display)))
+    }
+
+    fn search_display(
+        &self,
+        width: Pixels,
+        limit: usize,
+        mode: tansy_core::EllipsizeMode,
+        text: &WindowTextSystem,
+    ) -> Display {
+        truncate_display(&self.content, &self.runs, mode, |display| {
             fits_lines(
                 &truncation_shape(text, display, self.metrics.font_size, width),
                 width,
@@ -1163,14 +1202,15 @@ impl ParagraphState {
     }
 
     fn single_line_display(
-        &mut self,
+        &self,
         width: Pixels,
         text: &WindowTextSystem,
         source_lines: &[WrappedLine],
+        truncation: &mut Truncation,
     ) -> (Display, Vec<WrappedLine>) {
-        // Font advances survive width and colour changes. Keep them in the rare
-        // display allocation so ordinary paragraphs pay no inline storage cost.
-        let cache = self.displays.get_or_insert_with(Box::default);
+        let mode = truncation.cap.mode;
+        // Font advances survive width and colour changes, so they live in the box.
+        let advances = &mut truncation.ellipses;
         let mut estimate = |display: &Display| {
             let advance = if display.affix == 0 {
                 Pixels::ZERO
@@ -1187,8 +1227,7 @@ impl ParagraphState {
                         || unreachable!("ellipsis has a covering run"),
                         |(_, run)| run,
                     );
-                let cached = cache
-                    .ellipses
+                let cached = advances
                     .iter()
                     .find(|entry| entry.font == run.font)
                     .map(|entry| entry.advance);
@@ -1201,7 +1240,7 @@ impl ParagraphState {
                     let lines =
                         shape_source(text, "…".into(), self.metrics.font_size, &[ellipsis], None);
                     let advance = lines.first().map_or(Pixels::ZERO, |line| line.width());
-                    cache.ellipses.push(EllipsisAdvance {
+                    advances.push(EllipsisAdvance {
                         font: run.font.clone(),
                         advance,
                     });
@@ -1212,7 +1251,7 @@ impl ParagraphState {
                 + advance
                 + range_advance(source_lines, display.suffix..self.content.len())
         };
-        let display = truncate_display(&self.content, &self.runs, self.ellipsize_mode, |display| {
+        let display = truncate_display(&self.content, &self.runs, mode, |display| {
             estimate(display) <= width
         });
         let mut shaped = truncation_shape(text, &display, self.metrics.font_size, width);
@@ -1237,12 +1276,8 @@ impl ParagraphState {
                     .partition_point(|offset| *offset < display.suffix)
                 - 1;
             for step in 1..=3.min(retained) {
-                let repaired = boundaries.display(
-                    &self.runs,
-                    self.ellipsize_mode,
-                    retained - step,
-                    display.affix > 0,
-                );
+                let repaired =
+                    boundaries.display(&self.runs, mode, retained - step, display.affix > 0);
                 shaped = truncation_shape(text, &repaired, self.metrics.font_size, width);
                 if fits_lines(&shaped, width, 1) {
                     return (repaired, shaped);
@@ -1250,17 +1285,48 @@ impl ParagraphState {
             }
         }
         count_truncation_fallback();
-        let display = self.search_display(width, 1, text);
+        let display = self.search_display(width, 1, mode, text);
         shaped = truncation_shape(text, &display, self.metrics.font_size, width);
         (display, shaped)
     }
 }
 
-#[derive(Default)]
-struct DisplayMaps {
-    unwrapped: Option<Rc<Display>>,
-    wrapped: Option<Rc<Display>>,
+/// What `number_of_lines` declares, after head and middle fold to tail where they
+/// cannot apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cap {
+    limit: std::num::NonZeroU16,
+    mode: tansy_core::EllipsizeMode,
+}
+
+/// Everything a capped paragraph needs beyond an uncapped one, in one allocation that
+/// exists exactly while `number_of_lines` is set. Paragraphs without a cap carry one
+/// null pointer: TX-1's inline cap fields and display box made every `ParagraphState`
+/// 200 bytes and quiet frames over thousands of paragraphs slower.
+struct Truncation {
+    cap: Cap,
+    /// The display the wrapped memo shows, when it is truncated; `None` when the source
+    /// fits in the cap at that width or the memo is not shaped.
+    display: Option<Rc<Display>>,
+    /// Ellipsis advance per adjacent font, for single-row cut estimates.
     ellipses: Vec<EllipsisAdvance>,
+}
+
+impl Truncation {
+    fn new(cap: Cap) -> Self {
+        count_truncation_allocation();
+        Self {
+            cap,
+            display: None,
+            ellipses: Vec::new(),
+        }
+    }
+
+    /// Drops what was derived from the shaping, which the paragraph just dropped too.
+    fn forget(&mut self) {
+        self.display = None;
+        self.ellipses.clear();
+    }
 }
 
 struct EllipsisAdvance {
@@ -1318,6 +1384,12 @@ fn truncation_shape(
 thread_local! {
     static TRUNCATION_STATS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     static FORCE_TRUNCATION_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRUNCATION_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn count_truncation_allocation() {
+    #[cfg(test)]
+    TRUNCATION_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
 }
 
 fn count_truncation_shape() {
@@ -1352,6 +1424,17 @@ impl super::Renderer {
         TRUNCATION_STATS.with(|stats| stats.replace((0, 0)))
     }
 
+    /// Reads and resets how many paragraphs allocated truncation state on this thread.
+    pub(crate) fn take_truncation_allocations() -> usize {
+        TRUNCATION_ALLOCATIONS.with(|allocations| allocations.replace(0))
+    }
+
+    /// Whether the paragraph `id` holds truncation state.
+    pub(crate) fn has_truncation_state(&self, id: NodeId) -> Option<bool> {
+        let paragraph = self.nodes.get(self.nodes.slot(id)?).paragraph_ref()?;
+        Some(paragraph.truncation.is_some())
+    }
+
     /// Forces the correctness backstop without relying on platform font kerning.
     pub(crate) fn force_truncation_fallback(force: bool) {
         FORCE_TRUNCATION_FALLBACK.with(|value| value.set(force));
@@ -1365,7 +1448,8 @@ impl super::Renderer {
         text: &WindowTextSystem,
     ) -> Option<()> {
         let paragraph = self.nodes.get(self.nodes.slot(id)?).paragraph_ref()?;
-        let expected = paragraph.search_display(width, 1, text);
+        let mode = paragraph.truncation.as_ref()?.cap.mode;
+        let expected = paragraph.search_display(width, 1, mode, text);
         let actual = paragraph.display(Memo::Wrapped)?;
         assert_eq!(actual.content, expected.content, "width {width:?}");
         assert_eq!(actual.runs, expected.runs);
@@ -1663,8 +1747,7 @@ mod selection_geometry_tests {
                 .collect(),
             line_height: px(20.0),
             align,
-            content: source.to_owned().into(),
-            display: None,
+            text: HitText::Source(source.to_owned().into()),
             line_tops: OnceCell::new(),
             targets: Rc::new(Targets {
                 own: None,
@@ -1728,7 +1811,7 @@ mod selection_geometry_tests {
         let geometry = hit("e\u{301}👩‍💻中", &[], TextAlign::Left);
         for column in 0_u8..60 {
             let offset = query(&geometry, f32::from(column), 1.0).unwrap();
-            let cluster = editing::grapheme_range(&geometry.content, ByteOffset(offset));
+            let cluster = editing::grapheme_range(geometry.text.laid_out(), ByteOffset(offset));
             assert_eq!(cluster.start, cluster.end);
         }
         assert_eq!(query(&geometry, f32::NAN, 0.0), None);
@@ -1742,7 +1825,7 @@ mod selection_geometry_tests {
         let geometry = hit("a\r\nb", &[], TextAlign::Left);
         for x in [-5.0, 4.0, 6.0, 14.0, 16.0, 200.0] {
             let offset = query(&geometry, x, 1.0).unwrap();
-            let cluster = editing::grapheme_range(&geometry.content, ByteOffset(offset));
+            let cluster = editing::grapheme_range(geometry.text.laid_out(), ByteOffset(offset));
             assert_eq!(cluster.start, cluster.end, "x {x} gave {offset}");
         }
         assert_eq!(query(&geometry, 200.0, 1.0), Some(1));

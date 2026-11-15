@@ -572,11 +572,11 @@ fn finite(position: Point<Pixels>) -> bool {
 #[cfg(test)]
 mod tests {
     /// Test builds carry the painted-lines and drawn-selection hooks; production sizes
-    /// (`ParagraphState` 192 B, `TextSelection` 176 B) are compile-time assertions.
+    /// (`ParagraphState` 184 B, `TextSelection` 176 B) are compile-time assertions.
     #[test]
     fn selection_record_sizes() {
         assert_eq!(size_of::<super::super::nodes::NodeState>(), 200);
-        assert_eq!(size_of::<super::super::text::ParagraphState>(), 288);
+        assert_eq!(size_of::<super::super::text::ParagraphState>(), 272);
         assert_eq!(size_of::<super::TextSelection>(), 232);
     }
 }

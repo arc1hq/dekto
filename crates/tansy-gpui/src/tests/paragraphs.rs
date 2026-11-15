@@ -776,3 +776,90 @@ fn text_truncation_fast_path_fallback_is_counted() -> TestResult {
     .ok_or("fallback display")?;
     Ok(())
 }
+
+/// Truncation state is one box that exists exactly while `number_of_lines` is set, so
+/// paragraphs without a cap never allocate it, not even when a width change reshapes
+/// them, and a capped paragraph allocates it once across width changes.
+#[::core::prelude::v1::test]
+fn text_without_line_limit_allocates_no_truncation_state() -> TestResult {
+    use fixtures::{append, raw, text};
+    use tansy_core::{NonNegative, Patch, PropsPatch, ViewPatch};
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let style = |width| -> Result<Style, Box<dyn Error>> {
+        Ok(Style {
+            width: Some(points(width)),
+            font_size: Some(NonNegative::new(20.0)?),
+            line_height: Some(NonNegative::new(24.0)?),
+            ..Style::default()
+        })
+    };
+    let resize = |width| -> Result<Op, Box<dyn Error>> {
+        Ok(Op::Patch {
+            id: id(65536),
+            props: PropsPatch {
+                style: Patch::Set(style(width)?.into()),
+                ..PropsPatch::default()
+            },
+        })
+    };
+    let state = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.has_truncation_state(id(65536)))
+            .ok_or("paragraph state")
+    };
+    let shapes = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.counters().shapes)
+    };
+    Renderer::take_truncation_allocations();
+    commit(
+        cx,
+        &entity,
+        vec![
+            text(
+                65536,
+                Props {
+                    style: style(400.0)?.into(),
+                    ..Props::default()
+                },
+            ),
+            raw(65537, "0123456789 0123456789 0123456789"),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+    )?;
+    let before = shapes(cx);
+    commit(cx, &entity, vec![resize(60.0)?])?;
+    assert!(shapes(cx) > before, "the narrower width reshapes");
+    let wrapped = painted(cx, &entity, id(65536)).ok_or("wrapped text")?;
+    assert!(wrapped.size.height > px(24.0), "the narrower width wraps");
+    assert!(!state(cx)?);
+    assert_eq!(Renderer::take_truncation_allocations(), 0);
+
+    let cap = |limit| Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            view: ViewPatch {
+                number_of_lines: limit,
+                ..ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    };
+    commit(
+        cx,
+        &entity,
+        vec![cap(Patch::Set(
+            std::num::NonZeroU16::new(2).ok_or("two lines")?,
+        ))],
+    )?;
+    assert!(state(cx)?);
+    commit(cx, &entity, vec![resize(50.0)?])?;
+    commit(cx, &entity, vec![resize(400.0)?])?;
+    assert_eq!(Renderer::take_truncation_allocations(), 1);
+    commit(cx, &entity, vec![cap(Patch::Reset)])?;
+    assert!(!state(cx)?);
+    commit(cx, &entity, vec![resize(60.0)?])?;
+    assert_eq!(Renderer::take_truncation_allocations(), 0);
+    Ok(())
+}

@@ -4645,10 +4645,17 @@ header Splitters are unchanged. Surfaces without tables do no table naming work.
 ## Text line limits (TX-1, protocol v41)
 
 Capped paragraph shapes are cached by exact available width, separately from the
-full max-content shape. Both memo display maps live behind one optional box,
-allocated only when text actually truncates. ParagraphState is 200 bytes in
-production (up from 192); the existing test layout is 288 bytes (up from 280).
-Display-string tests derive text from retained GPUI lines on demand and add no
+full max-content shape. The cap, the effective ellipsize mode, the wrapped memo's
+display and the ellipsis advance cache live in one `Truncation` box that exists
+exactly while `number_of_lines` is set (TX-3). Each memo entry stores its wrap width
+as a bare width plus a flag in existing padding (48 bytes, not 56), so ParagraphState
+is 184 bytes in production and 272 in the test layout (192 and 280 before TX-1, 200
+and 288 with TX-1's inline cap). `TextHit` keeps its pre-TX-1 88 bytes: a truncated
+display replaces the content in the same slot instead of adding a pointer. TX-1's
+measured ~4.5% on `focus_siblings` frames is not from these layouts: that scene has
+no Text node. Reverting only TX-1's text.rs restores it, because the larger module
+changes rustc's codegen-unit merge and with it inlining and code placement in
+`paint::drain`; TX-3's smaller layouts leave that number unchanged. Display-string tests derive text from retained GPUI lines on demand and add no
 fields to ParagraphState. Width changes recompute truncation on the GPUI thread;
 quiet frames reuse the retained shape. Uncapped paragraphs retain the existing
 shape/paint path. Paragraph source content remains full for AX and selection.
@@ -4662,7 +4669,7 @@ Ellipsis advances are shaped once per adjacent font and cached in the optional
 display box. A changed truncating width normally shapes only the final display
 (plus an ellipsis on first use of a font); an unchanged frame shapes nothing.
 The max-content source is shaped once per content/font/metric change, never per
-width. ParagraphState remains 200 bytes in production. Retained ranges preserve
+width. Retained ranges preserve
 all run attributes, and the ellipsis inherits the adjacent retained run.
 
 A cut that fits after reshaping is kept even when kerning across the cut changes the
