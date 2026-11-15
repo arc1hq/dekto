@@ -18,6 +18,7 @@ pub(crate) fn capture(root: NodeId, window: &Window) -> EnvironmentSnapshot {
             WindowAppearance::Light | WindowAppearance::VibrantLight => ColorScheme::Light,
             WindowAppearance::Dark | WindowAppearance::VibrantDark => ColorScheme::Dark,
         }),
+        titlebar: tansy_core::Titlebar::default(),
         window: WindowDimensions {
             width: f64::from(f32::from(viewport.width)),
             height: f64::from(f32::from(viewport.height)),

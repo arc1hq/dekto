@@ -397,6 +397,7 @@ export const props = z
     accessibility,
     layer,
     focus_group: focusGroup,
+    window_drag: z.literal(true),
     drop: z.strictObject({ files: z.literal(true) }),
     drop_style: styleSchema,
     selected_style: styleSchema,
@@ -602,6 +603,7 @@ export const propsPatch = z
     accessibility: patch(accessibility),
     layer: patch(layer),
     focus_group: patch(focusGroup),
+    window_drag: patch(z.literal(true)),
     drop: patch(z.strictObject({ files: z.literal(true) })),
     drop_style: patch(styleSchema),
     selected_style: patch(styleSchema),
@@ -1052,6 +1054,17 @@ function exactHostObject<Shape extends Record<string, z.ZodType>>(
 export const environmentSchema = exactHostObject({
   root: id.max(65535),
   revision: id,
+  titlebar: exactHostObject({
+    style: z.enum(["standard", "transparent"]),
+    height: z
+      .number()
+      .min(0)
+      .max(2 ** 24),
+    leading: z
+      .number()
+      .min(0)
+      .max(2 ** 24),
+  }),
   color_scheme: z.enum(["light", "dark"]).nullable(),
   window: exactHostObject({
     width: z

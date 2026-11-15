@@ -194,6 +194,7 @@ function realm(
         root: 0,
         revision: 0,
         color_scheme: null,
+        titlebar: { style: "standard" as const, height: 0, leading: 0 },
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: options.version ?? PROTOCOL_VERSION,
@@ -1462,7 +1463,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(65);
+  ).toHaveLength(66);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -3650,3 +3651,31 @@ for (const props of [
         .some((error) => String(error).includes("TypeError")),
     ).toBe(true);
   });
+
+scenario("window-drag-wire", (app) => {
+  app.api.dndView({ windowDrag: true });
+  app.drain();
+  expect(app.batches[0]?.ops).toContainEqual({
+    op: "create",
+    id: 65536,
+    kind: { view: { window_drag: true } },
+  });
+  const mounted = app.batches.length;
+  app.api.dndView({ windowDrag: true });
+  app.drain();
+  expect(app.batches).toHaveLength(mounted);
+  app.api.dndView({});
+  app.drain();
+  expect(app.batches.at(-1)?.ops).toContainEqual({
+    op: "patch",
+    id: 65536,
+    props: { window_drag: "reset" },
+  });
+  app.api.dndView({ windowDrag: true });
+  app.drain();
+  expect(app.batches.at(-1)?.ops).toContainEqual({
+    op: "patch",
+    id: 65536,
+    props: { window_drag: { set: true } },
+  });
+});

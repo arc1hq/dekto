@@ -1,4 +1,5 @@
-import type { EnvironmentSnapshot } from "./protocol.js";
+import { useSyncExternalStore } from "react";
+import type { EnvironmentSnapshot, Titlebar } from "./protocol.js";
 
 /** Removes one subscription; calling it again does nothing. */
 export interface EnvironmentSubscription {
@@ -132,4 +133,25 @@ export function createEnvironmentStore<T>(
 export function checkListener(listener: unknown): void {
   if (typeof listener !== "function")
     throw environmentError("invalid_argument", "Listener must be a function");
+}
+
+const titlebarStore = /* @__PURE__ */ createEnvironmentStore<Titlebar>(
+  (snapshot, previous) => {
+    const { style, height, leading } = snapshot.titlebar;
+    return previous?.style === style &&
+      previous.height === height &&
+      previous.leading === leading
+      ? previous
+      : Object.freeze({ style, height, leading });
+  },
+  "Titlebar listener failed",
+);
+
+/** Stable native titlebar metrics; rerenders only when those metrics change. */
+export function useTitlebar(): Titlebar {
+  return useSyncExternalStore(
+    titlebarStore.subscribe,
+    titlebarStore.get,
+    titlebarStore.get,
+  );
 }

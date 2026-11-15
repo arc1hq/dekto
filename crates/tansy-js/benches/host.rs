@@ -20,6 +20,7 @@ fn options(source: String) -> Options {
                 root: tansy_core::NodeId::new(0).unwrap(),
                 revision: 0,
                 color_scheme: None,
+                titlebar: tansy_core::Titlebar::default(),
                 window: tansy_core::WindowDimensions {
                     width: 640.0,
                     height: 480.0,

@@ -67,6 +67,7 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
         old.layer.clone_from(&new.layer);
     }
     if change.press {
+        old.window_drag = new.window_drag;
         old.drop = new.drop;
     }
     // One shared bit reports all three rare declarations.

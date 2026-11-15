@@ -1,0 +1,490 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": false
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": "true"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "window_drag": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text_input": {
+                "window_drag": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "image": {
+                "window_drag": true,
+                "source": {
+                  "request": 1,
+                  "value": {
+                    "bundle": "image.png"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "slider": {
+                "window_drag": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "window_drag": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "activity_indicator": {
+                "window_drag": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": false
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": "true"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "window_drag": true
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "window_drag": true,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": "keep"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "window_drag": true,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "window_drag": true,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": "reset"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 43,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "window_drag": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "window_drag": true,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

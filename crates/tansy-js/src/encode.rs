@@ -17,24 +17,11 @@ pub(crate) fn startup<'js>(ctx: &Ctx<'js>, startup: &Startup) -> rquickjs::Resul
         define_own(roots.as_object(), index.to_string(), root.get())?;
     }
     define_own(&object, "roots", roots)?;
-    let environment = Object::new(ctx.clone())?;
-    define_own(&environment, "root", startup.environment.root.get())?;
-    define_own(&environment, "revision", startup.environment.revision)?;
-    let color = startup.environment.color_scheme.map(|color| match color {
-        tansy_core::ColorScheme::Light => "light",
-        tansy_core::ColorScheme::Dark => "dark",
-    });
-    match color {
-        Some(color) => define_own(&environment, "color_scheme", color)?,
-        None => define_own(&environment, "color_scheme", Value::new_null(ctx.clone()))?,
-    }
-    let window = Object::new(ctx.clone())?;
-    define_own(&window, "width", startup.environment.window.width)?;
-    define_own(&window, "height", startup.environment.window.height)?;
-    define_own(&window, "scale", startup.environment.window.scale)?;
-    define_own(&window, "font_scale", startup.environment.window.font_scale)?;
-    define_own(&environment, "window", window)?;
-    define_own(&object, "environment", environment)?;
+    define_own(
+        &object,
+        "environment",
+        crate::host::environment(ctx, &startup.environment)?,
+    )?;
     Ok(object.into_value())
 }
 

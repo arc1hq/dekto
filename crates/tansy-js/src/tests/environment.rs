@@ -538,3 +538,18 @@ fn ready_reply_survives_environment_turn_after_its_wake_was_consumed() -> TestRe
     );
     Ok(())
 }
+
+#[test]
+fn native_titlebar_encodes_standard_metrics_in_startup_and_cache() -> TestResult {
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version}); console.log(JSON.stringify(__tansy.startup.environment.titlebar)); console.log(JSON.stringify(__tansy.getEnvironment().titlebar));",
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        [
+            "{\"style\":\"standard\",\"height\":0,\"leading\":0}",
+            "{\"style\":\"standard\",\"height\":0,\"leading\":0}",
+        ]
+    );
+    Ok(())
+}

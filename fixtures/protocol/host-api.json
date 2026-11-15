@@ -7,6 +7,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -21,6 +22,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": null,
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -35,6 +37,7 @@
         "root": 0,
         "revision": 9007199254740991,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -49,6 +52,7 @@
         "root": 1,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -63,6 +67,7 @@
         "root": 0,
         "revision": 9007199254740992,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -77,6 +82,7 @@
         "root": 0,
         "revision": -1,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -105,6 +111,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -119,6 +126,7 @@
       "value": {
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -132,6 +140,7 @@
       "value": {
         "root": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -167,6 +176,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": -1,
           "height": 700,
@@ -181,6 +191,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 16777217,
@@ -195,6 +206,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -209,6 +221,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -223,6 +236,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -237,6 +251,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -252,6 +267,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": null,
           "height": 700,
@@ -266,6 +282,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "height": 700,
           "scale": 2,
@@ -279,6 +296,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "scale": 2,
@@ -292,6 +310,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -305,6 +324,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -334,6 +354,7 @@
         "root": null,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -348,6 +369,7 @@
         "root": [],
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -362,6 +384,7 @@
         "root": {},
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -376,6 +399,7 @@
         "root": 0,
         "revision": null,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -390,6 +414,7 @@
         "root": 0,
         "revision": [],
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -404,6 +429,7 @@
         "root": 0,
         "revision": {},
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {
           "width": 1000,
           "height": 700,
@@ -446,6 +472,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": null
       },
       "valid": false
@@ -455,6 +482,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": []
       },
       "valid": false
@@ -464,6 +492,7 @@
         "root": 0,
         "revision": 0,
         "color_scheme": "dark",
+        "titlebar": { "style": "standard", "height": 0, "leading": 0 },
         "window": {}
       },
       "valid": false
@@ -873,12 +902,13 @@
   "startup_cases": [
     {
       "value": {
-        "version": 42,
+        "version": 43,
         "roots": [0],
         "environment": {
           "root": 0,
           "revision": 0,
           "color_scheme": "dark",
+          "titlebar": { "style": "standard", "height": 0, "leading": 0 },
           "window": {
             "width": 1000,
             "height": 700,
@@ -897,6 +927,7 @@
           "root": 0,
           "revision": 0,
           "color_scheme": "dark",
+          "titlebar": { "style": "standard", "height": 0, "leading": 0 },
           "window": {
             "width": 1000,
             "height": 700,
@@ -917,12 +948,13 @@
     },
     {
       "value": {
-        "version": 42,
+        "version": 43,
         "roots": [],
         "environment": {
           "root": 0,
           "revision": 0,
           "color_scheme": "dark",
+          "titlebar": { "style": "standard", "height": 0, "leading": 0 },
           "window": {
             "width": 1000,
             "height": 700,
@@ -935,12 +967,13 @@
     },
     {
       "value": {
-        "version": 42,
+        "version": 43,
         "roots": [0, 1],
         "environment": {
           "root": 0,
           "revision": 0,
           "color_scheme": "dark",
+          "titlebar": { "style": "standard", "height": 0, "leading": 0 },
           "window": {
             "width": 1000,
             "height": 700,
@@ -953,12 +986,13 @@
     },
     {
       "value": {
-        "version": 42,
+        "version": 43,
         "roots": [1],
         "environment": {
           "root": 0,
           "revision": 0,
           "color_scheme": "dark",
+          "titlebar": { "style": "standard", "height": 0, "leading": 0 },
           "window": {
             "width": 1000,
             "height": 700,
@@ -971,7 +1005,7 @@
     },
     {
       "value": {
-        "version": 42,
+        "version": 43,
         "roots": [0],
         "environment": null
       },
@@ -979,12 +1013,13 @@
     },
     {
       "value": {
-        "version": 42,
+        "version": 43,
         "roots": [0],
         "environment": {
           "root": 0,
           "revision": 0,
           "color_scheme": "dark",
+          "titlebar": { "style": "standard", "height": 0, "leading": 0 },
           "window": {
             "width": 1000,
             "height": 700,

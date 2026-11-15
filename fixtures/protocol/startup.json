@@ -1,11 +1,12 @@
 {
   "startup": {
-    "version": 42,
+    "version": 43,
     "roots": [0],
     "environment": {
       "root": 0,
       "revision": 0,
       "color_scheme": "dark",
+      "titlebar": { "style": "standard", "height": 0, "leading": 0 },
       "window": {
         "width": 1000,
         "height": 700,
@@ -15,7 +16,7 @@
     }
   },
   "acknowledgement": {
-    "version": 42
+    "version": 43
   },
   "roots": [],
   "steps": []

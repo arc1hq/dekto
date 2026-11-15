@@ -581,6 +581,7 @@ fn initial_environment(
         root,
         revision: 0,
         color_scheme: None,
+        titlebar: tansy_core::Titlebar::default(),
         window: tansy_core::WindowDimensions {
             width,
             height,

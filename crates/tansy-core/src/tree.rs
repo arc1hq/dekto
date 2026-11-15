@@ -3789,6 +3789,7 @@ fn patch<T: Default>(target: &mut T, update: Patch<T>) {
 
 fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     let update = crate::ViewPatch::from(storage);
+    patch(&mut current.window_drag, update.window_drag);
     patch_optional(&mut current.drop, update.drop);
     patch(&mut current.drop_style, update.drop_style);
     patch(&mut current.selected_style, update.selected_style);
@@ -3857,6 +3858,7 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.press = props.press != current.press
         || props.context_menu != current.context_menu
         || props.selectable != current.selectable
+        || props.window_drag != current.window_drag
         || props.drop != current.drop;
     change.focusable = props.focusable != current.focusable;
     change.hidden = props.hidden != current.hidden;
@@ -4071,6 +4073,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
         && kind_props(kind).is_some_and(|props| {
             props.layer.is_some()
                 || props.focus_group.is_some()
+                || props.window_drag
                 || props.drop.is_some()
                 || !props.drop_style.is_empty()
                 || props.split.is_some()
@@ -4221,10 +4224,11 @@ fn patch_optional<Value>(target: &mut Option<Value>, update: Patch<Value>) {
 }
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
-/// `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`)
+/// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`)
 /// unchanged, as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
-    props.drop == Patch::Keep
+    props.window_drag == Patch::Keep
+        && props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep
         && props.table == Patch::Keep

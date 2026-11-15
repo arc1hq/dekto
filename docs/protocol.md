@@ -1,4 +1,4 @@
-# Tansy protocol version 42
+# Tansy protocol version 43
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":42}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":43}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -65,16 +65,17 @@
 A View carrying `layer` (see Layers) is the one exception to the View row: only a Root
 may parent it.
 
-| Content    | Shape/example                                                                                                                                                                    | Meaning                                                                                                                                                                          |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| View       | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                                                                        |
-| Text       | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                                                                         |
-| TextInput  | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                                                                                                 |
-| Raw        | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                                                                                    |
-| View Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                                                                        |
-| Text Props | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list`, `layer` or `focus_group`, plus `selectable?: boolean`, `number_of_lines?: integer`, `ellipsize_mode?: string`; View-only fields fail decode |
-| PropsPatch | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                                                                                                |
-| Patch<T>   | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                                                                                               |
+| Content       | Shape/example                                                                                                                                                                    | Meaning                                                                                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| View          | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                                                                        |
+| Text          | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                                                                         |
+| TextInput     | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                                                                                                 |
+| Raw           | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                                                                                    |
+| View Props    | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                                                                        |
+| `window_drag` | `true` only, optional View prop                                                                                                                                                  | Native window drag-region declaration; no native effect in TL-1                                                                                                                  |
+| Text Props    | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false}`                                                               | View Props without `scroll`, `list`, `layer` or `focus_group`, plus `selectable?: boolean`, `number_of_lines?: integer`, `ellipsize_mode?: string`; View-only fields fail decode |
+| PropsPatch    | `{"style":"reset","hover_style":{"set":{}},"pressed_style":"keep","press":{"set":true},"focusable":{"set":true},"focus_style":"reset","hidden":"reset","scroll":{"set":"both"}}` | All fields optional; omission keeps current value                                                                                                                                |
+| Patch<T>      | `"keep"`, `"reset"`, `{"set":VALUE}`                                                                                                                                             | Preserve, restore default, replace                                                                                                                                               |
 
 - `hidden` defaults to false on View, Text, TextInput and Image. A hidden node and its entire subtree take no layout space, are not painted and receive no interaction events (CSS `display: none`). Blur and `change_text` snapshots still synchronize retained native state.
 - Hidden nodes retain their IDs and can be patched, restructured and revealed normally. Raw nodes have no props; JS hides raw text by replacing it with an empty string.
@@ -1100,7 +1101,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":42,"ops":[]}`. Both fields are required.
+A Batch is `{"version":43,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1129,7 +1130,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 42,
+  "version": 43,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1867,7 +1868,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":42}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":43}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -2072,12 +2073,13 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 42,
+  "version": 43,
   "roots": [0],
   "environment": {
     "root": 0,
     "revision": 0,
     "color_scheme": "dark",
+    "titlebar": { "style": "standard", "height": 0, "leading": 0 },
     "window": { "width": 1000, "height": 700, "scale": 2, "font_scale": 1 }
   }
 }
@@ -2886,3 +2888,21 @@ ends of the cross axis (top and bottom for a row split). When twice the inset is
 at least the cross extent, nothing is painted. The 7-point pointer band keeps the
 full cross extent. JS `Table` declares `drag: "last"` and `divider_inset: 6` on its
 header split; `SplitView` has no public prop for either.
+
+## Version 43: toolbar wire
+
+Host interface remains 3. Version 42 bundles and hosts are incompatible with version 43.
+View adds optional `window_drag: true`; false, null and other types fail decode.
+Other node kinds reject the key. Patches accept `"keep"`, `"reset"` and `{"set":true}`;
+non-keep patches on non-Views (including roots and Raw) fail atomically with `kind`.
+Reset disables the declaration. A real change sets `NodeChange::press`; equal and
+net-zero updates leave change flags clear. The declaration has no native effect yet.
+JS exposes `windowDrag?: true` on View.
+
+Every environment snapshot now requires the exact map-only `titlebar` object with
+all three fields: `style` is `"standard"` or `"transparent"`; `height` and `leading`
+are finite logical points in `0..=16777216`. Missing fields, null, unknown keys and
+invalid metrics fail validation. The existing independent environment revision and
+publication rules apply. Native currently always publishes standard style and zero
+metrics. `useTitlebar()` returns referentially stable metrics and subscribes only to
+that slice; titlebar-only changes do not notify dimensions or appearance subscribers.

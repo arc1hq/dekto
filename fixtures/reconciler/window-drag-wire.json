@@ -1,0 +1,51 @@
+{
+  "scenario": "window-drag-wire",
+  "roots": [0],
+  "batches": [
+    {
+      "version": 43,
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "window_drag": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "version": 43,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "window_drag": "reset"
+          }
+        }
+      ]
+    },
+    {
+      "version": 43,
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "window_drag": {
+              "set": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -86,6 +86,7 @@ function realm(
         root: 0,
         revision: 0,
         color_scheme: null,
+        titlebar: { style: "standard" as const, height: 0, leading: 0 },
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,
@@ -2389,6 +2390,7 @@ test("gallery Host APIs toolbar responds locally and unchanged samples send no b
     root: 0,
     revision,
     color_scheme: null,
+    titlebar: { style: "standard" as const, height: 0, leading: 0 },
     window: { width, height: 600, scale: 1, font_scale: 1 },
   });
   runtime.environment(snapshot(1, 850));

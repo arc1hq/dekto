@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 42 as const;
+export const PROTOCOL_VERSION = 43 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -201,6 +201,7 @@ export interface FocusGroup {
  * overriding the one before; native evaluates both states, JS is never told.
  */
 export interface Props {
+  window_drag?: true;
   drop?: { files: true };
   drop_style?: Style;
   selected_style?: Style;
@@ -237,6 +238,7 @@ export type TextNodeProps = Omit<
   | "list"
   | "layer"
   | "focus_group"
+  | "window_drag"
   | "drop"
   | "drop_style"
   | "split"
@@ -327,6 +329,7 @@ export interface PropsPatch {
   /** Anything but "keep" on a non-View target is an apply `kind` error. */
   layer?: Patch<Layer>;
   focus_group?: Patch<FocusGroup>;
+  window_drag?: Patch<true>;
   drop?: Patch<{ files: true }>;
   drop_style?: Patch<Style>;
   selected_style?: Patch<Style>;
@@ -880,6 +883,7 @@ export interface ListSplice {
 export interface EnvironmentSnapshot {
   readonly root: NodeId;
   readonly revision: number;
+  readonly titlebar: Titlebar;
   readonly color_scheme: "light" | "dark" | null;
   readonly window: Readonly<{
     width: number;
@@ -958,4 +962,11 @@ export interface SplitPaneSnapshot {
 export interface SplitChange {
   panes: SplitPaneSnapshot[];
   active: boolean;
+}
+
+/** Native titlebar metrics; each dimension is in logical points. */
+export interface Titlebar {
+  readonly style: "standard" | "transparent";
+  readonly height: number;
+  readonly leading: number;
 }

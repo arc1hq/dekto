@@ -385,6 +385,16 @@ impl<'de> serde::Deserialize<'de> for Drop {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ViewDeclarations {
+    /// View-only native drag-region declaration; absence disables it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "std::ops::Not::not",
+            deserialize_with = "decode_true"
+        )
+    )]
+    pub window_drag: bool,
     /// Text-only line cap, 1 through 65535; absence leaves wrapping unlimited.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub number_of_lines: Option<std::num::NonZeroU16>,
@@ -487,6 +497,17 @@ fn decode_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool
 }
 
 #[cfg(feature = "serde")]
+fn decode_true_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Patch<bool>, D::Error> {
+    let patch = <Patch<bool> as serde::Deserialize>::deserialize(deserializer)?;
+    if patch == Patch::Set(false) {
+        return Err(serde::de::Error::custom("must be true"));
+    }
+    Ok(patch)
+}
+
+#[cfg(feature = "serde")]
 fn decode_drop<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Drop>, D::Error> {
@@ -496,6 +517,8 @@ fn decode_drop<'de, D: serde::Deserializer<'de>>(
 /// Rare replacement patches, including the View/Text selected-row overlay.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewPatch {
+    /// Keep, reset or enable the View-only drag-region declaration.
+    pub window_drag: Patch<bool>,
     /// Keep, remove or replace the Text-only line cap.
     pub number_of_lines: Patch<std::num::NonZeroU16>,
     /// Keep, reset to tail or replace Text-only truncation placement.
@@ -584,6 +607,14 @@ impl std::ops::Deref for ViewDeclarationsStorage {
 impl std::ops::DerefMut for ViewDeclarationsStorage {
     fn deref_mut(&mut self) -> &mut Self::Target {
         std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl Props {
+    /// Whether this View declares a native drag region; no JS callback is required.
+    #[must_use]
+    pub fn window_drag(&self) -> bool {
+        self.view.window_drag
     }
 }
 
@@ -1216,6 +1247,7 @@ mod text_props {
             || props.list.is_some()
             || props.layer.is_some()
             || props.focus_group.is_some()
+            || props.window_drag
             || props.drop.is_some()
             || !props.drop_style.is_empty()
             || props.outline_row.is_some()
@@ -2869,6 +2901,8 @@ mod props_patch {
         focus_group: Patch<FocusGroup>,
         #[serde(default)]
         drop: Patch<super::Drop>,
+        #[serde(default, deserialize_with = "super::decode_true_patch")]
+        window_drag: Patch<bool>,
         #[serde(default)]
         drop_style: Patch<Overlay>,
         #[serde(default)]
@@ -2967,6 +3001,7 @@ mod props_patch {
                 view: super::ViewPatch {
                     layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
                     drop: wire.drop,
+                    window_drag: wire.window_drag,
                     drop_style: wire.drop_style,
                     selected_style: wire.selected_style,
                     number_of_lines: wire.number_of_lines,
@@ -3065,6 +3100,7 @@ mod props_patch {
                     .map(|layer| *layer)
                     .unwrap_or_default(),
                 drop: patch.view.drop.clone(),
+                window_drag: patch.view.window_drag.clone(),
                 drop_style: patch.view.drop_style.clone(),
                 selected_style: patch.view.selected_style.clone(),
                 number_of_lines: patch.view.number_of_lines.clone(),
@@ -3889,8 +3925,7 @@ mod map_only_tests {
         }
 
         let window = json!({"width": 1000, "height": 700, "scale": 2, "font_scale": 1});
-        let environment =
-            json!({"root": 0, "revision": 0, "color_scheme": "dark", "window": window});
+        let environment = json!({"root": 0, "revision": 0, "color_scheme": "dark", "titlebar": {"style":"standard","height":0,"leading":0}, "window": window});
         let startup =
             json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": environment});
         serde_json::from_value::<super::Startup>(startup.clone())?;

@@ -62,6 +62,8 @@ function hiddenTarget(instance: ChildNode): boolean {
 }
 
 export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
+  /** Declares a native window drag region; omit to disable. */
+  windowDrag?: true;
   /** Presence declares native file acceptance; receives the latest committed callback. */
   onFileDrop?: (event: FileDropEvent) => void;
   /** Native overlay on the resolved file target, after every other overlay. */

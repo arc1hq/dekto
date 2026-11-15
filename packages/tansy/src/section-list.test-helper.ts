@@ -87,6 +87,7 @@ export function runtime() {
         root: 0,
         revision: 0,
         color_scheme: null,
+        titlebar: { style: "standard", height: 0, leading: 0 },
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,

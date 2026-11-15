@@ -16,6 +16,7 @@ fn sample(width: f64) -> EnvironmentSnapshot {
         root: id(0),
         revision: 0,
         color_scheme: Some(ColorScheme::Dark),
+        titlebar: tansy_core::Titlebar::default(),
         window: WindowDimensions {
             width,
             height: 480.0,
@@ -182,6 +183,7 @@ fn actual_initial_capture_and_observers_trailing_and_close() -> TestResult {
             );
             assert_number(initial.window.scale, 2.0);
             assert_number(initial.window.font_scale, 1.0);
+            assert_eq!(initial.titlebar, tansy_core::Titlebar::default());
             assert_eq!(
                 initial.color_scheme,
                 Some(match window.appearance() {

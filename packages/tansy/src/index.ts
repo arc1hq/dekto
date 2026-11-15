@@ -142,3 +142,6 @@ export {
   type TableTextProps,
 } from "./table.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";
+
+export { useTitlebar } from "./environment.js";
+export type { Titlebar } from "./protocol.js";

@@ -19,10 +19,12 @@ const compiled = await build({
       import {createElement as h, memo, StrictMode} from 'react';
       import {
         Appearance, createRoot, Dimensions, List, Text, useColorScheme,
-        useWindowDimensions, View,
+        useWindowDimensions, useTitlebar, View,
       } from './index.ts';
       import {environmentListenerCount} from './environment.ts';
       const root = createRoot(0);
+      let lastTitlebar; let stableTitlebar = true;
+      function Titlebar() { const value = useTitlebar(); if(lastTitlebar && lastTitlebar.height === value.height) stableTitlebar &&= lastTitlebar === value; lastTitlebar = value; return h(Text,null,value.height); }
       const counts = {scheme: 0, size: 0, toolbar: 0, rows: 0};
       function Scheme() {
         counts.scheme++;
@@ -59,6 +61,7 @@ const compiled = await build({
       const scenes = {
         scheme: () => h(Scheme),
         size: () => h(Size),
+        titlebar: () => [h(Titlebar, {key:"t"}),h(Scheme,{key:"s"}),h(Size,{key:"d"})],
         both: () => [h(Scheme, {key: 'a'}), h(Size, {key: 'b'})],
         many: () => [1, 2, 3, 4].map((key) => h(key % 2 ? Scheme : Size, {key})),
         toolbar: () => h(Toolbar),
@@ -72,6 +75,8 @@ const compiled = await build({
           root.render(strict ? h(StrictMode, null, element) : element);
         },
         unmount() { root.unmount(); },
+        titlebar: () => lastTitlebar,
+        stableTitlebar: () => stableTitlebar,
         counts,
         listeners: environmentListenerCount,
         Appearance,
@@ -89,6 +94,7 @@ const code = compiled.outputFiles[0]?.text;
 if (!code) throw new Error("Missing environment test bundle");
 
 type Scene =
+  | "titlebar"
   | "scheme"
   | "size"
   | "both"
@@ -102,6 +108,8 @@ interface Subscription {
 }
 
 interface Api {
+  titlebar(): EnvironmentSnapshot["titlebar"];
+  stableTitlebar(): boolean;
   show(scene: Scene, strict?: boolean, rows?: number): void;
   unmount(): void;
   counts: { scheme: number; size: number; toolbar: number; rows: number };
@@ -125,6 +133,7 @@ type FakeHost = Host &
   Pick<ServiceHost, "getEnvironment" | "listenEnvironment">;
 
 interface Sample {
+  titlebar?: EnvironmentSnapshot["titlebar"];
   color_scheme?: ColorSchemeName;
   width?: number;
   height?: number;
@@ -147,6 +156,11 @@ function runtime(initial: Sample = {}) {
       revision,
       color_scheme:
         sample.color_scheme === undefined ? "light" : sample.color_scheme,
+      titlebar: sample.titlebar ?? {
+        style: "standard" as const,
+        height: 0,
+        leading: 0,
+      },
       window: Object.freeze({
         width: sample.width ?? 800,
         height: sample.height ?? 600,
@@ -558,7 +572,7 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
               return {
                 contents: source.replace(
                   strip
-                    ? /export \{[^}]*\} from "\.\/(appearance|dimensions|split-view|search-field|sheet|table)\.js";\n/g
+                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|split-view|search-field|sheet|table)\.js";\n/g
                     : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table)\.js";\n/g,
                   "",
                 ),
@@ -589,4 +603,27 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
   );
   expect(unused).not.toContain("listenEnvironment");
   expect(unused).not.toContain("getEnvironment");
+});
+
+test("useTitlebar keeps identity and isolates other environment slices", () => {
+  const app = runtime();
+  app.show("titlebar");
+  app.drain();
+  const first = app.titlebar();
+  const counts = { ...app.counts };
+  app.publish({ width: 900 });
+  expect(app.titlebar()).toBe(first);
+  expect(app.stableTitlebar()).toBe(true);
+  const sizeCount = app.counts.size;
+  app.publish({ titlebar: { style: "transparent", height: 38, leading: 78 } });
+  expect(app.titlebar()).toEqual({
+    style: "transparent",
+    height: 38,
+    leading: 78,
+  });
+  expect(app.counts.scheme).toBe(counts.scheme);
+  expect(app.counts.size).toBe(sizeCount);
+  const changed = app.titlebar();
+  app.publish({ titlebar: { style: "transparent", height: 38, leading: 78 } });
+  expect(app.titlebar()).toBe(changed);
 });

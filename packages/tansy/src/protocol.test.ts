@@ -945,6 +945,7 @@ describe("host interface 3", () => {
     root: 0,
     revision: 0,
     color_scheme: null,
+    titlebar: { style: "standard" as const, height: 0, leading: 0 },
     window: { width: 0, height: 2 ** 24, scale: 16, font_scale: 1 },
   };
   for (const [name, validator] of [
@@ -1169,7 +1170,7 @@ describe("stepper wire v38", () => {
     }
   });
   test("v41 and v42 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(42);
+    expect(PROTOCOL_VERSION).toBe(43);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
@@ -1178,7 +1179,7 @@ describe("stepper wire v38", () => {
       startupSchema.safeParse({ ...fixture.startup, version: 41 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 42, ops: [] })).toBe(true);
+    expect(isBatch({ version: 43, ops: [] })).toBe(true);
     expect(isBatch({ version: 41, ops: [] })).toBe(true);
   });
 });
@@ -1296,6 +1297,7 @@ function emitter() {
         root: 0,
         revision: 0,
         color_scheme: null,
+        titlebar: { style: "standard" as const, height: 0, leading: 0 },
         window: { width: 800, height: 600, scale: 1, font_scale: 1 },
       },
       version: PROTOCOL_VERSION,
@@ -1414,5 +1416,25 @@ test("font weights preserve exact spellings through decode and encode", () => {
   }
   for (const weight of ["SemiBold", 600]) {
     expect(fontWeight.safeParse(weight).success).toBe(false);
+  }
+});
+
+test("titlebar metrics reject nonfinite logical points", () => {
+  const sample = {
+    root: 0,
+    revision: 0,
+    color_scheme: null,
+    window: { width: 800, height: 600, scale: 1, font_scale: 1 },
+    titlebar: { style: "standard", height: 0, leading: 0 },
+  };
+  for (const value of [NaN, Infinity, -Infinity, -1, 2 ** 24 + 1]) {
+    for (const field of ["height", "leading"]) {
+      expect(
+        isEnvironmentSnapshot(
+          { ...sample, titlebar: { ...sample.titlebar, [field]: value } },
+          0,
+        ),
+      ).toBe(false);
+    }
   }
 });

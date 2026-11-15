@@ -370,8 +370,13 @@ function sameSplitPane(
 /** The wire default of `split.divider_color`. */
 const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
 
-/** Rejects context-menu and file-drop declarations on unsupported host kinds. */
+/** Rejects View-only declarations and context menus on unsupported host kinds. */
 export function validateContextMenu(type: string, props: HostProps): void {
+  if (
+    props.windowDrag !== undefined &&
+    (type !== "View" || props.windowDrag !== true)
+  )
+    throw new TypeError("windowDrag requires true on View");
   if (
     type !== "View" &&
     (props.onFileDrop !== undefined || props.dropStyle !== undefined)
@@ -687,6 +692,7 @@ export function createEmitter(
           props.selectable = true;
         if (current.props.onPress) props.press = true;
         if (current.type === "View") {
+          if (current.props.windowDrag) props.window_drag = true;
           if (current.props.onFileDrop) props.drop = { files: true };
           if (Object.keys(current.dropStyle).length)
             props.drop_style = current.dropStyle;
@@ -995,6 +1001,7 @@ export function createEmitter(
           )
         : instance.dropStyle;
     const dropStyleChanged = !stylesEqual(dropStyle, instance.dropStyle);
+    const windowDragChanged = instance.props.windowDrag !== props.windowDrag;
     const dropChanged =
       Boolean(props.onFileDrop) !== Boolean(instance.props.onFileDrop);
     const hoverStyle =
@@ -1254,7 +1261,8 @@ export function createEmitter(
     instance.accessibility = accessibility;
     if (
       instance.id !== null &&
-      (dropChanged ||
+      (windowDragChanged ||
+        dropChanged ||
         dropStyleChanged ||
         styleChanged ||
         hoverChanged ||
@@ -1281,6 +1289,8 @@ export function createEmitter(
         Object.keys(inputPatch).length > 0)
     ) {
       const patch: PropsPatch = { ...inputPatch };
+      if (windowDragChanged)
+        patch.window_drag = props.windowDrag ? { set: true } : "reset";
       if (dropChanged)
         patch.drop = props.onFileDrop ? { set: { files: true } } : "reset";
       if (dropStyleChanged)

@@ -28,8 +28,33 @@ pub struct WindowDimensions {
     pub font_scale: f64,
 }
 
+/// Native titlebar style fixed when the window opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum TitlebarStyle {
+    /// Ordinary system titlebar outside the content viewport.
+    #[default]
+    Standard,
+    /// Content extends beneath the native window controls.
+    Transparent,
+}
+
+/// Native titlebar metrics in finite logical points, each in 0..=2^24.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct Titlebar {
+    /// Style selected at native launch.
+    pub style: TitlebarStyle,
+    /// Reserved bar height, including while in full screen.
+    pub height: f64,
+    /// Leading space occupied by native window controls.
+    pub leading: f64,
+}
+
 /// Latest owned snapshot; null color is the only nullable environment field. Decodes
-/// from an object only, with an object `window`.
+/// from an object only, with object `window` and `titlebar` fields.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -45,6 +70,8 @@ pub struct EnvironmentSnapshot {
     pub color_scheme: Option<ColorScheme>,
     /// Logical viewport and scale.
     pub window: WindowDimensions,
+    /// Native titlebar style and logical metrics.
+    pub titlebar: Titlebar,
 }
 
 #[cfg(feature = "serde")]
@@ -57,6 +84,8 @@ struct SnapshotWire {
     color_scheme: Option<ColorScheme>,
     #[serde(deserialize_with = "crate::protocol::map_only")]
     window: WindowDimensions,
+    #[serde(deserialize_with = "crate::protocol::map_only")]
+    titlebar: Titlebar,
 }
 
 #[cfg(feature = "serde")]
@@ -67,6 +96,7 @@ impl From<crate::protocol::MapOnly<SnapshotWire>> for EnvironmentSnapshot {
             revision: wire.revision,
             color_scheme: wire.color_scheme,
             window: wire.window,
+            titlebar: wire.titlebar,
         }
     }
 }
@@ -91,6 +121,9 @@ pub enum EnvironmentError {
     /// Invalid logical dimensions, scale or font scale.
     #[error("invalid environment window dimensions")]
     Window,
+    /// Invalid logical titlebar metrics.
+    #[error("invalid environment titlebar metrics")]
+    Titlebar,
 }
 
 impl EnvironmentSnapshot {
@@ -104,6 +137,12 @@ impl EnvironmentSnapshot {
         }
         if self.revision > MAX_ID {
             return Err(EnvironmentError::Revision);
+        }
+        if [self.titlebar.height, self.titlebar.leading]
+            .iter()
+            .any(|value| !value.is_finite() || !(0.0..=MAX_MAGNITUDE).contains(value))
+        {
+            return Err(EnvironmentError::Titlebar);
         }
         let window = self.window;
         if !window.width.is_finite()
@@ -143,6 +182,7 @@ mod tests {
             root: NodeId::new(0).unwrap(),
             revision: 0,
             color_scheme: None,
+            titlebar: Titlebar::default(),
             window: WindowDimensions {
                 width: 0.0,
                 height: MAX_MAGNITUDE,

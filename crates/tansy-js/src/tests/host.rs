@@ -405,7 +405,7 @@ fn startup_environment_is_exact_and_deeply_frozen() -> TestResult {
     assert_eq!(
         console_text(&outputs),
         [
-            "color_scheme,revision,root,window",
+            "color_scheme,revision,root,titlebar,window",
             "0 0 null",
             "true true",
             "font_scale,height,scale,width"

@@ -260,6 +260,7 @@ pub(crate) struct Keys {
     number_of_lines: Persistent<Atom<'static>>,
     ellipsize_mode: Persistent<Atom<'static>>,
     list: Persistent<Atom<'static>>,
+    window_drag: Persistent<Atom<'static>>,
     drop: Persistent<Atom<'static>>,
     files: Persistent<Atom<'static>>,
     selected_style: Persistent<Atom<'static>>,
@@ -486,6 +487,7 @@ impl Keys {
             number_of_lines: key("number_of_lines")?,
             ellipsize_mode: key("ellipsize_mode")?,
             list: key("list")?,
+            window_drag: key("window_drag")?,
             drop: key("drop")?,
             files: key("files")?,
             selected_style: key("selected_style")?,
@@ -1612,8 +1614,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     }
 
     /// The View props scan list. Keys shared with Text come first, so their presence
-    /// bits agree between the two shapes; rare declarations follow at bits 16..=20.
-    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 21] {
+    /// bits agree between the two shapes; rare declarations follow at bits 16..=21.
+    fn view_keys(&self) -> [&Persistent<Atom<'static>>; 22] {
         [
             &self.keys.style,
             &self.keys.hover_style,
@@ -1636,6 +1638,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.outline_row,
             &self.keys.table,
             &self.keys.table_cell,
+            &self.keys.window_drag,
         ]
     }
 
@@ -1732,6 +1735,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             props.selected_style = self
                 .overlay(self.get(&object, &self.keys.selected_style)?)
                 .field("selected_style")?;
+        }
+        if matches!(scrollable, Scrollable::Yes) && present & (1 << 21) != 0 {
+            props.window_drag =
+                true_only(self.get(&object, &self.keys.window_drag)?).field("window_drag")?;
         }
         if matches!(scrollable, Scrollable::Yes) {
             self.view_declarations(&object, present, &mut props)?;
@@ -2852,6 +2859,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.table_cell,
                 &self.keys.number_of_lines,
                 &self.keys.ellipsize_mode,
+                &self.keys.window_drag,
             ],
         )
     }
@@ -2859,6 +2867,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
         let (object, present) = self.scan_props_patch(value)?;
         let mut result = self.common_props_patch(&object, present)?;
+        if present & (1 << 49) != 0 {
+            result.window_drag = self
+                .patch(self.get(&object, &self.keys.window_drag)?, |_, value| {
+                    true_only(value)
+                })
+                .field("window_drag")?;
+        }
         let stepper = tansy_core::StepperPatch {
             wraps: if present & (1 << 43) != 0 {
                 self.patch(self.get(&object, &self.keys.wraps)?, |_, value| {
@@ -4328,5 +4343,13 @@ fn ellipsize_mode(value: Value<'_>) -> Result<tansy_core::EllipsizeMode, DecodeE
         "head" => Ok(EllipsizeMode::Head),
         "clip" => Ok(EllipsizeMode::Clip),
         _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn true_only(value: Value<'_>) -> Result<bool, DecodeError> {
+    if boolean(value)? {
+        Ok(true)
+    } else {
+        Err(fail(Reason::UnknownVariant))
     }
 }

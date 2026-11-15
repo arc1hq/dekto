@@ -267,6 +267,18 @@ pub(super) fn environment<'js>(
     define_own(&window, "scale", snapshot.window.scale)?;
     define_own(&window, "font_scale", snapshot.window.font_scale)?;
     define_own(&object, "window", window)?;
+    let titlebar = Object::new(ctx.clone())?;
+    define_own(
+        &titlebar,
+        "style",
+        match snapshot.titlebar.style {
+            tansy_core::TitlebarStyle::Standard => "standard",
+            tansy_core::TitlebarStyle::Transparent => "transparent",
+        },
+    )?;
+    define_own(&titlebar, "height", snapshot.titlebar.height)?;
+    define_own(&titlebar, "leading", snapshot.titlebar.leading)?;
+    define_own(&object, "titlebar", titlebar)?;
     Ok(object.into_value())
 }
 

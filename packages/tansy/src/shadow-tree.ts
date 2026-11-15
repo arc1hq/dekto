@@ -93,6 +93,7 @@ export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
     AccessibilityProps {
   onFileDrop?: (event: FileDropEvent) => void;
+  windowDrag?: true;
   dropStyle?: StyleInput<ViewStyle>;
   /** Internal committed wrapper position; never serialized. */
   reorderIndex?: number;
