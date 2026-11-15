@@ -3839,3 +3839,40 @@ press that would start a drag. A stored size change marks published values stale
 rather than forcing a rebuild. A quiet frame then rewrites divider values in place,
 as it does for sliders. A drag or resize also moves geometry, so its frame rebuilds
 through the layout generation anyway.
+
+## Outline structural keyboard intents (O-N1, protocol v36)
+
+While the selectable outline List View itself holds focus, Right and Left post
+ordered `disclosure` intents for its current cursor and rows revision. Option sets
+`recursive`; Command, Shift, Control and Function suppress this structural default.
+Up/Down, Shift navigation and Cmd+A retain list selection behavior. Enter and row
+content double-click retain their ordinary actions. A focused embedded input, slider,
+selectable Text or button keeps its keys. Inactive windows, blocking scopes, menus
+and a held reorder take precedence. Repeated key-downs each post one intent; key-up
+posts none. Key events still reach the normal observational application route.
+
+No cursor posts nothing. A declared mounted leaf suppresses Right; a collapsed
+level-one row suppresses ordinary Left. Option-Left on a collapsed expandable root
+still requests recursive collapse, since hidden descendants can retain expansion.
+A placeholder or mounted wrapper without an outline declaration has unknown
+structure and posts either directional intent. Native never guesses its parent or
+children and never changes rows or expansion itself. Disclosure and structural
+navigation may wait for JS; receivers must discard obsolete row revisions.
+
+`outline.rs` retains declarations by mounted wrapper identity. Creation, destruction
+and the shared `NodeChange::outline_row()`/split bit update only affected entries;
+the shared bit triggers a declaration re-read rather than implying an outline change.
+Core sets that bit for created nodes with a final outline declaration using its
+existing creation slot read. Ordinary creates have no bit and cause zero outline
+view reads, including a 20,000-row plain List mount and middle insertion.
+Existing list indices handle sibling edits and splices. Key handling translates the
+cursor through core's at-most-sixteen mounted runs to that existing mounted index,
+so mount rebinding needs no outline scan or coordinate rewrite. Storage is O(mounted
+declarations), with no placeholder allocation, frame hook, paint or layout change.
+
+Selection snapshots and disclosure use the existing focus-event buffer and surface
+callback in insertion order. The existing host transport seals pending latest
+selection before each ordered event, including disclosure; refusal drops the event
+under the existing capacity or sealed-state budget without retrying in render.
+No new channel, queue capacity or delivery mechanism is added. Pointer chrome and
+accessibility disclosure are separate stages.

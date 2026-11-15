@@ -2764,3 +2764,68 @@ fn the_in_place_dim_multiplies_onto_an_animated_opacity() -> TestResult {
     assert!(close(settled, 0.5), "{settled:?}");
     Ok(())
 }
+
+#[test]
+fn held_reorder_keeps_first_refusal_over_outline_disclosure() -> TestResult {
+    use tansy_core::{SelectionConfig, SelectionHighlight, SelectionMode, SelectionRange};
+    let outline = 100_000;
+    let mut outline_config = config(true, fixed(20.0)?);
+    outline_config.outline = true;
+    outline_config.reorder = false;
+    outline_config.selection = Some(SelectionConfig {
+        mode: SelectionMode::Single,
+        allow_empty: true,
+        highlight: SelectionHighlight::Native,
+    });
+    let mut ops = page(config(false, fixed(20.0)?), 3, false, &Style::default())?;
+    ops.extend([
+        view(
+            outline,
+            Props {
+                focusable: true,
+                list: Some(Box::new(outline_config)),
+                ..Props::default()
+            },
+        ),
+        append(0, outline),
+        Op::ListRows(Box::new(ListRowsRequest::new(
+            id(outline),
+            1,
+            1,
+            Box::default(),
+            vec![tansy_core::ListSplice {
+                at: 0,
+                remove: 0,
+                insert: 1,
+            }]
+            .into(),
+        )?)),
+    ]);
+    let mut window = Window::open(ops)?;
+    let start = window.list(5.0)?;
+    window.press(start);
+    assert!(window.read(|surface| surface.renderer.reorder_probe().is_some()));
+    window.cx.update(|_, cx| {
+        window.view.update(cx, |surface, _| {
+            assert_eq!(
+                surface.tree.select_rows(
+                    id(outline),
+                    vec![SelectionRange { start: 0, count: 1 }].into(),
+                    Some(0),
+                    Some(0)
+                ),
+                Ok(true)
+            );
+            surface.renderer.budget_focus(&surface.tree, id(outline));
+        });
+    });
+    window.take();
+    window.key("right", true);
+    assert!(
+        !window
+            .take()
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Disclosure(_)))
+    );
+    Ok(())
+}

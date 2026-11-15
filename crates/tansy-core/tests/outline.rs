@@ -768,3 +768,35 @@ fn only_real_declaration_and_flag_changes_set_change_flags()
     assert!(live(&changes, LIST).is_some_and(|change| change.list));
     Ok(())
 }
+
+#[test]
+fn created_rows_report_outline_bit_only_for_final_declarations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut tree = Tree::new();
+    let row = json!({"level":1,"expandable":false,"expanded":false});
+    let changes = tree.apply(batch(json!([
+        {"op":"create","id":65536,"kind":{"view":{"list":outline_list()}}},
+        {"op":"create","id":65537,"kind":{"view":{"outline_row":row}}},
+        {"op":"append","parent":65536,"child":65537},
+        {"op":"create","id":65538,"kind":{"view":{}}},
+        {"op":"patch","id":65538,"props":{"outline_row":{"set":row}}},
+        {"op":"append","parent":65536,"child":65538},
+        {"op":"create","id":65539,"kind":{"view":{"outline_row":row}}},
+        {"op":"patch","id":65539,"props":{"outline_row":"reset"}},
+        {"op":"append","parent":65536,"child":65539},
+        {"op":"create","id":65540,"kind":{"view":{}}},
+        {"op":"create","id":65541,"kind":{"text":{}}},
+        {"op":"create","id":65542,"kind":{"view":{"outline_row":row}}},
+        {"op":"destroy","id":65542},
+        {"op":"list_rows","id":65536,"revision":1,"count":3,
+         "mounted":[{"start":0,"count":3}],"splices":[{"at":0,"remove":0,"insert":3}]}
+    ]))?)?;
+    for id in 65536..=65541 {
+        let change = live(&changes, id).ok_or("missing created node")?;
+        assert!(change.created);
+        assert_eq!(change.outline_row(), matches!(id, 65537 | 65538));
+        assert_eq!(change.split(), change.outline_row());
+    }
+    assert!(live(&changes, 65542).is_none());
+    Ok(())
+}

@@ -561,8 +561,9 @@ impl NodeChange {
 
     /// Same shared bit as [`NodeChange::split`], named for outline row consumers: the
     /// `outline_row` declaration may have changed, net over the commit. An equal
-    /// re-declaration reports nothing. The list's `outline` flag is part of its list
-    /// configuration and reports through `list` instead.
+    /// re-declaration reports nothing. Created rows with a final declaration also
+    /// report this bit, allowing flag-only discovery. The list's `outline` flag
+    /// is part of its list configuration and reports through `list` instead.
     #[must_use]
     pub const fn outline_row(self) -> bool {
         self.split()
@@ -1587,7 +1588,13 @@ impl Tree {
     fn created_change(&mut self, slot: Slot, changes: &mut ChangeSet) {
         let mark = self.marks.entry(slot, self.revision);
         if mark.retired.is_none() {
-            let id = self.slots.get(slot).id;
+            let node = self.slots.get(slot);
+            let id = node.id;
+            // Reuse the creation's existing slot read so consumers can discover
+            // outline rows by flag without looking up every ordinary creation.
+            let outline_change =
+                u8::from(common_props(&node.kind).is_some_and(|props| props.outline_row.is_some()))
+                    * NodeChange::SPLIT_OR_OUTLINE_CHANGED;
             // Only `reply_change` indexes a created node, for its reply.
             if let Some(index) = mark.change {
                 // Only the update methods create indices, and retain runs after all edits.
@@ -1595,9 +1602,11 @@ impl Tree {
                 let change = &mut changes.live[index];
                 debug_assert_eq!(change.id, id);
                 change.created = true;
+                change.declaration_changes |= outline_change;
             } else {
                 let mut change = NodeChange::new(id);
                 change.created = true;
+                change.declaration_changes |= outline_change;
                 changes.live.push(change);
             }
         }

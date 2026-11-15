@@ -1168,6 +1168,7 @@ impl Renderer {
 
     fn navigation_key(&mut self, tree: &mut Tree, name: &str, modifiers: Modifiers) -> bool {
         self.keyboard_reorder(tree, name, modifiers)
+            || (self.focus.selectable_list && self.key_outline(tree, name, modifiers))
             || (self.focus.selectable_list && self.key_list_selection(tree, name, modifiers))
             || self.group_key(tree, name, modifiers)
     }
@@ -1454,3 +1455,11 @@ mod focus_group_tests;
 #[cfg(test)]
 #[path = "../tests/reorder_keys.rs"]
 mod reorder_keys_tests;
+
+#[cfg(test)]
+impl Renderer {
+    /// Pending production events, for disclosure/selection ordering assertions.
+    pub(super) fn outline_test_events(&self) -> &[Event] {
+        &self.focus.events
+    }
+}
