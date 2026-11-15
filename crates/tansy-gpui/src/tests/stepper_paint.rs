@@ -1,0 +1,633 @@
+//! Native Stepper geometry and chrome through the production element in GPUI's test
+//! window: intrinsic frame, device-rounded halves, the face, divider, chevrons, pressed
+//! half and focus ring, and the work a value change or a plain tree costs.
+use super::{fixtures::*, *};
+use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
+use gpui::{Hsla, Pixels, VisualTestContext};
+use std::cell::Cell;
+use tansy_core::{Edges, Opacity, Overflow, Overlay, Patch, PropsPatch, SliderProps, StepperProps};
+
+/// Creation order is identity order: the parent, then any sibling, then the Stepper.
+const PARENT: u64 = 65_536;
+
+const OTHER: u64 = 65_537;
+
+const STEPPER: u64 = 65_538;
+
+/// Chrome of the palette every surface here starts with: the measured Light look.
+const LIGHT: StepperColors = SelectionColors::FALLBACK.stepper;
+
+struct Window {
+    entity: gpui::Entity<Surface>,
+    cx: VisualTestContext,
+}
+
+impl Window {
+    fn new(app: &mut TestAppContext, ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut cx = cx.clone();
+        commit(&mut cx, &entity, ops)?;
+        Ok(Self { entity, cx })
+    }
+
+    fn commit(&mut self, ops: Vec<Op>) -> Result<(), tansy_core::ApplyError> {
+        commit(&mut self.cx, &self.entity, ops)
+    }
+
+    fn read<R>(&mut self, read: impl FnOnce(&Surface) -> R) -> R {
+        self.cx.update(|_, cx| read(self.entity.read(cx)))
+    }
+
+    fn press(&mut self, x: f32, y: f32) {
+        self.cx
+            .simulate_mouse_down(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
+    }
+
+    fn drag(&mut self, x: f32, y: f32) {
+        self.cx
+            .simulate_mouse_move(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
+    }
+
+    fn release(&mut self, x: f32, y: f32) {
+        self.cx
+            .simulate_mouse_up(point(px(x), px(y)), MouseButton::Left, Modifiers::default());
+    }
+
+    fn key(&mut self, name: &str) {
+        let keystroke = gpui::Keystroke {
+            key: name.to_owned(),
+            ..Default::default()
+        };
+        self.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    /// Solid-filled scene quads of the latest frame in `color`, in logical points.
+    fn fills(&mut self, color: Hsla) -> Vec<Bounds<Pixels>> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.background.as_solid() == Some(color) && quad.border_widths.top.0 == 0.0
+                })
+                .map(|quad| logical(quad.bounds, scale))
+                .collect()
+        })
+    }
+
+    /// Focus rings of the latest frame: a clear fill and a border in `color`, with the
+    /// border width and corner radius, in logical points. GPUI emits a border-only quad
+    /// as several strips that keep its bounds; each ring is listed once.
+    fn rings(&mut self, color: Hsla) -> Vec<(Bounds<Pixels>, f32, f32)> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.border_color == color
+                        && quad
+                            .background
+                            .as_solid()
+                            .is_some_and(|solid| solid.a == 0.0)
+                })
+                .map(|quad| {
+                    (
+                        logical(quad.bounds, scale),
+                        quad.border_widths.top.0 / scale,
+                        quad.corner_radii.top_left.0 / scale,
+                    )
+                })
+                .fold(Vec::new(), |mut rings, ring| {
+                    if !rings.contains(&ring) {
+                        rings.push(ring);
+                    }
+                    rings
+                })
+        })
+    }
+
+    /// Paths of the latest recording: bounds, clip and colour.
+    fn paths(&mut self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+        self.read(|surface| surface.renderer.recorded_paths())
+    }
+
+    fn records(&mut self) -> usize {
+        self.read(|surface| surface.renderer.stepper_records())
+    }
+
+    fn frames(&mut self) -> u64 {
+        self.read(|surface| surface.renderer.frames())
+    }
+
+    fn counters(&mut self) -> crate::retained::Counters {
+        self.read(|surface| surface.renderer.counters())
+    }
+
+    fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
+        self.read(|surface| surface.renderer.painted_bounds(id(node)))
+    }
+
+    fn divider(&mut self, node: u64) -> Option<Pixels> {
+        self.read(|surface| {
+            surface
+                .renderer
+                .stepper_geometry(&surface.tree, id(node))
+                .map(|(_, divider)| divider)
+        })
+    }
+
+    fn value(&mut self, node: u64) -> Option<f64> {
+        self.read(|surface| {
+            surface
+                .tree
+                .stepper_state(id(node))
+                .map(tansy_core::StepperState::value)
+        })
+    }
+
+    fn redraw(&mut self) {
+        self.cx
+            .update(|_, cx| self.entity.update(cx, |_, cx| cx.notify()));
+    }
+}
+
+/// Scene `bounds` drawn at `scale`, in logical points.
+fn logical(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
+        size(
+            px(bounds.size.width.0 / scale),
+            px(bounds.size.height.0 / scale),
+        ),
+    )
+}
+
+fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+fn stepper(node: u64, props: StepperProps) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::Stepper(Box::new(props)),
+    }
+}
+
+fn styled_stepper(style: Style) -> StepperProps {
+    let mut props = StepperProps::default();
+    *props.props.style = style;
+    props
+}
+
+/// A View with 10 points of padding and no clip, so rings outside the frame stay inside
+/// the window.
+fn padded(extra: &Style) -> Result<Op, Box<dyn Error>> {
+    let edge = NonNegative::new(10.0)?;
+    Ok(view(
+        PARENT,
+        styled(Style {
+            padding: Some(Edges {
+                top: edge,
+                right: edge,
+                bottom: edge,
+                left: edge,
+            }),
+            align: Some(tansy_core::Align::Start),
+            ..extra.clone()
+        }),
+    ))
+}
+
+/// A Stepper at (10, 10) inside the padded parent.
+fn mounted(app: &mut TestAppContext, props: StepperProps) -> Result<Window, Box<dyn Error>> {
+    Window::new(
+        app,
+        vec![
+            padded(&Style::default())?,
+            stepper(STEPPER, props),
+            append(PARENT, STEPPER),
+            append(0, PARENT),
+        ],
+    )
+}
+
+#[test]
+fn auto_sides_take_the_native_frame_and_declared_sides_win() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        vec![
+            padded(&Style::default())?,
+            stepper(
+                OTHER,
+                styled_stepper(Style {
+                    width: Some(points(44.0)),
+                    ..Style::default()
+                }),
+            ),
+            stepper(STEPPER, StepperProps::default()),
+            append(PARENT, STEPPER),
+            append(PARENT, OTHER),
+            append(0, PARENT),
+        ],
+    )?;
+    // A stretching column parent would make an auto-width leaf as wide as itself.
+    assert_eq!(
+        window.painted(STEPPER),
+        Some(bounds(10.0, 10.0, 20.0, 26.0))
+    );
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 44.0, 26.0)));
+    window.commit(vec![Op::Patch {
+        id: id(OTHER),
+        props: PropsPatch {
+            style: Patch::Set(
+                Style {
+                    height: Some(points(30.0)),
+                    ..Style::default()
+                }
+                .into(),
+            ),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 20.0, 30.0)));
+    Ok(())
+}
+
+#[test]
+fn flex_pressure_never_shrinks_an_auto_stepper_below_its_native_frame() -> TestResult {
+    let mut app = TestAppContext::single();
+    // The padded column leaves 10 pt of height for two 26 pt steppers.
+    let mut window = Window::new(
+        &mut app,
+        vec![
+            padded(&Style {
+                height: Some(points(30.0)),
+                ..Style::default()
+            })?,
+            stepper(OTHER, StepperProps::default()),
+            stepper(STEPPER, StepperProps::default()),
+            append(PARENT, STEPPER),
+            append(PARENT, OTHER),
+            append(0, PARENT),
+        ],
+    )?;
+    assert_eq!(
+        window.painted(STEPPER),
+        Some(bounds(10.0, 10.0, 20.0, 26.0))
+    );
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 20.0, 26.0)));
+    Ok(())
+}
+
+#[test]
+fn halves_and_divider_round_to_device_pixels_at_both_scales() -> TestResult {
+    let mut app = TestAppContext::single();
+    // An odd height puts the midpoint on a half point: 10 + 12.5.
+    let mut window = mounted(&mut app, styled_stepper(sized(20.0, 25.0)))?;
+    let face = window.fills(LIGHT.face);
+    assert_eq!(face, [bounds(10.0, 10.0, 20.0, 25.0)]);
+    // At 2x the divider is the exact midpoint and the 1 pt line straddles it.
+    assert_eq!(window.divider(STEPPER), Some(px(22.5)));
+    assert_eq!(window.fills(LIGHT.pressed), [bounds(13.0, 22.0, 14.0, 1.0)]);
+    let paths = window.paths();
+    let [(chevrons, _, ink)] = paths.as_slice() else {
+        return Err(format!("one chevron path: {paths:?}").into());
+    };
+    assert_eq!(*ink, LIGHT.ink);
+    // Up and down chevrons are 11 across and centred in their halves, 6.75 tall each;
+    // centres snap to device pixels, 16.25 to 16.5 and 28.75 to 29.
+    assert_eq!(chevrons.size.width, px(11.0));
+    assert_eq!(chevrons.origin.x, px(14.5));
+    let up_centre = 16.5;
+    let down_centre = 29.0;
+    assert_eq!(chevrons.origin.y, px(up_centre - 6.75 / 2.0));
+    assert_eq!(chevrons.bottom(), px(down_centre + 6.75 / 2.0));
+
+    window.cx.update(|window, _| window.set_scale_factor(1.0));
+    window.redraw();
+    // At 1x the midpoint rounds down to whole points and the line sits below it.
+    assert_eq!(window.divider(STEPPER), Some(px(23.0)));
+    assert_eq!(window.fills(LIGHT.pressed), [bounds(13.0, 23.0, 14.0, 1.0)]);
+    let paths = window.paths();
+    let [(chevrons, _, _)] = paths.as_slice() else {
+        return Err(format!("one chevron path: {paths:?}").into());
+    };
+    // Halves end at 23 now; centres snap to whole pixels: 16.5 rounds to 17, 29 stays.
+    assert_eq!(chevrons.origin.y, px(17.0 - 6.75 / 2.0));
+    assert_eq!(chevrons.bottom(), px(29.0 + 6.75 / 2.0));
+    assert_eq!(chevrons.origin.x, px(14.5));
+    Ok(())
+}
+
+#[test]
+fn chrome_records_for_steppers_and_for_no_other_kind() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut slider_props = SliderProps {
+        max: 10.0,
+        ..SliderProps::default()
+    };
+    *slider_props.props.style = sized(100.0, 20.0);
+    let mut window = Window::new(
+        &mut app,
+        vec![
+            padded(&Style::default())?,
+            Op::Create {
+                id: id(OTHER),
+                kind: Kind::Slider(Box::new(slider_props)),
+            },
+            append(PARENT, OTHER),
+            append(0, PARENT),
+        ],
+    )?;
+    window.redraw();
+    assert_eq!(window.records(), 0);
+    assert!(window.fills(LIGHT.face).is_empty());
+    assert!(window.paths().is_empty());
+
+    window.commit(vec![
+        stepper(STEPPER, StepperProps::default()),
+        append(PARENT, STEPPER),
+    ])?;
+    let before = window.records();
+    assert!(before > 0);
+    window.redraw();
+    // One visit per frame for the one Stepper: the slider and views take none.
+    assert_eq!(window.records(), before + 1);
+    assert_eq!(window.fills(LIGHT.face), [bounds(10.0, 30.0, 20.0, 26.0)]);
+    assert_eq!(window.fills(LIGHT.pressed), [bounds(13.0, 42.5, 14.0, 1.0)]);
+    assert_eq!(window.paths().len(), 1);
+    // No border: the ST-0 capture shows none, so the face is a plain rounded fill.
+    let radius = window.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.background.as_solid() == Some(LIGHT.face))
+            .map(|quad| {
+                (
+                    quad.corner_radii.top_left.0 / scale,
+                    quad.border_widths.top.0,
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(radius, [(5.0, 0.0)]);
+    Ok(())
+}
+
+#[test]
+fn the_pressed_half_follows_the_held_accessor() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(
+        &mut app,
+        StepperProps {
+            max: 1.0,
+            wraps: false,
+            ..StepperProps::default()
+        },
+    )?;
+    let upper = bounds(10.0, 10.0, 20.0, 13.0);
+    let lower = bounds(10.0, 23.0, 20.0, 13.0);
+    let line = bounds(13.0, 22.5, 14.0, 1.0);
+    window.press(20.0, 15.0);
+    // 0 → 1 reaches the non-wrapping maximum: repeat stops, the half stays pressed.
+    assert_eq!(window.value(STEPPER), Some(1.0));
+    assert_eq!(window.fills(LIGHT.pressed), [upper]);
+    // Leaving the half pauses the hold and shows the idle divider.
+    window.drag(60.0, 15.0);
+    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    window.drag(20.0, 12.0);
+    assert_eq!(window.fills(LIGHT.pressed), [upper]);
+    // Moving into the other half never changes direction: nothing shows pressed.
+    window.drag(20.0, 30.0);
+    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    window.release(20.0, 30.0);
+    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    window.press(20.0, 30.0);
+    assert_eq!(window.value(STEPPER), Some(0.0));
+    assert_eq!(window.fills(LIGHT.pressed), [lower]);
+    window.release(20.0, 30.0);
+    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    Ok(())
+}
+
+#[test]
+fn a_disabled_stepper_dims_its_ink_and_never_shows_pressed_or_ring() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(
+        &mut app,
+        StepperProps {
+            disabled: true,
+            ..StepperProps::default()
+        },
+    )?;
+    assert_eq!(window.fills(LIGHT.face), [bounds(10.0, 10.0, 20.0, 26.0)]);
+    assert_eq!(
+        window.fills(LIGHT.pressed.opacity(0.35)),
+        [bounds(13.0, 22.5, 14.0, 1.0)]
+    );
+    let paths = window.paths();
+    assert_eq!(
+        paths.iter().map(|path| path.2).collect::<Vec<_>>(),
+        [LIGHT.ink.opacity(0.35)]
+    );
+    window.press(20.0, 15.0);
+    window.key("tab");
+    assert_eq!(window.value(STEPPER), Some(0.0));
+    assert!(window.fills(LIGHT.pressed).is_empty());
+    assert!(window.rings(LIGHT.ring).is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_ring_shows_only_for_keyboard_visible_focus() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(&mut app, StepperProps::default())?;
+    assert!(window.rings(LIGHT.ring).is_empty());
+    window.press(20.0, 15.0);
+    window.release(20.0, 15.0);
+    // Pointer focus alone draws no ring.
+    assert!(window.rings(LIGHT.ring).is_empty());
+    window.key("tab");
+    window.key("tab");
+    assert_eq!(
+        window.rings(LIGHT.ring),
+        [(bounds(8.0, 8.0, 24.0, 30.0), 2.0, 7.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_declared_focus_style_replaces_the_ring() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut props = StepperProps::default();
+    props.props.focus_style = Overlay::new(Style {
+        opacity: Some(Opacity::new(0.5)?),
+        ..Style::default()
+    });
+    let mut window = mounted(&mut app, props)?;
+    window.key("tab");
+    assert!(window.rings(LIGHT.ring).is_empty());
+    // The overlay applies instead.
+    assert_eq!(
+        window.fills(LIGHT.face.opacity(0.5)),
+        [bounds(10.0, 10.0, 20.0, 26.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn inherited_opacity_and_ancestor_clips_apply_to_every_part() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        vec![
+            padded(&Style {
+                opacity: Some(Opacity::new(0.5)?),
+                ..Style::default()
+            })?,
+            view(
+                OTHER,
+                styled(Style {
+                    overflow: Some(Overflow::Hidden),
+                    shrink: Some(NonNegative::ZERO),
+                    ..sized(40.0, 10.0)
+                }),
+            ),
+            append(PARENT, OTHER),
+            stepper(STEPPER, StepperProps::default()),
+            append(OTHER, STEPPER),
+            append(0, PARENT),
+        ],
+    )?;
+    // The face keeps its 26-point native frame (flex never shrinks it); the scene clips
+    // it to the parent's 10-point padding box.
+    assert_eq!(
+        window.fills(LIGHT.face.opacity(0.5)),
+        [bounds(10.0, 10.0, 20.0, 26.0)]
+    );
+    // Halves split at the visible part's midpoint, as pointer hits do.
+    assert_eq!(window.divider(STEPPER), Some(px(15.0)));
+    assert_eq!(
+        window.fills(LIGHT.pressed.opacity(0.5)),
+        [bounds(13.0, 14.5, 14.0, 1.0)]
+    );
+    let paths = window.paths();
+    let [(_, clip, ink)] = paths.as_slice() else {
+        return Err(format!("one chevron path: {paths:?}").into());
+    };
+    assert_eq!(*clip, bounds(10.0, 10.0, 40.0, 10.0));
+    assert_eq!(*ink, LIGHT.ink.opacity(0.5));
+    Ok(())
+}
+
+#[test]
+fn a_stepper_without_area_paints_nothing() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(&mut app, styled_stepper(sized(0.0, 26.0)))?;
+    assert!(window.records() > 0);
+    assert!(window.fills(LIGHT.face).is_empty());
+    assert!(window.fills(LIGHT.pressed).is_empty());
+    assert!(window.paths().is_empty());
+    window.key("tab");
+    assert!(window.rings(LIGHT.ring).is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_native_value_change_repaints_without_layout_or_restyle() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(&mut app, StepperProps::default())?;
+    window.key("tab");
+    let (frames, before) = (window.frames(), window.counters());
+    window.key("up");
+    assert_eq!(window.value(STEPPER), Some(1.0));
+    assert!(window.frames() > frames);
+    let work = window.counters() - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.measures, 0);
+    assert_eq!(work.shapes, 0);
+    assert_eq!(window.paths().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn an_appearance_switch_recolours_without_other_input() -> TestResult {
+    let mut app = TestAppContext::single();
+    let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
+    let read = palette.clone();
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    let mut window = mounted(&mut app, StepperProps::default())?;
+    assert_eq!(window.fills(LIGHT.face).len(), 1);
+    let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
+    assert_ne!(dark.stepper.face, LIGHT.face);
+    assert_eq!(dark.stepper.ring, LIGHT.ring);
+    palette.set(dark);
+    let frames = window.frames();
+    // Same callback as observe_window_appearance, which the test window cannot fire.
+    window.cx.update(|gpui_window, cx| {
+        window.entity.update(cx, |surface, cx| {
+            surface.refresh_selection_colors(gpui_window, cx);
+        });
+    });
+    assert_eq!(window.frames(), frames + 1);
+    assert!(window.fills(LIGHT.face).is_empty());
+    assert_eq!(
+        window.fills(dark.stepper.face),
+        [bounds(10.0, 10.0, 20.0, 26.0)]
+    );
+    let paths = window.paths();
+    assert_eq!(
+        paths.iter().map(|path| path.2).collect::<Vec<_>>(),
+        [dark.stepper.ink]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plain_tree_records_no_stepper_work_and_no_extra_ops() -> TestResult {
+    let mut app = TestAppContext::single();
+    let coloured = |shade: u8| {
+        styled(Style {
+            background: Some(tansy_core::Color {
+                r: shade,
+                g: 0,
+                b: 0,
+                a: 255,
+            }),
+            ..sized(30.0, 10.0)
+        })
+    };
+    let mut window = Window::new(
+        &mut app,
+        vec![
+            view(PARENT, coloured(10)),
+            append(0, PARENT),
+            view(OTHER, coloured(20)),
+            append(PARENT, OTHER),
+            view(STEPPER, coloured(30)),
+            append(PARENT, STEPPER),
+        ],
+    )?;
+    let before = window.counters();
+    window.redraw();
+    let work = window.counters() - before;
+    assert_eq!(work.painted, 4);
+    // The window fill and three backgrounds in one quad run; nothing else.
+    assert_eq!(
+        window.read(|surface| surface.renderer.paint_op_count()),
+        (1, 4)
+    );
+    assert_eq!(window.records(), 0);
+    assert!(window.paths().is_empty());
+    Ok(())
+}

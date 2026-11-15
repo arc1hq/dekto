@@ -161,6 +161,8 @@ mod slider;
 
 mod stepper;
 
+mod stepper_paint;
+
 mod split_drag;
 
 mod windowed_hostile;

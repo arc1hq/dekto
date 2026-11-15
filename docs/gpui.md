@@ -4412,3 +4412,53 @@ disabled focus policy, clipping and sheet/sticky placement, and fresh AX values
 after pointer/key/AT changes while JS is stalled. VoiceOver recognition, speech,
 bound announcements and arrow-child compatibility remain on-screen acceptance
 checks; headless publication/action tests cannot establish them.
+
+## Native Stepper geometry and paint (ST-4)
+
+A Stepper leaf whose style leaves width or height auto takes the native `NSStepper`
+frame on that axis, 20 × 26 pt after `sizeToFit` (ST-0 probe), rounded to device pixels
+as declared points are. `layout::stepper_intrinsic` writes it into the converted Taffy
+style at restyle; a declared side wins and min/max still clamp. It is a definite size,
+not a measure: no text measure runs and a column parent does not stretch it. On an auto
+axis the native frame is also the minimum size (unless the style declares one), so flex
+pressure never shrinks the control below 20 × 26, as `NSStepper` never shrinks. A value
+change touches no style or layout.
+
+Paint follows the native-content rules above. `Interest::STEPPER` is one more bit in the
+existing `NATIVE` mask, set at refresh beside the other interests, so the per-node loop
+still makes one mask test; `record_node` and `record_native_leaf` are unchanged.
+`record_native` calls the out-of-line `record_stepper` (`#[inline(never)]`, not `#[cold]`)
+with the corner, size, opacity and clip it already passes Slider-style, never `&Visited`.
+The Traversal gains one small `Option<(NodeId, StepperDirection)>`: the held Stepper and
+the half `stepper_pressed_half` reports (endpoint stops included, paused-outside excluded).
+
+Recorded per visible Stepper, between its declared background and border, under its clip:
+the face (rounded 5 pt), then either the pressed half or the idle divider line, then both
+chevrons as one `PaintOp::Path`, then the focus ring. At most one pressed-half fill; the
+divider is hidden while a half is pressed, as AppKit hides it. Halves split at the
+device-rounded midpoint of the visible part, the same split pointer hits use
+(`stepper_geometry`), so a clipped Stepper shows the half that will act. The divider line
+is 1 pt (at least one device pixel) inset 3 pt, straddling the split at 2x and below it
+at 1x. Each chevron is 11 pt across and 6.75 pt tall with a 2.25 pt vertical arm
+thickness, centred on device pixels in its half. No border: the captures show none. No
+hover look: AppKit draws none on the arrows, so `stepper_hovered_half` stays unused.
+Disabled draws the face as usual and the divider and chevrons at alpha 0.35 (an estimate;
+no disabled capture was taken), with no pressed half and no ring. Focus-visible draws a
+2 pt ring outside the frame (corner radius 7 pt) in `keyboardFocusIndicatorColor`; a
+nonempty `focus_style` replaces it, as Slider does, and pointer focus alone draws none. A
+zero-area or fully clipped Stepper records nothing. Common hover, pressed and focus
+overlays still restyle the whole leaf.
+
+Colours ride the selection-colour appearance lane: `SelectionColors::stepper` holds the
+face, pressed/divider and ink samples for the window's appearance (Light #ECECEC,
+#D5D5D5, #242424; Dark #2F2F2F, #434343, #DFDFDF, raw sRGB from the 2x captures) and
+the ring resolved inside the window's drawing appearance. Paint only reads them; an
+appearance change re-resolves and redraws with no other input. High-contrast variants
+were not measured.
+
+`render_timing -- --stepper-only` measures 1,000 idle Steppers against the same grid of
+plain rounded Views, proves an idle clock draws and queues no frame, and times one held
+Stepper's repeat tick over 5,000 siblings. A first debug smoke run drew the Stepper grid
+about 13 times slower than the plain grid (9.9 versus 0.76 ms median); release numbers
+are not established here. Leaves that shrink until they overlap make GPUI's scene bounds
+tree far slower still, so the shape keeps every leaf at its full frame.

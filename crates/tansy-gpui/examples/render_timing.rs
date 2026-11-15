@@ -52,6 +52,13 @@
 //! over a 10,000-row list, excluding mounting and the first two warm-up edits.
 //! `-- --sheet-only` measures frames of an open sheet over 5,000 siblings, mid-entry
 //! (`fade`, the clock held 100 ms in) and after it (`quiet`).
+//! `-- --stepper-only` measures native Stepper chrome (ST-4): quiet frames of 1,000 idle
+//! Steppers in 40 non-shrinking rows of 25 (about 450 on screen) beside the same grid of
+//! plain Views with one rounded 20 x 26 background each (`views_1000`), with a
+//! check that 5 s of clock then draws no frame and queues none (no timer work), and one
+//! held Stepper over 5,000 plain siblings: `tick` is one 100 ms repeat wake plus the
+//! frame it draws, `held_quiet` a full frame of that held state with no wake. Fails
+//! unless every tick changes the value and draws exactly one frame.
 //! `-- --outline-only` measures a 10,000-row windowed outline (levels 1 to 4, every
 //! third row expandable) with its first 256 rows mounted: a `quiet` frame and a
 //! `scroll` frame (a 40-point wheel step inside the mounted rows plus its frame). It
@@ -1069,6 +1076,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--list-scroll-only") {
         return report_list_scroll();
+    }
+    if std::env::args().any(|argument| argument == "--stepper-only") {
+        return report_steppers();
     }
     run_existing_shapes()
 }
@@ -4681,6 +4691,163 @@ fn report_sheets() -> Result<()> {
         "sheet,siblings_5000,quiet,{median:.6},{p95:.6},{}",
         samples.len()
     );
+    Ok(())
+}
+
+/// See the module documentation for `--stepper-only`.
+fn report_steppers() -> Result<()> {
+    use tansy_core::{
+        Batch, Color, Direction, Kind, Length, NodeId, NonNegative, Op, PROTOCOL_VERSION, Props,
+        StepperProps, Style,
+    };
+    // 40 rows of 25, none shrinking, so about 450 leaves show in the 640 x 480 window
+    // and none overlap. Plain leaves paint one rounded 20 x 26 background each.
+    let leaves = |root: NodeId, stepper: bool| -> Result<Batch> {
+        let fixed = |direction: Option<Direction>| -> Result<Style> {
+            Ok(Style {
+                direction,
+                shrink: Some(NonNegative::ZERO),
+                ..Style::default()
+            })
+        };
+        let mut ops = Vec::with_capacity(2100);
+        for row in 0..40 {
+            let row_id = shapes::node(row * 26)?;
+            ops.extend([
+                Op::Create {
+                    id: row_id,
+                    kind: Kind::View(Props {
+                        style: fixed(Some(Direction::Row))?.into(),
+                        ..Props::default()
+                    }),
+                },
+                Op::Append {
+                    parent: root,
+                    child: row_id,
+                },
+            ]);
+            for column in 1..=25 {
+                let id = shapes::node(row * 26 + column)?;
+                let kind = if stepper {
+                    let mut props = StepperProps::default();
+                    *props.props.style = fixed(None)?;
+                    Kind::Stepper(Box::new(props))
+                } else {
+                    Kind::View(Props {
+                        style: Style {
+                            width: Some(Length::Points(NonNegative::new(20.0)?)),
+                            height: Some(Length::Points(NonNegative::new(26.0)?)),
+                            background: Some(Color {
+                                r: 236,
+                                g: 236,
+                                b: 236,
+                                a: 255,
+                            }),
+                            border_radius: Some(NonNegative::new(5.0)?),
+                            ..fixed(None)?
+                        }
+                        .into(),
+                        ..Props::default()
+                    })
+                };
+                ops.extend([
+                    Op::Create { id, kind },
+                    Op::Append {
+                        parent: row_id,
+                        child: id,
+                    },
+                ]);
+            }
+        }
+        Ok(Batch {
+            version: PROTOCOL_VERSION,
+            ops,
+        })
+    };
+    println!("stepper,shape,metric,median_ms,p95_ms,samples");
+    for (shape, stepper) in [("views_1000", false), ("steppers_1000", true)] {
+        let mut native = Headless::new()?;
+        native.handle().submit(leaves(native.root(), stepper)?)?;
+        native.apply_next()?;
+        let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+        let (median, p95) = quantiles(&mut samples)?;
+        println!(
+            "stepper,{shape},quiet,{median:.6},{p95:.6},{}",
+            samples.len()
+        );
+        let frames = native.frames();
+        native.advance_clock(5000);
+        let queued = native.next_frame();
+        if native.frames() != frames || queued != 0 {
+            return Err(format!("{shape}: idle clock drew or queued a frame").into());
+        }
+        println!("stepper,{shape},idle_timer_frames,0,0,1");
+    }
+    report_held_stepper()
+}
+
+/// One held Stepper at the window origin over 5,000 plain siblings: repeat ticks.
+fn report_held_stepper() -> Result<()> {
+    use tansy_core::{Batch, Kind, Op, PROTOCOL_VERSION, StepperProps};
+    let mut native = Headless::new()?;
+    let held = shapes::node(0)?;
+    native.handle().submit(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![
+            Op::Create {
+                id: held,
+                kind: Kind::Stepper(Box::new(StepperProps {
+                    max: 1_000_000.0,
+                    ..StepperProps::default()
+                })),
+            },
+            Op::Append {
+                parent: native.root(),
+                child: held,
+            },
+        ],
+    })?;
+    native.apply_next()?;
+    native.handle().submit(
+        shapes::mount_from(Shape::Siblings, 5000, native.root(), Labels::Repeated, 1)?.batch,
+    )?;
+    native.apply_next()?;
+    native.render_pass();
+    let value = |native: &mut Headless| {
+        native.inspect(|tree| {
+            tree.stepper_state(held)
+                .map(tansy_core::StepperState::value)
+        })
+    };
+    // The upper half of the native 20 x 26 frame at the window origin.
+    native.press_down((10.0, 6.0));
+    native.next_frame();
+    native.advance_clock(500);
+    native.next_frame();
+    let mut ticks = Vec::new();
+    for index in 0..140 {
+        let (before, frames) = (value(&mut native), native.frames());
+        let start = Instant::now();
+        native.advance_clock(100);
+        native.next_frame();
+        let elapsed = start.elapsed();
+        if value(&mut native) == before || native.frames() != frames + 1 {
+            return Err(format!("tick {index} did not change the value in one frame").into());
+        }
+        if index >= 20 {
+            ticks.push(elapsed);
+        }
+    }
+    // Full frames of the same held, pressed state, for comparison with a tick.
+    let mut frames: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+    native.release((10.0, 6.0));
+    for (metric, samples) in [("tick", &mut ticks), ("held_quiet", &mut frames)] {
+        let (median, p95) = quantiles(samples)?;
+        println!(
+            "stepper,held_over_siblings_5000,{metric},{median:.6},{p95:.6},{}",
+            samples.len()
+        );
+    }
     Ok(())
 }
 

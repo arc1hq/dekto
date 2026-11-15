@@ -874,6 +874,35 @@ pub(super) fn container_style(
     }
 }
 
+/// Native `NSStepper` frame after `sizeToFit`, in points (ST-0 probe).
+pub(super) const STEPPER_WIDTH: f32 = 20.0;
+
+/// See `STEPPER_WIDTH`.
+pub(super) const STEPPER_HEIGHT: f32 = 26.0;
+
+/// Gives a Stepper leaf its native frame on each axis its style leaves auto, rounded to
+/// device pixels as declared points are. A declared width or height wins; min/max still
+/// clamp. On an auto axis the frame is also the minimum (unless the style sets one), so
+/// flex pressure never shrinks the control below its native size, as content-sized
+/// leaves keep theirs. Applied at style conversion only, so a value change does no
+/// layout work.
+pub(super) fn stepper_intrinsic(style: &mut taffy::Style, scale: f32) {
+    let native = |side: f32| Dimension::length(device(side, scale));
+    let floor = |side: f32| LengthPercentageAuto::length(device(side, scale));
+    if style.size.width == Dimension::auto() {
+        style.size.width = native(STEPPER_WIDTH);
+        if style.min_size.width == LengthPercentageAuto::auto() {
+            style.min_size.width = floor(STEPPER_WIDTH);
+        }
+    }
+    if style.size.height == Dimension::auto() {
+        style.size.height = native(STEPPER_HEIGHT);
+        if style.min_size.height == LengthPercentageAuto::auto() {
+            style.min_size.height = floor(STEPPER_HEIGHT);
+        }
+    }
+}
+
 /// Overrides only point margins, using the same scaling and bounds as target conversion.
 pub(super) fn sampled_margin(
     style: &mut taffy::Style,

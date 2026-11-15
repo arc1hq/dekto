@@ -25,6 +25,57 @@ pub(crate) struct SelectionColors {
     pub(crate) secondary_label: Hsla,
     /// Disclosure foreground on emphasized selected rows.
     pub(crate) alternate_selected_text: Hsla,
+    /// Native Stepper chrome for this appearance.
+    pub(crate) stepper: StepperColors,
+}
+
+/// Stepper chrome. The face, pressed and ink members are raw sRGB samples of an on-screen
+/// `NSStepper` at 2x (ST-0 probe, `sizeToFit` 20x26 pt), chosen by appearance; `AppKit`
+/// exposes no dynamic colour for them. The ring is the platform's keyboard focus colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StepperColors {
+    /// Control face: Light #ECECEC, Dark #2F2F2F.
+    pub(crate) face: Hsla,
+    /// Pressed half and the idle divider line: Light #D5D5D5, Dark #434343.
+    pub(crate) pressed: Hsla,
+    /// Chevron ink: Light #242424, Dark #DFDFDF.
+    pub(crate) ink: Hsla,
+    /// `NSColor.keyboardFocusIndicatorColor`, alpha kept.
+    pub(crate) ring: Hsla,
+}
+
+/// An opaque grey of `lightness`, which for a grey equals each sRGB channel.
+const fn grey(lightness: f32) -> Hsla {
+    Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: lightness,
+        a: 1.0,
+    }
+}
+
+impl StepperColors {
+    /// Light chrome with a ring that composites over white to the probe's measured
+    /// #95B3F6 at alpha 0.5.
+    const LIGHT: Self = Self {
+        face: grey(236.0 / 255.0),
+        pressed: grey(213.0 / 255.0),
+        ink: grey(36.0 / 255.0),
+        ring: Hsla {
+            h: 0.61512,
+            s: 0.84348,
+            l: 0.54902,
+            a: 0.5,
+        },
+    };
+
+    /// Dark chrome; `with_appearance` keeps the ring the platform resolved.
+    const DARK: Self = Self {
+        face: grey(47.0 / 255.0),
+        pressed: grey(67.0 / 255.0),
+        ink: grey(223.0 / 255.0),
+        ..Self::LIGHT
+    };
 }
 
 /// The translucent blue drawn without a system colour: on platforms other than macOS,
@@ -62,14 +113,25 @@ impl SelectionColors {
             l: 1.0,
             a: 1.0,
         },
+        stepper: StepperColors::LIGHT,
     };
 
-    /// Fits SH-7b's Dark dim while keeping the measured Light wash exact.
+    /// Fits SH-7b's Dark dim while keeping the measured Light wash exact, and picks
+    /// the measured Stepper chrome of the appearance.
     pub(crate) fn with_appearance(mut self, appearance: gpui::WindowAppearance) -> Self {
-        self.sheet_backdrop = if matches!(
+        let dark = matches!(
             appearance,
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-        ) {
+        );
+        self.stepper = StepperColors {
+            ring: self.stepper.ring,
+            ..if dark {
+                StepperColors::DARK
+            } else {
+                StepperColors::LIGHT
+            }
+        };
+        self.sheet_backdrop = if dark {
             Hsla {
                 h: 0.0,
                 s: 0.0,
@@ -79,6 +141,15 @@ impl SelectionColors {
         } else {
             Self::FALLBACK.sheet_backdrop
         };
+        self
+    }
+
+    /// The Stepper focus ring from the platform, keeping the fallback when it failed.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    fn with_focus_ring(mut self, ring: Option<Hsla>) -> Self {
+        if let Some(ring) = ring {
+            self.stepper.ring = ring;
+        }
         self
     }
 
@@ -101,6 +172,7 @@ impl SelectionColors {
             secondary_label: secondary_label.unwrap_or(Self::FALLBACK.secondary_label),
             alternate_selected_text: alternate_selected_text
                 .unwrap_or(Self::FALLBACK.alternate_selected_text),
+            stepper: StepperColors::LIGHT,
         }
     }
 }
@@ -157,7 +229,7 @@ mod native {
     use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves all six dynamic colours under the window's effective appearance, which
+    /// Resolves all seven dynamic colours under the window's effective appearance, which
     /// carries light or dark, Increase Contrast and the accent colour. A dynamic
     /// colour is converted inside that scope: outside it, it resolves for whatever
     /// appearance is current instead.
@@ -177,14 +249,17 @@ mod native {
                     rgb.alphaComponent(),
                 )
             };
-            resolved.set(Some(SelectionColors::resolved(
-                convert(&NSColor::selectedTextBackgroundColor()),
-                convert(&NSColor::unemphasizedSelectedTextBackgroundColor()),
-                convert(&NSColor::selectedContentBackgroundColor()),
-                convert(&NSColor::unemphasizedSelectedContentBackgroundColor()),
-                convert(&NSColor::secondaryLabelColor()),
-                convert(&NSColor::alternateSelectedControlTextColor()),
-            )));
+            resolved.set(Some(
+                SelectionColors::resolved(
+                    convert(&NSColor::selectedTextBackgroundColor()),
+                    convert(&NSColor::unemphasizedSelectedTextBackgroundColor()),
+                    convert(&NSColor::selectedContentBackgroundColor()),
+                    convert(&NSColor::unemphasizedSelectedContentBackgroundColor()),
+                    convert(&NSColor::secondaryLabelColor()),
+                    convert(&NSColor::alternateSelectedControlTextColor()),
+                )
+                .with_focus_ring(convert(&NSColor::keyboardFocusIndicatorColor())),
+            ));
         });
         native
             .window

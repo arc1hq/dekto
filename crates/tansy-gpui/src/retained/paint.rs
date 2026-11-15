@@ -175,6 +175,9 @@ pub(super) struct Scratch {
     selection_growths: usize,
     #[cfg(test)]
     selection_preparations: usize,
+    /// Steppers whose chrome any recording visited.
+    #[cfg(test)]
+    stepper_records: usize,
     adapter: gpui::Interactivity,
     quads: Vec<ClippedQuad>,
     /// Borders and indicators queued on the stack by index, keeping stack entries small.
@@ -544,7 +547,7 @@ impl Renderer {
         if self.pointer_selection.is_some() {
             self.prepare_selection_highlights(tree);
         }
-        let emphasized = self.emphasized_input();
+        let (emphasized, stepper_pressed) = (self.emphasized_input(), self.stepper_pressed());
         let Self {
             nodes,
             layout,
@@ -603,6 +606,7 @@ impl Renderer {
                 focus_target: focus.target,
                 focused: focus.target.filter(|_| !focus.inactive),
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
+                stepper_pressed,
                 emphasized,
                 selection_colors: selection_look.colors,
                 frame: *frame,
@@ -746,6 +750,7 @@ impl Renderer {
                     focus_target: None,
                     focused: None,
                     ring: None,
+                    stepper_pressed: None,
                     emphasized: None,
                     selection_colors: selection_look.colors,
                     frame: *frame,
@@ -800,6 +805,18 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn paint_op_count(&self) -> (usize, usize) {
         (self.paint.ops.len(), self.paint.quads.len())
+    }
+
+    /// Steppers whose chrome frames have recorded since this renderer began.
+    #[cfg(test)]
+    pub(crate) fn stepper_records(&self) -> usize {
+        self.paint.stepper_records
+    }
+
+    /// Every path the latest frame recorded: its bounds, clip and colour.
+    #[cfg(test)]
+    pub(crate) fn recorded_paths(&self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>, Hsla)> {
+        self.paint.recorded_paths()
     }
 }
 
@@ -904,6 +921,8 @@ struct Traversal<'a> {
     /// The node that shows its focus style: the keyboard-visible focus target of an
     /// active window. A slider draws its native focus ring only then.
     ring: Option<tansy_core::NodeId>,
+    /// The held Stepper and the half it shows pressed.
+    stepper_pressed: Option<(tansy_core::NodeId, tansy_core::StepperDirection)>,
     /// The input whose selection shows the active colour; every other input's shows
     /// the inactive one.
     emphasized: Option<tansy_core::NodeId>,
@@ -1230,9 +1249,9 @@ fn record_preview(
 }
 
 /// Records the native content a node's `Interest::native` flag stands for: a slider's
-/// parts, and a split container's dividers or an expandable outline row's disclosure
-/// triangle queued to record after its subtree, so they paint and take the pointer
-/// above it and below anything painted later.
+/// or a stepper's parts, and a split container's dividers or an expandable outline
+/// row's disclosure triangle queued to record after its subtree, so they paint and take
+/// the pointer above it and below anything painted later.
 ///
 /// One flag test in the per-node loop covers both, and the work is out of line. It
 /// takes the few values it reads by value rather than `&Visited`: handing the loop's
@@ -1271,6 +1290,9 @@ fn record_native(
             size,
         };
         record_slider(traversal, scratch, slot, bounds, opacity, clip);
+    }
+    if interest.stepper() {
+        record_stepper(traversal, scratch, slot, corner, size, opacity, clip);
     }
     // Pushed before the children, so it pops after the panes.
     if interest.split() && container && traversal.splits.contains_key(&slot) {
@@ -1833,6 +1855,71 @@ fn record_slider(
     let ring =
         traversal.ring == Some(state.id) && !slider.disabled && slider.props.focus_style.is_empty();
     for quad in super::slider::quads(slider, content, opacity, ring) {
+        scratch.quad(ClippedQuad { quad, clip });
+    }
+}
+
+/// Queues a Stepper's face, pressed half or divider, chevrons and focus ring between its
+/// background and its border, under the clip in effect at the node, in the colours the
+/// appearance lane cached. The ring shows while the Stepper shows its focus style,
+/// unless it is disabled or declares a focus style of its own.
+///
+/// Out of line and not `#[cold]` (see `record_node`), taking scalars as `record_native`
+/// does.
+#[inline(never)]
+fn record_stepper(
+    traversal: &Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    corner: gpui::Point<Pixels>,
+    size: gpui::Size<Pixels>,
+    opacity: f32,
+    clip: Option<ClipId>,
+) {
+    #[cfg(test)]
+    {
+        scratch.stepper_records += 1;
+    }
+    let id = traversal.nodes.get(slot).id;
+    let Some(tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(stepper))) =
+        traversal.tree.get(id).map(tansy_core::NodeRef::kind)
+    else {
+        unreachable!("stepper interest is set only for live steppers");
+    };
+    let viewport = traversal.hits.viewport();
+    let visible = scratch
+        .clips
+        .bounds(clip)
+        .unwrap_or(viewport)
+        .intersect(&viewport);
+    let look = super::stepper::Look {
+        pressed: traversal
+            .stepper_pressed
+            .filter(|(held, _)| *held == id)
+            .map(|(_, direction)| direction),
+        disabled: stepper.disabled,
+        ring: traversal.ring == Some(id)
+            && !stepper.disabled
+            && stepper.props.focus_style.is_empty(),
+        colors: traversal.selection_colors.stepper,
+        opacity,
+    };
+    let bounds = Bounds {
+        origin: corner,
+        size,
+    };
+    let Some(chrome) = super::stepper::Chrome::new(bounds, visible, look, traversal.scale) else {
+        return;
+    };
+    for quad in std::iter::once(chrome.face).chain(chrome.middle) {
+        scratch.quad(ClippedQuad { quad, clip });
+    }
+    scratch.ops.push(PaintOp::Path {
+        path: chrome.chevrons,
+        color: chrome.ink,
+        clip: visible,
+    });
+    if let Some(quad) = chrome.ring {
         scratch.quad(ClippedQuad { quad, clip });
     }
 }

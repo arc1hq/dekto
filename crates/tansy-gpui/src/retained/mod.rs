@@ -1121,6 +1121,9 @@ impl Renderer {
                     matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
                 )
             };
+        if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_))) {
+            state.interest = state.interest.with_stepper();
+        }
         let hidden = concealed(node);
         let hidden_changed = state.hidden != hidden;
         state.hidden = hidden;
@@ -1707,6 +1710,9 @@ impl Renderer {
                     unreachable!("views and paragraphs have props")
                 }
             };
+            if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_))) {
+                layout::stepper_intrinsic(&mut style, scale);
+            }
             if timing.is_some()
                 && let Some(margin) = self.animation.margin(id)
             {

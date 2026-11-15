@@ -59,6 +59,7 @@ const PALETTE: SelectionColors = SelectionColors {
     content_inactive: INACTIVE,
     secondary_label: gpui::hsla(0.7, 0.6, 0.5, 0.4),
     alternate_selected_text: gpui::hsla(0.6, 0.5, 0.4, 0.3),
+    stepper: SelectionColors::FALLBACK.stepper,
 };
 
 const RED: Color = Color {

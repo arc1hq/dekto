@@ -94,11 +94,15 @@ impl Interest {
     /// triangle and hit slot paint records after its subtree.
     const OUTLINE: u8 = 1 << 5;
 
+    /// Not pointer input on its own: the node is a Stepper, whose arrows paint records.
+    /// Its hit region comes from the common hover interest.
+    const STEPPER: u8 = 1 << 6;
+
     /// Interests that take a hit region.
     const POINTER: u8 = Self::PRESS | Self::HOVER | Self::SLIDER | Self::TOOLTIP;
 
     /// Interests whose node paint records native content for.
-    const NATIVE: u8 = Self::SLIDER | Self::SPLIT | Self::OUTLINE;
+    const NATIVE: u8 = Self::SLIDER | Self::SPLIT | Self::OUTLINE | Self::STEPPER;
 
     pub(super) fn new(props: &tansy_core::Props, slider: bool) -> Self {
         let flag = |set: bool, flag: u8| if set { flag } else { 0 };
@@ -162,14 +166,28 @@ impl Interest {
         self.flags & Self::OUTLINE != 0
     }
 
+    /// The same interest for a Stepper leaf, whose arrows paint records.
+    #[must_use]
+    pub(super) fn with_stepper(self) -> Self {
+        Self {
+            flags: self.flags | Self::STEPPER,
+        }
+    }
+
+    /// Whether the node is a Stepper. Takes no hit region of its own.
+    #[inline]
+    pub(super) fn stepper(self) -> bool {
+        self.flags & Self::STEPPER != 0
+    }
+
     /// Tooltip and context-menu interest take hover without taking presses.
     #[inline]
     pub(super) fn any(self) -> bool {
         self.flags & Self::POINTER != 0
     }
 
-    /// Whether paint records native content for the node: a slider, a split or an
-    /// expandable outline row.
+    /// Whether paint records native content for the node: a slider, a split, an
+    /// expandable outline row or a stepper.
     #[inline]
     pub(super) fn native(self) -> bool {
         self.flags & Self::NATIVE != 0
@@ -513,6 +531,20 @@ mod tests {
         let leaf = row(false)?;
         assert_eq!(leaf, Interest::default());
         Ok(())
+    }
+
+    #[test]
+    fn a_stepper_is_native_paint_and_takes_no_hit_region_of_its_own() {
+        let bare = Interest::new(&tansy_core::Props::default(), false).with_stepper();
+        assert!(bare.stepper() && bare.native());
+        assert!(!bare.any() && !bare.slider() && !bare.split() && !bare.outline());
+        let focusable = tansy_core::Props {
+            focusable: true,
+            ..tansy_core::Props::default()
+        };
+        let stepper = Interest::new(&focusable, false).with_stepper();
+        assert!(stepper.stepper() && stepper.hover() && stepper.any());
+        assert!(!Interest::new(&focusable, false).stepper());
     }
 }
 

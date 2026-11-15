@@ -1,6 +1,10 @@
-//! Native arrow tracking and deadlines. No borrowed tree state survives an input.
+//! Native arrow tracking, deadlines and chrome. No borrowed tree state survives an input.
 use super::{Renderer, focus::LastInput};
-use gpui::{Bounds, Pixels, Point, px};
+use crate::selection_colors::StepperColors;
+use gpui::{
+    BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Path, Pixels, Point, point, px, quad,
+    size,
+};
 use std::time::{Duration, Instant};
 use tansy_core::{
     Batch, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch, StepperAdjustError,
@@ -91,8 +95,6 @@ impl Renderer {
     }
 
     /// The held half for native paint, including a stopped endpoint until release.
-    // ST-4 consumes this accessor when native arrow paint lands.
-    #[allow(dead_code)]
     pub(crate) fn stepper_pressed_half(&self, id: NodeId) -> Option<StepperDirection> {
         self.stepper_hold
             .as_ref()
@@ -101,7 +103,7 @@ impl Renderer {
     }
 
     /// Hover half from the current pointer and last painted geometry, without tracking.
-    // ST-4 consumes this when native arrow paint lands.
+    // Unused by paint: the ST-0 captures show no hover look on an NSStepper arrow.
     #[allow(dead_code)]
     pub(crate) fn stepper_hovered_half(&self, tree: &Tree, id: NodeId) -> Option<StepperDirection> {
         if !self.interaction.hovered.contains(id) || declaration(tree, id)?.disabled {
@@ -116,6 +118,13 @@ impl Renderer {
             } else {
                 StepperDirection::Decrement
             })
+    }
+
+    /// The held Stepper and the half paint shows pressed, if any.
+    pub(super) fn stepper_pressed(&self) -> Option<(NodeId, StepperDirection)> {
+        let id = self.stepper_hold.as_ref()?.node;
+        self.stepper_pressed_half(id)
+            .map(|direction| (id, direction))
     }
 
     /// Ends the owned hold; returns whether pressed feedback was removed.
@@ -344,4 +353,190 @@ impl Renderer {
         }
         adjust.is_some_and(tansy_core::StepperAdjust::changed) || feedback_changed
     }
+}
+
+/// Corner radius of the control face, in points, measured at 2x from the ST-0 capture.
+const CORNER: f32 = 5.0;
+
+/// Horizontal inset of the idle divider line from each side of the face.
+const DIVIDER_INSET: f32 = 3.0;
+
+/// Thickness of the idle divider line; at least one device pixel.
+const DIVIDER: f32 = 1.0;
+
+/// Half the width of one chevron's centre line (11 pt across in the capture).
+const CHEVRON_HALF_WIDTH: f32 = 5.5;
+
+/// Rise of one chevron from its ends to its apex.
+const CHEVRON_DEPTH: f32 = 4.5;
+
+/// Vertical thickness of each chevron arm: about 1.6 pt perpendicular to it.
+const CHEVRON_STROKE: f32 = 2.25;
+
+/// Width of the keyboard focus ring drawn outside the frame.
+const FOCUS_RING: f32 = 2.0;
+
+/// Ink and divider alpha of a disabled control, whose face stays fully drawn.
+const DISABLED_INK: f32 = 0.35;
+
+/// How one Stepper draws this frame.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Look {
+    pub(super) pressed: Option<StepperDirection>,
+    pub(super) disabled: bool,
+    /// The native focus ring shows: keyboard-visible focus, no declared focus style.
+    pub(super) ring: bool,
+    pub(super) colors: StepperColors,
+    /// Accumulated opacity of the node and its ancestors.
+    pub(super) opacity: f32,
+}
+
+/// The parts of one Stepper in paint order: the face, then a pressed half or the idle
+/// divider, then both chevrons as one path, then the focus ring.
+pub(super) struct Chrome {
+    pub(super) face: PaintQuad,
+    /// The pressed half, or the divider while no half is pressed. `None` only when the
+    /// face is too narrow for a divider.
+    pub(super) middle: Option<PaintQuad>,
+    pub(super) chevrons: Path<Pixels>,
+    pub(super) ink: Hsla,
+    pub(super) ring: Option<PaintQuad>,
+}
+
+impl Chrome {
+    /// Chrome for a Stepper laid out at `bounds` and visible inside `visible`. The halves
+    /// split at the device-rounded midpoint of the visible part, as pointer hits do
+    /// (`Renderer::stepper_geometry`). `None` when nothing of it can show.
+    pub(super) fn new(
+        bounds: Bounds<Pixels>,
+        visible: Bounds<Pixels>,
+        look: Look,
+        scale: f32,
+    ) -> Option<Self> {
+        let shown = bounds.intersect(&visible);
+        if look.opacity <= 0.0 || !has_area(bounds) || !has_area(shown) {
+            return None;
+        }
+        let snap = |value: Pixels| px((f32::from(value) * scale).round() / scale);
+        let divider = snap(shown.origin.y + shown.size.height / 2.0);
+        let radius = px(CORNER)
+            .min(bounds.size.width / 2.0)
+            .min(bounds.size.height / 2.0);
+        let colors = look.colors;
+        let dim = if look.disabled { DISABLED_INK } else { 1.0 };
+        let face = fill(
+            bounds,
+            Corners::all(radius),
+            colors.face.opacity(look.opacity),
+        );
+        let top = bounds.origin.y;
+        let bottom = bounds.bottom();
+        let middle = match look.pressed.filter(|_| !look.disabled) {
+            Some(StepperDirection::Increment) => Some(fill(
+                Bounds::new(bounds.origin, size(bounds.size.width, divider - top)),
+                Corners {
+                    top_left: radius,
+                    top_right: radius,
+                    ..Corners::default()
+                },
+                colors.pressed.opacity(look.opacity),
+            )),
+            Some(StepperDirection::Decrement) => Some(fill(
+                Bounds::new(
+                    point(bounds.origin.x, divider),
+                    size(bounds.size.width, bottom - divider),
+                ),
+                Corners {
+                    bottom_left: radius,
+                    bottom_right: radius,
+                    ..Corners::default()
+                },
+                colors.pressed.opacity(look.opacity),
+            )),
+            None => {
+                let thickness = (DIVIDER * scale).round().max(1.0);
+                let line_top = (f32::from(divider) * scale - (thickness / 2.0).floor()) / scale;
+                let width = bounds.size.width - px(2.0 * DIVIDER_INSET);
+                (width > Pixels::ZERO).then(|| {
+                    fill(
+                        Bounds::new(
+                            point(bounds.origin.x + px(DIVIDER_INSET), px(line_top)),
+                            size(width, px(thickness / scale)),
+                        ),
+                        Corners::default(),
+                        colors.pressed.opacity(look.opacity * dim),
+                    )
+                })
+            }
+        }
+        .filter(|part| has_area(part.bounds));
+        let centre_x = snap(bounds.origin.x + bounds.size.width / 2.0);
+        let up = point(centre_x, snap(top + (divider - top) / 2.0));
+        let down = point(centre_x, snap(divider + (bottom - divider) / 2.0));
+        let ring = look.ring.then(|| {
+            let outer = bounds.dilate(px(FOCUS_RING));
+            let mut clear = colors.ring;
+            clear.a = 0.0;
+            quad(
+                outer,
+                Corners::all(radius + px(FOCUS_RING)),
+                clear,
+                Edges::all(px(FOCUS_RING)),
+                colors.ring.opacity(look.opacity),
+                BorderStyle::default(),
+            )
+        });
+        Some(Self {
+            face,
+            middle,
+            chevrons: chevrons(up, down),
+            ink: colors.ink.opacity(look.opacity * dim),
+            ring,
+        })
+    }
+}
+
+fn has_area(bounds: Bounds<Pixels>) -> bool {
+    bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO
+}
+
+fn fill(bounds: Bounds<Pixels>, corners: Corners<Pixels>, color: Hsla) -> PaintQuad {
+    let mut clear = color;
+    clear.a = 0.0;
+    quad(
+        bounds,
+        corners,
+        color,
+        Edges::default(),
+        clear,
+        BorderStyle::default(),
+    )
+}
+
+/// Both chevrons as one solid path: an up chevron centred on `up` and a down chevron
+/// centred on `down`. Each arm is a parallelogram whose edges are the chevron's centre
+/// line moved half the stroke along the pointing axis, as `outline::chevron` builds one.
+fn chevrons(up: Point<Pixels>, down: Point<Pixels>) -> Path<Pixels> {
+    let height = CHEVRON_DEPTH + CHEVRON_STROKE;
+    let apex =
+        |centre: Point<Pixels>, sign: f32| point(centre.x, centre.y + px(sign * height / 2.0));
+    let mut path = Path::new(apex(up, -1.0));
+    for (centre, sign) in [(up, -1.0), (down, 1.0)] {
+        // `sign` points from the centre towards the apex.
+        let outer = |across: f32, along: f32| {
+            point(
+                centre.x + px(across),
+                centre.y + px(sign * (height / 2.0 - along)),
+            )
+        };
+        let inner = |across: f32, along: f32| outer(across, along + CHEVRON_STROKE);
+        let tip = (outer(0.0, 0.0), inner(0.0, 0.0));
+        for side in [-CHEVRON_HALF_WIDTH, CHEVRON_HALF_WIDTH] {
+            let end = (outer(side, CHEVRON_DEPTH), inner(side, CHEVRON_DEPTH));
+            let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
+            path.push_triangle((tip.0, end.0, end.1), solid);
+            path.push_triangle((tip.0, end.1, tip.1), solid);
+        }
+    }
+    path
 }
