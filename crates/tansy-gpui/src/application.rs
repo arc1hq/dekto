@@ -222,20 +222,31 @@ impl Surface {
         surface
     }
 
-    /// Refreshes at sheet declaration boundaries, before the executor arms motion.
-    fn refresh_sheet_motion(&self, changes: &tansy_core::ChangeSet, cx: &mut Context<Self>) {
+    /// Reads the motion preference at most once per batch, and only when the batch
+    /// creates, attaches, detaches or re-declares a layer whose final declaration has
+    /// entry or exit motion: a sheet, or a modal with `fade` or `slide`. Popovers,
+    /// menus and tooltips have no layer motion. Runs before the executor arms motion.
+    fn refresh_layer_motion(&self, changes: &tansy_core::ChangeSet, cx: &mut Context<Self>) {
         // Activation alone can miss preference changes made while this window
-        // stays key. Read once at a sheet boundary, never during drawing.
+        // stays key. Read once at a layer boundary, never during drawing.
         if changes.live.iter().any(|change| {
-            if !change.created && !change.layer() {
+            if !change.created && !change.layer() && !change.parent {
                 return false;
             }
             let node = self
                 .tree
                 .get(change.id)
                 .unwrap_or_else(|| unreachable!("live change identity must exist"));
-            matches!(node.kind(), NodeKind::Element(Kind::View(props))
-                if matches!(props.layer.as_deref(), Some(tansy_core::Layer::Sheet(_))))
+            let NodeKind::Element(Kind::View(props)) = node.kind() else {
+                return false;
+            };
+            match props.layer.as_deref() {
+                Some(tansy_core::Layer::Sheet(_)) => true,
+                Some(tansy_core::Layer::Modal(modal)) => {
+                    modal.animation != tansy_core::LayerAnimation::None
+                }
+                Some(tansy_core::Layer::Popover(_)) | None => false,
+            }
         }) && let Some(motion) = &self.motion
         {
             motion.refresh(cx);
@@ -466,7 +477,7 @@ impl Surface {
                     self.renderer.post_input_replies(&self.tree, &changes);
                     self.renderer.post_slider_events(&changes);
                     self.renderer.post_selection_events(&changes);
-                    self.refresh_sheet_motion(&changes, cx);
+                    self.refresh_layer_motion(&changes, cx);
                     self.renderer.prepare_modal_commit(cx);
                     self.renderer.apply(&self.tree, &changes);
                     self.arm_stepper_timer(cx);

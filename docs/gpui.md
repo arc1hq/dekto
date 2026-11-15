@@ -4340,14 +4340,21 @@ native selection colours, and its existing appearance subscription notifies on a
 wash change alone. The cold sheet placement reads it; no per-node or per-frame
 platform call is added.
 
-The sheet executor already observes `App::reduce_motion` when arming motion. The
+The layer executor already observes `App::reduce_motion` when arming motion. The
 missing path was preference refresh without window activation: the platform reader
-previously ran only at startup and activation (see “macOS Reduce motion”). A batch
-that creates or changes a sheet declaration now refreshes once, before preparing
-the modal clock and applying renderer changes. This includes closing, so an exit
-never arms from a stale flag. No render path reads AppKit. Activation remains the
-refresh point for other motion; modal and popover behavior is unchanged. A safe
-sheet-boundary read avoids the unsafe notification registration noted above.
+previously ran only at startup and activation (see “macOS Reduce motion”). Since
+RM-1, `Surface::refresh_layer_motion` reads the preference at most once per batch,
+before preparing the modal clock and applying renderer changes, when the batch
+creates, re-declares, attaches or detaches a layer whose final declaration has
+entry or exit motion: a sheet, or a modal with `fade` or `slide`. This includes
+closing, so an exit never arms from a stale flag, and re-attaching an open layer,
+which starts a new entry with an unchanged declaration. A modal with `none`, a
+popover (menus and Picker lists included) and the native tooltip have no motion
+and cause no read, nor does any batch that touches no animated layer. No layer
+opens without a batch: tooltips are native but unanimated, and a context menu is
+a JS popover opened by a later batch. No render path reads AppKit. Activation
+remains the refresh point for style transitions and ActivityIndicator. A safe
+layer-boundary read avoids the unsafe notification registration noted above.
 
 TextInput is an editing destination: the existing AX pointer rule says “A TextInput
 keeps its keyboard-visible focus with reveal” (“Assistive press focuses its target”, AX-PRESS-FOCUS, above).

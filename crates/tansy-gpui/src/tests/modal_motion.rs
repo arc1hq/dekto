@@ -525,5 +525,8 @@ fn redraw_modal_deadline_draws_without_input() -> TestResult {
 #[path = "sheet_motion.rs"]
 mod sheet_motion;
 
+#[path = "layer_motion.rs"]
+mod layer_motion;
+
 #[path = "sheet_layout.rs"]
 mod sheet_layout;
