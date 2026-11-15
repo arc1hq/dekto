@@ -379,9 +379,17 @@ test("Tall content adds a 1,200 pt block to the next sheet only", () => {
     opsOf(batch, "create").some((op) => {
       const height = op.kind.view?.style?.height;
       return typeof height === "object" && "points" in height
-        ? height.points === TALL_CONTENT_HEIGHT
+        ? height.points === TALL_CONTENT_HEIGHT &&
+            op.kind.view?.style?.shrink === 0
         : false;
     }),
+  ).toBe(true);
+  expect(
+    opsOf(batch, "create").some(
+      (op) =>
+        op.kind.view?.scroll === "vertical" &&
+        op.kind.view?.style?.shrink === 1,
+    ),
   ).toBe(true);
   expect(runtime.caught).toEqual([]);
 });

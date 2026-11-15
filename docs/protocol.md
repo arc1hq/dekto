@@ -827,6 +827,7 @@ fields are stored without effect. Native caps its maximum size to the window
 minus fixed margins and clips overflow. The panel is centred in the window on
 both axes from its laid-out size, rounded to device pixels, and recentred in the
 same frame on resize. There is no fixed top-edge placement.
+The panel caps at window − 2 × 20 pt and clips; put tall content in a ScrollView.
 
 Sheets use the modal lifecycle and native executor clock: entry is a fade and
 slight scale around the final centre over approximately 250 ms, rather than a
@@ -837,7 +838,7 @@ deadline, and `dismiss` posts once at the deadline even without drawn frames.
 Reopening cancels dismissal; destroying/detaching cancels the deadline; mounting
 closed posts neither event. Accessibility bounds use the unanimated panel.
 
-A native full-window grey wash (approximately #aaaaaa at alpha 0.6) sits under
+A native full-window wash (Light: #aaaaaa at alpha 0.6; Dark: black at alpha 0.55) sits under
 the panel; the panel's style supplies its background, padding and radius (the
 measured reference is approximately 26 pt). No exterior shadow is required.
 The topmost blocking layer is the last shown open modal, open sheet or valid

@@ -52,6 +52,7 @@ const INACTIVE: Hsla = Hsla {
     a: 0.6,
 };
 const PALETTE: SelectionColors = SelectionColors {
+    sheet_backdrop: SelectionColors::FALLBACK.sheet_backdrop,
     active: gpui::hsla(0.9, 0.8, 0.7, 0.6),
     inactive: gpui::hsla(0.8, 0.7, 0.6, 0.5),
     content_active: ACTIVE,

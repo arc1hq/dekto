@@ -17,15 +17,6 @@ use tansy_core::NodeId;
 /// policy (SH-0 did not reach a window edge), not a measured native value.
 pub(super) const SHEET_MARGIN: f32 = 20.0;
 
-/// Backdrop wash at full strength: `#aaaaaa` at 60% alpha, which SH-0 fitted to the
-/// native dim of white, black, beige and blue parent pixels.
-pub(super) const BACKDROP: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 2.0 / 3.0,
-    a: 0.6,
-};
-
 /// The sheet layers among the root's children, and the window size their caps use.
 #[derive(Default)]
 pub(super) struct Sheets {
@@ -118,8 +109,8 @@ pub(super) fn clip(area: Bounds<Pixels>) -> Bounds<Pixels> {
 
 /// The backdrop colour at sample multiplier `strength`; `None` when it would paint
 /// nothing, so a sheet at the very start of its entry records no quad.
-pub(super) fn backdrop(strength: f32) -> Option<Hsla> {
-    (strength > 0.0).then(|| BACKDROP.opacity(strength))
+pub(super) fn backdrop(color: Hsla, strength: f32) -> Option<Hsla> {
+    (strength > 0.0).then(|| color.opacity(strength))
 }
 
 #[cfg(test)]
@@ -138,6 +129,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const BACKDROP: Hsla = crate::selection_colors::SelectionColors::FALLBACK.sheet_backdrop;
 
     fn at(x: f32, y: f32) -> Point<f32> {
         point(x, y)
@@ -202,10 +194,10 @@ mod tests {
 
     #[test]
     fn backdrop_alpha_follows_the_sample() {
-        assert!(backdrop(0.0).is_none());
-        let half = backdrop(0.5).map(|color| color.a);
+        assert!(backdrop(BACKDROP, 0.0).is_none());
+        let half = backdrop(BACKDROP, 0.5).map(|color| color.a);
         assert!(half.is_some_and(|alpha| (alpha - 0.3).abs() < 1e-6));
-        let full = backdrop(1.0);
+        let full = backdrop(BACKDROP, 1.0);
         assert_eq!(full, Some(BACKDROP));
         let rgba = gpui::Rgba::from(BACKDROP);
         for channel in [rgba.r, rgba.g, rgba.b] {

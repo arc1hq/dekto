@@ -1548,7 +1548,8 @@ fn place_sheet(
     let placement = traversal.layout.placed(state.layout, false);
     let backdrop = traversal.animation.sheet_backdrop(id)?;
     let viewport = traversal.hits.viewport();
-    if let Some(color) = super::sheet::backdrop(backdrop) {
+    if let Some(color) = super::sheet::backdrop(traversal.selection_colors.sheet_backdrop, backdrop)
+    {
         let mut clear = color;
         clear.a = 0.0;
         scratch.quad(ClippedQuad {

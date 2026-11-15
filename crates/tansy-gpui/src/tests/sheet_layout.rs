@@ -538,3 +538,106 @@ fn resize_replaces_and_recaps_in_the_same_frame_with_one_compute() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn appearance_switch_repaints_open_sheet_without_input() -> TestResult {
+    use crate::selection_colors::{SelectionColors, TestReader};
+    use gpui::WindowAppearance;
+    let mut app = TestAppContext::single();
+    let palette = Rc::new(std::cell::Cell::new(SelectionColors::FALLBACK));
+    let read = palette.clone();
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| read.get()))));
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    commit(
+        cx,
+        &entity,
+        vec![view(SHEET, sheet(sized(100.0, 100.0))), append(0, SHEET)],
+    )?;
+    let fills = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter_map(|quad| quad.background.as_solid())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(fills(cx).contains(&SelectionColors::FALLBACK.sheet_backdrop));
+    let dark = SelectionColors::FALLBACK.with_appearance(WindowAppearance::Dark);
+    let rgba = gpui::Rgba::from(dark.sheet_backdrop);
+    assert_eq!((rgba.r, rgba.g, rgba.b, rgba.a), (0.0, 0.0, 0.0, 0.55));
+    palette.set(dark);
+    let before = cx.update(|_, cx| entity.read(cx).renderer.frames());
+    // Same callback as observe_window_appearance; the pinned test window cannot
+    // dispatch its private platform appearance callback from another crate.
+    cx.update(|window, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.refresh_selection_colors(window, cx);
+        });
+    });
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).renderer.frames()),
+        before + 1
+    );
+    assert!(fills(cx).contains(&dark.sheet_backdrop));
+    assert!(!fills(cx).contains(&SelectionColors::FALLBACK.sheet_backdrop));
+    Ok(())
+}
+
+#[test]
+fn tall_scroller_shrinks_keeps_actions_inside_panel_and_scrolls() -> TestResult {
+    let mut native = Headless::new()?;
+    let fixed = |height| Style {
+        shrink: Some(NonNegative::ZERO),
+        ..sized(200.0, height)
+    };
+    apply(
+        &mut native,
+        vec![
+            view(
+                SHEET,
+                sheet(Style {
+                    width: Some(points(200.0)),
+                    ..Style::default()
+                }),
+            ),
+            append(0, SHEET),
+            view(CHILD, styled(fixed(40.0))),
+            append(SHEET, CHILD),
+            view(
+                LABEL,
+                Props {
+                    scroll: tansy_core::Scroll::Vertical,
+                    style: Style {
+                        shrink: Some(NonNegative::new(1.0)?),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(SHEET, LABEL),
+            view(LABEL_TEXT, styled(fixed(1200.0))),
+            append(LABEL, LABEL_TEXT),
+            view(LATE_SHEET, styled(fixed(40.0))),
+            append(SHEET, LATE_SHEET),
+        ],
+    )?;
+    let panel = native.painted_bounds(id(SHEET)).ok_or("panel")?;
+    let actions = native.painted_bounds(id(LATE_SHEET)).ok_or("actions")?;
+    assert_eq!(panel.height.to_bits(), 440.0_f32.to_bits());
+    assert!(actions.y + actions.height <= panel.y + panel.height);
+    assert_eq!(
+        placed(&mut native, LABEL_TEXT)?.3.to_bits(),
+        1200.0_f32.to_bits()
+    );
+    assert!(native.scroll_node(id(LABEL), 0.0, -100.0));
+    assert!(
+        native
+            .scroll_offset(id(LABEL))
+            .is_some_and(|offset| offset.y > 0.0)
+    );
+    assert_eq!(native.painted_bounds(id(LATE_SHEET)), Some(actions));
+    Ok(())
+}

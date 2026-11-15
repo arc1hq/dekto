@@ -1,8 +1,8 @@
 //! The system's selection and outline colours. They are resolved from the platform only when a
 //! surface installs, when its window's effective appearance changes and when the window
 //! becomes active (accent and contrast settings change while another app is in front),
-//! never from a render, layout or paint path. The renderer keeps the result as six
-//! plain colours that paint reads.
+//! never from a render, layout or paint path. The renderer keeps the result as plain
+//! colours, including the appearance-specific sheet wash, that paint reads.
 
 use crate::application::Surface;
 use gpui::{App, Context, Hsla, Window};
@@ -11,6 +11,8 @@ use std::rc::Rc;
 /// Selection backgrounds and outline foregrounds for one window's appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SelectionColors {
+    /// Sheet wash resolved on the same appearance lane as selection colours.
+    pub(crate) sheet_backdrop: Hsla,
     /// Behind a selection in the control that takes keys in the active window.
     pub(crate) active: Hsla,
     /// Behind a selection whose control or window does not take keys.
@@ -38,6 +40,12 @@ const FALLBACK: Hsla = Hsla {
 impl SelectionColors {
     /// Blue selection backgrounds, grey ordinary and white selected chevrons.
     pub(crate) const FALLBACK: Self = Self {
+        sheet_backdrop: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 2.0 / 3.0,
+            a: 0.6,
+        },
         active: FALLBACK,
         inactive: FALLBACK,
         content_active: FALLBACK,
@@ -56,6 +64,24 @@ impl SelectionColors {
         },
     };
 
+    /// Fits SH-7b's Dark dim while keeping the measured Light wash exact.
+    pub(crate) fn with_appearance(mut self, appearance: gpui::WindowAppearance) -> Self {
+        self.sheet_backdrop = if matches!(
+            appearance,
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        ) {
+            Hsla {
+                h: 0.0,
+                s: 0.0,
+                l: 0.0,
+                a: 0.55,
+            }
+        } else {
+            Self::FALLBACK.sheet_backdrop
+        };
+        self
+    }
+
     /// Falls back each member alone, so one failed conversion never keeps a stale or
     /// substituted value for the other.
     fn resolved(
@@ -67,6 +93,7 @@ impl SelectionColors {
         alternate_selected_text: Option<Hsla>,
     ) -> Self {
         Self {
+            sheet_backdrop: Self::FALLBACK.sheet_backdrop,
             active: active.unwrap_or(FALLBACK),
             inactive: inactive.unwrap_or(FALLBACK),
             content_active: content_active.unwrap_or(Self::FALLBACK.content_active),
@@ -120,8 +147,8 @@ impl gpui::Global for TestReader {}
 use native::read as platform;
 
 #[cfg(not(target_os = "macos"))]
-fn platform(_: &Window) -> SelectionColors {
-    SelectionColors::FALLBACK
+fn platform(window: &Window) -> SelectionColors {
+    SelectionColors::FALLBACK.with_appearance(window.appearance())
 }
 
 #[cfg(target_os = "macos")]
@@ -165,7 +192,10 @@ mod native {
             .performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        resolved.get().unwrap_or(SelectionColors::FALLBACK)
+        resolved
+            .get()
+            .unwrap_or(SelectionColors::FALLBACK)
+            .with_appearance(window.appearance())
     }
 }
 

@@ -4327,3 +4327,40 @@ side of them; insert, append, move and remove of root children and of the layer;
 hide, show, removing the declaration, switching kind, closing and reopening; a quiet
 frame over 20,000 siblings reading no root child for each kind, with the commit reading
 each child once; and a pinned scene for a page with no layers, recorded on 51447c7.
+
+## Sheet on-screen follow-ups (SH-8)
+
+The SH-7b raw Dark samples fit a black wash: least squares through the origin
+(`dimmed = original × (1 − alpha)`) gives alpha 0.5481 across all nine channels;
+0.55 predicts RGB (115,114,112), (30,41,95), (99,103,114) after rounding.
+The saturated blue sample differs by up to eight levels, so this is an approximate
+fit, not exact native compositing. Light keeps #aaaaaa × 0.6 exactly. The wash is
+cached in `SelectionColors`, resolved using GPUI's `Window::appearance` alongside
+native selection colours, and its existing appearance subscription notifies on a
+wash change alone. The cold sheet placement reads it; no per-node or per-frame
+platform call is added.
+
+The sheet executor already observes `App::reduce_motion` when arming motion. The
+missing path was preference refresh without window activation: the platform reader
+previously ran only at startup and activation (see “macOS Reduce motion”). A batch
+that creates or changes a sheet declaration now refreshes once, before preparing
+the modal clock and applying renderer changes. This includes closing, so an exit
+never arms from a stale flag. No render path reads AppKit. Activation remains the
+refresh point for other motion; modal and popover behavior is unchanged. A safe
+sheet-boundary read avoids the unsafe notification registration noted above.
+
+TextInput is an editing destination: the existing AX pointer rule says “A TextInput
+keeps its keyboard-visible focus with reveal” (“Assistive press focuses its target”, AX-PRESS-FOCUS, above).
+Style overlays otherwise remain focus-visible (protocol Styles). The initial sheet
+path wrongly inherited the opener's hidden focus visibility. It now marks the
+initial TextInput visible, without changing the global TextInput rule or initial
+focus for buttons, modal layers or popovers. A scratch AppKit NSTextField sheet
+probe records the first responder and captures its initial ring without a keyboard
+event; see `/tmp/tansy-sh8/appkit-initial-focus.png` and `focus-probe.log`.
+
+Gallery card 38 puts its non-shrinking 1,200 pt filler in a ScrollView with
+`flexShrink: 1`, between the header/controls and actions. The panel cap and clip
+remain unchanged. Headless sheet tests cover the appearance-only redraw, exact
+Light and fitted Dark wash, preference changes without activation (entry and exit,
+full/zero first drawn opacity and lifecycle events), initial painted focus border,
+and capped tall layout with fixed actions and native wheel scrolling.

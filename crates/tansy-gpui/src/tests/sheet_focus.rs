@@ -461,3 +461,42 @@ fn command_period_is_consumed_only_while_a_blocking_layer_exists() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn initial_sheet_text_field_draws_focus_style_without_keyboard_input() -> TestResult {
+    let mut native = Headless::new()?;
+    let mut input = tansy_core::TextInputProps::default();
+    input.props.style = Style {
+        border_width: Some(NonNegative::new(2.0)?),
+        border_color: Some(tansy_core::Color::from([0, 0, 0, 255])),
+        ..sized(100.0, 30.0)
+    }
+    .into();
+    input.props.focus_style = tansy_core::Overlay::new(Style {
+        border_color: Some(tansy_core::Color::from([0, 0, 255, 255])),
+        ..Style::default()
+    });
+    apply(
+        &mut native,
+        vec![
+            view(MODAL, sheet(true)),
+            append(0, MODAL),
+            Op::Create {
+                id: id(FIRST),
+                kind: Kind::TextInput(Box::new(input)),
+            },
+            append(MODAL, FIRST),
+        ],
+    )?;
+    native.advance_clock(250);
+    native.render_pass();
+    assert_eq!(focused(&mut native), [id(FIRST)]);
+    let blue = gpui::Hsla::from(gpui::rgb(0x0000_00ff));
+    assert!(native.read_window(|window| {
+        window
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.border_color == blue)
+    }));
+    Ok(())
+}

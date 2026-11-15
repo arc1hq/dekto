@@ -244,3 +244,47 @@ fn show_waits_for_completed_enter_in_a_drawn_frame_and_mount_closed_is_silent() 
     );
     Ok(())
 }
+
+#[test]
+fn sheet_boundary_refreshes_motion_without_activation() -> TestResult {
+    let mut app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        surface(
+            Rc::new(move |event| captured.borrow_mut().push(event.kind)),
+            window,
+            cx,
+        )
+    });
+    let setting = Rc::new(std::cell::Cell::new(false));
+    let reads = Rc::new(std::cell::Cell::new(0));
+    let read_setting = setting.clone();
+    let read_count = reads.clone();
+    cx.update(|_, cx| {
+        view.update(cx, |surface, cx| {
+            surface.follow_motion(
+                crate::motion::Preference::new(move || {
+                    read_count.set(read_count.get() + 1);
+                    Some(read_setting.get())
+                }),
+                cx,
+            );
+        });
+    });
+    assert_eq!(reads.get(), 1);
+    setting.set(true);
+    commit(cx, &view, vec![view_op(sheet()), append(0, 65536)])?;
+    assert_eq!(reads.get(), 2);
+    assert_eq!(alpha(cx).to_bits(), 1.0_f32.to_bits());
+    assert_eq!(*events.borrow(), vec![EventKind::Show]);
+    assert_eq!(cx.update(gpui::Window::simulate_next_frame), 0);
+    // The close must refresh too, even when the cached GPUI value is stale.
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    commit(cx, &view, vec![toggle(65536, false)])?;
+    assert_eq!(reads.get(), 3);
+    assert_eq!(alpha(cx).to_bits(), 0.0_f32.to_bits());
+    assert_eq!(*events.borrow(), vec![EventKind::Show, EventKind::Dismiss]);
+    assert_eq!(cx.update(gpui::Window::simulate_next_frame), 0);
+    Ok(())
+}

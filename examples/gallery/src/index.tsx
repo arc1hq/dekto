@@ -2293,20 +2293,23 @@ function RenameSheetBody(props: {
       />
       <Text style={muted}>{`Alert: ${alertResult}`}</Text>
       {props.tall && (
-        // Fixed-height filler: native clips what does not fit inside the margins.
-        <View
-          style={{
-            height: TALL_CONTENT_HEIGHT,
-            justifyContent: "space-between",
-            padding: 6,
-            borderWidth: 1,
-            borderColor: accents.controls,
-            borderRadius: 6,
-          }}
-        >
-          <Text style={muted}>Top of 1,200 pt content</Text>
-          <Text style={muted}>Bottom of 1,200 pt content</Text>
-        </View>
+        // The viewport shrinks; its child must keep its height to exercise scrolling.
+        <ScrollView style={{ flexShrink: 1 }}>
+          <View
+            style={{
+              height: TALL_CONTENT_HEIGHT,
+              flexShrink: 0,
+              justifyContent: "space-between",
+              padding: 6,
+              borderWidth: 1,
+              borderColor: accents.controls,
+              borderRadius: 6,
+            }}
+          >
+            <Text style={muted}>Top of 1,200 pt content</Text>
+            <Text style={muted}>Bottom of 1,200 pt content</Text>
+          </View>
+        </ScrollView>
       )}
       <View style={[styles.row, { justifyContent: "flex-end" }]}>
         <NativeButton title="Cancel" color="#868e96" onPress={props.onCancel} />

@@ -308,7 +308,18 @@ impl Renderer {
                 }
             }
         });
-        self.change_focus(tree, target, self.focus.visible);
+        // A sheet's initial text field is an editing destination, like pointer
+        // focus on TextInput, even when the opener did not use the keyboard.
+        let sheet_input = self
+            .topmost_blocking
+            .is_some_and(|id| self.sheets.contains(id))
+            && target.and_then(|id| tree.get(id)).is_some_and(|node| {
+                matches!(
+                    node.kind(),
+                    tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_))
+                )
+            });
+        self.change_focus(tree, target, self.focus.visible || sheet_input);
         self.focus.reveal = target;
     }
 

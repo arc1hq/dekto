@@ -201,6 +201,26 @@ impl Surface {
         surface
     }
 
+    /// Refreshes at sheet declaration boundaries, before the executor arms motion.
+    fn refresh_sheet_motion(&self, changes: &tansy_core::ChangeSet, cx: &mut Context<Self>) {
+        // Activation alone can miss preference changes made while this window
+        // stays key. Read once at a sheet boundary, never during drawing.
+        if changes.live.iter().any(|change| {
+            if !change.created && !change.layer() {
+                return false;
+            }
+            let node = self
+                .tree
+                .get(change.id)
+                .unwrap_or_else(|| unreachable!("live change identity must exist"));
+            matches!(node.kind(), NodeKind::Element(Kind::View(props))
+                if matches!(props.layer.as_deref(), Some(tansy_core::Layer::Sheet(_))))
+        }) && let Some(motion) = &self.motion
+        {
+            motion.refresh(cx);
+        }
+    }
+
     pub(crate) fn follow_motion(
         &mut self,
         preference: crate::motion::Preference,
@@ -421,6 +441,7 @@ impl Surface {
                     self.renderer.post_input_replies(&self.tree, &changes);
                     self.renderer.post_slider_events(&changes);
                     self.renderer.post_selection_events(&changes);
+                    self.refresh_sheet_motion(&changes, cx);
                     self.renderer.prepare_modal_commit(cx);
                     self.renderer.apply(&self.tree, &changes);
                     self.arm_modal_timer(cx);
