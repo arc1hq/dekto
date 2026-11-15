@@ -3875,6 +3875,27 @@ cursor through core's at-most-sixteen mounted runs to that existing mounted inde
 so mount rebinding needs no outline scan or coordinate rewrite. Storage is O(mounted
 declarations), with no placeholder allocation, frame hook, paint or layout change.
 
+Scroll anchoring after a collapse (O-Q1b). When a commit removes the anchor row of
+an outline list, the fallback is the nearest positive surviving row before the
+anchor: the branch, for a collapse, or the row before a deleted subtree. That row
+keeps its old screen start if the start was in the viewport. Otherwise it is pinned
+to the leading edge, so the user still sees the branch they collapsed. The generic
+list fallback keeps the next survivor at its old screen start instead. After a
+100k-row collapse, that start is 2,000,000 points down, and the viewport would land
+100k rows away from the branch. The generic rule still applies when no row before
+the anchor survives, to plain lists, to surviving anchors and to hidden anchors. It
+also applies to an anchor that moved in a mounted list. A windowed list receives a
+move as a removal plus an insertion, so a moved anchor counts as removed there.
+`list_anchor::Shape` carries `list.outline` into the restore: `update_windowed`
+passes it to `restore_edited`, and `layout_list` passes it to the identity restore,
+read from the list's props as `list_geometry` reads them. There is no lookup per
+created node. The cost does not change: the same walk tries the two sides in the
+other order, which is O((S + M)(log S + log C + 64)) for windowed rows and the
+existing O(n) pass for mounted rows. The captured anchor is the row at the leading
+edge, so a row before it always starts above the viewport, and in the renderer the
+rule always pins. Only a hand-built position reaches the in-view case, and a unit
+test covers it.
+
 Selection snapshots and disclosure use the existing focus-event buffer and surface
 callback in insertion order. The existing host transport seals pending latest
 selection before each ordered event, including disclosure; refusal drops the event
@@ -4049,3 +4070,63 @@ function modifiers suppress the request. Platform-period requires the platform
 modifier and Escape forbids it. Reorder sessions suppress layer cancellation.
 A consumed cancel key takes precedence over app menu shortcuts while a blocking
 layer exists. Outside presses and deactivation do not request a sheet's dismissal.
+
+## Sheet layout, placement and paint (SH-3)
+
+The sheet layer View is the panel. `layout::sheet_style` takes it out of root flex flow
+like a popover (absolute, auto insets, zero margin, no grow or shrink, auto basis, no
+`align_self`) and caps its maximum size to the window minus `SHEET_MARGIN` (20 points) on
+every side. A declared width, height and minimum are honoured; a declared maximum
+(a percentage resolves against the window) is lowered to the cap. Declared margins,
+insets and position are ignored. The cap uses the window size the frame lays out at,
+which `prepare_sheet_layout` records before styles are converted; a size change restyles
+every sheet, so a resize costs the one compute the new size needs anyway.
+
+Placement is native and follows the SH-0 measurement of macOS 26 sheets, not the
+design's titlebar attachment: `sheet::place` centres the laid-out border box in the
+window content area on both axes, never closer than the margin to the top or left
+edge, rounded to whole device pixels. It runs every frame from the current layout, so a
+resize re-places the panel in that frame, with no JS and no continuation frame. A panel
+whose declared minimum exceeds the cap starts at the margin. The panel's subtree paints
+and takes hits inside the window minus the margins (a clip pushed at the layer), so an
+oversize panel, or content overflowing a capped one, is clipped there.
+
+Sheets reuse the popover's cold layer path. With a popover or a sheet among the root's
+children, `queue_layers` queues each as a `Visit::Layer`, and `place_layer` (out of line,
+`#[cold]`) dispatches to the popover or sheet placement. For a drawn sheet it records,
+in this order: a full-window backdrop quad of `#aaaaaa` at alpha `0.6 × backdrop`
+(none at zero), the full-window input barrier, then the panel as a pinned visit at the
+placed origin. The pinned path moves painted bounds, hits and descendant geometry
+together, so Lists, sticky headers, anchors and focus reveal see the placed panel.
+There is no exterior shadow (SH-0 measured none). A surface without popovers or sheets
+does not enter `queue_layers`. `record_node` gains no call or branch; `drain`'s layer
+arm, which only layer visits reach, passes one more pointer (the loop's scratch) to the
+out-of-line placement it already called for popovers, and no `Bounds` or `&Visited`.
+
+The barrier is a region with its own role (`Role::Backdrop`). It occludes every region
+and wheel container below it. Hover, presses and context-menu presses resolve on it to
+nothing, so outside the panel nothing is hovered, the cursor is the arrow, a press posts
+no event, moves no focus and requests no close, and a secondary press opens no menu. A
+sheet's motion sample therefore does not ask the per-node loop for the modal occluder.
+
+Motion is opacity and backdrop only. The pinned GPUI cannot scale a painted subtree:
+`Quad` has no transform (`gpui/src/scene.rs:535-544`), `PolychromeSprite` has none
+(`scene.rs:749-758`), `Window::paint_glyph` inserts every glyph sprite with
+`TransformationMatrix::unit()` (`gpui/src/window.rs:5132`, `:5142`), and only
+`paint_svg` takes a transformation (`window.rs:5235-5241`). Scaling text would need a
+reshape per frame. SH-3 dropped `ModalSample::scale`; the panel fades with
+`opacity = shown` and the backdrop with `backdrop = shown`. Fade frames do no layout
+compute and no restyle.
+
+`render_timing --sheet-only` reports a mid-entry fade frame and a quiet frame of a
+300 by 200 sheet over 5,000 siblings, and fails unless they draw a partial and a full
+backdrop.
+
+Tests: `tests/sheet_layout.rs` (centring and device-pixel rounding at 1x and 2x, the
+cap with declared width, minimum, maximum and percentage maximum, content capped and
+clipped, an oversize minimum clamped and clipped, ignored margin, inset and position,
+resize with one compute, fade frames with no compute or restyle and the backdrop alpha
+following the sample, the scene order page < backdrop < panel background < panel text,
+outside hover, cursor, press and context press, and a closed sheet leaving the page
+scene unchanged), `sticky_paint::list_and_sticky_header_inside_a_sheet_...`, and unit
+tests in `retained/sheet.rs`. Accessibility bounds of the placed panel are SH-4's.

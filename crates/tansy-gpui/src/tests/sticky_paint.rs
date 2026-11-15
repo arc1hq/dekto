@@ -572,6 +572,70 @@ fn modal_stays_above_sticky_paint_and_hits() -> TestResult {
     Ok(())
 }
 
+/// A List of 20-point rows inside a centred sheet: rows and a pinned header paint and
+/// take presses at the placed position, and the wheel there scrolls the list.
+#[test]
+// The placed origin is a whole device pixel, so equality is exact.
+#[allow(clippy::float_cmp)]
+fn list_and_sticky_header_inside_a_sheet_paint_and_hit_at_the_placed_position() -> TestResult {
+    const SHEET: u64 = 500_000;
+    for metadata in [false, true] {
+        let mut app = TestAppContext::single();
+        let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+        let mut ops = rows(ListAxis::Vertical, true, false, metadata)?;
+        ops.retain(|op| !matches!(op, Op::Append { parent, child } if *parent == id(0) && *child == id(LIST)));
+        ops.extend([
+            view(
+                SHEET,
+                Props {
+                    view: tansy_core::Layer::Sheet(tansy_core::SheetLayer { open: true }).into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, SHEET),
+            append(SHEET, LIST),
+        ]);
+        commit(cx, &entity, ops)?;
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(250));
+        cx.update(|window, _| window.refresh());
+        let (viewport, scale) =
+            cx.update(|window, _| (window.viewport_size(), window.scale_factor()));
+        let list = painted(cx, &entity, id(LIST)).ok_or("list not painted")?;
+        let centred = |window: gpui::Pixels, extent: f32| {
+            ((f32::from(window) * scale - extent * scale) / 2.0).round() / scale
+        };
+        assert_eq!(f32::from(list.origin.x), centred(viewport.width, 100.0));
+        assert_eq!(f32::from(list.origin.y), centred(viewport.height, 60.0));
+        assert_eq!(painted(cx, &entity, id(SHEET)), Some(list));
+        // The second row paints one row below the placed top and takes the press there.
+        let second = painted(cx, &entity, id(FIRST + 1)).ok_or("row not painted")?;
+        assert_eq!(
+            second.origin,
+            point(list.origin.x, list.origin.y + px(20.0))
+        );
+        let inside = point(list.origin.x + px(10.0), list.origin.y + px(30.0));
+        assert_eq!(press_target(cx, &entity, inside), Some(id(FIRST + 1)));
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(list.origin.x + px(10.0), list.origin.y + px(10.0)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-40.0))),
+            ..Default::default()
+        });
+        let top = point(list.origin.x + px(10.0), list.origin.y + px(5.0));
+        if metadata {
+            // Pinned at the placed list's top, above the rows scrolled under it.
+            let header = painted(cx, &entity, id(FIRST)).ok_or("header not painted")?;
+            assert_eq!(header.origin, list.origin);
+            assert_eq!(press_target(cx, &entity, top), Some(id(FIRST)));
+        } else {
+            let third = painted(cx, &entity, id(FIRST + 2)).ok_or("row not painted")?;
+            assert_eq!(third.origin, list.origin);
+            assert_eq!(press_target(cx, &entity, top), Some(id(FIRST + 2)));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn header_text_and_image_use_the_translated_subtree_once() -> TestResult {
     let mut app = TestAppContext::single();

@@ -10,12 +10,7 @@ fn layer(open: bool) -> Layer {
 fn sheet() -> Props {
     Props {
         view: layer(true).into(),
-        // SH-3 owns native panel placement; pin this input fixture in the viewport.
-        style: Style {
-            position: Some(tansy_core::Position::Absolute),
-            ..sized(200.0, 100.0)
-        }
-        .into(),
+        style: sized(200.0, 100.0).into(),
         ..Props::default()
     }
 }
@@ -83,7 +78,8 @@ fn sheet_blocks_scrollview_and_list_wheel_but_allows_its_own_scroll() -> TestRes
                 append(70001, 70002),
             ],
         )?;
-        native.scroll_at((10.0, 10.0), 0.0, -40.0);
+        // The 200 by 100 panel is centred in the 640 by 480 window.
+        native.scroll_at((320.0, 240.0), 0.0, -40.0);
         assert!(
             native
                 .scroll_offset(id(70001))

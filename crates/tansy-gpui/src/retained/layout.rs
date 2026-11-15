@@ -985,6 +985,31 @@ pub(super) fn popover_style(style: &mut taffy::Style, window: gpui::Size<f32>, a
     }
 }
 
+/// A sheet panel: content-sized and out of root flex flow like a popover, with its
+/// declared size and minimum honoured and its maximum capped to `window` (device
+/// pixels) minus `SHEET_MARGIN` on every side. Paint places it (`sheet::place`), so
+/// declared margins and insets are ignored. A percentage maximum resolves against the
+/// window.
+pub(super) fn sheet_style(style: &mut taffy::Style, window: gpui::Size<f32>, scale: f32) {
+    style.position = taffy::Position::Absolute;
+    style.inset = taffy::Rect::auto();
+    style.margin = taffy::Rect::zero();
+    style.flex_grow = 0.0;
+    style.flex_shrink = 0.0;
+    style.flex_basis = Dimension::auto();
+    style.align_self = None;
+    let margins = 2.0 * device(super::sheet::SHEET_MARGIN, scale);
+    let cap = |dimension: LengthPercentageAuto, window: f32| {
+        let available = (window - margins).max(0.0);
+        let declared = dimension.resolve_to_option(window, |_, _| {
+            unreachable!("Tansy never creates calc dimensions")
+        });
+        LengthPercentageAuto::length(declared.map_or(available, |max| max.min(available)))
+    };
+    style.max_size.width = cap(style.max_size.width, window.width);
+    style.max_size.height = cap(style.max_size.height, window.height);
+}
+
 /// Split declarations own the main direction and both gaps, independently of style.
 pub(super) fn split_container_style(style: &mut taffy::Style, split: core::Split, scale: f32) {
     let row = split.direction == core::Direction::Row;

@@ -66,9 +66,20 @@ fn transition(
     offset: f64,
     change: Change,
 ) -> Restored {
+    shaped_transition(old, new, (before, after), offset, change, Shape::Flat)
+}
+
+fn shaped_transition(
+    old: &[Row],
+    new: &[Row],
+    (before, after): (Geometry, Geometry),
+    offset: f64,
+    change: Change,
+    shape: Shape,
+) -> Restored {
     let old = index(old);
     let new = index(new);
-    Position::capture(&old, before, offset).restore(&old, before, &new, after, change)
+    Position::capture(&old, before, offset).restore(&old, before, &new, after, change, shape)
 }
 
 fn assert_position(result: &Restored, expected_key: u64, within: f64, offset: f64) {
@@ -634,6 +645,7 @@ fn cap_crossing_and_fractional_large_prefixes() {
         &source,
         geometry(),
         Change::GeometryOnly,
+        Shape::Flat,
     );
     close(result.offset, offset);
     close(anchor(captured).within_row_points, 0.125);
@@ -746,10 +758,24 @@ fn newest_user_delta_wins_between_corrections_and_zero_viewport_retains_position
         viewport: 0.0,
         ..geometry()
     };
-    let result = persistent.restore(&source, geometry(), &source, zero, Change::GeometryOnly);
+    let result = persistent.restore(
+        &source,
+        geometry(),
+        &source,
+        zero,
+        Change::GeometryOnly,
+        Shape::Flat,
+    );
     assert_eq!(result.position, Some(persistent));
     close(result.offset, offset);
-    let shown = persistent.restore(&source, zero, &source, geometry(), Change::GeometryOnly);
+    let shown = persistent.restore(
+        &source,
+        zero,
+        &source,
+        geometry(),
+        Change::GeometryOnly,
+        Shape::Flat,
+    );
     close(shown.offset, offset);
     // Logical anchoring is independent of device scale; narrowing belongs to placement.
     for scale in [1.0, 1.25, 2.0] {
@@ -1127,7 +1153,14 @@ fn empty_absolute_offset_is_clamped_then_recanonicalized_when_rows_arrive() {
         padding_end: 10.0,
         ..geometry()
     };
-    let result = captured.restore(&source, padded, &source, reduced, Change::GeometryOnly);
+    let result = captured.restore(
+        &source,
+        padded,
+        &source,
+        reduced,
+        Change::GeometryOnly,
+        Shape::Flat,
+    );
     assert_eq!(result.position, Some(Position::Absolute(15.0)));
     close(result.offset, 15.0);
 }
@@ -1151,6 +1184,7 @@ fn suspended_viewport_retains_anchor_until_geometry_is_presented_again() {
             &destination,
             geometry(),
             Change::GeometryOnly,
+            Shape::Flat,
         ),
         2,
         5.0,
@@ -1216,8 +1250,18 @@ impl LogicalTransition {
     }
 
     fn restore(&self, before: Geometry, after: Geometry, offset: f64) -> Restored<LogicalRow> {
+        self.restore_shaped(before, after, offset, Shape::Flat)
+    }
+
+    fn restore_shaped(
+        &self,
+        before: Geometry,
+        after: Geometry,
+        offset: f64,
+        shape: Shape,
+    ) -> Restored<LogicalRow> {
         Position::capture(&self.old, before, offset)
-            .restore_spliced(&self.old, before, &self.new, after, &self.map)
+            .restore_spliced(&self.old, before, &self.new, after, &self.map, shape)
     }
 }
 
@@ -1393,6 +1437,181 @@ fn a_removed_logical_tail_anchor_falls_back_to_its_predecessor() -> Result<(), L
         }],
     )?;
     close(replaced_tail.restore(padded, padded, 165.0).offset, 165.0);
+    Ok(())
+}
+
+#[test]
+fn an_outline_pins_the_row_before_a_removed_anchor_to_the_leading_edge()
+-> Result<(), LogicalRowsError> {
+    let model = rows(&[20.0; 10]);
+    // Offset 45 is 5 points into row 2. Collapsing row 1 removes rows 2 and 3, so
+    // row 1, 25 points above the leading edge, is pinned to it: offset 20.
+    let collapse = LogicalTransition::new(&model, 20.0, &[remove(2, 2)])?;
+    assert_logical(
+        &collapse.restore_shaped(geometry(), geometry(), 45.0, Shape::Outline),
+        1,
+        0.0,
+        20.0,
+    );
+    // A plain list keeps old row 4 (now row 2, at 40) 35 points below the edge.
+    assert_logical(&collapse.restore(geometry(), geometry(), 45.0), 0, 5.0, 5.0);
+    // Mounted rows, by identity: the same collapse removes keys 3 and 4.
+    let mut collapsed = model.clone();
+    collapsed.drain(2..4);
+    let both = (geometry(), geometry());
+    let outline = shaped_transition(
+        &model,
+        &collapsed,
+        both,
+        45.0,
+        Change::Structural,
+        Shape::Outline,
+    );
+    assert_position(&outline, 2, 0.0, 20.0);
+    let flat = transition(
+        &model,
+        &collapsed,
+        geometry(),
+        geometry(),
+        45.0,
+        Change::Structural,
+    );
+    assert_position(&flat, 1, 5.0, 5.0);
+    // Offset 65 is 5 points into row 3. Removing rows 3 and 4 with row 2 hidden
+    // skips row 2 for row 1, pinned at 20; a plain list keeps old row 5 35 points
+    // down, at offset 5.
+    let mut hidden = LogicalTransition::new(&model, 20.0, &[remove(3, 2)])?;
+    hidden.new.set_collapsed(LogicalRow(2), true)?;
+    assert_logical(
+        &hidden.restore_shaped(geometry(), geometry(), 65.0, Shape::Outline),
+        1,
+        0.0,
+        20.0,
+    );
+    close(hidden.restore(geometry(), geometry(), 65.0).offset, 5.0);
+    Ok(())
+}
+
+#[test]
+fn an_outline_fallback_already_in_view_keeps_its_screen_start() -> Result<(), LogicalRowsError> {
+    // A captured anchor is the row at the leading edge, so the row before it never
+    // starts in view; a position whose anchor lies 30 points below the edge, as a
+    // hand-built one can, shows the other half of the rule. Row 3 starts at 60, so
+    // the offset is 30 and row 2 (at 40) starts 10 points into the viewport.
+    let model = rows(&[20.0; 10]);
+    let wide = Geometry {
+        viewport: 50.0,
+        ..geometry()
+    };
+    let below = Position::Row(Anchor {
+        key: RowKey(LogicalRow(3)),
+        within_row_points: -30.0,
+    });
+    // Removing rows 3 and 4 keeps row 2 10 points into the viewport: offset 30, not
+    // the 40 that pinning it would give.
+    let removed = LogicalTransition::new(&model, 20.0, &[remove(3, 2)])?;
+    let outline = below.restore_spliced(
+        &removed.old,
+        wide,
+        &removed.new,
+        wide,
+        &removed.map,
+        Shape::Outline,
+    );
+    close(outline.offset, 30.0);
+    // A plain list keeps old row 5 70 points down: offset -10, clamped to 0.
+    let flat = below.restore_spliced(
+        &removed.old,
+        wide,
+        &removed.new,
+        wide,
+        &removed.map,
+        Shape::Flat,
+    );
+    close(flat.offset, 0.0);
+    let mounted_below = Position::Row(Anchor {
+        key: key(4),
+        within_row_points: -30.0,
+    });
+    let mut collapsed = model.clone();
+    collapsed.drain(3..5);
+    let (old, new) = (index(&model), index(&collapsed));
+    let mounted = mounted_below.restore(&old, wide, &new, wide, Change::Structural, Shape::Outline);
+    close(mounted.offset, 30.0);
+    Ok(())
+}
+
+#[test]
+fn an_outline_without_a_surviving_row_before_a_removed_anchor_falls_back_as_a_plain_list()
+-> Result<(), LogicalRowsError> {
+    // With 100 points of leading padding, offset 145 is 5 points into row 2. Removing
+    // rows 0 to 2 leaves no row before it, so old row 3 keeps its screen start 15:
+    // offset 85, where pinning it would give 100.
+    let model = rows(&[20.0; 10]);
+    let padded = Geometry {
+        padding_start: 100.0,
+        ..geometry()
+    };
+    let deleted = LogicalTransition::new(&model, 20.0, &[remove(0, 3)])?;
+    for shape in [Shape::Outline, Shape::Flat] {
+        assert_logical(
+            &deleted.restore_shaped(padded, padded, 145.0, shape),
+            0,
+            -15.0,
+            85.0,
+        );
+        let mounted = shaped_transition(
+            &model,
+            &model[3..],
+            (padded, padded),
+            145.0,
+            Change::Structural,
+            shape,
+        );
+        close(mounted.offset, 85.0);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_outline_anchor_that_is_only_hidden_or_moved_falls_back_as_a_plain_list()
+-> Result<(), LogicalRowsError> {
+    // Offset 45 is 5 points into row 2; row 1 starts 25 above the edge, row 3 15
+    // below it. Every case keeps row 3 still (offset 25); taking row 1 would give 20.
+    let model = rows(&[20.0; 10]);
+    let mut hidden = LogicalTransition::new(&model, 20.0, &[])?;
+    hidden.new.set_collapsed(LogicalRow(2), true)?;
+    let mut hidden_rows = model.clone();
+    hidden_rows[2].visible = false;
+    let moved = ordered(&[1, 2, 4, 5, 6, 7, 8, 9, 10, 3]);
+    for shape in [Shape::Outline, Shape::Flat] {
+        close(
+            hidden
+                .restore_shaped(geometry(), geometry(), 45.0, shape)
+                .offset,
+            25.0,
+        );
+        for change in [Change::GeometryOnly, Change::Structural] {
+            let result = shaped_transition(
+                &model,
+                &hidden_rows,
+                (geometry(), geometry()),
+                45.0,
+                change,
+                shape,
+            );
+            close(result.offset, 25.0);
+        }
+        let result = shaped_transition(
+            &ordered(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            &moved,
+            (geometry(), geometry()),
+            45.0,
+            Change::Structural,
+            shape,
+        );
+        close(result.offset, 25.0);
+    }
     Ok(())
 }
 
@@ -1610,6 +1829,7 @@ fn seeded_logical_commits_match_the_naive_reference_and_mounted_rows()
             &new,
             after,
             Change::Structural,
+            Shape::Flat,
         );
         let (expected_offset, expected_position) =
             reference_restore(&commit.model, &commit.next, before, after, offset);
@@ -1692,6 +1912,9 @@ struct SplicedTally {
     before: usize,
     unhidden: usize,
     none: usize,
+    /// A splice removed the anchor and a positive row before it survives: the row
+    /// an outline falls back to.
+    preceded: usize,
 }
 
 impl EditedTally {
@@ -1717,6 +1940,7 @@ impl EditedTally {
         mine.before += theirs.before;
         mine.unhidden += theirs.unhidden;
         mine.none += theirs.none;
+        mine.preceded += theirs.preceded;
     }
 
     fn note(&mut self, rows: &LogicalRows, commit: &EditedCommit, offset: f64) -> EditedResult {
@@ -1748,6 +1972,11 @@ impl EditedTally {
                 Mapped::Kept(_) => self.spliced.hidden += 1,
                 Mapped::Removed { .. } if commit.moved => self.spliced.moved += 1,
                 Mapped::Removed { .. } => self.spliced.removed += 1,
+            }
+            if matches!(commit.map.map_row(row), Mapped::Removed { .. })
+                && pending.positive_survivor(row, false).is_some()
+            {
+                self.spliced.preceded += 1;
             }
         }
         let (found, after) = if let Some(found) = pending.positive_survivor(row, true) {
@@ -1794,6 +2023,7 @@ struct EditedCommit {
     moved: bool,
     collapses: Vec<(LogicalRow, bool)>,
     estimate: f64,
+    shape: Shape,
 }
 
 /// One random hunk in old coordinates: remove `remove` rows at `at`, insert `insert`.
@@ -2078,9 +2308,10 @@ fn copied_restore(
     new.splice(splices)?;
     new.set_estimate(commit.estimate)?;
     new.set_collapsed_many(commit.collapses.iter().copied())?;
-    let restored = commit
-        .position
-        .restore_spliced(&old, geometry, &new, geometry, &commit.map);
+    let restored =
+        commit
+            .position
+            .restore_spliced(&old, geometry, &new, geometry, &commit.map, commit.shape);
     Ok((restored, new))
 }
 
@@ -2104,7 +2335,7 @@ fn random_edited_commit(
     position: Position<LogicalRow>,
     anchor: u32,
     estimate: f64,
-    floor: u32,
+    (floor, shape): (u32, Shape),
 ) -> Result<(EditedCommit, Vec<Splice>), LogicalRowsError> {
     // Two commits in five splice, with their collapse edits and estimate in
     // the same commit; the rest edit in place without splices.
@@ -2142,8 +2373,83 @@ fn random_edited_commit(
         moved,
         collapses,
         estimate,
+        shape,
     };
     Ok((commit, splices))
+}
+
+/// Runs `steps` random commits over `count` rows from `seed`, each restored in place
+/// and over a copy, and checks both agree bit for bit. Returns what the stream did
+/// and how many rows it ends with.
+fn edited_stream(
+    seed: u64,
+    count: u32,
+    steps: u32,
+    shape: Shape,
+) -> Result<(EditedTally, LogicalRows), LogicalRowsError> {
+    let mut random = Random(seed);
+    let mut rows = LogicalRows::new(count, 25.0)?;
+    let mut tally = EditedTally::default();
+    // Small lists may lose half their rows, so whole ends go; large ones stay
+    // near their size.
+    let floor = if count <= 4096 {
+        count / 2
+    } else {
+        count - count / 8
+    };
+    let mut offset = 0.0;
+    for step in 0..steps {
+        let current = rows.count();
+        let (geometry, viewport, estimate) =
+            edited_step(&mut random, &mut rows, &mut offset, current)?;
+        let position = Position::capture(&rows, geometry, offset);
+        let anchor = match position {
+            Position::Row(anchor) => anchor.key.0.0,
+            Position::Absolute(_) => viewport,
+        };
+        let (commit, splices) = random_edited_commit(
+            &mut random,
+            &rows,
+            position,
+            anchor,
+            estimate,
+            (floor, shape),
+        )?;
+        let old_offset = match position {
+            Position::Absolute(offset) => offset,
+            Position::Row(anchor) => {
+                ListRows::start(&rows, anchor.key.0, geometry.gap, geometry.padding_start)
+                    + anchor.within_row_points
+            }
+        };
+        tally.note(&rows, &commit, old_offset)?;
+        let (expected, new) = copied_restore(&rows, geometry, &commit, &splices)?;
+        let actual = position.restore_edited(
+            &mut rows,
+            geometry,
+            &commit.map,
+            &commit.collapses,
+            estimate,
+            shape,
+        )?;
+        assert_eq!(
+            restored_bits(&actual),
+            restored_bits(&expected),
+            "count {count} step {step}: {actual:?} against {expected:?}"
+        );
+        assert_eq!(
+            rows.total(geometry.gap, geometry.padding_start, geometry.padding_end)
+                .to_bits(),
+            new.total(geometry.gap, geometry.padding_start, geometry.padding_end)
+                .to_bits()
+        );
+        assert_eq!(
+            (rows.count(), rows.visible_count()),
+            (new.count(), new.visible_count())
+        );
+        offset = actual.offset;
+    }
+    Ok((tally, rows))
 }
 
 #[test]
@@ -2155,61 +2461,7 @@ fn seeded_edited_restores_match_the_snapshot_restore_bit_for_bit() -> Result<(),
         (0x00c1_8a11_0010_0000, 100_000, 800),
         (0x00c1_8a11_0100_0000, 1_000_000, 800),
     ] {
-        let mut random = Random(seed);
-        let mut rows = LogicalRows::new(count, 25.0)?;
-        let mut tally = EditedTally::default();
-        // Small lists may lose half their rows, so whole ends go; large ones stay
-        // near their size.
-        let floor = if count <= 4096 {
-            count / 2
-        } else {
-            count - count / 8
-        };
-        let mut offset = 0.0;
-        for step in 0..steps {
-            let current = rows.count();
-            let (geometry, viewport, estimate) =
-                edited_step(&mut random, &mut rows, &mut offset, current)?;
-            let position = Position::capture(&rows, geometry, offset);
-            let anchor = match position {
-                Position::Row(anchor) => anchor.key.0.0,
-                Position::Absolute(_) => viewport,
-            };
-            let (commit, splices) =
-                random_edited_commit(&mut random, &rows, position, anchor, estimate, floor)?;
-            let old_offset = match position {
-                Position::Absolute(offset) => offset,
-                Position::Row(anchor) => {
-                    ListRows::start(&rows, anchor.key.0, geometry.gap, geometry.padding_start)
-                        + anchor.within_row_points
-                }
-            };
-            tally.note(&rows, &commit, old_offset)?;
-            let (expected, new) = copied_restore(&rows, geometry, &commit, &splices)?;
-            let actual = position.restore_edited(
-                &mut rows,
-                geometry,
-                &commit.map,
-                &commit.collapses,
-                estimate,
-            )?;
-            assert_eq!(
-                restored_bits(&actual),
-                restored_bits(&expected),
-                "count {count} step {step}: {actual:?} against {expected:?}"
-            );
-            assert_eq!(
-                rows.total(geometry.gap, geometry.padding_start, geometry.padding_end)
-                    .to_bits(),
-                new.total(geometry.gap, geometry.padding_start, geometry.padding_end)
-                    .to_bits()
-            );
-            assert_eq!(
-                (rows.count(), rows.visible_count()),
-                (new.count(), new.visible_count())
-            );
-            offset = actual.offset;
-        }
+        let (tally, rows) = edited_stream(seed, count, steps, Shape::Flat)?;
         let spliced = &tally.spliced;
         assert!(
             tally.kept > 100
@@ -2261,6 +2513,7 @@ fn spliced_fallback_case(
     hidden: &[u32],
     splices: &[Splice],
     collapses: &[(u32, bool)],
+    shape: Shape,
 ) -> Result<Option<(u32, u32)>, LogicalRowsError> {
     let geometry = Geometry {
         gap: 0.0,
@@ -2284,13 +2537,14 @@ fn spliced_fallback_case(
             .map(|&(row, collapsed)| (LogicalRow(row), collapsed))
             .collect(),
         estimate: 20.0,
+        shape,
     };
     let pending = rows.pending(&commit.map, &commit.collapses, commit.estimate)?;
     assert_eq!(pending.kept(LogicalRow(10)), None);
-    let fallback = pending
-        .positive_survivor(LogicalRow(10), true)
-        .or_else(|| pending.positive_survivor(LogicalRow(10), false))
-        .map(|survivor| (survivor.old.0, survivor.new.0));
+    let fallback = Spliced::order(shape, &commit.map, LogicalRow(10), |after| {
+        pending.positive_survivor(LogicalRow(10), after)
+    })
+    .map(|(survivor, _)| (survivor.old.0, survivor.new.0));
     let (expected, _) = copied_restore(&rows, geometry, &commit, splices)?;
     let actual = position.restore_edited(
         &mut rows,
@@ -2298,6 +2552,7 @@ fn spliced_fallback_case(
         &commit.map,
         &commit.collapses,
         commit.estimate,
+        shape,
     )?;
     assert_eq!(restored_bits(&actual), restored_bits(&expected));
     Ok(fallback)
@@ -2313,23 +2568,23 @@ fn spliced_fallbacks_jump_removed_ranges_and_take_unhidden_survivors() -> Edited
     // Removing the anchor and the two rows after it lands on the next survivor, not
     // one past it.
     assert_eq!(
-        spliced_fallback_case(&[], &[remove(10, 3)], &[])?,
+        spliced_fallback_case(&[], &[remove(10, 3)], &[], Shape::Flat)?,
         Some((13, 10))
     );
     // With every row from 8 on removed, the fallback is the survivor just before the
     // removed range.
     assert_eq!(
-        spliced_fallback_case(&[], &[remove(8, 12)], &[])?,
+        spliced_fallback_case(&[], &[remove(8, 12)], &[], Shape::Flat)?,
         Some((7, 7))
     );
     // A hidden survivor next to the removed range that the commit unhides is
     // nearer than any row its edits leave alone, on either side.
     assert_eq!(
-        spliced_fallback_case(&[7], &[remove(8, 12)], &[(7, false)])?,
+        spliced_fallback_case(&[7], &[remove(8, 12)], &[(7, false)], Shape::Flat)?,
         Some((7, 7))
     );
     assert_eq!(
-        spliced_fallback_case(&[13], &[remove(10, 3)], &[(10, false)])?,
+        spliced_fallback_case(&[13], &[remove(10, 3)], &[(10, false)], Shape::Flat)?,
         Some((13, 10))
     );
     // A moved anchor is removed; the rows it moved to are inserted and never count.
@@ -2347,6 +2602,7 @@ fn spliced_fallbacks_jump_removed_ranges_and_take_unhidden_survivors() -> Edited
                 },
             ],
             &[(10, true)],
+            Shape::Flat,
         )?,
         Some((13, 13))
     );
@@ -2361,8 +2617,60 @@ fn spliced_fallbacks_jump_removed_ranges_and_take_unhidden_survivors() -> Edited
                 insert: 5,
             }],
             &[(10, true)],
+            Shape::Flat,
         )?,
         Some((11, 16))
     );
+    Ok(())
+}
+
+#[test]
+fn outline_spliced_fallbacks_take_the_row_before_a_removed_anchor() -> EditedResult {
+    let remove = |at, remove| Splice {
+        at,
+        remove,
+        insert: 0,
+    };
+    // The row before the removed range, whatever survives after it.
+    assert_eq!(
+        spliced_fallback_case(&[], &[remove(10, 3)], &[], Shape::Outline)?,
+        Some((9, 9))
+    );
+    // A hidden row before it is passed for the next positive one, unless the commit
+    // unhides it.
+    assert_eq!(
+        spliced_fallback_case(&[9], &[remove(10, 3)], &[], Shape::Outline)?,
+        Some((8, 8))
+    );
+    assert_eq!(
+        spliced_fallback_case(&[9], &[remove(10, 3)], &[(9, false)], Shape::Outline)?,
+        Some((9, 9))
+    );
+    // Removing everything before the anchor too leaves the plain list's fallback.
+    assert_eq!(
+        spliced_fallback_case(&[], &[remove(0, 13)], &[], Shape::Outline)?,
+        Some((13, 0))
+    );
+    // An anchor the commit only hides keeps the plain list's fallback.
+    assert_eq!(
+        spliced_fallback_case(&[], &[], &[(10, true)], Shape::Outline)?,
+        Some((11, 11))
+    );
+    Ok(())
+}
+
+#[test]
+fn seeded_outline_edited_restores_match_the_snapshot_restore_bit_for_bit() -> EditedResult {
+    let mut preceded = 0;
+    for (seed, count, steps) in [
+        (0x00c1_8a11_0e00_0200_u64, 200_u32, 2000),
+        (0x00c1_8a11_0e01_0000, 10_000, 1500),
+    ] {
+        let (tally, rows) = edited_stream(seed, count, steps, Shape::Outline)?;
+        eprintln!("count {count} (ends at {}): {tally:?}", rows.count());
+        preceded += tally.spliced.preceded;
+    }
+    // The outline order, not only the plain list's, decides many fallbacks.
+    assert!(preceded > 200, "{preceded}");
     Ok(())
 }

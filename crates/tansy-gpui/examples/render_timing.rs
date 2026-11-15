@@ -50,6 +50,8 @@
 //! optionally followed by `-- --platform-text`.
 //! `-- --modal-only` measures per-keystroke controlled input apply, layout and paint
 //! over a 10,000-row list, excluding mounting and the first two warm-up edits.
+//! `-- --sheet-only` measures frames of an open sheet over 5,000 siblings, mid-entry
+//! (`fade`, the clock held 100 ms in) and after it (`quiet`).
 //! `-- --multiline-only` measures a 10,000-paragraph field with a 40-row viewport:
 //! controlled and native typing, then a row move with the caret's rows unpainted,
 //! Page Down, Cmd+Backspace mid-row and a drag step into a row out of view, each
@@ -4604,9 +4606,85 @@ fn report_popovers() -> Result<()> {
     Ok(())
 }
 
+/// The alpha of the sheet backdrop in the latest scene: the full-window `#aaaaaa` wash.
+fn sheet_backdrop_alpha(native: &mut Headless) -> Option<f32> {
+    native.read_window(|window| {
+        let size = window.viewport_size().scale(window.scale_factor());
+        window.painted_quads().into_iter().find_map(|quad| {
+            let color = quad.background.as_solid()?;
+            (color.s == 0.0 && (color.l - 2.0 / 3.0).abs() < 1e-6 && quad.bounds.size == size)
+                .then_some(color.a)
+        })
+    })
+}
+
+/// An open sheet over 5k siblings: frames mid-entry (the fade) and after it (quiet).
+/// Fails unless the fade frames draw a partial backdrop and the quiet ones a full one.
+fn report_sheets() -> Result<()> {
+    use tansy_core::{
+        Batch, Kind, Layer, Length, NonNegative, Op, PROTOCOL_VERSION, Props, SheetLayer, Style,
+    };
+    println!("sheet,shape,metric,median_ms,p95_ms,samples");
+    let mut native = Headless::new()?;
+    native.handle().submit(
+        shapes::mount_labelled(Shape::Siblings, 5000, native.root(), Labels::Repeated)?.batch,
+    )?;
+    native.apply_next()?;
+    let sheet = shapes::node(1_000_000)?;
+    native.handle().submit(Batch {
+        version: PROTOCOL_VERSION,
+        ops: vec![
+            Op::Create {
+                id: sheet,
+                kind: Kind::View(Props {
+                    view: Layer::Sheet(SheetLayer { open: true }).into(),
+                    style: Style {
+                        width: Some(Length::Points(NonNegative::new(300.0)?)),
+                        height: Some(Length::Points(NonNegative::new(200.0)?)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                }),
+            },
+            Op::Append {
+                parent: native.root(),
+                child: sheet,
+            },
+        ],
+    })?;
+    // The entry starts at this first drawn frame; the clock then stops mid-fade.
+    native.apply_next()?;
+    native.advance_clock(100);
+    let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+    let alpha = sheet_backdrop_alpha(&mut native).ok_or("fade frame drew no backdrop")?;
+    if !(alpha > 0.0 && alpha < 0.6) {
+        return Err(format!("fade frame backdrop alpha {alpha} is not mid-entry").into());
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "sheet,siblings_5000,fade,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    native.advance_clock(200);
+    let mut samples: Vec<_> = (0..120).map(|_| native.render_pass()).skip(20).collect();
+    let alpha = sheet_backdrop_alpha(&mut native).ok_or("quiet frame drew no backdrop")?;
+    if (alpha - 0.6).abs() > 1e-6 {
+        return Err(format!("quiet frame backdrop alpha {alpha} is not the full wash").into());
+    }
+    let (median, p95) = quantiles(&mut samples)?;
+    println!(
+        "sheet,siblings_5000,quiet,{median:.6},{p95:.6},{}",
+        samples.len()
+    );
+    Ok(())
+}
+
 fn report_placement_benchmarks() -> Result<()> {
     if std::env::args().any(|argument| argument == "--popover-only") {
         report_popovers()
+    } else if std::env::args().any(|argument| argument == "--sheet-only") {
+        report_sheets()
     } else if std::env::args().any(|argument| argument == "--menu-keys-only") {
         report_menu_keys(false, false)
     } else if std::env::args().any(|argument| argument == "--menu-typeahead-only") {
@@ -4946,6 +5024,7 @@ fn placement_benchmark_requested() -> bool {
             argument.as_str(),
             "--position-only"
                 | "--popover-only"
+                | "--sheet-only"
                 | "--menu-keys-only"
                 | "--menu-typeahead-only"
                 | "--menu-typeahead-text-only"

@@ -1052,8 +1052,14 @@ fn closing_sheet_cancels_a_split_drag_in_its_subtree() -> TestResult {
     });
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, ops)?;
-    window.press(200.0, 50.0);
-    window.drag(190.0, 50.0);
+    // Native centres the sheet, so the divider is found from where the split painted.
+    let origin = window
+        .painted(SPLIT)
+        .ok_or("sheet split not painted")?
+        .origin;
+    let (x, y) = (f32::from(origin.x), f32::from(origin.y));
+    window.press(x + 200.0, y + 50.0);
+    window.drag(x + 190.0, y + 50.0);
     assert!(window.dragged().is_some());
     window.commit(vec![Op::Patch {
         id: id(SPLIT),

@@ -581,12 +581,11 @@ impl Animations {
 pub(super) struct ModalSample {
     pub(super) opacity: f32,
     pub(super) offset: f32,
-    /// Panel scale about its centre; applied by the sheet paint stage.
-    #[allow(dead_code)] // SH-3 consumes the sample without adding work to ordinary nodes.
-    pub(super) scale: f32,
-    /// Backdrop alpha multiplier; applied by the sheet paint stage.
-    #[allow(dead_code)] // SH-3 owns backdrop painting.
+    /// Backdrop alpha multiplier of a sheet, which its cold placement path paints.
     pub(super) backdrop: f32,
+    /// Whether the per-node loop records a full-window occluder at the layer. A sheet
+    /// records its own from its placement path instead (`HitIndex::sheet_backdrop`),
+    /// because outside its panel hover resolves to nothing rather than to the panel.
     pub(super) occludes: bool,
 }
 
@@ -595,7 +594,6 @@ impl ModalSample {
     pub(super) const NONE: Self = Self {
         opacity: 1.0,
         offset: 0.0,
-        scale: 1.0,
         backdrop: 0.0,
         occludes: false,
     };
@@ -630,7 +628,7 @@ impl Animations {
         self.refresh_motion(id, MotionKind::Modal(modal.animation), modal.open)
     }
 
-    /// Sheets share the modal lifecycle, with fixed fade/scale timing.
+    /// Sheets share the modal lifecycle, with fixed fade timing.
     pub(super) fn refresh_sheet(&mut self, id: NodeId, open: bool) -> bool {
         self.refresh_motion(id, MotionKind::Sheet, open)
     }
@@ -772,18 +770,20 @@ impl Animations {
             } else {
                 0.0
             },
-            scale: if motion.kind == MotionKind::Sheet {
-                0.95 + 0.05 * motion.shown
-            } else {
-                1.0
-            },
             backdrop: if motion.kind == MotionKind::Sheet {
                 motion.shown
             } else {
                 0.0
             },
-            occludes: true,
+            occludes: motion.kind != MotionKind::Sheet,
         })
+    }
+
+    /// The backdrop multiplier of sheet layer `id` in this recording, or `None` when
+    /// the layer is not drawn. Samples the same clock as the layer's own visit, so the
+    /// two agree within one recording.
+    pub(super) fn sheet_backdrop(&mut self, id: NodeId) -> Option<f32> {
+        self.layer_sample(id).map(|sample| sample.backdrop)
     }
 
     /// A show event requires both a completed enter and a drawn frame.
@@ -799,7 +799,7 @@ mod sheet_tests {
     use super::*;
 
     #[test]
-    fn sheet_sample_fades_scales_and_dims_without_translation()
+    fn sheet_sample_fades_and_dims_without_translation_or_layer_occluder()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut animation = Animations::default();
         let node = NodeId::new(65536)?;
@@ -809,10 +809,9 @@ mod sheet_tests {
             animation.frame_time = Some(start + Duration::from_millis(elapsed));
             let sample = animation.layer_sample(node).ok_or("sheet sample missing")?;
             assert!((sample.opacity - shown).abs() < 0.0001);
-            assert!((sample.scale - (0.95 + 0.05 * shown)).abs() < 0.0001);
             assert!((sample.backdrop - shown).abs() < 0.0001);
             assert_eq!(sample.offset.to_bits(), 0.0_f32.to_bits());
-            assert!(sample.occludes);
+            assert!(!sample.occludes);
             assert_eq!(animation.modal_entered(node), elapsed == 250);
         }
         animation.commit_time = Some(start + Duration::from_millis(250));
@@ -821,7 +820,6 @@ mod sheet_tests {
             animation.frame_time = Some(start + Duration::from_millis(elapsed));
             let sample = animation.layer_sample(node).ok_or("sheet sample missing")?;
             assert!((sample.opacity - shown).abs() < 0.0001);
-            assert!((sample.scale - (0.95 + 0.05 * shown)).abs() < 0.0001);
             assert!((sample.backdrop - shown).abs() < 0.0001);
         }
         let deadline = start + Duration::from_millis(450);

@@ -46,6 +46,7 @@ mod paint;
 mod popover;
 mod scroll;
 mod selection;
+mod sheet;
 mod slider;
 mod split;
 mod text;
@@ -358,6 +359,8 @@ pub(crate) struct Renderer {
     /// Root child order of popover layers, rebuilt only on relevant commits.
     layer_order: HashMap<NodeId, usize>,
     popovers: HashMap<NodeId, popover::State>,
+    /// Rooted sheet layers and the window size their caps were converted for.
+    sheets: sheet::Sheets,
     /// Openings awaiting their first drawn frame, in commit/root order.
     pending_show: Vec<NodeId>,
     /// Nodes whose Taffy style must be converted at the next frame, which knows the scale.
@@ -463,6 +466,7 @@ impl Renderer {
             pointer_consumed: false,
             layer_order: HashMap::new(),
             popovers: HashMap::new(),
+            sheets: sheet::Sheets::default(),
             pending_show: Vec::new(),
             restyle: Vec::new(),
             scale: None,
@@ -570,6 +574,7 @@ impl Renderer {
         let previous_popovers = std::mem::take(&mut self.popovers);
         self.topmost_blocking = None;
         self.layer_order.clear();
+        self.sheets.clear();
         for (order, child) in live(tree, self.nodes.get(self.root).id)
             .children()
             .enumerate()
@@ -616,10 +621,13 @@ impl Renderer {
                 Some(tansy_core::Layer::Modal(modal)) => {
                     (modal.open, self.animation.refresh_modal(child.id(), *modal))
                 }
-                Some(tansy_core::Layer::Sheet(sheet)) => (
-                    sheet.open,
-                    self.animation.refresh_sheet(child.id(), sheet.open),
-                ),
+                Some(tansy_core::Layer::Sheet(sheet)) => {
+                    self.sheets.insert(child.id());
+                    (
+                        sheet.open,
+                        self.animation.refresh_sheet(child.id(), sheet.open),
+                    )
+                }
                 _ => continue,
             };
             self.layers.insert(child.id(), open);
@@ -1518,6 +1526,7 @@ impl Renderer {
         window: &Window,
     ) {
         self.prepare_popover_layout(bounds, scale);
+        self.prepare_sheet_layout(bounds, scale);
         self.convert_styles(tree, scale);
         self.sync_multiline(tree, window);
         let root = self.nodes.get(self.root).layout;
@@ -1648,7 +1657,10 @@ impl Renderer {
                         popover.map_or(0.0, |state| state.width) * scale,
                     );
                 }
-                None | Some(tansy_core::Layer::Sheet(_)) => {}
+                Some(tansy_core::Layer::Sheet(_)) => {
+                    layout::sheet_style(&mut style, self.sheets.window(), scale);
+                }
+                None => {}
             }
             let layout_node = state.layout;
             let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));

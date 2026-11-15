@@ -1,7 +1,7 @@
 //! Fixed and intrinsically measured row windows with keyed scroll anchoring.
 //! Geometry never walks omitted rows.
 use super::layout::{self, TextLeaf};
-use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position};
+use super::list_anchor::{self as anchor, Change, Configuration, Mode, Position, Shape};
 use super::list_binding::{MountedSlot, RowSpan, RunBinding};
 use super::list_index::{Constraints, ExtentMode, ListRows, RowMetrics, WindowKey};
 use super::list_logical::{
@@ -1654,6 +1654,7 @@ impl Renderer {
                     &map,
                     &collapse_edits,
                     estimate,
+                    Shape::of(config.outline),
                 )),
             ))
         } else {
@@ -2225,13 +2226,15 @@ impl Renderer {
     /// Final offset of a pending restore against `current` geometry, before clamping
     /// to the list's own content length. An axis change starts at zero; an offset that
     /// moved since capture is a user scroll of the presented rows, so it is recaptured.
-    /// A list whose chosen offset is zero stays at zero.
+    /// A list whose chosen offset is zero stays at zero. `shape` is the list's current
+    /// declaration's.
     fn restored_offset(
         &self,
         id: NodeId,
         restore: &Restore,
         current: Presented,
         offset: f64,
+        shape: Shape,
     ) -> f64 {
         let live = self
             .list_indices
@@ -2288,6 +2291,7 @@ impl Renderer {
                 live,
                 current.geometry,
                 restore.change,
+                shape,
             )
             .offset
     }
@@ -2916,6 +2920,7 @@ impl Renderer {
             ..
         } = geometry;
         let id = self.nodes.get(slot).id;
+        let shape = list_shape(tree, id);
         let presented = Presented {
             geometry: anchor::Geometry {
                 gap,
@@ -2947,6 +2952,7 @@ impl Renderer {
                         &state.rows,
                         presented.geometry,
                         &map,
+                        shape,
                     )
                     .offset
             });
@@ -2959,7 +2965,7 @@ impl Renderer {
         let anchored = self
             .list_restores
             .remove(&id)
-            .map(|restore| self.restored_offset(id, &restore, presented, current));
+            .map(|restore| self.restored_offset(id, &restore, presented, current, shape));
         let scroll = self
             .nodes
             .get_mut(slot)
@@ -5953,6 +5959,16 @@ fn sticky_placement(
         f64::from(list_cross(geometry) / scale),
         geometry.horizontal,
     ))
+}
+
+/// How a commit that removes list `id`'s anchor row restores its offset, from the
+/// list's current declaration.
+fn list_shape(tree: &Tree, id: NodeId) -> Shape {
+    Shape::of(
+        props(live(tree, id))
+            .and_then(|props| props.list.as_deref())
+            .is_some_and(|config| config.outline),
+    )
 }
 
 #[derive(Clone, Copy)]

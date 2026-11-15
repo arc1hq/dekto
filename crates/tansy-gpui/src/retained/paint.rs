@@ -262,7 +262,9 @@ struct Context {
 }
 
 enum Visit {
-    Popover {
+    /// A root layer native places before entering it as pinned: a popover at its
+    /// anchor, or a sheet centred in the window above its backdrop (`place_layer`).
+    Layer {
         slot: Slot,
         context: Context,
     },
@@ -537,6 +539,7 @@ impl Renderer {
             &mut Traversal {
                 nodes,
                 popovers: &self.popovers,
+                sheets: &self.sheets,
                 topmost_blocking: self.topmost_blocking,
                 layers: &self.layers,
                 animation,
@@ -668,6 +671,7 @@ impl Renderer {
             buffers.hits.begin(window.content_mask().bounds);
             let none = std::collections::HashMap::new();
             let layers = std::collections::HashMap::new();
+            let sheets = super::sheet::Sheets::default();
             let context = Context {
                 parent: Origin {
                     x: f32::from(preview.origin.x) * scale,
@@ -682,6 +686,7 @@ impl Renderer {
                 &mut Traversal {
                     nodes,
                     popovers: &none,
+                    sheets: &sheets,
                     topmost_blocking: None,
                     layers: &layers,
                     animation,
@@ -832,6 +837,8 @@ impl std::ops::Deref for ListPaint<'_> {
 struct Traversal<'a> {
     topmost_blocking: Option<tansy_core::NodeId>,
     popovers: &'a std::collections::HashMap<tansy_core::NodeId, super::popover::State>,
+    /// Rooted sheet layers; empty unless a root child declares one.
+    sheets: &'a super::sheet::Sheets,
     layers: &'a std::collections::HashMap<tansy_core::NodeId, bool>,
     list_indices: &'a ListPaint<'a>,
     animation: &'a mut super::animation::Animations,
@@ -1151,7 +1158,7 @@ struct Pass {
 
 fn record(traversal: &mut Traversal<'_>, scratch: &mut Scratch, root: Slot, origin: Origin) {
     let mut stack = begin_stack(scratch, root, origin);
-    let saved_children = if traversal.popovers.is_empty() {
+    let saved_children = if traversal.popovers.is_empty() && traversal.sheets.is_empty() {
         None
     } else {
         Some(queue_layers(traversal, &mut stack, root, origin))
@@ -1295,8 +1302,8 @@ fn drain(
     };
     while let Some(visit) = stack.pop() {
         let (slot, context, pinned) = match visit {
-            Visit::Popover { slot, context } => {
-                let Some(context) = place_popover(traversal, slot, context) else {
+            Visit::Layer { slot, context } => {
+                let Some(context) = place_layer(traversal, scratch, slot, context) else {
                     continue;
                 };
                 (slot, context, true)
@@ -1326,7 +1333,8 @@ fn drain(
     stack
 }
 
-// Only a surface with popovers takes this path; the ordinary node loop is unchanged.
+// Only a surface with popovers or sheets takes this path; the ordinary node loop is
+// unchanged.
 #[cold]
 fn queue_layers(
     traversal: &mut Traversal<'_>,
@@ -1348,11 +1356,13 @@ fn queue_layers(
     for &slot in children.iter().rev() {
         let id = traversal.nodes.get(slot).id;
         if traversal.layers.contains_key(&id) {
-            stack.push(if traversal.popovers.contains_key(&id) {
-                Visit::Popover { slot, context }
-            } else {
-                Visit::Enter { slot, context }
-            });
+            stack.push(
+                if traversal.popovers.contains_key(&id) || traversal.sheets.contains(id) {
+                    Visit::Layer { slot, context }
+                } else {
+                    Visit::Enter { slot, context }
+                },
+            );
         }
     }
     traversal.nodes.get_mut(root).children = children
@@ -1368,7 +1378,73 @@ fn queue_layers(
     children
 }
 
+/// The pinned context a `Visit::Layer` enters with, or `None` when it draws nothing.
+/// Takes the loop's scratch by reference and nothing by value larger than a register
+/// pair, so the loop keeps the shape `drain` documents.
 #[cold]
+#[inline(never)]
+fn place_layer(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    context: Context,
+) -> Option<Context> {
+    // Sheets first: the set is empty on popover-only surfaces and an empty set answers
+    // without hashing, so popovers keep the single lookup `place_popover` does.
+    if traversal.sheets.contains(traversal.nodes.get(slot).id) {
+        place_sheet(traversal, scratch, slot, context)
+    } else {
+        place_popover(traversal, slot, context)
+    }
+}
+
+/// Records a drawn sheet's full-window backdrop quad and input barrier, above
+/// everything painted before it, and returns its panel's pinned context: centred
+/// (`sheet::place`) and clipped to the window minus the margins. The origin moves
+/// descendants too, so painted bounds, hits and their geometry share the placement.
+/// Every value it reads is this frame's, so a resize re-places in that frame.
+fn place_sheet(
+    traversal: &mut Traversal<'_>,
+    scratch: &mut Scratch,
+    slot: Slot,
+    mut context: Context,
+) -> Option<Context> {
+    let state = traversal.nodes.get(slot);
+    debug_assert!(traversal.sheets.contains(state.id));
+    let id = state.id;
+    let placement = traversal.layout.placed(state.layout, false);
+    let backdrop = traversal.animation.sheet_backdrop(id)?;
+    let viewport = traversal.hits.viewport();
+    if let Some(color) = super::sheet::backdrop(backdrop) {
+        let mut clear = color;
+        clear.a = 0.0;
+        scratch.quad(ClippedQuad {
+            quad: quad(
+                viewport,
+                Corners::default(),
+                color,
+                Edges::default(),
+                clear,
+                BorderStyle::default(),
+            ),
+            clip: None,
+        });
+    }
+    traversal.hits.sheet_backdrop(id);
+    let scale = traversal.scale;
+    let window = traversal.sheets.window();
+    // The content area layout capped the panel to, in points: the root's own box.
+    let area = Bounds {
+        origin: gpui::point(px(context.parent.x / scale), px(context.parent.y / scale)),
+        size: gpui::size(px(window.width / scale), px(window.height / scale)),
+    };
+    let offset = super::sheet::place(gpui::size(placement.width, placement.height), window, scale);
+    context.parent.x += offset.x;
+    context.parent.y += offset.y;
+    context.clip = Some(scratch.clips.push(super::sheet::clip(area)));
+    Some(context)
+}
+
 fn place_popover(
     traversal: &mut Traversal<'_>,
     slot: Slot,

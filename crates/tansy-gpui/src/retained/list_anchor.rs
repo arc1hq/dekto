@@ -89,6 +89,49 @@ pub(super) struct Configuration {
     pub(super) mode: Mode,
 }
 
+/// Which row a list keeps in view when a commit removes its anchor row. Both shapes
+/// restore the same way for an anchor that survives, one a commit only hides, and
+/// one that moves within a mounted list (a windowed list receives a move as a
+/// removal plus an insertion, so there it is removed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// The nearest positive surviving row after the removed anchor, else before it,
+    /// keeps its old screen start, so the rows that slide up into view stay still.
+    Flat,
+    /// The list declares an outline. The nearest positive surviving row before the
+    /// removed anchor (the branch a collapse closed, or a deleted subtree's preceding
+    /// row) keeps its old screen start if that was in view, else is pinned to the
+    /// leading edge, so the user still sees what they collapsed. Without one it falls
+    /// back as `Flat` does.
+    Outline,
+}
+
+impl Shape {
+    /// The shape a list declaration asks for.
+    pub(super) fn of(outline: bool) -> Self {
+        if outline { Self::Outline } else { Self::Flat }
+    }
+}
+
+/// Where a fallback row goes on screen, relative to its old screen start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    /// At its old screen start, wherever that was.
+    Still,
+    /// At its old screen start, or at the leading edge if that was before it.
+    InView,
+}
+
+impl Placement {
+    /// The fallback's screen start after the commit, from its old one.
+    fn screen_start(self, old: f64) -> f64 {
+        match self {
+            Self::Still => old,
+            Self::InView => old.max(0.0),
+        }
+    }
+}
+
 /// Caller identifies whether core order/membership changed in the atomic batch.
 #[derive(Clone, Copy)]
 pub(super) enum Change {
@@ -110,11 +153,12 @@ pub(super) struct Restored<K = NodeId> {
     pub(super) position: Option<Position<K>>,
 }
 
-/// A fallback row, named in the presented index and in the new one.
+/// A fallback row, named in the presented index and in the new one, and where it goes.
 #[derive(Clone, Copy, Debug)]
 struct Counterpart<K> {
     old: K,
     new: K,
+    placement: Placement,
 }
 
 /// How the rows of a presented index correspond to the rows of the index after a
@@ -124,10 +168,11 @@ trait Correspondence<K> {
     /// caller checks whether it is still visible.
     fn kept(&self, anchor: K) -> Option<K>;
 
-    /// The row to keep still when the anchor row was removed, moved or hidden: the
+    /// The row to keep in view when the anchor row was removed, moved or hidden: the
     /// nearest positive row after it, else before it, among rows that survived
-    /// without moving. Inserted rows never qualify. `kept` is what [`Self::kept`]
-    /// returned for this anchor.
+    /// without moving, which stays still; for an outline whose anchor row was
+    /// removed, the nearest such row before it first, placed in view. Inserted rows
+    /// never qualify. `kept` is what [`Self::kept`] returned for this anchor.
     fn fallback(&self, anchor: K, kept: Option<K>) -> Option<Counterpart<K>>;
 }
 
@@ -212,9 +257,10 @@ impl<K: Copy + PartialEq + std::fmt::Debug> Position<K> {
                         .map_or(0.0, |fallback| {
                             let old_offset =
                                 old_geometry.start(old, anchor.key) + anchor.within_row_points;
-                            let old_screen_start =
-                                old_geometry.start(old, RowKey(fallback.old)) - old_offset;
-                            new_geometry.start(new, RowKey(fallback.new)) - old_screen_start
+                            let screen_start = fallback.placement.screen_start(
+                                old_geometry.start(old, RowKey(fallback.old)) - old_offset,
+                            );
+                            new_geometry.start(new, RowKey(fallback.new)) - screen_start
                         })
                 }
             }
@@ -235,6 +281,8 @@ impl Position {
     /// viewport after one row. Detecting a move costs one O(n) pass of identity
     /// comparisons when surviving rows keep their order, and O(n log n) when some
     /// row moved.
+    /// An outline whose anchor row left the index falls back as [`Shape::Outline`]
+    /// says, in the same pass.
     /// The caller retains this position and the last presented index while suspended;
     /// restoration resumes when the viewport is shown with positive size.
     pub(super) fn restore(
@@ -244,11 +292,13 @@ impl Position {
         new: &RowIndex,
         new_geometry: Geometry,
         change: Change,
+        shape: Shape,
     ) -> Restored {
         self.restore_with(old, old_geometry, new, new_geometry, || Identity {
             old,
             new,
             change,
+            shape,
             stationary: match change {
                 Change::GeometryOnly => Stationary::All,
                 Change::Structural => Stationary::compute(old, new),
@@ -262,7 +312,8 @@ impl Position<LogicalRow> {
     /// is `old` after; with no splices it is a geometry-only restore. An anchor
     /// row that a splice removed, or moved (a removal plus an insertion), falls back
     /// to the nearest positive surviving row after it, else before it, and keeps that
-    /// row's old screen position; inserted rows are never fallbacks. A list that was
+    /// row's old screen position (an outline tries the row before it first, as
+    /// [`Shape::Outline`] says); inserted rows are never fallbacks. A list that was
     /// at its start stays there, so rows inserted at the top become visible.
     pub(super) fn restore_spliced(
         self,
@@ -271,6 +322,7 @@ impl Position<LogicalRow> {
         new: &LogicalRows,
         new_geometry: Geometry,
         splices: &SpliceMap,
+        shape: Shape,
     ) -> Restored<LogicalRow> {
         debug_assert_eq!(splices.old_count(), old.count());
         debug_assert_eq!(splices.new_count(), new.count());
@@ -287,6 +339,7 @@ impl Position<LogicalRow> {
         self.restore_with(old, old_geometry, new, new_geometry, || Spliced {
             new,
             splices,
+            shape,
         })
     }
 
@@ -311,6 +364,7 @@ impl Position<LogicalRow> {
         splices: &SpliceMap,
         collapses: &[(LogicalRow, bool)],
         estimate: f64,
+        shape: Shape,
     ) -> Result<Restored<LogicalRow>, LogicalRowsError> {
         let pending = rows.pending(splices, collapses, estimate)?;
         let old_offset = match self {
@@ -330,13 +384,15 @@ impl Position<LogicalRow> {
                 },
                 None => Plan::Fallback {
                     anchor: anchor.key,
-                    fallback: pending
-                        .positive_survivor(anchor.key.0, true)
-                        .or_else(|| pending.positive_survivor(anchor.key.0, false))
-                        .map(|survivor| OldStart {
-                            row: survivor,
-                            screen_start: geometry.start(&*rows, RowKey(survivor.old)) - old_offset,
-                        }),
+                    fallback: Spliced::order(shape, splices, anchor.key.0, |after| {
+                        pending.positive_survivor(anchor.key.0, after)
+                    })
+                    .map(|(survivor, placement)| OldStart {
+                        row: survivor,
+                        screen_start: placement.screen_start(
+                            geometry.start(&*rows, RowKey(survivor.old)) - old_offset,
+                        ),
+                    }),
                 },
             },
         };
@@ -365,7 +421,7 @@ impl Position<LogicalRow> {
             Plan::Fallback { anchor, fallback } => {
                 debug_assert_eq!(
                     fallback.map(|old| (old.row.old, old.row.new)),
-                    spliced_fallback(rows, splices, anchor.0),
+                    spliced_fallback(rows, splices, anchor.0, shape),
                     "pending edits predict the fallback row"
                 );
                 fallback.map_or(0.0, |old| {
@@ -388,8 +444,13 @@ fn spliced_fallback(
     new: &LogicalRows,
     splices: &SpliceMap,
     anchor: LogicalRow,
+    shape: Shape,
 ) -> Option<(LogicalRow, LogicalRow)> {
-    let correspondence = Spliced { new, splices };
+    let correspondence = Spliced {
+        new,
+        splices,
+        shape,
+    };
     let survived = correspondence.kept(anchor);
     debug_assert!(
         !survived.is_some_and(|row| matches!(ListRows::row_info(new, row), Some((true, _)))),
@@ -411,16 +472,16 @@ enum Plan {
         new: RowKey<LogicalRow>,
         old_extent: f64,
     },
-    /// The anchor row is removed, moved or hidden; the fallback row keeps its old
-    /// screen start.
+    /// The anchor row is removed, moved or hidden; the fallback row takes the screen
+    /// start its placement gives it.
     Fallback {
         anchor: RowKey<LogicalRow>,
         fallback: Option<OldStart>,
     },
 }
 
-/// A fallback row, in both coordinates, and its start on screen before the edit:
-/// its old start less the old offset.
+/// A fallback row, in both coordinates, and its start on screen after the edit: its
+/// old start less the old offset, moved in view if its placement says so.
 #[derive(Clone, Copy)]
 struct OldStart {
     row: Survivor,
@@ -433,6 +494,7 @@ struct Identity<'rows> {
     old: &'rows RowIndex,
     new: &'rows RowIndex,
     change: Change,
+    shape: Shape,
     stationary: Stationary,
 }
 
@@ -444,25 +506,45 @@ impl Correspondence<NodeId> for Identity<'_> {
     }
 
     fn fallback(&self, anchor: NodeId, _kept: Option<NodeId>) -> Option<Counterpart<NodeId>> {
-        let key = match self.change {
-            Change::GeometryOnly => self
-                .new
-                .positive_neighbor(anchor, true)
-                .or_else(|| self.new.positive_neighbor(anchor, false)),
+        let (key, placement) = match self.change {
+            // Every row survives a geometry-only change, so none was removed.
+            Change::GeometryOnly => (
+                self.new
+                    .positive_neighbor(anchor, true)
+                    .or_else(|| self.new.positive_neighbor(anchor, false))?,
+                Placement::Still,
+            ),
             Change::Structural => {
-                structural_fallback(self.old, self.new, RowKey(anchor), &self.stationary)
-                    .map(|key| key.0)
+                let neighbors =
+                    structural_fallback(self.old, self.new, RowKey(anchor), &self.stationary);
+                let removed = self.new.core_position(anchor).is_none();
+                match (self.shape, neighbors) {
+                    (
+                        Shape::Outline,
+                        Neighbors {
+                            before: Some(before),
+                            ..
+                        },
+                    ) if removed => (before.0, Placement::InView),
+                    (_, Neighbors { after, before }) => (after.or(before)?.0, Placement::Still),
+                }
             }
         };
-        key.map(|key| Counterpart { old: key, new: key })
+        Some(Counterpart {
+            old: key,
+            new: key,
+            placement,
+        })
     }
 }
 
 /// Logical rows correspond through one commit's splices. Every surviving row keeps
-/// its order, since JS already chose which rows moved.
+/// its order, since JS already chose which rows moved. A move arrives as a removal
+/// plus an insertion, so here a moved anchor row counts as removed.
 struct Spliced<'rows> {
     new: &'rows LogicalRows,
     splices: &'rows SpliceMap,
+    shape: Shape,
 }
 
 impl Correspondence<LogicalRow> for Spliced<'_> {
@@ -489,16 +571,40 @@ impl Correspondence<LogicalRow> for Spliced<'_> {
                 Mapped::Kept(_) => unreachable!("`kept` reported this anchor as removed"),
             },
         };
-        next.and_then(|row| self.positive_survivor(row, true))
-            .or_else(|| previous.and_then(|row| self.positive_survivor(row, false)))
-            .map(|survivor| Counterpart {
-                old: survivor.old,
-                new: survivor.new,
-            })
+        Self::order(self.shape, self.splices, anchor, |after| {
+            let from = if after { next } else { previous };
+            from.and_then(|row| self.positive_survivor(row, after))
+        })
+        .map(|(survivor, placement)| Counterpart {
+            old: survivor.old,
+            new: survivor.new,
+            placement,
+        })
     }
 }
 
 impl Spliced<'_> {
+    /// Asks `survivor` for the fallback after the anchor, then before it, and places
+    /// it still; for an outline whose old anchor row a splice removed, asks before it
+    /// first and places that one in view. Both restores use this one order, so the
+    /// in-place restore picks the row the restore over a copy picks.
+    fn order(
+        shape: Shape,
+        splices: &SpliceMap,
+        anchor: LogicalRow,
+        mut survivor: impl FnMut(bool) -> Option<Survivor>,
+    ) -> Option<(Survivor, Placement)> {
+        if shape == Shape::Outline && matches!(splices.map_row(anchor), Mapped::Removed { .. }) {
+            // No row before survives, so the plain order's second side would fail too.
+            return survivor(false)
+                .map(|before| (before, Placement::InView))
+                .or_else(|| survivor(true).map(|after| (after, Placement::Still)));
+        }
+        survivor(true)
+            .or_else(|| survivor(false))
+            .map(|found| (found, Placement::Still))
+    }
+
     /// Nearest positive surviving row at or after (or before) new row `from`. Each
     /// step past an inserted range moves beyond one splice, so this takes at most
     /// S + 1 seeks.
@@ -525,6 +631,13 @@ impl Spliced<'_> {
     }
 }
 
+/// The nearest positive rows that survived without moving on either side of an
+/// anchor row, in old core order.
+struct Neighbors {
+    after: Option<RowKey>,
+    before: Option<RowKey>,
+}
+
 // One membership pass, with constant-time new-key probes. New and moved rows are
 // not fallbacks.
 fn structural_fallback(
@@ -532,9 +645,9 @@ fn structural_fallback(
     new: &RowIndex,
     anchor: RowKey,
     stationary: &Stationary,
-) -> Option<RowKey> {
+) -> Neighbors {
     let mut after_anchor = false;
-    let mut predecessor = None;
+    let mut before = None;
     for (position, id) in old.identities().enumerate() {
         if id == anchor.0 {
             after_anchor = true;
@@ -542,12 +655,18 @@ fn structural_fallback(
             && matches!(new.row_info(id), Some((true, extent)) if extent > 0.0)
         {
             if after_anchor {
-                return Some(RowKey(id));
+                return Neighbors {
+                    after: Some(RowKey(id)),
+                    before,
+                };
             }
-            predecessor = Some(RowKey(id));
+            before = Some(RowKey(id));
         }
     }
-    predecessor
+    Neighbors {
+        after: None,
+        before,
+    }
 }
 
 /// Which surviving rows of a structural commit did not move. Order alone cannot say

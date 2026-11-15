@@ -819,85 +819,160 @@ fn million_row_outline_keeps_working_while_the_event_consumer_is_stalled() -> Te
     Ok(())
 }
 
-fn collapse_anchor_fixture() -> Result<crate::headless::Headless, Box<dyn Error>> {
-    let mut native = crate::headless::Headless::new()?;
-    let mut ops = Fixture {
-        outline: true,
-        windowed: true,
-        count: 1_000_000,
-    }
-    .ops()?;
-    ops.retain(|op| !matches!(op, Op::ListRows(_)));
-    ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
-        id(LIST),
-        1,
-        1_000_000,
-        vec![ListRun {
-            start: 500_000,
-            count: 4,
-        }]
-        .into(),
-        vec![ListSplice {
-            at: 0,
-            remove: 0,
-            insert: 1_000_000,
-        }]
-        .into(),
-    )?)));
-    native.handle().submit(Batch {
-        version: tansy_core::PROTOCOL_VERSION,
-        ops,
-    })?;
-    native.apply_next()?;
-    native.render_pass();
-    Ok(native)
+/// A list of 20-point rows with a branch at row `branch()` whose collapse removes the
+/// `removed()` rows below it: a 1,000,000-row windowed list mounting rows 500,000 to
+/// 500,003 (nodes `FIRST` on), or 1,000 mounted rows (node `FIRST + row`).
+#[derive(Clone, Copy)]
+struct Collapse {
+    outline: bool,
+    windowed: bool,
 }
 
-fn collapse_anchor_subtree(native: &mut crate::headless::Headless) -> TestResult {
-    let mut ops = vec![patch_row(
-        FIRST,
-        outline_patch(OutlineRow::new(1, true, false)?),
-    )];
-    for row in FIRST + 1..FIRST + 4 {
-        ops.extend([
-            Op::Remove {
-                parent: id(LIST),
-                child: id(row),
-            },
-            Op::Destroy { id: id(row) },
-        ]);
+impl Collapse {
+    fn branch(self) -> u32 {
+        if self.windowed { 500_000 } else { 500 }
     }
-    ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
-        id(LIST),
-        2,
-        900_000,
-        vec![ListRun {
-            start: 500_000,
-            count: 1,
-        }]
-        .into(),
-        vec![ListSplice {
-            at: 500_001,
-            remove: 100_000,
-            insert: 0,
-        }]
-        .into(),
-    )?)));
-    native.handle().submit(Batch {
-        version: tansy_core::PROTOCOL_VERSION,
-        ops,
-    })?;
-    native.apply_next()?;
-    native.render_pass();
-    Ok(())
+
+    fn removed(self) -> u32 {
+        if self.windowed { 100_000 } else { 100 }
+    }
+
+    fn count(self) -> u32 {
+        if self.windowed { 1_000_000 } else { 1_000 }
+    }
+
+    /// The node of a mounted row.
+    fn node(self, row: u32) -> NodeId {
+        let first_mounted = if self.windowed { self.branch() } else { 0 };
+        id(FIRST + u64::from(row - first_mounted))
+    }
+
+    fn start(row: u32) -> f32 {
+        f32::from(u16::try_from(row / 1000).unwrap_or_else(|_| unreachable!("fixture row")))
+            * 20_000.0
+            + f32::from(u16::try_from(row % 1000).unwrap_or_else(|_| unreachable!("fixture row")))
+                * 20.0
+    }
+
+    fn mount(self) -> Result<crate::headless::Headless, Box<dyn Error>> {
+        let mut native = crate::headless::Headless::new()?;
+        let mut ops = Fixture {
+            outline: self.outline,
+            windowed: self.windowed,
+            count: self.count(),
+        }
+        .ops()?;
+        if self.windowed {
+            ops.retain(|op| !matches!(op, Op::ListRows(_)));
+            ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+                id(LIST),
+                1,
+                self.count(),
+                vec![ListRun {
+                    start: self.branch(),
+                    count: 4,
+                }]
+                .into(),
+                vec![ListSplice {
+                    at: 0,
+                    remove: 0,
+                    insert: self.count(),
+                }]
+                .into(),
+            )?)));
+        }
+        native.handle().submit(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops,
+        })?;
+        native.apply_next()?;
+        native.render_pass();
+        Ok(native)
+    }
+
+    /// Collapses the branch: the rows below it leave the list in one commit.
+    fn collapse(self, native: &mut crate::headless::Headless) -> TestResult {
+        let mut ops = Vec::new();
+        if self.outline {
+            ops.push(Op::Patch {
+                id: self.node(self.branch()),
+                props: outline_patch(OutlineRow::new(1, true, false)?),
+            });
+        }
+        let mounted_below = if self.windowed { 3 } else { self.removed() };
+        for row in self.branch() + 1..=self.branch() + mounted_below {
+            ops.extend([
+                Op::Remove {
+                    parent: id(LIST),
+                    child: self.node(row),
+                },
+                Op::Destroy { id: self.node(row) },
+            ]);
+        }
+        let count = self.count() - self.removed();
+        ops.push(Op::ListRows(Box::new(ListRowsRequest::new(
+            id(LIST),
+            2,
+            count,
+            vec![if self.windowed {
+                ListRun {
+                    start: self.branch(),
+                    count: 1,
+                }
+            } else {
+                ListRun { start: 0, count }
+            }]
+            .into(),
+            vec![ListSplice {
+                at: self.branch() + 1,
+                remove: self.removed(),
+                insert: 0,
+            }]
+            .into(),
+        )?)));
+        native.handle().submit(Batch {
+            version: tansy_core::PROTOCOL_VERSION,
+            ops,
+        })?;
+        native.apply_next()?;
+        native.render_pass();
+        Ok(())
+    }
+
+    /// Scrolls 40 points past the branch, so the anchor is the second row below it
+    /// and the branch is above the viewport; collapses it; returns the new offset.
+    fn collapse_below_the_branch(self) -> Result<f32, Box<dyn Error>> {
+        let mut native = self.mount()?;
+        native.scroll_at((50.0, 50.0), 0.0, -(Self::start(self.branch()) + 40.0));
+        assert!(
+            native
+                .painted_bounds(self.node(self.branch() + 2))
+                .is_some()
+        );
+        assert!(native.painted_bounds(self.node(self.branch())).is_none());
+        self.collapse(&mut native)?;
+        let offset = native.scroll_offset(id(LIST)).ok_or("offset")?.y;
+        if self.outline {
+            let list = native.painted_bounds(id(LIST)).ok_or("list")?;
+            let branch = native
+                .painted_bounds(self.node(self.branch()))
+                .ok_or("collapsed branch in view")?;
+            assert!((branch.y - list.y).abs() < 1.0, "{branch:?} in {list:?}");
+        }
+        Ok(offset)
+    }
 }
 
 #[::core::prelude::v1::test]
 fn collapsing_a_large_subtree_preserves_a_surviving_keyed_scroll_anchor() -> TestResult {
-    let mut native = collapse_anchor_fixture()?;
+    let collapse = Collapse {
+        outline: true,
+        windowed: true,
+    };
+    let mut native = collapse.mount()?;
     native.scroll_at((50.0, 50.0), 0.0, -10_000_000.0);
     let before = native.painted_bounds(id(FIRST)).ok_or("branch anchor")?;
-    collapse_anchor_subtree(&mut native)?;
+    collapse.collapse(&mut native)?;
     assert!((native.scroll_offset(id(LIST)).ok_or("offset")?.y - 10_000_000.0).abs() < 1.0);
     assert!(
         (native
@@ -911,15 +986,48 @@ fn collapsing_a_large_subtree_preserves_a_surviving_keyed_scroll_anchor() -> Tes
     Ok(())
 }
 
-// O-Q1 gap: generic list anchoring prefers the next survivor; outline collapse needs its branch.
+// The anchor (row 500,002) is removed with the branch's subtree. The branch, 40
+// points above the viewport, is pinned to its leading edge, rather than the next
+// survivor (old row 600,001) keeping its screen start 2,000,000 points down.
 #[::core::prelude::v1::test]
-#[ignore = "O-Q1: removed outline scroll anchor does not fall back to the collapsed branch"]
 fn collapsing_a_large_subtree_falls_back_to_the_branch_when_the_anchor_is_removed() -> TestResult {
-    let mut native = collapse_anchor_fixture()?;
-    native.scroll_at((50.0, 50.0), 0.0, -10_000_040.0);
-    assert!(native.painted_bounds(id(FIRST + 2)).is_some());
-    collapse_anchor_subtree(&mut native)?;
-    assert!((native.scroll_offset(id(LIST)).ok_or("offset")?.y - 10_000_000.0).abs() < 1.0);
-    assert!(native.painted_bounds(id(FIRST)).is_some());
+    let offset = Collapse {
+        outline: true,
+        windowed: true,
+    }
+    .collapse_below_the_branch()?;
+    assert!((offset - 10_000_000.0).abs() < 1.0, "{offset}");
+    Ok(())
+}
+
+// The same collapse in a list of mounted rows, which correspond by identity.
+#[::core::prelude::v1::test]
+fn collapsing_a_mounted_subtree_falls_back_to_the_branch_when_the_anchor_is_removed() -> TestResult
+{
+    let offset = Collapse {
+        outline: true,
+        windowed: false,
+    }
+    .collapse_below_the_branch()?;
+    assert!((offset - 10_000.0).abs() < 1.0, "{offset}");
+    Ok(())
+}
+
+// A list that declares no outline keeps the next survivor at its old screen start:
+// old row 600,001 (or 601) was 2,000,000 (or 1,980) points down.
+#[::core::prelude::v1::test]
+fn a_plain_list_with_the_same_splice_keeps_the_next_survivor_still() -> TestResult {
+    let windowed = Collapse {
+        outline: false,
+        windowed: true,
+    }
+    .collapse_below_the_branch()?;
+    assert!((windowed - 8_000_040.0).abs() < 1.0, "{windowed}");
+    let mounted = Collapse {
+        outline: false,
+        windowed: false,
+    }
+    .collapse_below_the_branch()?;
+    assert!((mounted - 8_040.0).abs() < 1.0, "{mounted}");
     Ok(())
 }

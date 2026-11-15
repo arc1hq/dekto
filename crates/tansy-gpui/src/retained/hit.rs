@@ -65,6 +65,11 @@ enum Role {
     Dismiss,
     /// A blocking popover's own box.
     PopoverBox,
+    /// The full-window region of a drawn sheet, under its panel: it blocks every region
+    /// and wheel container below, and hover, presses and context-menu presses resolve
+    /// on it to nothing, so the pointer outside the panel shows the arrow and a press
+    /// there neither activates, focuses nor dismisses anything.
+    Backdrop,
     /// A split divider's pointer band, which presses start a native drag on.
     Divider(super::split::BandIndex),
 }
@@ -274,6 +279,15 @@ impl HitIndex {
             .role = Role::Dismiss;
     }
 
+    /// Records a sheet's full-window barrier (see `Role::Backdrop`), before its panel.
+    pub(super) fn sheet_backdrop(&mut self, node: NodeId) {
+        self.occlude(node, self.viewport, self.viewport);
+        self.regions
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("occlude pushed a region"))
+            .role = Role::Backdrop;
+    }
+
     /// Prevents menu padding from resolving to the full-window dismiss region.
     pub(super) fn popover_box(&mut self, node: NodeId, bounds: Bounds<Pixels>) {
         self.occlude_sticky(node, bounds, self.viewport);
@@ -290,7 +304,7 @@ impl HitIndex {
         match region.role {
             Role::Dismiss => Some(PopoverPress::Dismiss(region.node)),
             Role::PopoverBox => Some(PopoverPress::Box),
-            Role::Plain | Role::Divider(_) => None,
+            Role::Plain | Role::Divider(_) | Role::Backdrop => None,
         }
     }
 
@@ -321,7 +335,7 @@ impl HitIndex {
         let region = self.region(index);
         match region.role {
             Role::Divider(band) => Some((region.node, band)),
-            Role::Plain | Role::Dismiss | Role::PopoverBox => None,
+            Role::Plain | Role::Dismiss | Role::PopoverBox | Role::Backdrop => None,
         }
     }
 
@@ -426,6 +440,9 @@ impl HitIndex {
         // the per-frame hover path compiled and cost about 2% of every focus frame.
         for index in self.under(position) {
             let region = self.region(index);
+            if region.role == Role::Backdrop {
+                return None;
+            }
             let target = match &region.kind {
                 RegionKind::View => Some(region.node).filter(|node| live(*node)),
                 RegionKind::Paragraph { leaf, text } => text
@@ -464,7 +481,7 @@ impl HitIndex {
 
     fn hover_node(&self, index: RegionIndex, position: Point<Pixels>) -> Option<NodeId> {
         let region = self.region(index);
-        if region.role == Role::Dismiss {
+        if matches!(region.role, Role::Dismiss | Role::Backdrop) {
             return None;
         }
         match &region.kind {
