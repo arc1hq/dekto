@@ -53,13 +53,18 @@ export interface OutlineListProps<T>
    */
   items: readonly OutlineItem<T>[];
   /**
-   * Controlled expansion: keys of expanded items, each naming an item with
-   * children. Pass back the set `onExpandedKeysChange` gave to keep a toggle
-   * O(log rows + changed rows); any other set rebuilds the rows in O(items).
-   * Its presence on mount fixes the mode.
+   * Controlled expansion: keys of expanded items. A key naming a deleted or
+   * childless item is ignored (development builds warn once per key) and expands
+   * the item again if it later has children. Pass back the set
+   * `onExpandedKeysChange` gave to keep a toggle O(log rows + changed rows); any
+   * other set rebuilds the rows in O(items). Its presence on mount fixes the mode.
    */
   expandedKeys?: ReadonlySet<string>;
-  /** Initial expansion of an uncontrolled list (a Set or array), read at mount. */
+  /**
+   * Initial expansion of an uncontrolled list, copied once at mount, so any
+   * iterable works. Keys naming no item with children are ignored as in
+   * `expandedKeys`; later expansion changes forget them.
+   */
   defaultExpandedKeys?: Iterable<string>;
   /**
    * Called once per native disclosure intent that changes expansion, never per
@@ -175,21 +180,48 @@ function plan<T>(
   }
 }
 
-/** Builds rows for a set the source does not already hold, in O(items + keys). */
+/**
+ * Builds rows for a set the source does not already hold, in O(items + keys).
+ * Keys naming no item with children are left collapsed and passed to `ignored`.
+ */
 function sourceFor<T>(
   items: readonly OutlineItem<T>[],
   keys: Iterable<string>,
-  lenient: boolean,
+  ignored: ((key: string) => void) | undefined,
 ): OutlineSource<T> {
-  const index = OutlineIndex.from(items);
-  if (keys instanceof ExpandedKeys && keys.source.index === index)
+  if (
+    keys instanceof ExpandedKeys &&
+    keys.source.index === OutlineIndex.from(items)
+  )
     // The same validated index is the same items array, so the same item type.
     return keys.source as OutlineSource<T>;
-  if (!lenient) return OutlineSource.from(items, keys);
-  // Uncontrolled expansion drops keys whose items were deleted or lost children.
-  const kept: string[] = [];
-  for (const key of keys) if (index.get(key)?.expandable) kept.push(key);
-  return OutlineSource.from(items, kept);
+  return OutlineSource.from(items, keys, ignored ?? ignore);
+}
+
+function ignore(): void {}
+
+/** Development builds report at most this many distinct ignored keys per list. */
+const MAX_IGNORED_WARNINGS = 32;
+
+/**
+ * Default keys copied at first read, keyed by the iterable: React discards an
+ * abandoned mount's state, so a retried mount must find the keys a one-shot
+ * iterable already gave, and later changes to the caller's collection are not seen.
+ */
+const copiedDefaults = /* @__PURE__ */ new WeakMap<object, readonly string[]>();
+
+function defaultKeys(keys: Iterable<string> | undefined): Iterable<string> {
+  if (keys === undefined) return NO_KEYS;
+  if (typeof keys !== "object" || keys === null)
+    throw new TypeError(
+      "OutlineList defaultExpandedKeys must be an iterable object such as a Set or array",
+    );
+  let copy = copiedDefaults.get(keys);
+  if (copy === undefined) {
+    copy = Array.from(keys);
+    copiedDefaults.set(keys, copy);
+  }
+  return copy;
 }
 
 interface CommittedOutline<T> {
@@ -221,17 +253,32 @@ export function OutlineList<T>(props: OutlineListProps<T>): ReactNode {
   const [windowed] = useState(props.windowed ?? true);
   if (windowed !== (props.windowed ?? true))
     throw new TypeError("OutlineList windowed is fixed at mount");
-  const [own, setOwn] = useState<Iterable<string>>(
-    () => props.defaultExpandedKeys ?? NO_KEYS,
+  const [own, setOwn] = useState<Iterable<string>>(() =>
+    defaultKeys(props.defaultExpandedKeys),
   );
   const [navigation, setNavigation] = useState<Navigation | null>(null);
   const committed = useRef<CommittedOutline<T> | null>(null);
+  const warned = useRef<Set<string> | null>(null);
   const keys = props.expandedKeys ?? own;
-  // Mount validates every key; later, uncontrolled expansion forgets deleted items.
-  const lenient = !controlled && committed.current !== null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: lenient changes only from mount to update, which needs no rebuild.
+  // Keys the app named are reported: controlled ones, and defaults at mount. Later
+  // uncontrolled keys go stale only because items were deleted, which is not a bug.
+  const report =
+    process.env.NODE_ENV !== "production" &&
+    (controlled || committed.current === null)
+      ? (key: unknown) => {
+          warned.current ??= new Set();
+          const seen = warned.current;
+          const text = String(key);
+          if (seen.has(text) || seen.size === MAX_IGNORED_WARNINGS) return;
+          seen.add(text);
+          console.warn(
+            `OutlineList: expanded key "${text}" names no item with children and is ignored${seen.size === MAX_IGNORED_WARNINGS ? "; further ignored keys are not reported" : ""}`,
+          );
+        }
+      : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: report only changes whether ignored keys are logged, which needs no rebuild.
   const source = useMemo(
-    () => sourceFor(props.items, keys, lenient),
+    () => sourceFor(props.items, keys, report),
     [props.items, keys],
   );
   // A navigation is requested in exactly one committed render. A collapse intent

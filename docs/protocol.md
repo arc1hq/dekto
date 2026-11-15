@@ -2538,9 +2538,13 @@ required `accessibilityLabel`, List's selection props keyed by item key (single 
 default) and `onRowAction({item, key})`. It is windowed by default; `windowed` is
 fixed at mount. Expansion is uncontrolled (`defaultExpandedKeys`, read at mount)
 or controlled (`expandedKeys` with `onExpandedKeysChange(keys, {key, expanded,
-recursive})`); passing both is a TypeError and the mode is fixed at mount. Unknown
-or leaf keys are a TypeError, except that uncontrolled expansion forgets items
-later deleted or left without children.
+recursive})`); passing both is a TypeError and the mode is fixed at mount.
+Default keys are copied once at mount, so a one-shot iterable survives a retried
+mount render. A controlled or default key that names a deleted or childless item
+is ignored, never thrown: the item is shown collapsed, and a controlled key still
+present when the item has children again expands it. Development builds warn once
+per distinct ignored key per list, for at most 32 keys; production builds carry no
+warning. Uncontrolled expansion forgets such keys at its next change.
 
 The component consumes `disclosure` itself and applies it to the committed rows:
 an intent whose `rows_revision` or index does not match is dropped before any item

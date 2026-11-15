@@ -459,17 +459,26 @@ export class OutlineSource<T> implements RowSource<OutlineRow<T>> {
     Object.freeze(this);
   }
 
-  /** New external expansion snapshots may take O(N); toggles never revalidate items. */
+  /**
+   * New external expansion snapshots may take O(N); toggles never revalidate items.
+   * A key naming no item with children is a TypeError, unless `ignored` is given:
+   * then it is passed there and left collapsed.
+   */
   static from<T>(
     items: readonly OutlineItem<T>[],
     expandedKeys: Iterable<string> = [],
+    ignored?: (key: string) => void,
   ): OutlineSource<T> {
     const index = OutlineIndex.from(items);
     let bits: Bits | null = null;
     for (const key of expandedKeys) {
       const entry = index.get(key);
-      if (entry === undefined || !entry.expandable)
-        throw new TypeError(`Invalid expanded outline key: ${key}`);
+      if (entry === undefined || !entry.expandable) {
+        if (ignored === undefined)
+          throw new TypeError(`Invalid expanded outline key: ${key}`);
+        ignored(key);
+        continue;
+      }
       bits = setBit(bits, entry.position, true);
     }
     return new OutlineSource(

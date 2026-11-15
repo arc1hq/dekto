@@ -224,6 +224,17 @@ describe("persistent visible outline", () => {
     );
   });
 
+  test("an ignored-key callback receives invalid keys and leaves them collapsed", () => {
+    const items = [item("a", [item("a1")]), item("b")];
+    const ignored: string[] = [];
+    const source = OutlineSource.from(items, ["b", "a", "unknown"], (key) =>
+      ignored.push(key),
+    );
+    expect(ignored).toEqual(["b", "unknown"]);
+    expect(keys(source)).toEqual(["a", "a1", "b"]);
+    expect([...source.expandedKeys()]).toEqual(["a"]);
+  });
+
   test("retains hidden expansion and old row identities and snapshots", () => {
     const items = [item("a", [item("b", [item("c")])]), item("d")];
     const initial = OutlineSource.from(items, ["a", "b"]);

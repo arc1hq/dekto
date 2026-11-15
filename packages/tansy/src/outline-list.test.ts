@@ -64,7 +64,16 @@ globalThis.api = {
   marked(props) { root.render(h(OutlineList, base({renderItem: markItem, ...props}))); },
   controlled(props) { root.render(h(Controlled, props)); },
   host(props) { root.render(h(props.type, props.props)); },
-};`;
+  // The outline renders first, then its sibling suspends: React abandons the mount.
+  suspended({gate, ...props}) {
+    root.render(h(React.Suspense, {fallback: null},
+      h(OutlineList, base(props)), h(Suspender, {gate})));
+  },
+};
+function Suspender({gate}) {
+  if (gate.pending) throw gate.promise;
+  return null;
+}`;
 
 async function bundle(production: boolean): Promise<string> {
   const compiled = await build({
@@ -85,6 +94,7 @@ async function bundle(production: boolean): Promise<string> {
   return code;
 }
 const productionScript = await bundle(true);
+const developmentScript = await bundle(false);
 
 type Props = Record<string, unknown>;
 type Log = (readonly unknown[])[];
@@ -95,6 +105,7 @@ interface Api {
   marked(props: Props): void;
   controlled(props: Props): void;
   host(props: Props): void;
+  suspended(props: Props): void;
 }
 
 const LIST = 65536;
@@ -123,6 +134,7 @@ function realm(script = productionScript) {
   const batches: Batch[] = [];
   const caught: unknown[] = [];
   const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
   let timer = 0;
   let rowsRevision = 0;
@@ -165,7 +177,9 @@ function realm(script = productionScript) {
     console: {
       log() {},
       info() {},
-      warn() {},
+      warn(...args: unknown[]) {
+        warnings.push(args);
+      },
       debug() {},
       error(...args: unknown[]) {
         errors.push(args);
@@ -202,6 +216,8 @@ function realm(script = productionScript) {
     caught,
     post,
     errors,
+    warnings,
+    drain,
     get rowsRevision() {
       return rowsRevision;
     },
@@ -735,7 +751,7 @@ test("all-children mode declares rows and handles intents the same way", () => {
   expect(runtime.batches).toHaveLength(2);
 });
 
-test("uncontrolled expansion forgets deleted items; invalid keys and modes are errors", () => {
+test("uncontrolled expansion forgets deleted items; invalid input and modes are errors", () => {
   const runtime = realm();
   runtime.render("outline", { items: ITEMS, defaultExpandedKeys: ["a", "b"] });
   // b loses its children: its retained expansion is dropped, not an error.
@@ -747,12 +763,8 @@ test("uncontrolled expansion forgets deleted items; invalid keys and modes are e
   expect(opsOf(update, "list_rows")[0]?.count).toBe(5);
   for (const [props, message] of [
     [
-      { items: ITEMS, defaultExpandedKeys: ["c"] },
-      /Invalid expanded outline key: c/,
-    ],
-    [
-      { items: ITEMS, expandedKeys: new Set(["zz"]) },
-      /Invalid expanded outline key: zz/,
+      { items: ITEMS, defaultExpandedKeys: "a" },
+      /defaultExpandedKeys must be an iterable object/,
     ],
     [
       { items: ITEMS, expandedKeys: new Set(), defaultExpandedKeys: [] },
@@ -782,6 +794,153 @@ test("uncontrolled expansion forgets deleted items; invalid keys and modes are e
   windowing.render("outline", { items: ITEMS });
   windowing.render("outline", { items: ITEMS, windowed: false });
   expect(String(windowing.caught[0])).toMatch(/windowed is fixed at mount/);
+});
+
+const IGNORED = /OutlineList: expanded key "(.+)" names no item with children/;
+
+/** The keys named by development warnings, in order. */
+function ignoredKeys(runtime: ReturnType<typeof realm>): string[] {
+  return runtime.warnings.map(
+    (args) => IGNORED.exec(String(args[0]))?.[1] ?? "",
+  );
+}
+
+test("default keys naming deleted or childless items are ignored, not thrown", () => {
+  const runtime = realm(developmentScript);
+  runtime.render("outline", {
+    items: ITEMS,
+    defaultExpandedKeys: new Set(["zz", "c", "a"]),
+  });
+  expect(runtime.caught).toEqual([]);
+  expect(texts(runtime.batches[0])).toEqual([
+    "a:1-",
+    "a1:2+",
+    "a2:2",
+    "b:1+",
+    "c:1",
+  ]);
+  expect(ignoredKeys(runtime)).toEqual(["zz", "c"]);
+  // Later uncontrolled staleness comes from deleted items, which is not reported.
+  runtime.render("outline", {
+    items: [item("a"), ITEMS[1], ITEMS[2]],
+    defaultExpandedKeys: new Set(["zz", "c", "a"]),
+  });
+  expect(runtime.caught).toEqual([]);
+  expect(opsOf(runtime.batches.at(-1), "list_rows")[0]?.count).toBe(3);
+  expect(ignoredKeys(runtime)).toEqual(["zz", "c"]);
+});
+
+test("controlled keys naming deleted or childless items are ignored and expand again later", () => {
+  for (const script of [productionScript, developmentScript]) {
+    const runtime = realm(script);
+    const keys = new Set(["zz", "c", "b"]);
+    const props = { initial: keys, accept: () => true };
+    runtime.render("controlled", { ...props, items: ITEMS });
+    expect(runtime.caught).toEqual([]);
+    expect(texts(runtime.batches[0])).toEqual(["a:1+", "b:1-", "b1:2", "c:1"]);
+    // b loses its children while its key stays: shown collapsed, no error.
+    const childless = [ITEMS[0], item("b"), ITEMS[2]];
+    runtime.render("controlled", { ...props, items: childless });
+    expect(runtime.caught).toEqual([]);
+    expect(opsOf(runtime.batches.at(-1), "list_rows")[0]?.count).toBe(3);
+    // b is deleted outright, then comes back with children: the same key expands it.
+    runtime.render("controlled", { ...props, items: [ITEMS[0], ITEMS[2]] });
+    expect(runtime.caught).toEqual([]);
+    expect(opsOf(runtime.batches.at(-1), "list_rows")[0]?.count).toBe(2);
+    runtime.render("controlled", { ...props, items: ITEMS });
+    expect(runtime.caught).toEqual([]);
+    const restored = runtime.batches.at(-1);
+    expect(texts(restored)).toEqual(["b:1-", "b1:2"]);
+    expect(opsOf(restored, "list_rows")[0]?.count).toBe(4);
+  }
+});
+
+test("development warns once per ignored key, at most 32 keys; production never", () => {
+  const unknown = (from: number, count: number) =>
+    Array.from({ length: count }, (_, offset) => `zz${from + offset}`);
+  const development = realm(developmentScript);
+  const production = realm(productionScript);
+  for (const runtime of [development, production]) {
+    const keys = new Set(["c", ...unknown(0, 3)]);
+    const props = { initial: keys, accept: () => true };
+    runtime.render("controlled", { ...props, items: ITEMS });
+    // A new items array rebuilds with the same stale keys: no repeated warning.
+    runtime.render("controlled", { ...props, items: ITEMS.slice() });
+    expect(runtime.caught).toEqual([]);
+  }
+  expect(ignoredKeys(development)).toEqual(["c", "zz0", "zz1", "zz2"]);
+  expect(production.warnings).toEqual([]);
+  // A huge stale set: recording stops at the cap, with one final notice.
+  const capped = realm(developmentScript);
+  capped.render("controlled", {
+    items: ITEMS,
+    initial: new Set(unknown(0, 40)),
+    accept: () => true,
+  });
+  expect(ignoredKeys(capped)).toEqual(unknown(0, 32));
+  expect(String(capped.warnings.at(-1)?.[0])).toMatch(
+    /further ignored keys are not reported/,
+  );
+  capped.render("controlled", {
+    items: ITEMS.slice(),
+    initial: new Set(unknown(0, 40)),
+    accept: () => true,
+  });
+  expect(capped.warnings).toHaveLength(32);
+});
+
+test("production OutlineList bundles carry no ignored-key warning code", async () => {
+  const minified = async (mode: string) => {
+    const result = await build({
+      stdin: {
+        contents: 'export { OutlineList } from "./outline-list.ts";',
+        resolveDir: new URL(".", import.meta.url).pathname,
+      },
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "neutral",
+      external: ["react", "react-reconciler"],
+      define: { "process.env.NODE_ENV": JSON.stringify(mode) },
+      minify: true,
+    });
+    return result.outputFiles[0]?.text ?? "";
+  };
+  expect(await minified("production")).not.toContain("names no item");
+  expect(await minified("development")).toContain("names no item");
+});
+
+test("one-shot default keys survive an abandoned mount render", async () => {
+  const runtime = realm();
+  let resolve = () => {};
+  const gate = {
+    pending: true,
+    promise: new Promise<void>((done) => {
+      resolve = done;
+    }),
+  };
+  function* defaults() {
+    yield "a";
+  }
+  runtime.render("suspended", {
+    items: ITEMS,
+    defaultExpandedKeys: defaults(),
+    gate,
+  });
+  // The fallback committed; the outline's mount was thrown away.
+  expect(createdRows(runtime.batches.at(-1))).toEqual([]);
+  gate.pending = false;
+  resolve();
+  await gate.promise;
+  runtime.drain();
+  expect(runtime.caught).toEqual([]);
+  expect(texts(runtime.batches.at(-1))).toEqual([
+    "a:1-",
+    "a1:2+",
+    "a2:2",
+    "b:1+",
+    "c:1",
+  ]);
 });
 
 test("the keys passed to onExpandedKeysChange are a lazy read-only set", () => {
@@ -851,7 +1010,7 @@ function goldenScenario(runtime: ReturnType<typeof realm>) {
 test("the development build emits the same batches without errors", async () => {
   const production = realm();
   goldenScenario(production);
-  const development = realm(await bundle(false));
+  const development = realm(developmentScript);
   goldenScenario(development);
   expect(development.caught).toEqual([]);
   expect(development.batches).toEqual(production.batches);
