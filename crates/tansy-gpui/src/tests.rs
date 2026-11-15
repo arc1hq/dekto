@@ -159,6 +159,8 @@ mod slider_events;
 
 mod slider;
 
+mod stepper;
+
 mod split_drag;
 
 mod windowed_hostile;

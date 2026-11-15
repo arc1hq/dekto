@@ -20,7 +20,11 @@ struct KeyInput<'a> {
 fn is_editing_control(node: NodeRef<'_>) -> bool {
     matches!(
         node.kind(),
-        tansy_core::NodeKind::Element(tansy_core::Kind::TextInput(_) | tansy_core::Kind::Slider(_))
+        tansy_core::NodeKind::Element(
+            tansy_core::Kind::TextInput(_)
+                | tansy_core::Kind::Slider(_)
+                | tansy_core::Kind::Stepper(_)
+        )
     )
 }
 
@@ -176,6 +180,7 @@ impl Renderer {
         }
         self.focus.inactive = !active;
         if !active {
+            self.stop_stepper(tree);
             // The release may go to another window; the drag ends with no event.
             self.cancel_reorder();
             self.focus.reorder_reveal = None;
@@ -664,6 +669,9 @@ impl Renderer {
     pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
         let previous = self.focus.target;
         let was_visible = self.focus.visible;
+        if previous != target {
+            self.stop_stepper(tree);
+        }
         self.focus.target = target;
         self.focus.visible = visible;
         let mut pending = Pending::default();
@@ -1424,7 +1432,8 @@ fn previous<'tree>(node: NodeRef<'tree>, root: NodeRef<'tree>, walk: Walk) -> No
 }
 
 pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
-    role(node).is_some()
+    !matches!(node.kind(), tansy_core::NodeKind::Element(tansy_core::Kind::Stepper(props)) if props.disabled)
+        && role(node).is_some()
         && props(node).is_some_and(|props| {
             props.focusable
                 && !props.hidden

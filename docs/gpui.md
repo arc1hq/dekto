@@ -4364,3 +4364,15 @@ remain unchanged. Headless sheet tests cover the appearance-only redraw, exact
 Light and fitted Dark wash, preference changes without activation (entry and exit,
 full/zero first drawn opacity and lifecycle events), initial painted focus border,
 and capped tall layout with fixed actions and native wheel scrolling.
+
+## Native Stepper input and repeat ownership
+
+The renderer owns one arrow hold and exposes its generation/deadline to a single
+cancellable Surface timer. Down adjusts immediately; the 500 ms initial delay and
+100 ms cadence use the executor clock and never catch up late wakes. Exit pauses
+value edits, retaining the originally pressed half. Input and timer handlers notify
+changed frames and post latest value snapshots without waiting on JS. No Stepper
+progression runs in render, prepaint or paint. Configuration patches cancel after
+successful application, including equal patches; controlled requests retain cadence.
+Paint can read `stepper_pressed_half` and `stepper_geometry`; accessibility can call
+`adjust_stepper` with a core direction and notify on a changed result.

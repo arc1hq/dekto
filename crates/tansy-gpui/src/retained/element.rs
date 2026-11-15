@@ -193,6 +193,7 @@ impl Element for SurfaceElement {
                     // Wheel input never reaches JS; a moved offset only needs a repaint,
                     // whose frame also re-resolves hover under the pointer.
                     let hidden = surface.renderer.hide_tooltip(false);
+                    surface.arm_stepper_timer(cx);
                     surface.arm_tooltip_timer(cx);
                     if hidden {
                         cx.notify();
@@ -277,6 +278,7 @@ impl Element for SurfaceElement {
                         event.position,
                         event.pressed_button == Some(MouseButton::Left),
                     );
+                    surface.arm_stepper_timer(cx);
                     surface.arm_tooltip_timer(cx);
                     if repaint {
                         cx.notify();
@@ -309,6 +311,7 @@ impl Element for SurfaceElement {
                     if repaint {
                         cx.notify();
                     }
+                    surface.arm_stepper_timer(cx);
                     surface.arm_tooltip_timer(cx);
                 });
             }
@@ -324,6 +327,7 @@ impl Element for SurfaceElement {
                     if renderer.pointer_left(tree) {
                         cx.notify();
                     }
+                    surface.arm_stepper_timer(cx);
                     surface.arm_tooltip_timer(cx);
                 });
             }
@@ -341,6 +345,7 @@ impl Element for SurfaceElement {
                         // drag, and a primary one means its release never arrived.
                         renderer.cancel_reorder();
                         surface.renderer.tooltip_press();
+                        surface.arm_stepper_timer(cx);
                         surface.arm_tooltip_timer(cx);
                         cx.notify();
                         if matches!(event.button, MouseButton::Left | MouseButton::Right) {
@@ -379,6 +384,17 @@ impl Element for SurfaceElement {
                         {
                             renderer.cancel_selection_press();
                             return (renderer.focus_events(), surface.event.clone());
+                        }
+                        if renderer.press_stepper(
+                            tree,
+                            event.position,
+                            cx.background_executor().now(),
+                        ) {
+                            renderer.cancel_selection_press();
+                            surface.arm_stepper_timer(cx);
+                            surface.deliver_frame_output(cx);
+                            cx.notify();
+                            return (surface.renderer.focus_events(), surface.event.clone());
                         }
                         renderer.press(tree, event.position);
                         // Focus moved first, so a press focuses an input and places
@@ -444,6 +460,7 @@ impl Element for SurfaceElement {
                     primary && !dropped,
                 );
                 let (press, repaint) = surface.release(event.position, primary);
+                surface.arm_stepper_timer(cx);
                 if repaint || dropped {
                     cx.notify();
                 }

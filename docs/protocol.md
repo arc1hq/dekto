@@ -1672,6 +1672,26 @@ advances the revision, by one.
 - Event order within a commit matches Slider: controlled sync snapshots of both
   kinds first, then native range-clamp snapshots in op order, then focus events.
 
+Native input: primary down adjusts immediately. With autorepeat enabled the first
+wake is at 500 ms, then every 100 ms from the actual wake (no catch-up). Leaving
+the pressed half pauses adjustments while wakes continue; re-entry resumes at the
+next wake. Moving into the other half never changes direction. Autorepeat false
+adjusts once on down and schedules nothing. Any release ends the hold. The clipped
+leaf bounds split at the device-rounded vertical midpoint; the divider belongs to
+Down. Focused Up/Down adjust on key-down including OS repeats, with no timer;
+Shift adds nothing and Command/Control/Option/Function chords retain routing.
+Disabled controls refuse native input and focus. Tansy deliberately makes every
+focusable Stepper a Tab stop regardless of macOS Keyboard navigation, as it does
+for other controls.
+
+Holds end on deactivation, focus loss, alert ownership, a blocking layer above,
+hide/detach/destroy, lost realization, disable, successful range/step/wraps/autorepeat
+patches, fatal shutdown and window close. Non-wrapping endpoints and f64 nonprogress
+stop scheduling while pressed feedback remains until release. Current controlled
+requests preserve an active hold and its cadence; stale requests leave it unchanged.
+Native revision exhaustion reports a rendering diagnostic once and ends repetition,
+keeping the value.
+
 ### TextInput (v10; controlled mode v13; multiline v21)
 
 `{"text_input": {"default_value":"hello", "placeholder":"Type here", "editable":true, "max_length_utf16":100, "change_text":true, "submit":true}}` creates a single-line leaf. Root and View accept TextInput children; Text and TextInput do not. Inputs share style, hover/focus/pressed overlays, hidden, press and focusable props. `focusable` defaults to true (explicit false opts out). Scroll/list props are unsupported. The surface paints the live text (or the placeholder while it is empty), the selection and the caret, and edits natively on the main thread with no JS round trip.

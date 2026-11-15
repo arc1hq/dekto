@@ -83,6 +83,13 @@ pub enum RenderDiagnostic {
     /// The session native menu action allocation budget was exhausted; the last bar remains.
     #[error("native menu rebuild budget exhausted; keeping the last menu bar")]
     MenuBudget,
+    /// A native Stepper adjustment exhausted its value revision. The hold ends and
+    /// the control keeps its previous value.
+    #[error("stepper {} exhausted its value revision; keeping its previous value", .stepper.get())]
+    StepperRevision {
+        /// The Stepper whose native adjustment was refused.
+        stepper: tansy_core::NodeId,
+    },
     /// A shortcut from the validated closed grammar failed to load; the last bar remains.
     #[error("validated native menu shortcut failed to load; keeping the last menu bar")]
     MenuShortcut,

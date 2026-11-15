@@ -49,6 +49,7 @@ mod selection;
 mod sheet;
 mod slider;
 mod split;
+pub(crate) mod stepper;
 mod text;
 mod tooltip;
 
@@ -432,6 +433,9 @@ pub(crate) struct Renderer {
     multiline_inputs: std::collections::HashSet<NodeId>,
     /// The slider a primary press is dragging, while that press is held.
     slider_drag: Option<slider::Drag>,
+    stepper_hold: Option<stepper::Hold>,
+    stepper_generation: stepper::Generation,
+    stepper_diagnostics: Vec<crate::RenderDiagnostic>,
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
     // merely because visibility changes. Source replacement and destruction release them.
     ready_images: HashMap<NodeId, image::ReadyImage>,
@@ -521,6 +525,9 @@ impl Renderer {
             input_drag: None,
             multiline_inputs: std::collections::HashSet::new(),
             slider_drag: None,
+            stepper_hold: None,
+            stepper_generation: stepper::Generation::default(),
+            stepper_diagnostics: Vec::new(),
             ready_images: HashMap::new(),
             estimated_lists: NodeSet::default(),
             resized_images: HashSet::new(),
@@ -1099,10 +1106,21 @@ impl Renderer {
         if state.scroll.is_some() {
             self.scrollers.insert(slot);
         }
-        state.interest = nodes::Interest::new(
-            props,
-            matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
-        );
+        state.interest =
+            if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_))) && !props.focusable {
+                // Hit eligibility is independent of Tab eligibility. The slider flag also
+                // dispatches slider paint, so use the common hover interest for this leaf.
+                let hit_props = Props {
+                    focusable: true,
+                    ..props.clone()
+                };
+                nodes::Interest::new(&hit_props, false)
+            } else {
+                nodes::Interest::new(
+                    props,
+                    matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
+                )
+            };
         let hidden = concealed(node);
         let hidden_changed = state.hidden != hidden;
         state.hidden = hidden;
@@ -1845,7 +1863,7 @@ impl Renderer {
     /// renderer without them does no work here.
     pub(crate) fn take_diagnostics(&mut self) -> Vec<crate::RenderDiagnostic> {
         if self.estimated_lists.is_empty() {
-            return Vec::new();
+            return std::mem::take(&mut self.stepper_diagnostics);
         }
         let mut diagnostics: Vec<_> = self
             .list_indices
@@ -1860,8 +1878,11 @@ impl Renderer {
         // Stable, so each list keeps its queue order; map iteration order is arbitrary.
         diagnostics.sort_by_key(|diagnostic| match diagnostic {
             crate::RenderDiagnostic::InvalidExtent { list, .. } => Some(*list),
-            crate::RenderDiagnostic::MenuBudget | crate::RenderDiagnostic::MenuShortcut => None,
+            crate::RenderDiagnostic::MenuBudget
+            | crate::RenderDiagnostic::MenuShortcut
+            | crate::RenderDiagnostic::StepperRevision { .. } => None,
         });
+        diagnostics.append(&mut self.stepper_diagnostics);
         diagnostics
     }
 

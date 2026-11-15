@@ -151,11 +151,11 @@ impl Chain {
 pub(super) struct Interaction {
     pub(super) selection_styles: super::nodes::SelectionStyles,
     /// Latest pointer position in window coordinates; `None` while outside the window.
-    pointer: Option<Point<Pixels>>,
+    pub(super) pointer: Option<Point<Pixels>>,
     /// The node hover last resolved to. Compared before any chain work, so a move that
     /// stays on the same node costs only the hit query.
     target: Option<NodeId>,
-    hovered: Chain,
+    pub(super) hovered: Chain,
     /// The node a held press will deliver to, and its ancestors; empty when no press.
     pressed: Chain,
     /// A commit moved or destroyed a hovered node, so its chain may no longer be the
@@ -237,7 +237,9 @@ impl Renderer {
         let effect = self.hover(tree, None);
         self.hide_tooltip(false);
         let disclosure = self.hover_disclosure(None, false);
-        effect.repaint || shown || disclosure
+        let stepper = self.stepper_hold.is_some();
+        self.revalidate_stepper(tree);
+        effect.repaint || shown || disclosure || stepper
     }
 
     /// Primary-button press-down at `position` in window coordinates: marks the press
@@ -275,13 +277,14 @@ impl Renderer {
         self.focus.pointer_press = None;
         self.input_drag = None;
         self.end_text_drag();
+        let stepper = self.stop_stepper(tree);
         self.end_slider_drag(tree);
         let divider = self.end_split_drag(true);
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
         Release {
             target,
-            repaint: effect.repaint || divider,
+            repaint: effect.repaint || divider || stepper,
         }
     }
 
@@ -301,13 +304,14 @@ impl Renderer {
         self.focus.space = None;
         self.input_drag = None;
         self.end_text_drag();
+        let stepper = self.stop_stepper(tree);
         self.end_slider_drag(tree);
         let divider = self.end_split_drag(true);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.set_pressed(tree, None, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
-        effect.repaint || divider
+        effect.repaint || divider || stepper
     }
 
     /// The cursor the latest state resolves to: the arrow over a disclosure slot.
@@ -618,6 +622,7 @@ impl Renderer {
         self.commit_selection_styles(tree, changes);
         self.commit_text_selection(tree, changes);
         self.commit_slider_drag(tree);
+        self.revalidate_stepper(tree);
         self.commit_split_drag(tree);
         let tooltip_changed = changes
             .live

@@ -215,9 +215,19 @@ impl StepperProps {
         }
     }
 
-    /// Applies one native adjustment to the live state.
-    // Exact identity decides whether a further adjustment would make progress.
+    /// Whether one native adjustment in `direction` would change the live value now:
+    /// false at a non-wrapping endpoint, for equal bounds and when `step` no longer
+    /// moves the f64 value. Renderers use it to stop a held arrow's repeat after a
+    /// controlled replacement, with the same rule as [`StepperAdjust::repeatable`].
+    // Exact identity decides whether an adjustment would make progress.
     #[allow(clippy::float_cmp)]
+    #[must_use]
+    pub fn repeatable(&self, direction: StepperDirection) -> bool {
+        let value = self.state.value;
+        positive_zero(self.adjusted(value, direction)) != value
+    }
+
+    /// Applies one native adjustment to the live state.
     pub(crate) fn adjust(
         &mut self,
         id: NodeId,
@@ -230,11 +240,9 @@ impl StepperProps {
             .state
             .set(self.adjusted(self.state.value, direction))
             .map_err(|_| StepperAdjustError::Revision { id })?;
-        let value = self.state.value;
-        let repeatable = positive_zero(self.adjusted(value, direction)) != value;
         Ok(StepperAdjust {
             changed,
-            repeatable,
+            repeatable: self.repeatable(direction),
         })
     }
 

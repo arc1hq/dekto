@@ -56,6 +56,10 @@ pub(crate) struct Surface {
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
     menu_timer: Option<gpui::Task<()>>,
     pub(crate) launch_title: String,
+    stepper_timer: Option<gpui::Task<()>>,
+    stepper_timer_deadline: Option<(crate::retained::stepper::Generation, std::time::Instant)>,
+    #[cfg(test)]
+    pub(crate) stepper_timer_starts: usize,
     modal_timer: Option<gpui::Task<()>>,
     tooltip_timer: Option<gpui::Task<()>>,
     tooltip_timer_deadline: Option<std::time::Instant>,
@@ -146,6 +150,19 @@ impl Surface {
             root,
             event: event.clone(),
         });
+        let stepper_owner = cx.weak_entity();
+        let stepper_window = window.window_handle().window_id();
+        cx.on_window_closed(move |cx, closed| {
+            if closed == stepper_window {
+                let _ = stepper_owner.update(cx, |surface, _| surface.stop_stepper_timer());
+            }
+        })
+        .detach();
+        cx.on_app_quit(|surface, _| {
+            surface.stop_stepper_timer();
+            async {}
+        })
+        .detach();
         let mut surface = Self {
             #[cfg(test)]
             linking_adapter: None,
@@ -188,6 +205,10 @@ impl Surface {
             },
             menu_timer: None,
             launch_title: String::new(),
+            stepper_timer: None,
+            stepper_timer_deadline: None,
+            #[cfg(test)]
+            stepper_timer_starts: 0,
             modal_timer: None,
             tooltip_timer: None,
             tooltip_timer_deadline: None,
@@ -369,8 +390,12 @@ impl Surface {
 
     pub(crate) fn apply(&mut self, batch: Batch, cx: &mut Context<Self>) -> Result<(), ApplyError> {
         if !self.failed {
+            let stepper_config_patch = self.renderer.stepper_config_patch(&batch);
             match self.tree.apply(batch) {
                 Ok(changes) => {
+                    if stepper_config_patch {
+                        self.renderer.stop_stepper(&self.tree);
+                    }
                     self.apply_declarations(&changes, cx);
                     for id in &changes.destroyed {
                         self.images.retire(*id);
@@ -444,6 +469,7 @@ impl Surface {
                     self.refresh_sheet_motion(&changes, cx);
                     self.renderer.prepare_modal_commit(cx);
                     self.renderer.apply(&self.tree, &changes);
+                    self.arm_stepper_timer(cx);
                     self.arm_modal_timer(cx);
                     self.arm_tooltip_timer(cx);
                     self.image_events(events, cx);
@@ -458,6 +484,7 @@ impl Surface {
                     // The tree rolled back and the renderer never saw the batch, so
                     // frames keep drawing the last accepted tree.
                     self.failed = true;
+                    self.stop_stepper_timer();
                     self.environment = None;
                     self.images.stop();
                     return Err(error);
@@ -567,6 +594,63 @@ impl Surface {
         self.menu_budget.last = Some(now);
     }
 
+    fn stop_stepper_timer(&mut self) {
+        self.renderer.stop_stepper(&self.tree);
+        self.stepper_timer = None;
+        self.stepper_timer_deadline = None;
+    }
+
+    /// Owns one cancellable repeat wake for the one native held Stepper.
+    pub(crate) fn arm_stepper_timer(&mut self, cx: &mut Context<Self>) {
+        if self.failed || self.alert_open.get() {
+            self.renderer.stop_stepper(&self.tree);
+        }
+        if self.renderer.revalidate_stepper(&self.tree) {
+            cx.notify();
+        }
+        let deadline = self.renderer.stepper_deadline();
+        if deadline == self.stepper_timer_deadline {
+            return;
+        }
+        self.stepper_timer = None;
+        self.stepper_timer_deadline = deadline;
+        if let Some(expected) = deadline {
+            #[cfg(test)]
+            {
+                self.stepper_timer_starts += 1;
+            }
+            let timer = cx.background_executor().timer(
+                expected
+                    .1
+                    .saturating_duration_since(cx.background_executor().now()),
+            );
+            self.stepper_timer = Some(cx.spawn(async move |surface, cx| {
+                timer.await;
+                let _ = surface.update(cx, |surface, cx| {
+                    if surface.stepper_timer_deadline != Some(expected)
+                        || surface.renderer.stepper_deadline() != Some(expected)
+                    {
+                        return;
+                    }
+                    surface.stepper_timer = None;
+                    surface.stepper_timer_deadline = None;
+                    if surface.failed || surface.alert_open.get() {
+                        surface.renderer.stop_stepper(&surface.tree);
+                    }
+                    let changed = surface
+                        .renderer
+                        .expire_stepper(cx.background_executor().now(), &mut surface.tree);
+                    surface.arm_stepper_timer(cx);
+                    surface.deliver_deferred(cx);
+                    surface.deliver_frame_output(cx);
+                    if changed {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+    }
+
     /// Keeps one cancellable timer for all closing layers, including occluded windows.
     pub(crate) fn arm_modal_timer(&mut self, cx: &mut Context<Self>) {
         self.renderer.expire_modals(cx);
@@ -634,6 +718,7 @@ impl Surface {
     pub(crate) fn cancel_press(&mut self, cx: &mut Context<Self>) {
         let mut repaint = self.renderer.end_file_drag(&self.tree);
         repaint |= self.renderer.cancel_press(&self.tree);
+        self.arm_stepper_timer(cx);
         if repaint {
             cx.notify();
         }
@@ -1505,6 +1590,12 @@ fn dispatch_key(
                 .renderer
                 .slider_key(&mut surface.tree, &keystroke.key, modifiers);
         }
+        if down && !menu_consumed {
+            surface
+                .renderer
+                .stepper_key(&mut surface.tree, &keystroke.key, modifiers);
+        }
+        surface.arm_stepper_timer(cx);
         // Without a focused input, Copy and Select All act on the text selection; a
         // focused Pressable still received its key events above.
         let consumed = menu_consumed
