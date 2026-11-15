@@ -1112,3 +1112,7 @@ test("outline declarations reject explicit undefined", () => {
     ).toBe(false);
   }
 });
+
+test("sheet open rejects explicit undefined", () => {
+  expect(layer.safeParse({ sheet: { open: undefined } }).success).toBe(false);
+});

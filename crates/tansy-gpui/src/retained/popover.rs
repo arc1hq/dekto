@@ -119,7 +119,7 @@ impl Renderer {
                                 .popovers
                                 .get(&child.id())
                                 .is_some_and(|state| state.valid),
-                            None => false,
+                            None | Some(tansy_core::Layer::Sheet(_)) => false,
                         }
                 })
             })

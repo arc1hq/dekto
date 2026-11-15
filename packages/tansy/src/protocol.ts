@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 36 as const;
+export const PROTOCOL_VERSION = 37 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -121,10 +121,12 @@ export type ListConfig = {
 export type LayerAnimation = "none" | "fade" | "slide";
 /**
  * View-only overlay declaration: exactly one variant key. A layer View must be a
- * direct child of a root. `animation` defaults to "none", `open` to true.
+ * direct child of a root. Modal `animation` defaults to "none"; modal/sheet `open`
+ * defaults to true. Sheet motion is native and has no wire animation choice.
  */
 export type Layer =
   | { modal: { animation?: LayerAnimation; open?: boolean } }
+  | { sheet: { open?: boolean } }
   | { popover: PopoverLayer };
 /** Range-checked identity or two finite bounded window coordinates. */
 export type PopoverAnchor = { node: NodeId } | { point: [number, number] };

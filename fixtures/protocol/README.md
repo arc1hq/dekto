@@ -141,3 +141,9 @@ reset and remove one, and remove the flag after resetting the last row. TypeScri
 checks that every batch is wire-valid: final parents are tree state, so Rust is the only
 authority for these errors. Change flags, rollback and visit counts are covered by
 `crates/tansy-core/tests/outline.rs` and `crates/tansy-core/src/tree.rs`.
+
+`sheet.json` covers v37 sheet declarations: default-open and closed panels, equal
+patches and modal/sheet variant changes, strict create/patch decoding, View-only
+fields, direct-root attachment, and rollback of an earlier valid sheet edit when a
+later op fails with `kind` or `child_kind`. Change flags are asserted in the core
+layer tests; emitter equality is asserted in the TypeScript mutation tests.

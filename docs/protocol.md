@@ -1,4 +1,4 @@
-# Tansy protocol version 36
+# Tansy protocol version 37
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":36}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":37}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -740,7 +740,7 @@ show as placeholders while JS is busy.
 window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 `{"set":LAYER}`, like `list`, and stored out of line.
 
-- The outer object has exactly one key naming the variant. `modal` and `popover` (v24) are the supported variants; later variants add keys without reshaping.
+- The outer object has exactly one key naming the variant. `modal`, `popover` (v24) and `sheet` (v37) are the supported variants; later variants add keys without reshaping.
 - `modal` is an exact object. `animation` is `"none"`, `"fade"` or `"slide"`, default
   `"none"`. `open` is a boolean, default `true`; `false` means the modal is closing or
   closed.
@@ -788,19 +788,69 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
   `none` and reduce motion snap: `show` at first draw, `dismiss` right after apply.
   Mounting closed posts neither event.
 - A non-repeat Escape key-down with no control, alt, platform or function modifier
-  posts `request_close` to the topmost modal, after the focused node's key-down event.
-  Shift is allowed; repeats and key-up post nothing. This also works with no focus.
+  posts `request_close` to the topmost blocking layer, after the focused node's key-down
+  event. A non-repeat `.` key-down with the platform modifier alone also cancels
+  (v37). Shift is allowed for either key; repeats and key-up post nothing. This
+  also works with no focus. While a blocking layer is up, platform-period takes
+  precedence over a JS menu shortcut; it remains available to menus otherwise.
 - A modal layer has the implicit accessibility role Dialog and the modal flag;
   declared roles still win, including `dialog` and `alertdialog` (on macOS the pinned
   AccessKit adapter publishes both as AXWindow/AXDialog, so assistive tech cannot tell
   them apart there; checked on screen at c56e36d). Its declared label
   is its name, and its bounds are the layer's window-filling box. While a topmost
-  blocking layer exists (an open modal or a valid popover, see Popover layers under
+  blocking layer exists (an open modal, open sheet or a valid popover, see Popover layers under
   Accessibility), the accessibility root publishes only that layer and shown layers
   after it in paint order. Nothing below it is published. Closing (`open: false`)
   removes the layer immediately; scope changes invalidate the accessibility cache.
   AccessKit focus remains the Tansy focus target (the macOS adapter caveat in
   `docs/gpui.md` §13 still applies).
+
+### Sheet wire declaration (v37)
+
+```json
+"layer": {"sheet": {"open": true}}
+```
+
+`sheet` is an exact object with only optional boolean `open`, default true; false
+means closing or closed. Null, arrays, unknown fields (including `animation`),
+non-boolean `open` (including null), and multiple variant keys fail decode in both
+languages. The View-only and direct-root-child rules, `kind`/`child_kind` errors,
+and atomic rollback above apply unchanged. A real change, including `open` alone
+or switching between modal, sheet and popover, sets `NodeChange::layer`; an equal
+value does not. No new op, event, error code, budget or change-set flag is added.
+
+Native semantics (implemented in the later sheet stages): the layer View is the
+content-sized, absolutely positioned panel. Its size, min/max sizes, padding,
+direction, alignment, gap and decorations apply; its margin, insets and flex-item
+fields are stored without effect. Native caps its maximum size to the window
+minus fixed margins and clips overflow. The panel is centred in the window on
+both axes from its laid-out size, rounded to device pixels, and recentred in the
+same frame on resize. There is no fixed top-edge placement.
+
+Sheets use the modal lifecycle and native executor clock: entry is a fade and
+slight scale around the final centre over approximately 250 ms, rather than a
+slide; closing fades/scales out over 200 ms. Reduce motion snaps both. There is
+no animation choice on the wire and no per-frame JS. Enter starts on first draw,
+`show` follows completed entry in a drawn frame, `open: false` arms the exit
+deadline, and `dismiss` posts once at the deadline even without drawn frames.
+Reopening cancels dismissal; destroying/detaching cancels the deadline; mounting
+closed posts neither event. Accessibility bounds use the unanimated panel.
+
+A native full-window grey wash (approximately #aaaaaa at alpha 0.6) sits under
+the panel; the panel's style supplies its background, padding and radius (the
+measured reference is approximately 26 pt). No exterior shadow is required.
+The topmost blocking layer is the last shown open modal, open sheet or valid
+popover in paint order. Sheets inherit modal pointer and wheel occlusion,
+consumption of the first press before a scope has a painted hit frame, focus
+scope/initial focus/return chain, accessibility scoping and exit-deadline painting.
+A press outside the panel is consumed without `request_close`. Window deactivation
+keeps sheets open. Anchors inside closed sheets are invalid. Escape and
+platform-period use the cancel-key rules above for every blocking layer.
+
+Sheets stack by root child order, without native queueing. A sheet has implicit
+Dialog role and modal flag; declared roles, including `alertdialog`, win. Its
+accessibility bounds are the placed panel. The pinned AccessKit adapter exposes
+a dialog, not the native AXSheet role. Default-button Return routing is deferred.
 
 ### Popover wire declaration (v24)
 
@@ -838,18 +888,18 @@ strings (including `initial_focus`), non-boolean match_width, and unknown keys a
 View-only, direct-root-child rules and atomic rollback apply to popovers too.
 An equal declaration leaves `NodeChange::layer` clear; any real change sets it.
 No new op, error code or Startup shape is introduced. Popovers have no animation;
-`show` and `dismiss` remain modal-only. Native places the content-sized box against
+`show` and `dismiss` belong to modals and sheets only. Native places the content-sized box against
 its anchor, flipping and snapping inside the window. Missing, detached, foreign-root,
-root, hidden, self/subtree anchors and anchors inside a closed (`open: false`) modal
+root, hidden, self/subtree anchors and anchors inside a closed (`open: false`) modal or sheet
 are invalid. Anchors inside the same or a later popover layer are invalid too;
 anchors inside an earlier invalid popover are invalid. A later popover may anchor
 inside an earlier valid one. Native checks at most 256 ancestor steps per popover per relevant
 batch. Invalid anchors paint and block nothing and request close once per new/valid-to-invalid transition.
 
-The topmost blocking layer is the last shown open modal or valid popover in layer
+The topmost blocking layer is the last shown open modal, open sheet or valid popover in layer
 paint order. Only that popover blocks pointer and wheel input across the window,
 including when its valid anchor has never painted and no box can yet be placed.
-Before a newly committed topmost blocking layer (popover or modal) has a painted
+Before a newly committed topmost blocking layer (popover, modal or sheet) has a painted
 hit frame representing that scope, pointer-down and its matching release are
 consumed without Press, pressed state, focus change or `request_close`: inside/outside
 is not yet known. Release also revalidates the current blocking scope, so a press
@@ -860,7 +910,7 @@ nothing below, including the trigger. Pressing padding does nothing. Outside hov
 clears background hover and uses the arrow cursor; outside wheel reaches no
 underlying ScrollView or List. Escape follows the modal modifier/repeat rule above
 but targets only the topmost blocking layer. Window deactivation posts one
-`request_close` only if that layer is a popover; modals remain open. JS owns closing:
+`request_close` only if that layer is a popover; modals and sheets remain open. JS owns closing:
 a popover remains blocking until removed or made invalid/hidden, and each later
 outside press or Escape may request close again.
 
@@ -1038,7 +1088,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":36,"ops":[]}`. Both fields are required.
+A Batch is `{"version":37,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1066,7 +1116,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 36,
+  "version": 37,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1666,7 +1716,7 @@ Ordered events are bounded by the runtime's queue capacity (1,024 by default); a
 
 Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules above require preceding latest text snapshots to arrive before submit.
 
-`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost open modal to close (non-repeat Escape). `show` reports that a modal finished appearing. `dismiss` reports that a modal whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` follows the Escape rule under Layers.
+`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost blocking layer to close (the cancel keys under Layers). `show` reports that a modal or sheet finished appearing. `dismiss` reports that a modal or sheet whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under Layers; `request_close` follows the cancel-key rule under Layers.
 
 `context_menu` (v24) is an ordered, discrete event whose node is a View or Text (inline spans included) with `context_menu: true`. Its payload is exactly `x` and `y`, the request point in window logical points: finite numbers of magnitude at most 2^24 (16,777,216), integral or fractional. Decoders in both languages reject a missing, `null`, non-numeric, non-finite or out-of-range coordinate, any extra field (including a `point` array in place of `x` and `y`) and a contradictory or missing priority. Native posts it on secondary-button press-down and on Control + primary press-down (the macOS secondary click). The target is the topmost hit region under the pointer with `context_menu`, walking down through regions without it (a pressable or hover-only node included) and stopping at an occluder, such as an open modal or a sticky header; within a paragraph the innermost interested span under the pointer comes before the paragraph itself. A node a commit has destroyed or stripped of `context_menu` since the last frame is passed over. The point is the pointer's window position. Such a press-down marks no press, so its release delivers nothing; it changes no pressed state, focus, caret or selection (a TextInput has no `context_menu` and passes the request to an interested ancestor), and commits no composition. With no interested target nothing is posted. While a popover is the topmost blocking layer its rules run first: a press-down outside its box posts `request_close` only and padding consumes it, while an interested node inside the layer, as inside a modal, gets `context_menu`. The AccessKit ShowContextMenu action is advertised and listened for only on nodes with `context_menu`, revalidated like every action (see Accessibility, Actions), and posts `context_menu` at the bottom-left corner of the box the latest frame painted the node with; a stale target, or one that frame did not paint, is a no-op.
 
@@ -1705,7 +1755,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":36}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":37}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -1903,7 +1953,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 36,
+  "version": 37,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -2509,3 +2559,12 @@ through `onSelectionChange` when native acknowledges them.
 There is no type-select: native has no list type-select yet, and searching in JS
 would wait on JS and see only mounted rows. There are no lazy children, no
 reorder, no sticky rows and no estimated row heights in this version.
+
+## Version 37: sheet wire
+
+Host interface remains 3. Version 37 adds the View-only `layer.sheet` declaration
+with optional boolean `open` (default true). It uses the existing layer attachment
+checks, atomic rollback and `NodeChange::layer` flag. The exact wire and native
+semantics are specified under Layers; native behaviour and the public JS `Sheet`
+component follow in later stages. The existing payload-free `request_close`,
+`show` and `dismiss` events also apply to sheets.

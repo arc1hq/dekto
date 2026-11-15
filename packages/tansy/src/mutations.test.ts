@@ -456,3 +456,53 @@ test("live identities use string buckets and retire descendants without reusing 
   expect(emitter.live.get(65538)).toBe(replacement);
   expect(emitter.live.get(65536)).toBeUndefined();
 });
+
+test("equal sheet declarations emit nothing; open and variant changes patch", () => {
+  const { emitter, root, batches } = harness();
+  const panel = makeElement("View", { layer: { sheet: {} } });
+  emitter.place(root, panel);
+  emitter.flush();
+  for (const layer of [{ sheet: {} }, { sheet: { open: true } }]) {
+    emitter.update(panel, "View", panel.props, { layer });
+    emitter.flush();
+    expect(batches).toHaveLength(1);
+  }
+  emitter.update(panel, "View", panel.props, {
+    layer: { sheet: { open: false } },
+  });
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { layer: { set: { sheet: { open: false } } } },
+    },
+  ]);
+  emitter.update(panel, "View", panel.props, {
+    layer: { sheet: { open: false } },
+  });
+  emitter.flush();
+  expect(batches).toHaveLength(2);
+  emitter.update(panel, "View", panel.props, {
+    layer: { modal: { open: false } },
+  });
+  emitter.flush();
+  emitter.update(panel, "View", panel.props, {
+    layer: { sheet: { open: false } },
+  });
+  emitter.flush();
+  expect(batches[2]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { layer: { set: { modal: { open: false } } } },
+    },
+  ]);
+  expect(batches[3]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { layer: { set: { sheet: { open: false } } } },
+    },
+  ]);
+});

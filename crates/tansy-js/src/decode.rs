@@ -294,6 +294,7 @@ pub(crate) struct Keys {
     navigation: Persistent<Atom<'static>>,
     initial_focus: Persistent<Atom<'static>>,
     node: Persistent<Atom<'static>>,
+    sheet: Persistent<Atom<'static>>,
     modal: Persistent<Atom<'static>>,
     animation: Persistent<Atom<'static>>,
     open: Persistent<Atom<'static>>,
@@ -507,6 +508,7 @@ impl Keys {
             navigation: key("navigation")?,
             initial_focus: key("initial_focus")?,
             node: key("node")?,
+            sheet: key("sheet")?,
             modal: key("modal")?,
             animation: key("animation")?,
             open: key("open")?,
@@ -2320,7 +2322,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
 
     /// Exact variant shapes keep live and serde decoding in agreement.
     fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
-        let (object, present) = self.scan(value, &[&self.keys.modal, &self.keys.popover])?;
+        let (object, present) = self.scan(
+            value,
+            &[&self.keys.modal, &self.keys.popover, &self.keys.sheet],
+        )?;
         match present {
             1 => self
                 .modal_layer(self.get(&object, &self.keys.modal)?)
@@ -2330,6 +2335,10 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 .popover_layer(self.get(&object, &self.keys.popover)?)
                 .map(Layer::Popover)
                 .field("popover"),
+            4 => self
+                .sheet_layer(self.get(&object, &self.keys.sheet)?)
+                .map(Layer::Sheet)
+                .field("sheet"),
             _ => Err(fail(Reason::VariantCount)),
         }
     }
@@ -2413,6 +2422,15 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("initial_focus")?,
             )
             .field("initial_focus")?;
+        }
+        Ok(result)
+    }
+
+    fn sheet_layer(&self, value: Value<'_>) -> Result<tansy_core::SheetLayer, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.open])?;
+        let mut result = tansy_core::SheetLayer::default();
+        if present != 0 {
+            result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
         }
         Ok(result)
     }

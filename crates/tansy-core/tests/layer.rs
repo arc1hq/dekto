@@ -523,3 +523,90 @@ fn popover_keeps_inline_storage_sizes_unchanged() {
         size_of::<Op>()
     );
 }
+
+#[test]
+fn sheet_defaults_and_variant_changes_are_retained_exactly() {
+    use tansy_core::SheetLayer;
+
+    let declaration = json!({"sheet":  {}});
+    let decoded: Layer = serde_json::from_value(declaration).unwrap();
+    assert_eq!(decoded, Layer::Sheet(SheetLayer::default()));
+    assert_eq!(json!(decoded), json!({"sheet":  {"open":  true}}));
+    let mut tree = Tree::new();
+    tree.add_root(id(0)).unwrap();
+    apply(
+        &mut tree,
+        json!([
+            {"op": "create", "id": 65536, "kind": {"view": {"layer": {"modal": {}}}}},
+            {"op": "append", "parent": 0, "child": 65536}
+        ]),
+    )
+    .unwrap();
+    for (declaration, changed, open) in [
+        (json!({"sheet":  {}}), true, true),
+        (json!({"sheet":  {"open":  true}}), false, true),
+        (json!({"sheet":  {"open":  false}}), true, false),
+        (json!({"sheet":  {"open":  false}}), false, false),
+    ] {
+        let changes = apply(
+            &mut tree,
+            json!([
+                {"op": "patch", "id": 65536, "props": {"layer": {"set": declaration}}}
+            ]),
+        )
+        .unwrap();
+        assert_eq!(changes.live.is_empty(), !changed);
+        assert_eq!(changes.live.iter().any(|change| change.layer()), changed);
+        assert_eq!(
+            layer_of(&tree, 65536),
+            Some(Layer::Sheet(SheetLayer { open }))
+        );
+    }
+    rejects(
+        &mut tree,
+        json!([
+            {"op": "patch", "id": 65536, "props": {"layer": {"set": {"sheet": {}}}}},
+            {"op": "patch", "id": 0, "props": {"layer": {"set": {"sheet": {}}}}}
+        ]),
+        1,
+        Reason::Kind { id: id(0) },
+    );
+}
+
+#[test]
+fn rust_built_sheet_on_non_views_fails_kind_and_rolls_back() {
+    for mut kind in layered_non_views() {
+        let props = match &mut kind {
+            Kind::Text(props) => props,
+            Kind::TextInput(input) => &mut input.props,
+            Kind::Image(image) => &mut image.props,
+            Kind::ActivityIndicator(indicator) => &mut indicator.props,
+            Kind::Slider(slider) => &mut slider.props,
+            Kind::View(_) | Kind::Raw(_) => unreachable!("only non-View kinds with props"),
+        };
+        props.layer = Some(Box::new(Layer::Sheet(tansy_core::SheetLayer::default())));
+        let mut tree = Tree::new();
+        tree.add_root(id(0)).unwrap();
+        let before = tree.clone();
+        assert_eq!(
+            tree.apply(Batch {
+                version: PROTOCOL_VERSION,
+                ops: vec![
+                    Op::Create {
+                        id: id(65536),
+                        kind: Kind::View(Props::default()),
+                    },
+                    Op::Create {
+                        id: id(65537),
+                        kind,
+                    },
+                ],
+            }),
+            Err(ApplyError::Op {
+                op: 1,
+                reason: Reason::Kind { id: id(65537) },
+            })
+        );
+        assert_eq!(tree, before);
+    }
+}

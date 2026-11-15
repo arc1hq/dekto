@@ -2270,6 +2270,22 @@ impl Default for ModalLayer {
     }
 }
 
+/// A content-sized sheet declaration; native owns placement and motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct SheetLayer {
+    /// Whether the sheet is open; false means closing or closed. Defaults to true.
+    #[cfg_attr(feature = "serde", serde(default = "modal_open"))]
+    pub open: bool,
+}
+
+impl Default for SheetLayer {
+    fn default() -> Self {
+        Self { open: true }
+    }
+}
+
 /// Bounded node identity or window-space point; decoding never resolves a node.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -2384,13 +2400,15 @@ impl PopoverInitialFocus {
 }
 
 /// View-only overlay declaration. On the wire it is an object with exactly one key
-/// naming the variant; modal and popover shapes remain independent.
+/// naming the variant; modal, sheet and popover shapes remain independent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(from = "LayerWire", into = "LayerWire"))]
 pub enum Layer {
     /// Modal dialog layer.
     Modal(ModalLayer),
+    /// Content-sized, window-centred dialog layer.
+    Sheet(SheetLayer),
     /// Content-sized anchored overlay; anchor existence is resolved by native rendering.
     Popover(PopoverLayer),
 }
@@ -2403,6 +2421,7 @@ pub enum Layer {
 #[serde(rename_all = "snake_case")]
 enum LayerWire {
     Modal(MapOnly<ModalLayerWire>),
+    Sheet(MapOnly<SheetLayer>),
     Popover(MapOnly<PopoverLayer>),
 }
 
@@ -2425,6 +2444,7 @@ const fn modal_open() -> bool {
 impl From<LayerWire> for Layer {
     fn from(wire: LayerWire) -> Self {
         match wire {
+            LayerWire::Sheet(MapOnly(sheet)) => Self::Sheet(sheet),
             LayerWire::Popover(MapOnly(popover)) => Self::Popover(popover),
             LayerWire::Modal(MapOnly(modal)) => Self::Modal(ModalLayer {
                 animation: modal.animation,
@@ -2438,6 +2458,7 @@ impl From<LayerWire> for Layer {
 impl From<Layer> for LayerWire {
     fn from(layer: Layer) -> Self {
         match layer {
+            Layer::Sheet(sheet) => Self::Sheet(MapOnly(sheet)),
             Layer::Popover(popover) => Self::Popover(MapOnly(popover)),
             Layer::Modal(modal) => Self::Modal(MapOnly(ModalLayerWire {
                 animation: modal.animation,

@@ -618,6 +618,12 @@ export type LayerTypeChecks = [
   Assert<
     [Exact<z.infer<typeof Schema.layer>>] extends [Wire.Layer] ? true : false
   >,
+  Assert<{ sheet: Record<never, never> } extends Wire.Layer ? true : false>,
+  Assert<{ sheet: { open: false } } extends Wire.Layer ? true : false>,
+  Reject<{ sheet: null } extends Wire.Layer ? true : false>,
+  Reject<{ sheet: { open: null } } extends Wire.Layer ? true : false>,
+  Reject<{ sheet: { open: string } } extends Wire.Layer ? true : false>,
+  Reject<{ sheet: { open: undefined } } extends Wire.Layer ? true : false>,
   Assert<{ modal: Record<never, never> } extends Wire.Layer ? true : false>,
   Assert<
     { popover: { anchor: { node: number } } } extends Wire.Layer ? true : false

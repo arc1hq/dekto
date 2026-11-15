@@ -1631,7 +1631,7 @@ impl Renderer {
                         popover.map_or(0.0, |state| state.width) * scale,
                     );
                 }
-                None => {}
+                None | Some(tansy_core::Layer::Sheet(_)) => {}
             }
             let layout_node = state.layout;
             let intrinsic = state.image_ref().map(|image| image.intrinsic(scale));

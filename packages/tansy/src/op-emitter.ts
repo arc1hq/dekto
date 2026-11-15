@@ -1288,6 +1288,11 @@ function equalLayer(
       left.modal.animation === right.modal.animation &&
       left.modal.open === right.modal.open
     );
+  if ("sheet" in left)
+    return (
+      "sheet" in right &&
+      (left.sheet.open ?? true) === (right.sheet.open ?? true)
+    );
   if (!("popover" in right)) return false;
   const previous = left.popover;
   const next = right.popover;

@@ -1,0 +1,942 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": []
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": []
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {
+                    "extra": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "extra": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {
+                    "open": null
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "open": null
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {
+                    "open": "yes"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "open": "yes"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {
+                    "animation": "fade"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "animation": "fade"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {},
+                  "modal": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {},
+                  "modal": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {},
+                  "popover": {
+                    "anchor": {
+                      "node": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {},
+                  "popover": {
+                    "anchor": {
+                      "node": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65537
+          },
+          {
+            "op": "append",
+            "parent": 65537,
+            "child": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "layer": {
+                "sheet": {
+                  "open": true
+                }
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "open": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "layer": {
+                "sheet": {
+                  "open": true
+                }
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "open": false
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "layer": {
+                "sheet": {
+                  "open": false
+                }
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "modal": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "layer": {
+                "modal": {
+                  "animation": "none",
+                  "open": true
+                }
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "layer": {
+                "sheet": {
+                  "open": true
+                }
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "open": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65538,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "child_kind",
+          "parent": 65537,
+          "child": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {
+                    "open": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 0,
+            "props": {
+              "layer": {
+                "set": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 0
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "view": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65537,
+            "child": 65539
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "child_kind",
+          "parent": 65537,
+          "child": 65539
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "text": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "text_input": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "image": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "slider": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "activity_indicator": {
+                "layer": {
+                  "sheet": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    }
+  ]
+}

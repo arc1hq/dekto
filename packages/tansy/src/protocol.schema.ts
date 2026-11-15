@@ -169,6 +169,11 @@ export const layerAnimation = z.enum(["none", "fade", "slide"]);
 /** Exactly one variant key; null, `{}`, unknown and extra keys all fail. */
 export const layer = z.union([
   z.strictObject({
+    sheet: z
+      .strictObject({ open: z.boolean().optional() })
+      .refine((value) => !("open" in value) || value.open !== undefined),
+  }),
+  z.strictObject({
     modal: z
       .strictObject({ animation: layerAnimation, open: z.boolean() })
       .partial()

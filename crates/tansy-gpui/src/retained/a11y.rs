@@ -930,7 +930,7 @@ fn semantic_role(
     let layer = properties
         .and_then(|props| props.layer.as_deref())
         .map(|layer| match layer {
-            tansy_core::Layer::Modal(_) => Role::Dialog,
+            tansy_core::Layer::Modal(_) | tansy_core::Layer::Sheet(_) => Role::Dialog,
             tansy_core::Layer::Popover(popover) => match popover.navigation {
                 tansy_core::PopoverNavigation::Menu => Role::Menu,
                 tansy_core::PopoverNavigation::Tab => Role::Dialog,
