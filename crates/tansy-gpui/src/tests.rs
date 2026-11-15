@@ -167,6 +167,8 @@ mod split_drag;
 
 mod table_layout;
 
+mod table_paint;
+
 mod windowed_hostile;
 
 mod windowed_accessibility;

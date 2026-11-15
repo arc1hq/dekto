@@ -21,6 +21,7 @@
 //! then converts those cells, and only rows whose cell boxes really changed recompute.
 //! Rows realized later convert with the current boxes on their first frame.
 use super::{Renderer, layout, live, nodes::Slot, props};
+use crate::selection_colors::StripeColors;
 use std::collections::{HashMap, HashSet};
 use tansy_core::{NodeId, NodeRef, Tree};
 
@@ -99,6 +100,8 @@ pub(super) struct Tables {
     /// A cell was styled after this frame's mirror for a table not yet mirrored.
     unresolved: bool,
     counters: TableCounters,
+    /// Alternating row backgrounds of the bodies of `alternating` tables (TB-4).
+    stripes: Stripes,
     a11y_titles: std::cell::Cell<u64>,
     a11y_rows: std::cell::Cell<u64>,
 }
@@ -513,5 +516,233 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn table_accessibility_counts(&self) -> (u64, u64) {
         (self.tables.a11y_titles.get(), self.tables.a11y_rows.get())
+    }
+}
+
+// Stripes (TB-4). An `alternating` table's body paints one rounded background per
+// row, by the parity of the row's visible rank (the header is not in the list, so the
+// first body row is even): every viewport row, unmounted placeholders included, and
+// then rows at the row pitch below the last one down to the viewport end, as `AppKit`
+// fills its clip view. The out-of-line per-list paint hook records them beneath the
+// selection fills and the row subtrees. Each body's boxes are prepared once per
+// recording that changes them and reused, unchanged, by quiet frames.
+
+/// One row's stripe: its border box relative to the body list's border box, in device
+/// pixels, as the selection fill places the same row.
+pub(super) struct Stripe {
+    pub(super) placement: layout::Placement,
+    /// Whether the row's visible rank is odd.
+    pub(super) odd: bool,
+}
+
+/// What a quiet frame compares before reusing a body's stripes: the LS-5b selection
+/// stamp without the selection, plus the palette.
+#[derive(PartialEq)]
+struct StripeStamp {
+    tree_revision: u64,
+    layout_generation: u64,
+    layout_writes: u64,
+    rows_revision: u64,
+    offset_y: u64,
+    colors: StripeColors,
+}
+
+#[derive(Default)]
+struct PreparedStripes {
+    stamp: Option<StripeStamp>,
+    /// The preparation pass that last found this list a striped, shown body.
+    seen: u64,
+    boxes: Vec<Stripe>,
+}
+
+/// Deterministic stripe work; all zero on a surface that never registered a table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StripeCounters {
+    /// Recordings that ran stripe preparation.
+    pub(crate) passes: u64,
+    /// Bodies whose stripes a pass recomputed instead of reusing.
+    pub(crate) preparations: u64,
+    /// Stripe boxes those recomputations produced.
+    pub(crate) boxes: u64,
+}
+
+/// Prepared stripes by body list. Every buffer survives recordings, so a steady
+/// recording allocates nothing.
+#[derive(Default)]
+pub(super) struct Stripes {
+    lists: HashMap<NodeId, PreparedStripes>,
+    viewport: super::list::AccessibleRowBuffers,
+    pass: u64,
+    counters: StripeCounters,
+}
+
+impl Stripes {
+    /// The palette and stripes prepared for body list `list`, if it paints any.
+    pub(super) fn get(&self, list: NodeId) -> Option<(StripeColors, &[Stripe])> {
+        let prepared = self.lists.get(&list)?;
+        Some((prepared.stamp.as_ref()?.colors, &prepared.boxes))
+    }
+}
+
+impl Tables {
+    /// Stripes for the paint traversal; `None` when no body paints any, so the list
+    /// hook costs one test per list.
+    pub(super) fn stripes(&self) -> Option<&Stripes> {
+        (!self.stripes.lists.is_empty()).then_some(&self.stripes)
+    }
+}
+
+impl Renderer {
+    /// Prepares the stripes of every shown body of an `alternating` table for this
+    /// recording. A body whose stamp is unchanged costs one comparison; otherwise
+    /// O(viewport rows). Called only while a table is registered.
+    #[inline(never)]
+    pub(super) fn prepare_table_stripes(&mut self, tree: &Tree) {
+        let mut stripes = std::mem::take(&mut self.tables.stripes);
+        stripes.pass += 1;
+        stripes.counters.passes += 1;
+        let Stripes {
+            lists,
+            viewport,
+            pass,
+            counters,
+        } = &mut stripes;
+        let colors = self.selection_look.colors.stripes;
+        for (&table, layout) in &self.tables.registered {
+            let Some(body) = layout.body else {
+                continue;
+            };
+            let alternating = props(live(tree, self.nodes.get(table).id))
+                .and_then(|table_props| table_props.table)
+                .is_some_and(|declaration| declaration.alternating);
+            // A body that is hidden or has no derived state paints nothing.
+            if !alternating || !self.shown(tree, body) {
+                continue;
+            }
+            let Some(slot) = self.nodes.slot(body) else {
+                continue;
+            };
+            let offset = self
+                .nodes
+                .get(slot)
+                .scroll
+                .as_deref()
+                .map_or(0.0, |scroll| scroll.logical_offset().y);
+            let stamp = StripeStamp {
+                tree_revision: tree.revision(),
+                layout_generation: self.layout.generation(),
+                layout_writes: self.counters.layout_writes,
+                rows_revision: tree
+                    .list_rows(body)
+                    .map_or(0, tansy_core::ListRowsState::revision),
+                offset_y: offset.to_bits(),
+                colors,
+            };
+            let prepared = lists.entry(body).or_default();
+            prepared.seen = *pass;
+            if prepared.stamp.as_ref() == Some(&stamp) {
+                continue;
+            }
+            prepared.stamp = Some(stamp);
+            prepared.boxes.clear();
+            counters.preparations += 1;
+            let visible = self.accessible_rows_into(tree, slot, None, viewport);
+            for row in &viewport.rows {
+                prepared.boxes.push(Stripe {
+                    placement: self.row_border_box(row),
+                    // `position` is one-based.
+                    odd: row.position % 2 == 0,
+                });
+            }
+            self.stripes_past_end(tree, slot, visible, offset, &mut prepared.boxes);
+            counters.boxes += u64::try_from(prepared.boxes.len()).unwrap_or(u64::MAX);
+        }
+        let pass = *pass;
+        lists.retain(|_, prepared| prepared.seen == pass);
+        self.tables.stripes = stripes;
+    }
+
+    /// Where a published row's border box is, exactly as the selection fill reads it.
+    fn row_border_box(&self, row: &super::list::AccessibleRow) -> layout::Placement {
+        match row.layout {
+            super::list::RowGeometry::Realized(slot) => {
+                self.layout.placed(self.nodes.get(slot).layout, true)
+            }
+            super::list::RowGeometry::Estimated(placement)
+            | super::list::RowGeometry::Placeholder { placement, .. } => placement,
+        }
+    }
+
+    /// Appends body `slot`'s stripes below its `visible` rows, at the row pitch from
+    /// the first one at or below the viewport top, down to the viewport end, with
+    /// the box a placeholder there would have. At most one stripe per device pixel
+    /// of list height, so a hostile sub-pixel `item_extent` cannot loop for long.
+    fn stripes_past_end(
+        &self,
+        tree: &Tree,
+        slot: Slot,
+        visible: usize,
+        offset: f64,
+        boxes: &mut Vec<Stripe>,
+    ) {
+        let state = self.nodes.get(slot);
+        let list_props =
+            props(live(tree, state.id)).unwrap_or_else(|| unreachable!("a body is a live View"));
+        let config = list_props
+            .list
+            .as_deref()
+            .unwrap_or_else(|| unreachable!("a table body declares a list"));
+        let tansy_core::ListExtent::Fixed(extent) = config.extent else {
+            unreachable!("core's table shape rule keeps the body fixed-extent");
+        };
+        let extent = extent.get();
+        let style = crate::overlay::effective(list_props, self.activity(state.id, list_props));
+        let pitch = extent + style.gap.map_or(0.0, tansy_core::NonNegative::get);
+        let scale = self.scale.unwrap_or(1.0);
+        let placement = self.placement(slot);
+        let padding = self.layout.padding(state.layout);
+        let border = self.layout.border(state.layout);
+        let width =
+            (placement.width - padding.left - padding.right - border.left - border.right).max(0.0);
+        let end = placement.height - border.bottom;
+        if width <= 0.0 || end <= border.top {
+            return;
+        }
+        let start = f64::from(padding.top / scale);
+        let visible = f64::from(
+            u32::try_from(visible)
+                .unwrap_or_else(|_| unreachable!("core bounds list rows to 2^24")),
+        );
+        let mut rank = visible.max(((offset - start) / pitch).floor());
+        let mut odd = rank % 2.0 >= 1.0;
+        let height = crate::style::number(extent) * scale;
+        // Device-pixel heights are finite and nonnegative here.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let most = end.ceil() as usize + 1;
+        for _ in 0..most {
+            // The arithmetic placeholders use, so stripes continue them seamlessly.
+            let y = border.top
+                + crate::style::number((start + rank * pitch - offset) * f64::from(scale));
+            if y >= end {
+                break;
+            }
+            boxes.push(Stripe {
+                placement: layout::Placement {
+                    x: border.left + padding.left,
+                    y,
+                    width,
+                    height,
+                },
+                odd,
+            });
+            rank += 1.0;
+            odd = !odd;
+        }
+    }
+
+    /// Stripe work done so far.
+    #[cfg(test)]
+    pub(crate) fn stripe_counters(&self) -> StripeCounters {
+        self.tables.stripes.counters
     }
 }

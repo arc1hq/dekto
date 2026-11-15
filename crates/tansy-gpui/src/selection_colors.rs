@@ -27,6 +27,51 @@ pub(crate) struct SelectionColors {
     pub(crate) alternate_selected_text: Hsla,
     /// Native Stepper chrome for this appearance.
     pub(crate) stepper: StepperColors,
+    /// Alternating table row backgrounds for this appearance.
+    pub(crate) stripes: StripeColors,
+}
+
+/// Alternating row backgrounds of a table body (TB-4), both opaque, so a table on a
+/// container of another colour still matches `AppKit`, which draws them over the
+/// table's own background.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StripeColors {
+    /// Rows at an even visible rank, the first row included.
+    pub(crate) even: Hsla,
+    /// Rows at an odd visible rank.
+    pub(crate) odd: Hsla,
+}
+
+impl StripeColors {
+    /// TB-0's on-screen inset `NSTableView` at 2x: Light #FFFFFF / RGB(244,245,245).
+    const LIGHT: Self = Self {
+        even: grey(1.0),
+        // RGB(244,245,245) as GPUI converts it: hue 3/6, saturation 1/21, lightness 489/510.
+        odd: Hsla {
+            h: 0.5,
+            s: 1.0 / 21.0,
+            l: 489.0 / 510.0,
+            a: 1.0,
+        },
+    };
+
+    /// TB-0's Dark samples: RGB(30,30,30) / RGB(41,41,41).
+    const DARK: Self = Self {
+        even: grey(30.0 / 255.0),
+        odd: grey(41.0 / 255.0),
+    };
+
+    /// The pair `NSColor.alternatingContentBackgroundColors` resolved, with the odd
+    /// member composited over the even one: Dark's odd member is white at 4.7%, which
+    /// `AppKit` draws over the table's even background, not over whatever is behind
+    /// the table. `None` when either member failed to convert.
+    pub(crate) fn from_system(even: Option<Hsla>, odd: Option<Hsla>) -> Option<Self> {
+        let (even, odd) = (even?, odd?);
+        Some(Self {
+            even,
+            odd: even.blend(odd),
+        })
+    }
 }
 
 /// Stepper chrome. The face, pressed and ink members are raw sRGB samples of an on-screen
@@ -130,10 +175,11 @@ impl SelectionColors {
             a: 1.0,
         },
         stepper: StepperColors::LIGHT,
+        stripes: StripeColors::LIGHT,
     };
 
     /// Fits SH-7b's Dark dim while keeping the measured Light wash exact, and picks
-    /// the measured Stepper chrome of the appearance.
+    /// the measured Stepper chrome and stripe fallbacks of the appearance.
     pub(crate) fn with_appearance(mut self, appearance: gpui::WindowAppearance) -> Self {
         let dark = matches!(
             appearance,
@@ -146,6 +192,11 @@ impl SelectionColors {
             } else {
                 StepperColors::LIGHT
             }
+        };
+        self.stripes = if dark {
+            StripeColors::DARK
+        } else {
+            StripeColors::LIGHT
         };
         self.sheet_backdrop = if dark {
             Hsla {
@@ -165,6 +216,15 @@ impl SelectionColors {
     fn with_focus_ring(mut self, ring: Option<Hsla>) -> Self {
         if let Some(ring) = ring {
             self.stepper.ring = ring;
+        }
+        self
+    }
+
+    /// The system stripe pair, keeping the appearance's measured pair when it failed.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only `AppKit` resolves one.
+    fn with_stripes(mut self, stripes: Option<StripeColors>) -> Self {
+        if let Some(stripes) = stripes {
+            self.stripes = stripes;
         }
         self
     }
@@ -189,6 +249,7 @@ impl SelectionColors {
             alternate_selected_text: alternate_selected_text
                 .unwrap_or(Self::FALLBACK.alternate_selected_text),
             stepper: StepperColors::LIGHT,
+            stripes: StripeColors::LIGHT,
         }
     }
 }
@@ -241,14 +302,14 @@ fn platform(window: &Window) -> SelectionColors {
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::{SelectionColors, srgb};
+    use super::{SelectionColors, StripeColors, srgb};
     use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves all seven dynamic colours under the window's effective appearance, which
-    /// carries light or dark, Increase Contrast and the accent colour. A dynamic
-    /// colour is converted inside that scope: outside it, it resolves for whatever
-    /// appearance is current instead.
+    /// Resolves all seven dynamic colours and the alternating content background pair
+    /// under the window's effective appearance, which carries light or dark, Increase
+    /// Contrast and the accent colour. A dynamic colour is converted inside that
+    /// scope: outside it, it resolves for whatever appearance is current instead.
     pub(super) fn read(window: &gpui::Window) -> SelectionColors {
         let Some(native) = crate::appkit::native_window(window) else {
             return SelectionColors::FALLBACK;
@@ -265,7 +326,17 @@ mod native {
                     rgb.alphaComponent(),
                 )
             };
-            resolved.set(Some(
+            let alternating = NSColor::alternatingContentBackgroundColors();
+            // AppKit cycles through every member; only a pair has the measured meaning.
+            let stripes = (alternating.count() == 2)
+                .then(|| {
+                    StripeColors::from_system(
+                        alternating.firstObject().and_then(|color| convert(&color)),
+                        alternating.lastObject().and_then(|color| convert(&color)),
+                    )
+                })
+                .flatten();
+            resolved.set(Some((
                 SelectionColors::resolved(
                     convert(&NSColor::selectedTextBackgroundColor()),
                     convert(&NSColor::unemphasizedSelectedTextBackgroundColor()),
@@ -275,7 +346,8 @@ mod native {
                     convert(&NSColor::alternateSelectedControlTextColor()),
                 )
                 .with_focus_ring(convert(&NSColor::keyboardFocusIndicatorColor())),
-            ));
+                stripes,
+            )));
         });
         native
             .window
@@ -283,10 +355,11 @@ mod native {
             .performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        resolved
-            .get()
-            .unwrap_or(SelectionColors::FALLBACK)
+        let (colors, stripes) = resolved.get().unwrap_or((SelectionColors::FALLBACK, None));
+        // The system pair replaces the measured fallback `with_appearance` picks.
+        colors
             .with_appearance(window.appearance())
+            .with_stripes(stripes)
     }
 }
 

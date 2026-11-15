@@ -52,6 +52,10 @@ use gpui::{
 use std::{num::NonZeroU32, ops::Range};
 use tansy_core::Tree;
 
+/// Rounded ends of table stripes: the LS-5 selection fill's radius, as TB-0 measured
+/// the inset stripe and selection corners identical on screen.
+const ROW_FILL_RADIUS: Pixels = px(6.0);
+
 /// Child lists this short are tested child by child; ordering checks cost more.
 const LINEAR_CHILDREN: usize = 16;
 
@@ -529,6 +533,17 @@ impl Renderer {
         })
     }
 
+    /// Prepares what the per-list hook records: selection fills and table stripes,
+    /// each only while its registry is not empty.
+    fn prepare_list_paint(&mut self, tree: &Tree) {
+        if self.pointer_selection.is_some() {
+            self.prepare_selection_highlights(tree);
+        }
+        if !self.tables.is_empty() {
+            self.prepare_table_stripes(tree);
+        }
+    }
+
     /// Records the frame's primitives and regions without emitting anything.
     fn record_frame(
         &mut self,
@@ -544,9 +559,7 @@ impl Renderer {
         } else {
             None
         };
-        if self.pointer_selection.is_some() {
-            self.prepare_selection_highlights(tree);
-        }
+        self.prepare_list_paint(tree);
         let (emphasized, stepper_pressed) = (self.emphasized_input(), self.stepper_pressed());
         let Self {
             nodes,
@@ -596,6 +609,7 @@ impl Renderer {
                         .pointer_selection
                         .as_deref()
                         .and_then(|state| state.paint.as_deref()),
+                    stripes: self.tables.stripes(),
                 },
                 layout,
                 hits,
@@ -740,6 +754,7 @@ impl Renderer {
                     list_indices: &ListPaint {
                         indices: list_indices,
                         selection: None,
+                        stripes: None,
                     },
                     layout,
                     hits: &mut buffers.hits,
@@ -884,6 +899,8 @@ fn save_subtree(nodes: &Nodes, row: Slot, saved: &mut Vec<Saved>) {
 struct ListPaint<'a> {
     indices: &'a tansy_core::NodeMap<super::list::RowIndex>,
     selection: Option<&'a selection_paint::Buffers>,
+    /// Table body stripes; `None` unless some body paints them.
+    stripes: Option<&'a super::table::Stripes>,
 }
 
 impl std::ops::Deref for ListPaint<'_> {
@@ -2217,6 +2234,10 @@ fn queue_sticky(
     slot: Slot,
     children: Context,
 ) -> Option<Slot> {
+    // Stripes first: selection fills paint over them.
+    if let Some(stripes) = traversal.list_indices.stripes {
+        record_stripes(traversal, scratch, stripes, slot, children);
+    }
     if traversal.list_indices.selection.is_some() {
         selection_paint::record(traversal, scratch, slot, children);
     }
@@ -2229,6 +2250,44 @@ fn queue_sticky(
         context: children,
     });
     placement.node.and_then(|node| traversal.nodes.slot(node))
+}
+
+/// A table body's prepared stripes, beneath its rows in its content clip. Each
+/// colour converts once per list recording; each row clamps its own radius.
+#[inline(never)]
+fn record_stripes(
+    traversal: &Traversal<'_>,
+    scratch: &mut Scratch,
+    stripes: &super::table::Stripes,
+    slot: Slot,
+    context: Context,
+) {
+    let Some((colors, boxes)) = stripes.get(traversal.nodes.get(slot).id) else {
+        return;
+    };
+    let template = |color| {
+        let decoration = Decoration {
+            background: Some(color),
+            corner_radius: ROW_FILL_RADIUS,
+            ..Decoration::NONE
+        };
+        background(&decoration, Bounds::default(), context.opacity)
+    };
+    let (even, odd) = (template(colors.even), template(colors.odd));
+    for stripe in boxes {
+        // A transparent colour has no quad to paint.
+        let Some(template) = (if stripe.odd { &odd } else { &even }) else {
+            continue;
+        };
+        let (_, bounds) = context.parent.place(stripe.placement, traversal.scale);
+        let mut quad = template.clone();
+        quad.bounds = bounds;
+        quad.corner_radii = Corners::all(ROW_FILL_RADIUS).clamp_radii_for_quad_size(bounds.size);
+        scratch.quad(ClippedQuad {
+            quad,
+            clip: context.clip,
+        });
+    }
 }
 
 /// Drops the header's ordinary enter among the rows queued from `queued` on, so the

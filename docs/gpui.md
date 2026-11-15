@@ -4557,8 +4557,55 @@ run does not establish exact scroll parity; the manager's release A/B remains au
 
 **Limits.** A table inside a list row is realized during list layout, after the mirror,
 so its cells take their columns one frame later (a frame is requested), and a header laid
-out in a row island is read as of the previous frame. Paint (stripes, TB-4) and
-accessibility (TB-5) do not read this state yet.
+out in a row island is read as of the previous frame. Stripes (TB-4) and accessibility
+(TB-5) read the table's header and body from this state; see their sections.
+
+### Stripes (TB-4)
+
+A body of a table declaring `alternating: true` paints the macOS inset style (the
+platform default; there is no wire option): one background per logical row at the row's
+border box, the same horizontal span as the LS-5 selection fill, with the selection
+fill's 6-point rounded ends. TB-0 measured the on-screen inset stripe and selection
+corners identical, row by row, within 0.15 device pixels at 2x. Parity follows the row's
+visible rank, so the first body row (the header is not in the list) is even. Every
+viewport row is striped, unmounted placeholders included, and below the last row stripes
+continue at the row pitch (`item_extent` plus `gap`) down to the viewport end, with a
+placeholder's box, as AppKit fills its clip view. A hidden row takes no space and no
+stripe, so the alternation stays unbroken; with no hidden rows the visible rank is the
+logical index. `alternating: false` paints none.
+
+The 10-point gutters and the 5-point space above the first row that TB-0 measured are not
+paint: they come from the table's horizontal inset and the body's top padding, which the
+JS Table sets (TB-7). Space above the first row scrolls with the rows and is unstriped,
+as in AppKit.
+
+**Colours.** The SEL-COLOR palette gains the stripe pair, resolved with the other
+members on install, appearance change and activation: `alternatingContentBackgroundColors`
+inside the window's drawing appearance when it has exactly two members that convert, the
+odd member composited over the even one so both paint opaque (Dark's odd member is white
+at 4.7%, which AppKit draws over the table's own background). Otherwise each appearance
+keeps TB-0's measured pair: Light #FFFFFF / RGB(244,245,245), Dark RGB(30,30,30) /
+RGB(41,41,41). On this Mac the system pair resolves to exactly the measured values.
+A palette change redraws through the existing refresh, with no other input.
+
+**Paint.** Preparation runs once per recording and only while a table is registered:
+`prepare_table_stripes` walks the registered tables, skips those without `alternating`
+and bodies that are not shown, and compares each body's stamp (LS-5b's selection stamp
+without the selection revision, plus the palette). A changed stamp recomputes O(viewport
+rows) boxes from the accessibility row geometry LS-5 uses, then the rows past the end by
+placeholder arithmetic, at most one per device pixel of list height so a hostile
+sub-pixel `item_extent` cannot loop for long. The out-of-line per-list paint hook
+(`queue_sticky`) records them before the selection fills and the row subtrees, inside the
+list's content clip; each colour converts once per list recording. The per-node loop
+gains no call or branch. A quiet frame records the cached boxes without recomputing them.
+A surface without tables pays one `is_empty` test per recording and one `Option` test
+per list in the hook; `StripeCounters` stay zero.
+
+Headless tests in `tests/table_paint.rs` cover parity over mounted rows, placeholders
+and rows past the end, a body scrolled to an odd first row, hidden rows, selection over
+stripes and under rows (emphasized and not), `alternating: false` and plain lists, the
+palette refresh, quiet-frame reuse, the palette's fallbacks and composite, and a pinned
+scene for a page without tables.
 
 ## Table accessibility (TB-5)
 
