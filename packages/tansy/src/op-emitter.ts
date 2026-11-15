@@ -649,12 +649,14 @@ export function createEmitter(
             !current.accessibility?.label
           )
             console.warn(
-              !("popover" in layer)
-                ? "Modal: set accessibilityLabel so assistive technology can name the dialog"
-                : // Menu declares menu navigation and Popover tab navigation.
-                  layer.popover.navigation === "tab"
-                  ? "Popover: set accessibilityLabel so assistive technology can name the popover"
-                  : "Menu: set accessibilityLabel so assistive technology can name the menu",
+              "sheet" in layer
+                ? "Sheet: set accessibilityLabel so assistive technology can name the sheet"
+                : !("popover" in layer)
+                  ? "Modal: set accessibilityLabel so assistive technology can name the dialog"
+                  : // Menu declares menu navigation and Popover tab navigation.
+                    layer.popover.navigation === "tab"
+                    ? "Popover: set accessibilityLabel so assistive technology can name the popover"
+                    : "Menu: set accessibilityLabel so assistive technology can name the menu",
             );
         }
         const scroll = current.props.scroll ?? "none";

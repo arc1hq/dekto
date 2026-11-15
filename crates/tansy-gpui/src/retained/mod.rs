@@ -703,6 +703,22 @@ impl Renderer {
         self.animation.prepare_modal_commit(cx);
     }
 
+    /// Whether a sheet is presented over the window: some rooted sheet layer that is not
+    /// declared hidden is open, or is closed but still in its exit fade (not yet
+    /// dismissed). `AppKit` disables a window's close while a sheet is attached, whatever
+    /// is above the sheet, until the sheet has ended; Tansy's sheet ends at `dismiss`.
+    /// So a popover or modal opened inside a sheet keeps this `true`, and a modal or
+    /// popover alone never makes it `true`. A GPUI-side read of committed layer state
+    /// and the motion clock's deadlines, with no JS: O(root layers).
+    pub(crate) fn sheet_presented(&self, tree: &Tree) -> bool {
+        !self.sheets.is_empty()
+            && self.layers.iter().any(|(&id, &open)| {
+                self.sheets.contains(id)
+                    && (open || self.animation.closing(id))
+                    && props(live(tree, id)).is_some_and(|props| !props.hidden)
+            })
+    }
+
     /// Returns the earliest current closing deadline, if any.
     pub(crate) fn modal_deadline(&self) -> Option<std::time::Instant> {
         self.animation.modal_deadline()

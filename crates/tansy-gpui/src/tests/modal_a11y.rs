@@ -369,3 +369,6 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
     });
     Ok(())
 }
+
+#[path = "sheet_a11y.rs"]
+mod sheet_a11y;

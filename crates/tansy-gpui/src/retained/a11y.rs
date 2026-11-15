@@ -548,9 +548,13 @@ impl Snapshot {
         let semantic = realized_semantic(tree, renderer, state, core, list, row);
         let parent = if let Some(mut node) = semantic {
             // A popover blocks like a modal but is not one: a menu is not a dialog, and
-            // a `"tab"` popover is a non-modal dialog (design §5.8).
+            // a `"tab"` popover is a non-modal dialog (design §5.8). A sheet is a modal
+            // dialog, whatever role it declares.
             if properties.is_some_and(|props| {
-                matches!(props.layer.as_deref(), Some(tansy_core::Layer::Modal(_)))
+                matches!(
+                    props.layer.as_deref(),
+                    Some(tansy_core::Layer::Modal(_) | tansy_core::Layer::Sheet(_))
+                )
             }) {
                 node.set_modal();
             }
@@ -785,8 +789,9 @@ impl Snapshot {
     /// Queues `work`'s realized children. Under the root, while a layer blocks, only
     /// the topmost blocking layer and the layers after it are queued (core order among
     /// layers is their paint order), so neither the page nor a dialog under an open
-    /// menu is published. Root popover layers go through `queue_layer`, which places
-    /// them. Every other child list keeps the plain walk.
+    /// menu is published. Root popover layers, and every sheet that can be published
+    /// (an open one is blocking, so this path runs), go through `queue_layer`, which
+    /// places them. Every other child list keeps the plain walk.
     fn queue_children(
         &mut self,
         renderer: &Renderer,

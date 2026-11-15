@@ -4130,3 +4130,46 @@ following the sample, the scene order page < backdrop < panel background < panel
 outside hover, cursor, press and context press, and a closed sheet leaving the page
 scene unchanged), `sticky_paint::list_and_sticky_header_inside_a_sheet_...`, and unit
 tests in `retained/sheet.rs`. Accessibility bounds of the placed panel are SH-4's.
+
+## Sheet accessibility and the Close Window gate (SH-4)
+
+The sheet layer publishes `Role::Dialog` with the modal flag, through the same code as
+modals; a declared `dialog` or `alertdialog` role wins and keeps the flag. Its bounds are
+the placed panel's border box: `Snapshot::queue_layer` (the root-layer path popovers have
+used since MENU-S7) queues a sheet at the root's child origin moved by `sheet::place`,
+with its subtree clipped to `sheet::clip`, exactly as paint's `place_sheet` does. Both
+read the current layout and the window size that layout used, never the motion sample,
+so a sheet mid-fade publishes its final rectangle, descendants publish at their placed
+positions, and an oversize panel publishes the part inside the margins. Every input is
+in the snapshot cache key (layout generation, surface bounds, scale), so sheets need no
+per-frame record like popovers' anchor check. While the sheet is the topmost blocking
+layer the root publishes only it and the shown layers after it (the modal rule); a
+closed sheet is concealed at apply, so the page returns at `open: false` and dismissal
+alone changes nothing published.
+
+`Renderer::sheet_presented(tree)` is true while some rooted sheet layer that is not
+declared hidden is open, or closed and still in its exit fade (`dismiss` not yet
+posted). It is O(root layers) and reads only committed layer state and the motion
+deadlines, on the GPUI thread. `Surface::window_items` withdraws Close Window (⌘W)
+while it holds, read at render. Restoring at `dismiss` rather than at `open: false`
+follows AppKit, where the window cannot be closed until the sheet has ended and been
+ordered out; during the exit fade the backdrop still covers the window. The rule is
+"a sheet is presented", not "the topmost blocking layer is a sheet": a Picker menu or an
+Alert opened inside a sheet keeps ⌘W withdrawn, as an attached sheet does in AppKit. A
+modal or popover alone does not withdraw it. About, Minimize and Zoom are unaffected,
+as is the Edit menu (a sheet's text fields keep Cut, Copy and Paste). The opening commit,
+the closing commit and the dismissal timer each notify the surface, so the item is
+refreshed by the render that follows; nothing calls into AppKit here.
+
+Development builds warn "Sheet: set accessibilityLabel so assistive technology can name
+the sheet" for an unlabelled sheet layer; production strips it as before.
+
+Tests: `tests/sheet_a11y.rs` (Dialog and modal for default, `dialog` and `alertdialog`;
+published equal to painted bounds for the panel and its child at shown 0, mid-fade,
+settled and after a resize; the cached snapshot after a resize; an oversize panel
+clipped to the margins; page omitted while open and back at close; open, close and
+removal each invalidating the cache once while fade frames and dismissal do not; Close
+Window withdrawn from open through the exit and restored at dismissal, with About,
+Minimize and Zoom available and ⌘W inert; a modal, a popover and a hidden sheet leaving
+it available; a popover or modal above a sheet keeping it withdrawn), and the wording
+tests in `packages/tansy/src/sheet.test.ts`.

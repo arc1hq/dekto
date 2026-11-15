@@ -1,8 +1,8 @@
-//! Popover layers in the accessibility snapshot: the placed box paint draws, and the
-//! record that lets a quiet frame prove that box has not moved.
+//! Placed root layers in the accessibility snapshot: the box paint draws a popover or
+//! sheet at, and the record that lets a quiet frame prove a popover's box has not moved.
 use super::{Realized, Snapshot, Work};
-use crate::retained::{Renderer, layout::Origin, nodes::Slot};
-use gpui::{Bounds, Pixels};
+use crate::retained::{Renderer, layout::Origin, nodes::Slot, sheet};
+use gpui::{Bounds, Pixels, px};
 use tansy_core::NodeId;
 
 /// One popover layer a snapshot walk visited, and where it placed it.
@@ -67,10 +67,10 @@ impl Renderer {
 }
 
 impl Snapshot {
-    /// Queues root layer `slot` with `work` as its context. A popover layer is queued
-    /// at the origin paint translates it to, so its box and every descendant's are the
-    /// placed ones; a popover paint does not draw publishes nothing, consistently with
-    /// paint, while it still blocks as the topmost layer.
+    /// Queues root layer `slot` with `work` as its context. A popover or sheet layer is
+    /// queued at the origin paint translates it to, so its box and every descendant's
+    /// are the placed ones; a popover paint does not draw publishes nothing, consistently
+    /// with paint, while it still blocks as the topmost layer.
     pub(super) fn queue_layer(
         &mut self,
         renderer: &Renderer,
@@ -80,6 +80,10 @@ impl Snapshot {
         pending: &mut Vec<Work>,
     ) {
         let id = renderer.nodes.get(slot).id;
+        if renderer.sheets.contains(id) {
+            pending.push(Work::Realized(placed_sheet(renderer, slot, work, scale)));
+            return;
+        }
         if !renderer.popovers.contains_key(&id) {
             pending.push(Work::Realized(Realized { slot, ..work }));
             return;
@@ -97,6 +101,34 @@ impl Snapshot {
                 ..work
             }));
         }
+    }
+}
+
+/// Sheet layer `slot`'s walk, from `work` at the root's child origin: the origin moved
+/// by `sheet::place` and the subtree clipped to `sheet::clip`, exactly as paint's
+/// `place_sheet` does. Both read the current layout and the window size that layout
+/// used, never the motion sample, so a sheet publishes its final placed box during its
+/// fade; the cache key's layout generation, bounds and scale cover every input.
+fn placed_sheet(renderer: &Renderer, slot: Slot, work: Realized, scale: f32) -> Realized {
+    let placement = renderer
+        .layout
+        .placed(renderer.nodes.get(slot).layout, false);
+    let window = renderer.sheets.window();
+    let offset = sheet::place(gpui::size(placement.width, placement.height), window, scale);
+    let area = Bounds {
+        origin: gpui::point(px(work.origin.x / scale), px(work.origin.y / scale)),
+        size: gpui::size(px(window.width / scale), px(window.height / scale)),
+    };
+    let margins = sheet::clip(area);
+    Realized {
+        slot,
+        origin: Origin {
+            x: work.origin.x + offset.x,
+            y: work.origin.y + offset.y,
+        },
+        clip: Some(work.clip.map_or(margins, |clip| clip.intersect(&margins))),
+        ancestor_clip: work.ancestor_clip.intersect(&margins),
+        ..work
     }
 }
 

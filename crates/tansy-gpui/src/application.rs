@@ -1103,12 +1103,19 @@ impl Surface {
         if self.alert_open.get() {
             return host;
         }
-        let gate = self.alert_open.clone();
-        let host = host.on_action(move |_: &CloseWindow, window, _| {
-            if !gate.get() {
-                window.remove_window();
-            }
-        });
+        // An in-window sheet withdraws only Close Window, as AppKit does while a sheet
+        // is attached, until the sheet is dismissed. Read at render from the renderer,
+        // so the item follows the frame that shows (or stops showing) the sheet.
+        let host = if self.renderer.sheet_presented(&self.tree) {
+            host
+        } else {
+            let gate = self.alert_open.clone();
+            host.on_action(move |_: &CloseWindow, window, _| {
+                if !gate.get() {
+                    window.remove_window();
+                }
+            })
+        };
         let Some(alerts) = self.alerts.borrow().clone() else {
             return host;
         };

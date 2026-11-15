@@ -448,6 +448,29 @@ test.each([
   expect(runtime.errors).toEqual([]);
 });
 
+test("a sheet without a label warns once in development with the sheet wording", () => {
+  const runtime = realm();
+  runtime.page([{ key: "a" }]);
+  runtime.page([{ key: "a", style: { width: 300 } }]);
+  expect(runtime.warnings).toEqual([
+    [
+      "Sheet: set accessibilityLabel so assistive technology can name the sheet",
+    ],
+  ]);
+  const labelled = realm();
+  labelled.page([{ key: "a", "aria-label": "A" }]);
+  labelled.page([{ key: "b", accessibilityLabel: "B" }]);
+  expect(labelled.warnings).toEqual([]);
+});
+
+test("the sheet missing-label warning is stripped in production", async () => {
+  const code = await compile(true, source);
+  expect(code).not.toContain("can name the sheet");
+  const runtime = realm(code);
+  runtime.page([{ key: "a" }]);
+  expect(runtime.warnings).toEqual([]);
+});
+
 test("ignored-style warnings and detection code are stripped in production", async () => {
   const code = await compile(true, source);
   expect(code).not.toContain("Sheet: native ignores");
