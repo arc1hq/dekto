@@ -345,7 +345,9 @@ function sameSplit(left: Split | undefined, right: Split | undefined): boolean {
     (left.direction ?? "row") === (right.direction ?? "row") &&
     (left.thickness ?? 1) === (right.thickness ?? 1) &&
     leftColor.every((channel, index) => channel === rightColor[index]) &&
-    (left.split_change ?? false) === (right.split_change ?? false)
+    (left.split_change ?? false) === (right.split_change ?? false) &&
+    (left.drag ?? "adjacent") === (right.drag ?? "adjacent") &&
+    (left.divider_inset ?? 0) === (right.divider_inset ?? 0)
   );
 }
 

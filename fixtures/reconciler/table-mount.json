@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 41,
+      "version": 42,
       "ops": [
         {
           "op": "create",
@@ -34,7 +34,9 @@
               },
               "split": {
                 "divider_color": [0, 0, 0, 25],
-                "split_change": true
+                "split_change": true,
+                "drag": "last",
+                "divider_inset": 6
               }
             }
           }

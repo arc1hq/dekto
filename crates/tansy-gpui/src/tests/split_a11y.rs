@@ -40,6 +40,11 @@ fn points(value: f64) -> Length {
 /// A labelled split, so it publishes a group, 601 × 100 or 100 × 601 points with a
 /// one-point divider.
 fn split(direction: Direction) -> Props {
+    ruled(direction, tansy_core::DividerDrag::Adjacent)
+}
+
+/// `split` with an explicit drag rule.
+fn ruled(direction: Direction, drag: tansy_core::DividerDrag) -> Props {
     let (width, height) = match direction {
         Direction::Row => (601.0, 100.0),
         Direction::Column => (100.0, 601.0),
@@ -49,6 +54,7 @@ fn split(direction: Direction) -> Props {
             split: Some(Split {
                 direction,
                 split_change: true,
+                drag,
                 ..Split::default()
             }),
             ..ViewDeclarations::default()
@@ -524,5 +530,44 @@ fn redraw_divider_ax_actions_draw_without_input() -> TestResult {
             );
         });
     }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn last_drag_adjustments_trade_with_the_last_pane() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        mount(
+            ruled(Direction::Row, tansy_core::DividerDrag::Last),
+            vec![
+                pane(200.0, 50.0, OPEN, true),
+                pane(150.0, 0.0, OPEN, false),
+                pane(249.0, 100.0, OPEN, true),
+            ],
+        ),
+    )?;
+    let consumer = window.consumer();
+    // Divider 0 trades the first pane with the last: 50 up to 200 + 249 - 100.
+    let (_, _, value, min, max, _) = splitter(&consumer, 0);
+    assert_eq!((value, min, max), (Some(200.0), Some(50.0), Some(349.0)));
+    // Divider 1 sits before the last pane, so its range is the adjacent one.
+    assert_eq!(splitter(&consumer, 1).3, Some(201.0));
+    assert_eq!(splitter(&consumer, 1).4, Some(500.0));
+    window.act(0, AccessibilityAction::Increment);
+    assert_eq!(window.pane(FIRST), Some((210.0, false)));
+    assert_eq!(window.pane(SECOND), Some((150.0, false)));
+    assert_eq!(window.pane(THIRD), Some((239.0, false)));
+    window.act(0, AccessibilityAction::SetValue(10_000.0));
+    assert_eq!(window.pane(FIRST), Some((349.0, false)));
+    assert_eq!(window.pane(SECOND), Some((150.0, false)));
+    assert_eq!(window.pane(THIRD), Some((100.0, false)));
+    window.act(0, AccessibilityAction::SetValue(-10_000.0));
+    assert_eq!(window.pane(FIRST), Some((50.0, false)));
+    assert_eq!(window.pane(THIRD), Some((399.0, false)));
+    assert_eq!(
+        window.snapshots().last(),
+        Some(&(vec![(FIRST, 50.0), (SECOND, 150.0), (THIRD, 399.0)], false))
+    );
     Ok(())
 }

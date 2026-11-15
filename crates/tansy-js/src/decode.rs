@@ -275,6 +275,8 @@ pub(crate) struct Keys {
     thickness: Persistent<Atom<'static>>,
     divider_color: Persistent<Atom<'static>>,
     split_change: Persistent<Atom<'static>>,
+    drag: Persistent<Atom<'static>>,
+    divider_inset: Persistent<Atom<'static>>,
     priority: Persistent<Atom<'static>>,
     collapsible: Persistent<Atom<'static>>,
     default_size: Persistent<Atom<'static>>,
@@ -499,6 +501,8 @@ impl Keys {
             thickness: key("thickness")?,
             divider_color: key("divider_color")?,
             split_change: key("split_change")?,
+            drag: key("drag")?,
+            divider_inset: key("divider_inset")?,
             priority: key("priority")?,
             collapsible: key("collapsible")?,
             default_size: key("default_size")?,
@@ -1350,6 +1354,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.thickness,
                 &self.keys.divider_color,
                 &self.keys.split_change,
+                &self.keys.drag,
+                &self.keys.divider_inset,
             ],
         )?;
         let mut split = tansy_core::Split::default();
@@ -1369,6 +1375,13 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         if present & 8 != 0 {
             split.split_change =
                 boolean(self.get(&object, &self.keys.split_change)?).field("split_change")?;
+        }
+        if present & 16 != 0 {
+            split.drag = divider_drag(self.get(&object, &self.keys.drag)?).field("drag")?;
+        }
+        if present & 32 != 0 {
+            split.divider_inset =
+                nonnegative(self.get(&object, &self.keys.divider_inset)?).field("divider_inset")?;
         }
         Ok(split)
     }
@@ -3739,6 +3752,13 @@ fn split_thickness(value: Value<'_>) -> Result<tansy_core::SplitThickness, Decod
 fn split_priority(value: Value<'_>) -> Result<tansy_core::SplitPriority, DecodeError> {
     let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
     tansy_core::SplitPriority::new(value).map_err(|error| fail(error.into()))
+}
+fn divider_drag(value: Value<'_>) -> Result<tansy_core::DividerDrag, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "adjacent" => Ok(tansy_core::DividerDrag::Adjacent),
+        "last" => Ok(tansy_core::DividerDrag::Last),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
 }
 fn direction(value: Value<'_>) -> Result<Direction, DecodeError> {
     match text(value, 32)?.as_str() {

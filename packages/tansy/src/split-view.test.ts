@@ -20,6 +20,7 @@ import type { SplitViewHandle } from "./split-view.js";
 // names the one pane of a SplitView rendered inside it.
 const source = `import React, {createRef} from 'react';
 import {createRoot, SplitView, Text, View} from './src/index.ts';
+import {RuledSplitView} from './src/split-view.ts';
 const root = createRoot(0);
 const h = React.createElement;
 const ref = createRef();
@@ -34,6 +35,10 @@ globalThis.api = {
   raw(split, callback) {
     root.render(h('View', {split: split ? {} : undefined, onSplitChange: callback},
       h('View', {splitPane: {}, splitPaneHandle: {id: 'raw', collapsed: false, binding: null}, onSplitPaneCollapsedChange: callback})));
+  },
+  declared(split) { root.render(h('View', {split})); },
+  ruled(props) {
+    root.render(h(RuledSplitView, props, h(SplitView.Pane, {id: 'a'}), h(SplitView.Pane, {id: 'b'})));
   },
   handle() { return ref.current; },
 };`;
@@ -66,6 +71,8 @@ interface Spec extends Record<string, unknown> {
 interface Api {
   render(spec: Spec): void;
   raw(split: boolean, callback: () => void): void;
+  declared(split: Record<string, unknown>): void;
+  ruled(props: Record<string, unknown>): void;
   handle(): SplitViewHandle | null;
 }
 
@@ -165,6 +172,14 @@ function realm(scheme: "light" | "dark" | null = null) {
     batchCommits,
     raw(split: boolean, callback: () => void) {
       api.raw(split, callback);
+      drain();
+    },
+    declared(split: Record<string, unknown>) {
+      api.declared(split);
+      drain();
+    },
+    ruled(props: Record<string, unknown>) {
+      api.ruled(props);
       drain();
     },
     errors,
@@ -357,6 +372,42 @@ test("the default divider colour follows the colour scheme", () => {
   const explicit = realm("dark");
   explicit.render({ dividerColor: "#00000026", panes: [{ id: "a" }] });
   expect(splitNode(explicit).props.split).toEqual({});
+});
+
+test("drag and divider inset changes patch; their defaults compare equal", () => {
+  const runtime = realm();
+  runtime.declared({ drag: "last" });
+  expect(splitNode(runtime).props.split).toEqual({ drag: "last" });
+  runtime.declared({ drag: "last", divider_inset: 0 });
+  expect(runtime.batches).toHaveLength(1);
+  runtime.declared({ drag: "adjacent", divider_inset: 6 });
+  expect(lastOps(runtime)).toEqual([
+    {
+      op: "patch",
+      id: splitNode(runtime).id,
+      props: { split: { set: { drag: "adjacent", divider_inset: 6 } } },
+    },
+  ]);
+  runtime.declared({ divider_inset: 6 });
+  expect(runtime.batches).toHaveLength(2);
+  runtime.declared({ divider_inset: 6.5 });
+  expect(runtime.batches).toHaveLength(3);
+});
+
+test("the package-internal ruled split declares only non-default rules", () => {
+  const runtime = realm();
+  runtime.ruled({ drag: "last", dividerInset: 6 });
+  expect(splitNode(runtime).props.split).toEqual({
+    drag: "last",
+    divider_inset: 6,
+  });
+  const plain = realm();
+  plain.ruled({ drag: "adjacent", dividerInset: 0 });
+  expect(splitNode(plain).props.split).toEqual({});
+  const invalid = realm();
+  invalid.ruled({ drag: "last", dividerInset: -1 });
+  expect(invalid.batches).toEqual([]);
+  expect(reported(invalid, "RangeError")).toBe(true);
 });
 
 test("equal props and changed initial state send nothing after mount", () => {

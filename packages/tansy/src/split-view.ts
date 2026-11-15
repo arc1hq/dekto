@@ -149,7 +149,32 @@ function paneId(id: unknown): string {
   return id;
 }
 
+/**
+ * Package-internal: a SplitView with explicit divider rules, for Table's header. Not
+ * exported from the package entry, so `SplitViewProps` stays the public surface.
+ */
+export interface RuledSplitViewProps extends SplitViewProps {
+  /** `"last"` trades the pane before a dragged divider with the last pane. */
+  drag: "adjacent" | "last";
+  /** Points removed from both cross-axis ends of each painted divider. */
+  dividerInset: number;
+}
+
 function SplitView(props: SplitViewProps): ReactNode {
+  return useSplitView(props, "adjacent", 0);
+}
+
+/** See `RuledSplitViewProps`. */
+export function RuledSplitView(props: RuledSplitViewProps): ReactNode {
+  return useSplitView(props, props.drag, props.dividerInset);
+}
+
+function useSplitView(
+  props: SplitViewProps,
+  drag: "adjacent" | "last",
+  dividerInset: number,
+): ReactNode {
+  const inset = points(dividerInset, "dividerInset") ?? 0;
   const direction = props.direction ?? "row";
   if (direction !== "row" && direction !== "column")
     throw new TypeError('SplitView direction must be "row" or "column"');
@@ -188,6 +213,8 @@ function SplitView(props: SplitViewProps): ReactNode {
   if (color.some((channel, index) => channel !== LIGHT_DIVIDER[index]))
     split.divider_color = color;
   if (subscribed) split.split_change = true;
+  if (drag !== "adjacent") split.drag = drag;
+  if (inset !== 0) split.divider_inset = inset;
   useImperativeHandle(props.ref, () => {
     const queue = (id: string, command: SplitPaneCommand) => {
       const handle = registry.panes.get(id);

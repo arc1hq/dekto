@@ -128,6 +128,15 @@ rejection of 0 or 257 panes, missing, extra or `null` fields, an array pane, out
 sizes, an unsafe node and a contradictory priority. Flags, Rust-built kinds and size
 budgets are covered by `crates/tansy-core/tests/split.rs`.
 
+`split-drag.json` covers the v42 split fields `drag` and `divider_inset`. Decode errors:
+miscased, unknown, empty, numeric, boolean, `null`, array and object `drag` values;
+negative, above 2^24, string, `null`, boolean and array insets; unknown `inset`,
+`dividerInset` and `drag_mode` keys; the same in `set` patches. Accepted steps show the
+full form with each field defaulted and set (`last`, inset 6 and 2^24), a set that
+replaces one field and so resets the other, a keep and a reset. NaN cannot be written
+in JSON and is tested in each language's unit tests. Change flags are covered by
+`crates/tansy-core/tests/split.rs`.
+
 `outline-apply.json` covers the v36 outline apply rules on a root holding an outline
 list with three declared rows, an empty outline list and a plain View. `conflict` for an
 outline list that is horizontal, has no `selection`, enables `reorder` or declares a

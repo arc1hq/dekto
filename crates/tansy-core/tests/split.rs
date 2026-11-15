@@ -67,7 +67,7 @@ fn equal_sets_and_default_only_changes_flag_nothing() {
     let changes = apply(
         &mut tree,
         json!([
-            {"op":"patch","id":65536,"props":{"split":{"set":{"thickness":2,"direction":"row"}}}},
+            {"op":"patch","id":65536,"props":{"split":{"set":{"thickness":2,"direction":"row","drag":"adjacent","divider_inset":0}}}},
             {"op":"patch","id":65537,"props":{"split_pane":{"set":{"min":100,"max":300,"default_size":999,"default_collapsed":true}}}},
             {"op":"patch","id":65538,"props":{"split":"keep","split_pane":"keep"}},
         ]),
@@ -98,6 +98,22 @@ fn real_changes_flag_split_only() {
         (
             65536,
             json!({"split":{"set":{"split_change":true,"thickness":3}}}),
+        ),
+        (
+            65536,
+            json!({"split":{"set":{"split_change":true,"thickness":3,"drag":"last"}}}),
+        ),
+        (
+            65536,
+            json!({"split":{"set":{"split_change":true,"thickness":3,"drag":"last","divider_inset":6}}}),
+        ),
+        (
+            65536,
+            json!({"split":{"set":{"split_change":true,"thickness":3,"drag":"last","divider_inset":6.5}}}),
+        ),
+        (
+            65536,
+            json!({"split":{"set":{"split_change":true,"thickness":3,"divider_inset":6.5}}}),
         ),
         (65537, json!({"split_pane":{"set":{"min":120,"max":300}}})),
         (65537, json!({"split_pane":{"set":{"min":120}}})),

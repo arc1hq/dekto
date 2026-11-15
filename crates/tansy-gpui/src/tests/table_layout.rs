@@ -76,15 +76,20 @@ fn pane(size: f64, priority: u16, collapsible: bool) -> Result<Props, Box<dyn Er
     })
 }
 
+fn header_split(subscribed: bool) -> Result<Split, Box<dyn Error>> {
+    Ok(Split {
+        direction: Direction::Row,
+        thickness: SplitThickness::new(1.0)?,
+        divider_color: Color::from([0, 0, 0, 25]),
+        split_change: subscribed,
+        ..Split::default()
+    })
+}
+
 fn header(subscribed: bool) -> Result<Props, Box<dyn Error>> {
     Ok(Props {
         view: ViewDeclarations {
-            split: Some(Split {
-                direction: Direction::Row,
-                thickness: SplitThickness::new(1.0)?,
-                divider_color: Color::from([0, 0, 0, 25]),
-                split_change: subscribed,
-            }),
+            split: Some(header_split(subscribed)?),
             ..ViewDeclarations::default()
         }
         .into(),
@@ -392,6 +397,69 @@ fn header_and_body_columns_match_in_every_frame_of_a_divider_drag() -> TestResul
         2 * rows
     );
     window.release(divider + 30.0, 14.0);
+    Ok(())
+}
+
+#[test]
+fn a_last_column_drag_keeps_header_and_body_aligned_restyling_only_moved_columns() -> TestResult {
+    let mut shape = Shape::three(20);
+    // As JS Table declares it: the last column holds least.
+    if let Some(last) = shape.panes.last_mut() {
+        last.1 = 249;
+    }
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, shape.ops()?)?;
+    window.commit(vec![Op::Patch {
+        id: id(HEADER),
+        props: PropsPatch {
+            view: ViewPatch {
+                split: Patch::Set(Split {
+                    drag: tansy_core::DividerDrag::Last,
+                    divider_inset: number(6.0),
+                    ..header_split(true)?
+                }),
+                ..ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    window.aligned_three()?;
+    let rows = realized_count(&mut window)?;
+    window.press(200.0, 14.0);
+    for (x, first, last) in [
+        (150.0, 150.0, 299.0),
+        (100.0, 100.0, 349.0),
+        (260.0, 260.0, 189.0),
+    ] {
+        let before = window.counters();
+        window.drag(x, 14.0);
+        window.aligned_three()?;
+        assert_eq!(window.span(PANE)?, (0.0, first));
+        assert_eq!(window.span(PANE + 1)?, (first + 1.0, 150.0));
+        assert_eq!(window.span(PANE + 2)?, (first + 152.0, last));
+        // The dragged column and the last resize and the middle one shifts: every
+        // cell of a row moves, and nothing else is restyled.
+        assert_eq!(
+            window.counters().cell_restyles - before.cell_restyles,
+            3 * rows,
+            "drag tick to {x}"
+        );
+    }
+    window.release(260.0, 14.0);
+    window.aligned_three()?;
+    // The divider before the last column trades only the two columns beside it.
+    window.press(411.0, 14.0);
+    let before = window.counters();
+    window.drag(381.0, 14.0);
+    window.aligned_three()?;
+    assert_eq!(window.span(PANE + 1)?, (261.0, 120.0));
+    assert_eq!(window.span(PANE + 2)?, (382.0, 219.0));
+    assert_eq!(
+        window.counters().cell_restyles - before.cell_restyles,
+        2 * rows
+    );
+    window.release(381.0, 14.0);
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-# Tansy protocol version 41
+# Tansy protocol version 42
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":41}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":42}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -1090,7 +1090,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":41,"ops":[]}`. Both fields are required.
+A Batch is `{"version":42,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1119,7 +1119,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 41,
+  "version": 42,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1857,7 +1857,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":41}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":42}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -2062,7 +2062,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 41,
+  "version": 42,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -2410,6 +2410,10 @@ unknown key or a nonfinite number fails decode in both languages.
 - `thickness`: divider thickness in points, finite, in `0..=64`, default 1.
 - `divider_color`: RGBA channels `0..=255`, default `[0,0,0,38]`.
 - `split_change`: subscription to `split_change`, default false.
+- `drag` (v42): `"adjacent"` or `"last"`, default `"adjacent"`. Which panes a user
+  divider drag resizes; see Version 42.
+- `divider_inset` (v42): points in `0..=16777216`, default 0, removed from both
+  cross-axis ends of each painted divider; see Version 42.
 - Every field is optional; `{}` is the all-default split. Serialization writes every
   field, so a retained split always reads back in full.
 - View only. Text and the leaf kinds have no `split` key, so naming it there fails
@@ -2517,7 +2521,8 @@ the split state stage, not by v35's first stage.
 
 Each visible divider is a synthetic `Splitter`, interleaved with the pane nodes.
 Its numeric value is its position in points from the content-box start; numeric
-minimum and maximum are the non-collapsed drag clamps. Orientation is vertical
+minimum and maximum are the non-collapsed drag clamps of the pair a drag of that
+divider resizes (v42 `drag`). Orientation is vertical
 for a row split and horizontal for a column split. `Increment` and `Decrement`
 move by 10 points, and `SetValue` requests an absolute position. All three clamp
 to the allowed range and never collapse a pane. Dividers are not Tab stops;
@@ -2829,3 +2834,45 @@ semantics without inventing offsets for the generated ellipsis.
 
 JS uses `numberOfLines` and `ellipsizeMode`, validated before native emission:
 `<Text numberOfLines={1} ellipsizeMode="tail" style={{ minWidth: 0 }}>Cell</Text>`.
+
+## Version 42: split drag and divider inset
+
+Host interface remains 3. Version 42 adds two optional fields to the View `split`
+declaration. Version 41 bundles and hosts are incompatible with version 42.
+
+| `split` field   | Values                   | Default      |
+| --------------- | ------------------------ | ------------ |
+| `drag`          | `"adjacent"`, `"last"`   | `"adjacent"` |
+| `divider_inset` | points in `0..=16777216` | 0            |
+
+```json
+"split": {"direction": "row", "thickness": 1, "divider_color": [0, 0, 0, 25], "split_change": true, "drag": "last", "divider_inset": 6}
+```
+
+Decoding is exactly as for the other `split` fields: the object is map-only,
+unknown keys fail, `drag` accepts only the two lowercase strings, and
+`divider_inset` uses the non-negative point type and its errors (negative,
+non-finite, above 2^24, `null` and non-numbers fail). Serialization writes both
+fields, so a retained split reads back with all six. A patch that changes either
+field reports through the existing `NodeChange::split()` bit; equal sets
+(including `{}` against `{"drag":"adjacent","divider_inset":0}`) report nothing.
+`Props` stays 64 bytes, `Node` 168 and `NodeChange` 32.
+
+**`drag`.** Under `"adjacent"` (the v35 behaviour) a user drag of a divider trades
+size between the panes either side. Under `"last"` it trades between the pane
+before the divider and the split's last in-flow pane (not hidden, not absolutely
+positioned, not collapsed), as `NSTableView` column resizing does. Panes between
+them keep their exact sizes. Each pane of the pair clamps to its own `min`/`max`;
+when either reaches a limit the divider stops, and nothing cascades into other
+panes. A `"last"` drag never collapses a pane, collapsible or not; a collapsed
+edge pane's grip still restores it. When the pane after the divider is the last
+pane, a `"last"` drag equals an `"adjacent"` one apart from collapse. The resize
+cursor's one-way arrows, the Splitter value range, and accessibility Increment,
+Decrement and `SetValue` follow the same pair. `split_change`, `set_split_pane`
+and container resizes (holding priority) are unchanged.
+
+**`divider_inset`.** The painted divider fill is shortened by the inset at both
+ends of the cross axis (top and bottom for a row split). When twice the inset is
+at least the cross extent, nothing is painted. The 7-point pointer band keeps the
+full cross extent. JS `Table` declares `drag: "last"` and `divider_inset: 6` on its
+header split; `SplitView` has no public prop for either.

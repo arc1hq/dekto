@@ -7,8 +7,12 @@
 //! popovers and modals included. A collapsed first or last pane leaves an unpainted
 //! band at the content edge, its grip. A primary press on a band starts a native drag
 //! that resizes only the two panes either side, clamped to both panes' limits, and
-//! collapses or restores a collapsible one at half its minimum. The drag runs from
-//! pointer events and tree state on the main thread; layout runs in the next frame.
+//! collapses or restores a collapsible one at half its minimum. Under `drag: "last"`
+//! a divider drag instead trades between the pane before it and the split's last
+//! in-flow pane, as `NSTableView` column resizing does, and never collapses a pane;
+//! `trade` is the one place that chooses the pair. The drag runs from pointer events
+//! and tree state on the main thread; layout runs in the next frame. A divider's fill
+//! is inset by `divider_inset` at both cross-axis ends; its band is not.
 //!
 //! Events. After each resolution a shown, subscribed split posts one `split_change`
 //! snapshot when its pane list, a pane's size (by more than 0.01 pt) or a collapsed
@@ -25,8 +29,8 @@ use super::{Pending, Renderer, concealed, layout, live, nodes::Slot, props};
 use gpui::{Bounds, CursorStyle, Hsla, Pixels, Point, Window};
 use std::collections::HashMap;
 use tansy_core::{
-    ChangeSet, Direction, Event, EventKind, NodeId, NodeRef, NonNegative, PaneState, Position,
-    SplitChange, SplitPane, SplitPaneSnapshot, Tree,
+    ChangeSet, Direction, DividerDrag, Event, EventKind, NodeId, NodeRef, NonNegative, PaneState,
+    Position, SplitChange, SplitPane, SplitPaneSnapshot, Tree,
 };
 
 /// How far one accessibility Increment or Decrement moves a divider, in points.
@@ -66,6 +70,9 @@ pub(super) struct SplitLayout {
     direction: Option<Direction>,
     /// Pointer bands in child order, rebuilt with the panes; regions name them by index.
     bands: Vec<Band>,
+    /// The last in-flow pane when the bands were built: the partner of every divider
+    /// under `drag: "last"`. `None` only without in-flow panes.
+    last: Option<NodeId>,
     /// The declaration the bands were built for; commits that change it dirty the cache.
     declaration: Option<tansy_core::Split>,
     phase: DragPhase,
@@ -78,6 +85,65 @@ impl SplitLayout {
     /// Whether layout prepared this split's bands for its current declaration.
     pub(super) fn prepared(&self) -> bool {
         self.declaration.is_some()
+    }
+
+    /// The two panes a move of `band` trades size between, and whether the move may
+    /// collapse one: the band's own panes under `drag: "adjacent"` and for edge grips,
+    /// else the pane before the divider and the last in-flow pane, without collapse.
+    /// The only reader of the `drag` rule, so pointer drags, cursors and
+    /// accessibility moves always agree.
+    fn trade(&self, band: Band) -> Trade {
+        let rule = self
+            .declaration
+            .map_or(DividerDrag::Adjacent, |split| split.drag);
+        match (rule, band.kind) {
+            (DividerDrag::Adjacent, _) => Trade {
+                leading: band.leading,
+                trailing: band.trailing,
+                collapse: true,
+            },
+            (DividerDrag::Last, BandKind::Divider) => {
+                let Some(last) = self.last else {
+                    unreachable!("a divider follows an in-flow pane, so one is last");
+                };
+                debug_assert_ne!(last, band.leading, "a divider's leading pane is never last");
+                Trade {
+                    leading: band.leading,
+                    trailing: last,
+                    collapse: false,
+                }
+            }
+            // A grip's pane is already collapsed: the grip only restores it.
+            (DividerDrag::Last, BandKind::LeadingGrip | BandKind::TrailingGrip) => Trade {
+                leading: band.leading,
+                trailing: band.trailing,
+                collapse: false,
+            },
+        }
+    }
+}
+
+/// The panes one divider move resizes, in child order; every other pane keeps its
+/// size because the move keeps their sum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Trade {
+    leading: NodeId,
+    trailing: NodeId,
+    /// Whether a collapsible pane of the pair may collapse at half its minimum.
+    collapse: bool,
+}
+
+impl Trade {
+    /// The pair's limits as this move applies them.
+    fn constraints(self, tree: &Tree) -> (Constraint, Constraint) {
+        let limit = |id: NodeId| {
+            let declared = Constraint::of(live(tree, id));
+            Constraint {
+                collapsible: declared.collapsible && self.collapse,
+                ..declared
+            }
+        };
+        (limit(self.leading), limit(self.trailing))
     }
 }
 
@@ -178,6 +244,8 @@ struct SplitDrag {
     span: f64,
     thickness: f64,
     limit: Limit,
+    /// Whether the move may collapse a pane, from its `Trade`.
+    collapse: bool,
 }
 
 /// Divider pointer state of one surface, kept with its other pointer state.
@@ -321,6 +389,16 @@ impl Frame {
         }
     }
 
+    /// This frame with `inset` device pixels removed from both cross-axis ends, or
+    /// `None` when that leaves nothing.
+    fn inset(self, inset: f32) -> Option<Self> {
+        (2.0 * inset < self.cross_end - self.cross_start).then_some(Self {
+            cross_start: self.cross_start + inset,
+            cross_end: self.cross_end - inset,
+            ..self
+        })
+    }
+
     /// Snapped logical bounds of the main-axis span `start..end` across the content.
     fn rect(
         self,
@@ -357,7 +435,8 @@ pub(super) struct Divider {
     /// The divider's ordinal; none for a grip.
     pub(super) ordinal: Option<DividerIndex>,
     /// The drawn divider and its colour, opacity not yet applied; none for a grip, a
-    /// zero thickness, a transparent colour or panes that overlap.
+    /// zero thickness, a transparent colour, panes that overlap or an inset that leaves
+    /// no cross extent.
     pub(super) fill: Option<(Bounds<Pixels>, Hsla)>,
     pub(super) band: Bounds<Pixels>,
 }
@@ -381,6 +460,13 @@ pub(super) fn dividers(
     };
     let row = split.direction == Direction::Row;
     let frame = Frame::of(layout, nodes.get(slot).layout, row);
+    let inset = crate::style::number(split.divider_inset.get()) * scale;
+    // The fill alone is inset; bands keep the full cross extent.
+    let drawn_frame = if inset > 0.0 {
+        frame.inset(inset)
+    } else {
+        Some(frame)
+    };
     let thickness = crate::style::number(split.thickness.get()) * scale;
     let band = thickness.max(DIVIDER_BAND * scale);
     let color = crate::style::color(split.divider_color);
@@ -409,8 +495,9 @@ pub(super) fn dividers(
                 let trailing = extent(entry.trailing).0.max(leading);
                 let middle = f32::midpoint(leading, trailing);
                 let half = (trailing - leading).max(band) / 2.0;
-                let drawn = (thickness > 0.0 && trailing > leading && !color.is_transparent())
-                    .then(|| (frame.rect(origin, row, leading, trailing, scale), color));
+                let drawn = drawn_frame
+                    .filter(|_| thickness > 0.0 && trailing > leading && !color.is_transparent())
+                    .map(|drawn| (drawn.rect(origin, row, leading, trailing, scale), color));
                 (middle - half, middle + half, drawn)
             }
             BandKind::LeadingGrip => (frame.main_start, frame.main_start + band, None),
@@ -472,6 +559,7 @@ fn rebuild_bands(renderer: &Renderer, tree: &Tree, cache: &mut SplitLayout) {
             trailing: collapsed,
         });
     }
+    cache.last = previous;
 }
 
 impl Renderer {
@@ -970,14 +1058,13 @@ impl Renderer {
         let Some(slot) = self.nodes.slot(split) else {
             return false;
         };
-        let Some(band) = self
-            .split_layouts
-            .get(&slot)
-            .and_then(|cache| cache.bands.get(usize::from(index.0)).copied())
-        else {
+        let Some((band, trade)) = self.split_layouts.get(&slot).and_then(|cache| {
+            let band = cache.bands.get(usize::from(index.0)).copied()?;
+            Some((band, cache.trade(band)))
+        }) else {
             return false;
         };
-        if !self.drag_valid(tree, split, band.leading, band.trailing) {
+        if !self.drag_valid(tree, split, trade.leading, trade.trailing) {
             return false;
         }
         let Some(declaration) = props(live(tree, split)).and_then(|props| props.split) else {
@@ -989,8 +1076,8 @@ impl Renderer {
         let row = declaration.direction == Direction::Row;
         let thickness = declaration.thickness.get();
         let (Some(leading), Some(trailing)) = (
-            shown_size(tree, band.leading),
-            shown_size(tree, band.trailing),
+            shown_size(tree, trade.leading),
+            shown_size(tree, trade.trailing),
         ) else {
             unreachable!("drag_valid checked native state");
         };
@@ -1014,27 +1101,22 @@ impl Renderer {
         };
         let limit = match band.kind {
             BandKind::Divider => {
-                place(
-                    Constraint::of(live(tree, band.leading)),
-                    Constraint::of(live(tree, band.trailing)),
-                    span,
-                    thickness,
-                    leading,
-                )
-                .limit
+                let (leading_limits, trailing_limits) = trade.constraints(tree);
+                place(leading_limits, trailing_limits, span, thickness, leading).limit
             }
             BandKind::LeadingGrip => Limit::Minimum,
             BandKind::TrailingGrip => Limit::Maximum,
         };
         self.interaction.divider.drag = Some(SplitDrag {
             split,
-            leading: band.leading,
-            trailing: band.trailing,
+            leading: trade.leading,
+            trailing: trade.trailing,
             row,
             anchor,
             span,
             thickness,
             limit,
+            collapse: trade.collapse,
         });
         let cache = self.cache_mut(slot);
         // Pins the two panes: the next layout keeps them rigid.
@@ -1061,9 +1143,15 @@ impl Renderer {
             self.end_split_drag(true);
             return true;
         }
+        let (leading_limits, trailing_limits) = Trade {
+            leading: drag.leading,
+            trailing: drag.trailing,
+            collapse: drag.collapse,
+        }
+        .constraints(tree);
         let placed = place(
-            Constraint::of(live(tree, drag.leading)),
-            Constraint::of(live(tree, drag.trailing)),
+            leading_limits,
+            trailing_limits,
             drag.span,
             drag.thickness,
             main_pointer(position, drag.row) - drag.anchor,
@@ -1158,22 +1246,24 @@ impl Renderer {
             .pointer_position()
             .and_then(|pointer| self.hits.divider_at(pointer));
         let (split, index) = self.interaction.divider.hovered?;
-        let band = self
-            .split_layouts
-            .get(&self.nodes.slot(split)?)?
-            .bands
-            .get(usize::from(index.0))
-            .copied()?;
+        let cache = self.split_layouts.get(&self.nodes.slot(split)?)?;
+        let band = cache.bands.get(usize::from(index.0)).copied()?;
+        let trade = cache.trade(band);
         let declaration = props(tree.get(split)?)?.split?;
         let row = declaration.direction == Direction::Row;
         let limit = match band.kind {
             BandKind::Divider => {
-                let leading = shown_size(tree, band.leading)?;
-                let trailing = shown_size(tree, band.trailing)?;
+                let leading = shown_size(tree, trade.leading)?;
+                let trailing = shown_size(tree, trade.trailing)?;
+                // A pane a commit destroyed since the last frame has no limits.
+                if tree.get(trade.leading).is_none() || tree.get(trade.trailing).is_none() {
+                    return None;
+                }
+                let (leading_limits, trailing_limits) = trade.constraints(tree);
                 let thickness = declaration.thickness.get();
                 place(
-                    Constraint::of(tree.get(band.leading)?),
-                    Constraint::of(tree.get(band.trailing)?),
+                    leading_limits,
+                    trailing_limits,
                     leading + trailing + thickness,
                     thickness,
                     leading,
@@ -1245,16 +1335,17 @@ impl Renderer {
         let thickness = declaration.thickness.get();
         let mut start = 0.0;
         let mut dividers = Vec::new();
-        for band in cache
+        for &band in cache
             .bands
             .iter()
             .filter(|band| band.kind == BandKind::Divider)
         {
-            let leading = shown_size(tree, band.leading)?;
-            let trailing = shown_size(tree, band.trailing)?;
+            let trade = cache.trade(band);
+            let leading = shown_size(tree, trade.leading)?;
+            let trailing = shown_size(tree, trade.trailing)?;
             let (low, high) = travel(
-                Constraint::of(tree.get(band.leading)?),
-                Constraint::of(tree.get(band.trailing)?),
+                Constraint::of(tree.get(trade.leading)?),
+                Constraint::of(tree.get(trade.trailing)?),
                 leading + trailing,
             );
             let index = DividerIndex(
@@ -1275,12 +1366,13 @@ impl Renderer {
     }
 
     /// Moves divider `index` of `split` for an accessibility request, as one drag
-    /// move of its two panes that never collapses either and clamps to both panes'
-    /// limits, then pins both for the next resolution. A stale request is a no-op:
-    /// `split` is not a shown split the latest frame painted, `index` is beyond its
-    /// dividers, a pane beside it is no longer an in-flow child with native state, or
-    /// the target is not finite. Returns whether a size changed; the next resolution
-    /// then posts the split's `split_change` snapshot.
+    /// move of the two panes `SplitLayout::trade` pairs it with that never collapses
+    /// either and clamps to both panes' limits, then pins both for the next
+    /// resolution. A stale request is a no-op: `split` is not a shown split the
+    /// latest frame painted, `index` is beyond its dividers, a pane beside it is no
+    /// longer an in-flow child with native state, or the target is not finite.
+    /// Returns whether a size changed; the next resolution then posts the split's
+    /// `split_change` snapshot.
     pub(super) fn adjust_divider(
         &mut self,
         tree: &mut Tree,
@@ -1296,21 +1388,22 @@ impl Renderer {
             .get(slot)
             .painted
             .is_some_and(|painted| painted.frame == self.frame);
-        let Some(band) = self.split_layouts.get(&slot).and_then(|cache| {
-            cache
+        let Some(trade) = self.split_layouts.get(&slot).and_then(|cache| {
+            let band = cache
                 .bands
                 .iter()
                 .filter(|band| band.kind == BandKind::Divider)
                 .nth(usize::from(index.0))
-                .copied()
+                .copied()?;
+            Some(cache.trade(band))
         }) else {
             return false;
         };
         let in_flow = |id: NodeId| !live(tree, id).pane_concealed();
         if !painted
-            || !self.drag_valid(tree, split, band.leading, band.trailing)
-            || !in_flow(band.leading)
-            || !in_flow(band.trailing)
+            || !self.drag_valid(tree, split, trade.leading, trade.trailing)
+            || !in_flow(trade.leading)
+            || !in_flow(trade.trailing)
         {
             return false;
         }
@@ -1327,8 +1420,8 @@ impl Renderer {
             unreachable!("drag_valid checked the declaration");
         };
         let (Some(leading), Some(trailing)) = (
-            shown_size(tree, band.leading),
-            shown_size(tree, band.trailing),
+            shown_size(tree, trade.leading),
+            shown_size(tree, trade.trailing),
         ) else {
             unreachable!("drag_valid checked native state");
         };
@@ -1339,26 +1432,27 @@ impl Renderer {
         if !raw.is_finite() {
             return false;
         }
-        let fixed = |id: NodeId| Constraint {
-            collapsible: false,
-            ..Constraint::of(live(tree, id))
-        };
+        let (leading_limits, trailing_limits) = Trade {
+            collapse: false,
+            ..trade
+        }
+        .constraints(tree);
         let placed = place(
-            fixed(band.leading),
-            fixed(band.trailing),
+            leading_limits,
+            trailing_limits,
             leading + trailing + thickness,
             thickness,
             raw,
         );
-        let leading = write_pane(tree, band.leading, placed.leading);
-        let trailing = write_pane(tree, band.trailing, placed.trailing);
+        let leading = write_pane(tree, trade.leading, placed.leading);
+        let trailing = write_pane(tree, trade.trailing, placed.trailing);
         debug_assert!(
             !leading.concealment && !trailing.concealment,
             "an accessibility move never collapses"
         );
         let changed = leading.changed || trailing.changed;
         if changed {
-            self.split_pins.extend([band.leading, band.trailing]);
+            self.split_pins.extend([trade.leading, trade.trailing]);
             self.cache_mut(slot).dirty = true;
             self.a11y_values_changed();
         }

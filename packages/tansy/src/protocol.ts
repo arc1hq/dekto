@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 41 as const;
+export const PROTOCOL_VERSION = 42 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -929,6 +929,13 @@ export interface Split {
   divider_color?: Color;
   /** Subscribe to `split_change`; default false. */
   split_change?: boolean;
+  /**
+   * Default `"adjacent"`: a divider drag trades size between the panes beside it.
+   * `"last"` trades between the pane before the divider and the last in-flow pane.
+   */
+  drag?: "adjacent" | "last";
+  /** Points in `0..=16777216` removed from both cross-axis ends of each painted divider; default 0. */
+  divider_inset?: number;
 }
 /** View-only pane declaration; `max < min` is a `split_range` apply error. */
 export interface SplitPane {

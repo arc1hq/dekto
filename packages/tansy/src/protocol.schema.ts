@@ -361,6 +361,8 @@ export const split = z
     thickness: z.number().min(0).max(MAX_SPLIT_THICKNESS),
     divider_color: color,
     split_change: z.boolean(),
+    drag: z.enum(["adjacent", "last"]),
+    divider_inset: nonnegative,
   })
   .partial()
   .refine((value) =>

@@ -146,6 +146,7 @@ impl Shape {
                             thickness: SplitThickness::new(1.0)?,
                             divider_color: Color::from([0, 0, 0, 25]),
                             split_change: false,
+                            ..Split::default()
                         }),
                         ..ViewDeclarations::default()
                     }

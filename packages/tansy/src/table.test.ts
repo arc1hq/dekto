@@ -340,10 +340,16 @@ test("mount emits the container, header, rule and body in one batch", () => {
   expect(children[1]?.props).toEqual({
     style: { height: { points: 1 }, shrink: 0, background: [0, 0, 0, 25] },
   });
-  // Light divider colour, thickness 1 (the wire default) and the widths subscription.
+  // Light divider colour, thickness 1 (the wire default), the widths subscription,
+  // and AppKit's column drag (trading with the last column) and 6-point inset.
   expect(headerNode(runtime).props).toEqual({
     style: { overflow: "hidden", shrink: 0, height: { points: 28 } },
-    split: { divider_color: [0, 0, 0, 25], split_change: true },
+    split: {
+      divider_color: [0, 0, 0, 25],
+      split_change: true,
+      drag: "last",
+      divider_inset: 6,
+    },
   });
   expect(bodyNode(runtime).props).toEqual({
     style: {
@@ -681,6 +687,8 @@ test("without onColumnWidthsChange the header does not subscribe", () => {
   runtime.post({ node: 0, kind: "press", priority: "discrete" });
   expect(headerNode(runtime).props.split).toEqual({
     divider_color: [0, 0, 0, 25],
+    drag: "last",
+    divider_inset: 6,
   });
 });
 
@@ -929,7 +937,12 @@ test("dark appearance picks the dark separator, rule, title and pressed colours"
     id: headerNode(light).id,
     props: {
       split: {
-        set: { divider_color: [255, 255, 255, 41], split_change: true },
+        set: {
+          divider_color: [255, 255, 255, 41],
+          split_change: true,
+          drag: "last",
+          divider_inset: 6,
+        },
       },
     },
   });
@@ -951,7 +964,14 @@ test("dark appearance picks the dark separator, rule, title and pressed colours"
     op: "patch",
     id: headerNode(light).id,
     props: {
-      split: { set: { divider_color: [0, 0, 0, 25], split_change: true } },
+      split: {
+        set: {
+          divider_color: [0, 0, 0, 25],
+          split_change: true,
+          drag: "last",
+          divider_inset: 6,
+        },
+      },
     },
   });
 });

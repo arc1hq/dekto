@@ -11,6 +11,7 @@ import { List, type ListHandle, type ListSelectionProps } from "./list.js";
 import { MAX_SPLIT_PANES, type Table as TableDeclaration } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
+  RuledSplitView,
   type SplitPaneState,
   SplitView,
   type SplitViewHandle,
@@ -160,6 +161,9 @@ const DEFAULT_HEADER_HEIGHT = 28;
 const DEFAULT_COLUMN_WIDTH = 100;
 
 const DEFAULT_MIN_WIDTH = 10;
+
+/** Header separator inset at both ends, in points, as AppKit draws it. */
+const HEADER_DIVIDER_INSET = 6;
 
 /** SplitView's default holding priority; the last column holds one less. */
 const HOLDING_PRIORITY = 250;
@@ -493,9 +497,13 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     );
   });
   const header = createElement(
-    SplitView,
+    RuledSplitView,
     {
       ref: splitRef,
+      // AppKit's column resize trades with the last column, and its header
+      // separators stop 6 points short of the header's top and bottom (TB-0).
+      drag: "last",
+      dividerInset: HEADER_DIVIDER_INSET,
       dividerThickness: 1,
       dividerColor: TABLE_COLORS[palette].divider,
       style: [styles.header, { height: headerHeight }],

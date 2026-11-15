@@ -1309,6 +1309,53 @@ fn live_transition_values_reject_nonfinite_and_fractional_numbers() -> TestResul
 }
 
 #[test]
+fn live_split_drag_and_inset_reject_hostile_values() -> TestResult {
+    for (field, value) in [
+        ("divider_inset", "NaN"),
+        ("divider_inset", "Infinity"),
+        ("divider_inset", "-Infinity"),
+        ("divider_inset", "-1"),
+        ("divider_inset", "16777217"),
+        ("divider_inset", "'6'"),
+        ("divider_inset", "null"),
+        ("drag", "'Last'"),
+        ("drag", "'neighbour'"),
+        ("drag", "1"),
+        ("drag", "null"),
+    ] {
+        let outputs = evaluate(&format!(
+            "__tansy.acknowledge({{version:__tansy.startup.version}});try{{__tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{split:{{{field}:{value}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+        ))?;
+        assert!(
+            !outputs
+                .iter()
+                .any(|output| matches!(output, Output::Batch(_))),
+            "{field}: {value}"
+        );
+        assert!(
+            outputs.iter().any(
+                |output| matches!(output, Output::Console { text, .. } if text.contains(field))
+            ),
+            "{field}: {value}: {outputs:?}"
+        );
+    }
+    let outputs = evaluate(
+        "__tansy.acknowledge({version:__tansy.startup.version});__tansy.commit({version:__tansy.startup.version,ops:[{op:'create',id:65536,kind:{view:{split:{drag:'last',divider_inset:6}}}}]})",
+    )?;
+    let expected: tansy_core::Batch = serde_json::from_value(serde_json::json!({
+        "version": tansy_core::PROTOCOL_VERSION,
+        "ops": [{"op":"create","id":65536,"kind":{"view":{"split":{"drag":"last","divider_inset":6}}}}],
+    }))?;
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(batch) if *batch == expected)),
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn slider_numbers_reject_hostile_live_values() -> TestResult {
     for field in ["min", "max", "step", "default_value"] {
         for value in [

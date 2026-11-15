@@ -165,6 +165,19 @@ impl From<SplitPriority> for u16 {
     }
 }
 
+/// Which two panes a user drag on a divider trades size between (protocol v42).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum DividerDrag {
+    /// The panes either side of the divider trade size (v35 behaviour).
+    #[default]
+    Adjacent,
+    /// The pane before the divider trades size with the split's last in-flow pane;
+    /// panes between them keep their sizes, and a drag never collapses a pane.
+    Last,
+}
+
 /// View-only `split` declaration: the container lays its in-flow children along
 /// `direction` as panes separated by native dividers. On the wire every field is
 /// optional; serialization writes every field.
@@ -183,6 +196,11 @@ pub struct Split {
     pub divider_color: Color,
     /// Whether JS subscribes to `split_change` snapshots.
     pub split_change: bool,
+    /// Which panes a user divider drag resizes.
+    pub drag: DividerDrag,
+    /// Points removed from both cross-axis ends of each painted divider; the pointer
+    /// band keeps the full cross extent.
+    pub divider_inset: NonNegative,
 }
 
 impl Default for Split {
@@ -192,6 +210,8 @@ impl Default for Split {
             thickness: SplitThickness::DEFAULT,
             divider_color: DEFAULT_DIVIDER_COLOR,
             split_change: false,
+            drag: DividerDrag::Adjacent,
+            divider_inset: NonNegative::ZERO,
         }
     }
 }
@@ -208,6 +228,10 @@ struct SplitWire {
     divider_color: Color,
     #[serde(default)]
     split_change: bool,
+    #[serde(default)]
+    drag: DividerDrag,
+    #[serde(default = "zero")]
+    divider_inset: NonNegative,
 }
 
 #[cfg(feature = "serde")]
@@ -233,6 +257,8 @@ impl From<crate::protocol::MapOnly<SplitWire>> for Split {
             thickness: wire.thickness,
             divider_color: wire.divider_color,
             split_change: wire.split_change,
+            drag: wire.drag,
+            divider_inset: wire.divider_inset,
         }
     }
 }
@@ -245,6 +271,8 @@ impl From<Split> for SplitWire {
             thickness: split.thickness,
             divider_color: split.divider_color,
             split_change: split.split_change,
+            drag: split.drag,
+            divider_inset: split.divider_inset,
         }
     }
 }
@@ -636,7 +664,7 @@ mod tests {
         assert_eq!(split, Split::default());
         assert_eq!(
             serde_json::to_value(split)?,
-            serde_json::json!({"direction":"row","thickness":1.0,"divider_color":[0,0,0,38],"split_change":false})
+            serde_json::json!({"direction":"row","thickness":1.0,"divider_color":[0,0,0,38],"split_change":false,"drag":"adjacent","divider_inset":0.0})
         );
         let pane: SplitPane = serde_json::from_str("{}")?;
         assert_eq!(pane, SplitPane::default());
@@ -644,6 +672,33 @@ mod tests {
             serde_json::to_value(pane)?,
             serde_json::json!({"min":0.0,"priority":250,"collapsible":false,"default_collapsed":false})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn drag_and_inset_decode_strictly() -> Result<(), Box<dyn std::error::Error>> {
+        let split: Split = serde_json::from_str(r#"{"drag":"last","divider_inset":6}"#)?;
+        assert_eq!(split.drag, DividerDrag::Last);
+        assert_eq!(split.divider_inset, NonNegative::new(6.0)?);
+        let adjacent: Split = serde_json::from_str(r#"{"drag":"adjacent"}"#)?;
+        assert_eq!(adjacent, Split::default());
+        assert_eq!(
+            serde_json::to_value(split)?.get("drag"),
+            Some(&serde_json::json!("last"))
+        );
+        for wire in [
+            r#"{"drag":"Last"}"#,
+            r#"{"drag":"neighbour"}"#,
+            r#"{"drag":1}"#,
+            r#"{"drag":null}"#,
+            r#"{"divider_inset":-1}"#,
+            r#"{"divider_inset":16777217}"#,
+            r#"{"divider_inset":"6"}"#,
+            r#"{"divider_inset":null}"#,
+            r#"{"inset":6}"#,
+        ] {
+            assert!(serde_json::from_str::<Split>(wire).is_err(), "{wire}");
+        }
         Ok(())
     }
 

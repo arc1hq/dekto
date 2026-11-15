@@ -4657,3 +4657,33 @@ Tail and clip support multiple rows; head/middle become tail for multiple rows
 and selectable paragraphs. Pointer hits on generated ellipses map to the source
 cut. Word/paragraph and keyboard selection and copying still use the full source;
 only visible geometry paints. See the v41 protocol section for the public rule.
+
+## Split drag rule and divider inset (TB-9, protocol v42)
+
+`SplitLayout::trade` is the one function that maps a band to the two panes a move
+resizes. Under `drag: "adjacent"` it returns the band's own panes, as before. Under
+`drag: "last"` a divider returns the pane before it and `SplitLayout::last`, the last
+in-flow pane recorded when the bands were built (hidden, absolutely placed and
+collapsed panes are not in flow, so the previous in-flow pane takes over). Pointer
+drags, the hover and held cursors, Splitter values and ranges, and accessibility
+Increment, Decrement and `SetValue` all read the pair from it. The pair keeps its sum,
+so every other pane keeps its exact size. Each pane clamps to its own limits and the
+move stops there; nothing cascades. A `"last"` move never collapses a pane, even a
+collapsible one; edge grips under `"last"` keep their adjacent pair and only restore
+the collapsed pane, at its minimum on the first move. When the divider sits before the
+last pane, the pair and the results equal `"adjacent"` except that no collapse happens.
+
+While a `"last"` drag is held, its two panes are pinned at tier 1000 as any dragged
+pair is, so the panes between them become the lowest flexible tier for that drag;
+with a zero residual they keep their bases. In a Table, the columns between the
+dragged one and the last shift in x, so each drag tick restyles the cells of every
+column from the dragged one to the last: (C − k)·R_m for divider k of C columns,
+2·R_m for the divider before the last column. Adjacent drags still restyle 2·R_m.
+
+`dividers` insets the painted fill by `divider_inset` points (scaled to device
+pixels) at both cross-axis ends, and paints nothing when twice the inset reaches the
+cross extent. The pointer band keeps the full cross extent. A split without an inset
+does one comparison per split per frame and paints as before; surfaces without splits
+do nothing new. JS Table's header declares `drag: "last"` and `divider_inset: 6`
+through the package-internal `RuledSplitView`; `SplitView` has no public prop for
+either.
