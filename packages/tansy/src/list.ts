@@ -532,6 +532,10 @@ function useListSelection<T>(
         (index) =>
           selectionKeyAt ? selectionKeyAt(source, index) : source.keyAt(index),
         keyIndex,
+        // Only a source's own row keys are selection keys it can look up.
+        selectionKeyAt || !source.rankOf
+          ? undefined
+          : (key) => source.rankOf?.(key),
       ),
     [selectable, source, rowMetadata, selectionKeyAt, keyIndex],
   );

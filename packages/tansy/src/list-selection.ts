@@ -12,7 +12,8 @@ export interface ListSelection {
   readonly size: number;
   /**
    * Whether the item with this key is selected. The first call builds an O(rows)
-   * key index, shared once per data version; later calls take O(log ranges).
+   * key index, shared once per data version, unless the data has its own key
+   * lookup; later calls take O(log ranges).
    */
   has(key: string): boolean;
   /** The selected keys in row order, read lazily. */
@@ -40,16 +41,20 @@ export class RowSpace {
   private readonly nonItems: readonly number[];
   private readonly keyAt: (index: number) => string;
   private readonly index: KeyIndex;
+  private readonly rankOf: ((key: string) => number | undefined) | undefined;
 
+  /** `rankOf`, when given, must be the inverse of `keyAt` over every row. */
   constructor(
     count: number,
     metadata: readonly ListRowMetadata[] | undefined,
     keyAt: (index: number) => string,
     index: KeyIndex = {},
+    rankOf?: (key: string) => number | undefined,
   ) {
     this.count = count;
     this.keyAt = keyAt;
     this.index = index;
+    this.rankOf = rankOf;
     const nonItems: number[] = [];
     for (const entry of metadata ?? [])
       if (entry.kind !== "item") nonItems.push(entry.index);
@@ -87,8 +92,18 @@ export class RowSpace {
     return this.keyAt(row);
   }
 
-  /** The item row of a key, or undefined. Builds the key index once, in O(rows). */
+  /**
+   * The item row of a key, or undefined. Uses the source's own lookup when it has
+   * one; otherwise builds the key index once, in O(rows).
+   */
   rowOf(key: string): number | undefined {
+    if (this.rankOf !== undefined) {
+      const row = this.rankOf(key);
+      if (row === undefined || !this.isItem(row)) return undefined;
+      if (process.env.NODE_ENV !== "production" && this.keyAt(row) !== key)
+        throw new Error(`List row lookup disagrees with its key: ${key}`);
+      return row;
+    }
     let rows = this.index.rows;
     if (rows === undefined) {
       rows = new Map<string, number>();
@@ -103,11 +118,21 @@ export class RowSpace {
     return rows.get(key);
   }
 
-  /** Resolves only requested keys in O(rows + keys) time and O(keys) memory. */
+  /**
+   * Resolves only requested keys in O(rows + keys) time and O(keys) memory, or
+   * through the source's own lookup without visiting other rows.
+   */
   findKeys(keys: Iterable<string>): Map<string, number> {
     const pending = new Set(keys);
     const found = new Map<string, number>();
     if (pending.size === 0) return found;
+    if (this.rankOf !== undefined) {
+      for (const key of pending) {
+        const row = this.rowOf(key);
+        if (row !== undefined) found.set(key, row);
+      }
+      return found;
+    }
     for (const row of this.items(0, this.count)) {
       const key = this.keyAt(row);
       if (pending.delete(key)) found.set(key, row);

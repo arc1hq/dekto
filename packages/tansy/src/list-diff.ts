@@ -33,6 +33,58 @@ export interface RowSource<T> extends RowReader {
   withKeyExtractor?(keyOf: (item: T, index: number) => string): RowSource<T>;
   /** Starts an independent monotonic reader; an empty walk never reads its start. */
   cursor(start: number): RowReader;
+  /** Indexed sources map a row key to its rank without an O(rows) key map. */
+  rankOf?(key: string): number | undefined;
+}
+
+// Exact edits recorded by trusted private sources (only outline-source.ts) and keyed
+// by snapshot. An edit names its parent by a token, never the parent itself, so a
+// chain of edits retains no history. Nothing on the package entry point writes here.
+const tokens = new WeakMap<object, object>();
+const knownEdits = new WeakMap<
+  object,
+  { from: object; splices: readonly ListSplice[] }
+>();
+
+function tokenOf(snapshot: unknown): object | undefined {
+  return typeof snapshot === "object" && snapshot !== null
+    ? tokens.get(snapshot)
+    : undefined;
+}
+
+/** Records that `next` is exactly `previous` after valid ascending `splices`. */
+export function recordKnownEdit(
+  previous: object,
+  next: object,
+  splices: readonly ListSplice[],
+): void {
+  let token = tokens.get(previous);
+  if (token === undefined) {
+    token = {};
+    tokens.set(previous, token);
+  }
+  knownEdits.set(next, { from: token, splices });
+}
+
+/**
+ * The recorded splices when `next` was derived directly from `previous`. Any other
+ * pair, including an edit chain whose intermediate snapshot was never diffed,
+ * falls back to the general diff, as does a count that the splices do not explain.
+ */
+function knownSplices(
+  previous: RowSource<unknown>,
+  next: RowSource<unknown>,
+): ListSplice[] | undefined {
+  const { snapshot } = next;
+  const edit =
+    typeof snapshot === "object" && snapshot !== null
+      ? knownEdits.get(snapshot)
+      : undefined;
+  if (edit === undefined || edit.from !== tokenOf(previous.snapshot))
+    return undefined;
+  let count = previous.count;
+  for (const { remove, insert } of edit.splices) count += insert - remove;
+  return count === next.count ? [...edit.splices] : undefined;
 }
 
 /** Adapts immutable dense arrays without retaining per-item metadata. */
@@ -98,11 +150,17 @@ export function diff<T>(
   return diffRows(arrayRowSource(previous, keyOf), arrayRowSource(next, keyOf));
 }
 
-/** Diffs indexed snapshots with streaming edges and the same bounded LIS middle. */
+/**
+ * Diffs indexed snapshots with streaming edges and the same bounded LIS middle. A
+ * snapshot a trusted source derived directly from `previous` returns its recorded
+ * splices in O(splices), reading no rows.
+ */
 export function diffRows(
   previous: RowSource<unknown>,
   next: RowSource<unknown>,
 ): ListSplice[] {
+  const known = knownSplices(previous, next);
+  if (known !== undefined) return known;
   let start = 0;
   let previousEnd = previous.count;
   let nextEnd = next.count;

@@ -1,4 +1,10 @@
-import type { RowReader, RowSource } from "./list-diff.js";
+import {
+  type ListSplice,
+  type RowReader,
+  type RowSource,
+  recordKnownEdit,
+} from "./list-diff.js";
+import { MAX_LIST_SPLICES } from "./protocol.js";
 
 /** Immutable application topology; each object and key occurs exactly once. */
 export interface OutlineItem<T> {
@@ -726,13 +732,64 @@ export class OutlineSource<T> implements RowSource<OutlineRow<T>> {
       : [];
     const middle = build(rows);
     const root = concat(concat(first.before, middle, work), last.after, work);
-    return {
-      source: new OutlineSource(this.index, root, bits),
-      splice: {
-        index: rank + 1,
-        removed: count(last.before),
-        inserted: rows.length,
-      },
+    const source = new OutlineSource(this.index, root, bits);
+    const splice = {
+      index: rank + 1,
+      removed: count(last.before),
+      inserted: rows.length,
     };
+    recordKnownEdit(this, source, listSplices(splice, last.before, rows, work));
+    return { source, splice };
+  }
+}
+
+/**
+ * The List form of one toggle. Only a recursive expansion of an open branch both
+ * removes and inserts; it only opens branches, so every row visible before stays
+ * visible and the edit is insertion runs around retained rows, as the general diff
+ * would keep them. Past the protocol's splice bound, one replacement is exact.
+ */
+function listSplices(
+  splice: { index: number; removed: number; inserted: number },
+  previous: Tree,
+  rows: readonly number[],
+  work?: OutlineWork,
+): ListSplice[] {
+  const { index, removed, inserted } = splice;
+  if (removed === 0 && inserted === 0) return [];
+  const replacement = [{ at: index, remove: removed, insert: inserted }];
+  if (removed === 0 || inserted === 0) return replacement;
+  const runs: { at: number; remove: number; insert: number }[] = [];
+  const retained = inOrder(previous, work);
+  let next = retained.next();
+  for (const [offset, position] of rows.entries()) {
+    touch(work);
+    if (!next.done && next.value === position) {
+      next = retained.next();
+      continue;
+    }
+    const last = runs.at(-1);
+    if (last !== undefined && last.at + last.insert === index + offset)
+      last.insert++;
+    else if (runs.length === MAX_LIST_SPLICES) return replacement;
+    else runs.push({ at: index + offset, remove: 0, insert: 1 });
+  }
+  if (!next.done) throw new Error("Outline recursive expansion invariant");
+  return runs;
+}
+
+/** Preorder positions of a sequence, left to right, with an explicit AVL-height stack. */
+function* inOrder(tree: Tree, work?: OutlineWork): Generator<number> {
+  const stack: Branch[] = [];
+  let node = tree;
+  while (node !== null || stack.length > 0) {
+    while (node !== null) {
+      touch(work);
+      stack.push(node);
+      node = node.left;
+    }
+    const top = stack.pop() as Branch;
+    yield* top.positions;
+    node = top.right;
   }
 }
