@@ -3782,3 +3782,60 @@ still settle composition before dispatch. SearchField cancel now keeps the field
 focus and edit routing. Apps that used background-click Blur to commit edits must use
 an explicit commit action or a move to an eligible responder instead. This is a native
 policy change with no new wire prop, protocol version or JS focus round trip.
+
+## Split events and accessibility (SV-5)
+
+`split_change` is posted from the end of each layout's split resolution, not from the
+pointer or action handlers. Each split keeps the snapshot it last observed: its panes
+in child order as `{node, size, collapsed}`, where a collapsed pane reports the size it
+returns to and hidden children and absolute overlays are not panes. A shown split
+posts one snapshot when the pane list, a collapsed state or a size (by more than
+0.01 pt) differs from that observation. Drag moves, container and window resizes,
+`set_split_pane` requests that change something, collapse, hide and unhide all reach
+it this way. Moves between two frames therefore post one snapshot with the last
+move's sizes, and the transport's latest channel keeps only the newest value per
+(split, `split`) until JS reads it.
+
+`active` is true while a pointer drag on the split is held. The frame after a release
+posts the final `active: false` snapshot even when nothing changed. A move and the
+release before one frame post that final snapshot only.
+
+Some cases post nothing:
+
+- The first resolution of a split. JS knows what it declared.
+- A split that does not subscribe. It still updates its observation, so subscribing
+  later posts nothing until something changes.
+- A request that changes nothing.
+- A hidden or detached split. A release snapshot it owed is dropped, not deferred.
+  Destroying a split retires its channel through `ChangeSet::retired_channels`, so
+  values the transport still holds are dropped too.
+
+Steady frames compare in place and allocate nothing. The cost is O(children) per
+registered split per layout, beside the resolution that already reads every pane.
+
+Accessibility publishes each divider between two in-flow panes as a synthetic
+`Splitter` node, keyed by (split, divider ordinal) in its own hash domain. It sits
+between its panes in the split's published children: pane 0, divider 0, pane 1 and
+so on. Grips publish nothing, because their collapsed pane is concealed. Each
+divider has:
+
+- Bounds: its pointer band.
+- Orientation: vertical in a row split, horizontal in a column split.
+- Value: its position in points from the content-box start.
+- Minimum and maximum: the positions a drag could reach without collapsing either pane.
+
+Increment and Decrement move it 10 pt toward the end or the start. `SetValue` moves
+it to a position. Each runs the drag arithmetic once with both panes pinned, clamps
+to both panes' limits and never collapses either one. The next resolution posts one
+`split_change` with `active: false`. A request is a no-op in these cases:
+
+- the split is not shown, actionable or painted in the latest frame;
+- the ordinal is beyond its current dividers;
+- a pane beside the divider is no longer an in-flow child with native state;
+- the target is not finite.
+
+Click and Focus are consumed on a divider, so GPUI's fallback cannot synthesize a
+press that would start a drag. A stored size change marks published values stale
+rather than forcing a rebuild. A quiet frame then rewrites divider values in place,
+as it does for sliders. A drag or resize also moves geometry, so its frame rebuilds
+through the layout generation anyway.

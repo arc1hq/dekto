@@ -553,7 +553,10 @@ impl Snapshot {
         let index = Index(self.entries.len());
         self.entries.push(super::Entry {
             id: row.list,
-            placeholder: Some(row.row),
+            target: super::actions::ActionTarget::Placeholder {
+                list: row.list,
+                row: row.row,
+            },
             node,
             actions,
             parent: row.parent,

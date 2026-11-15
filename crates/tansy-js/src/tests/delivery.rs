@@ -449,3 +449,53 @@ fn selection_snapshot_reaches_live_js_on_executor_clock() -> TestResult {
     assert_eq!(encoded, serde_json::to_value(event)?);
     Ok(())
 }
+
+fn split(node: u64, size: f64, active: bool) -> Result<Event, Box<dyn StdError>> {
+    let pane = |offset: u64, size: f64| -> Result<_, Box<dyn StdError>> {
+        Ok(tansy_core::SplitPaneSnapshot {
+            node: NodeId::new(node + offset)?,
+            size: tansy_core::NonNegative::new(size)?,
+            collapsed: false,
+        })
+    };
+    Ok(Event {
+        node: NodeId::new(node)?,
+        kind: EventKind::SplitChange(Box::new(tansy_core::SplitChange::new(
+            vec![pane(1, size)?, pane(2, 600.0 - size)?].into(),
+            active,
+        )?)),
+    })
+}
+
+#[test]
+fn split_snapshots_coalesce_per_split_and_reach_live_js_exactly() -> TestResult {
+    // Fractional sizes, so JS prints numbers serde reads back as the same floats.
+    let events = [
+        split(65_536, 200.5, true)?,
+        split(65_536, 210.25, true)?,
+        split(70_000, 100.5, true)?,
+        // Replaces both earlier values of 65536 in place: nothing ordered followed them.
+        split(65_536, 220.75, false)?,
+        press(9)?,
+        split(65_536, 230.125, true)?,
+    ];
+    let outputs = manual(
+        "__tansy.listen({event(e){console.log(JSON.stringify(e))},fatal(){}})",
+        events.iter().cloned().map(Step::Post).collect(),
+    )?;
+    let delivered = console_text(&outputs)
+        .into_iter()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    let [_, _, other, last, press, after] = &events;
+    let value = serde_json::to_value::<&Event>;
+    let (other, last, press, after) = (value(other)?, value(last)?, value(press)?, value(after)?);
+    // Different keys between two ordered events may arrive in any relative order.
+    let first = delivered.get(..2).ok_or("two values before the press")?;
+    assert!(
+        first == [other.clone(), last.clone()] || first == [last, other],
+        "{first:?}"
+    );
+    assert_eq!(delivered.get(2..), Some(&[press, after][..]));
+    Ok(())
+}

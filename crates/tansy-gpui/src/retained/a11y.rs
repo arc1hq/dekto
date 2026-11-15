@@ -132,14 +132,24 @@ impl SharedSnapshot {
             }),
         };
         let stale_values = std::mem::take(&mut renderer.a11y_cache.stale_values);
-        // A refresh rewrites cached slider entries in place, so it needs every one of
-        // them still live; the layout and focus key alone do not prove that.
+        // A refresh rewrites cached slider and divider entries in place, so it needs
+        // every one of them still live; the layout and focus key alone do not prove
+        // that. Divider values are computed once here, for the check and the refresh.
+        let divider_values = renderer
+            .a11y_cache
+            .snapshot
+            .as_ref()
+            .filter(|_| stale_values)
+            .map(|snapshot| snapshot.divider_values(tree, renderer));
         let refreshable = !stale_values
             || renderer
                 .a11y_cache
                 .snapshot
                 .as_ref()
-                .is_none_or(|snapshot| snapshot.sliders_live(tree));
+                .is_none_or(|snapshot| {
+                    snapshot.sliders_live(tree)
+                        && divider_values.as_ref().is_some_and(Option::is_some)
+                });
         // A popover's placed box follows its anchor's painted box, which no key covers.
         let placed = || {
             renderer
@@ -165,10 +175,16 @@ impl SharedSnapshot {
         } else {
             let snapshot = if let Some(snapshot) = &mut renderer.a11y_cache.snapshot {
                 if stale_values {
-                    // A drag frame costs one write per published slider, not a build.
-                    // The previous frame's handoff has normally released its share;
-                    // if not, the snapshot is copied rather than changed under it.
-                    Rc::make_mut(snapshot).refresh_slider_values(tree);
+                    let Some(Some(values)) = &divider_values else {
+                        unreachable!("refreshable computed the cached snapshot's values");
+                    };
+                    // A drag frame costs one write per published slider and divider,
+                    // not a build. The previous frame's handoff has normally released
+                    // its share; if not, the snapshot is copied rather than changed
+                    // under it.
+                    let snapshot = Rc::make_mut(snapshot);
+                    snapshot.refresh_slider_values(tree);
+                    snapshot.refresh_divider_values(values);
                 }
                 Rc::clone(snapshot)
             } else {
@@ -217,8 +233,9 @@ impl SharedSnapshot {
 }
 
 impl Renderer {
-    /// Records a native slider value change for the accessibility snapshot. Call it on
-    /// every change the renderer makes through `Tree::set_slider_value`.
+    /// Records a native slider or split pane change for the accessibility snapshot.
+    /// Call it on every change the renderer makes through `Tree::set_slider_value` or
+    /// `Tree::set_pane_state`: the next quiet frame refreshes published values in place.
     pub(super) fn a11y_values_changed(&mut self) {
         self.a11y_cache.stale_values = true;
     }
@@ -259,6 +276,17 @@ impl Renderer {
         tests::update(Snapshot::build(tree, self, viewport, scale))
     }
 
+    /// The node the cached snapshot holds for `target`, as quiet frames publish it.
+    pub(crate) fn cached_accessibility_node(&self, target: ActionTarget) -> Option<Node> {
+        self.a11y_cache
+            .snapshot
+            .as_ref()?
+            .entries
+            .iter()
+            .find(|entry| entry.target == target)
+            .map(|entry| entry.node.clone())
+    }
+
     /// The node a fresh snapshot publishes for `node`, if it publishes one.
     pub(crate) fn accessibility_node(
         &self,
@@ -284,6 +312,8 @@ enum Work {
     /// A list row without layout.
     Estimated(lists::EstimatedRow),
     Placeholder(lists::PlaceholderRow),
+    /// A split divider, which has no core node.
+    Divider(dividers::DividerRow),
 }
 
 /// A node with derived state, queued under its published ancestor.
@@ -304,8 +334,10 @@ struct Realized {
 
 #[derive(Clone)]
 struct Entry {
+    /// The core node: the list of a placeholder, the split of a divider.
     id: NodeId,
-    placeholder: Option<super::list_logical::LogicalRow>,
+    /// The identity actions resolve; `Node(id)` for every core node.
+    target: actions::ActionTarget,
     node: Node,
     actions: actions::Actions,
     parent: Option<Index>,
@@ -314,10 +346,7 @@ struct Entry {
 
 impl Entry {
     fn target(&self) -> actions::ActionTarget {
-        self.placeholder
-            .map_or(actions::ActionTarget::Node(self.id), |row| {
-                actions::ActionTarget::Placeholder { list: self.id, row }
-            })
+        self.target
     }
 }
 
@@ -332,6 +361,8 @@ struct Snapshot {
     /// Entries that publish a Slider's numeric value, refreshed in place after a
     /// native value change.
     sliders: Vec<Index>,
+    /// Split divider entries, whose values are refreshed in place the same way.
+    dividers: Vec<Index>,
     /// The surface bounds, in logical points, that popover layers are placed in, as
     /// paint places them in the window.
     viewport: Bounds<Pixels>,
@@ -358,7 +389,7 @@ impl Snapshot {
         let index = Index(self.entries.len());
         self.entries.push(Entry {
             id,
-            placeholder: None,
+            target: actions::ActionTarget::Node(id),
             node,
             actions,
             parent,
@@ -433,6 +464,7 @@ impl Snapshot {
                     snapshot.realized(tree, renderer, node, &focused_rows, scale, &mut pending);
                 }
                 Work::Placeholder(row) => snapshot.placeholder(row, scale),
+                Work::Divider(row) => snapshot.divider(row, scale),
                 Work::Estimated(row) => {
                     snapshot.estimated(tree, renderer, row, &focused_rows, scale);
                 }
@@ -561,20 +593,20 @@ impl Snapshot {
                 pending,
             );
         } else {
-            self.queue_children(
-                renderer,
-                Realized {
-                    parent,
-                    origin: child_origin,
-                    scrolled,
-                    row: None,
-                    placement: None,
-                    ancestor_clip,
-                    ..work
-                },
-                scale,
-                pending,
-            );
+            let children = Realized {
+                parent,
+                origin: child_origin,
+                scrolled,
+                row: None,
+                placement: None,
+                ancestor_clip,
+                ..work
+            };
+            if dividers::prepared(renderer, slot) {
+                Self::queue_split(tree, renderer, children, absolute, scale, pending);
+            } else {
+                self.queue_children(renderer, children, scale, pending);
+            }
         }
     }
 
@@ -1254,6 +1286,12 @@ mod sticky_a11y;
 #[cfg(test)]
 #[path = "../tests/list_selection_a11y.rs"]
 mod list_selection_a11y;
+
+#[cfg(test)]
+#[path = "../tests/split_a11y.rs"]
+mod split_a11y;
+
+mod dividers;
 
 pub(crate) use actions::{AccessibilityAction, ActionTarget, Target};
 

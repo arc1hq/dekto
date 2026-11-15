@@ -12,18 +12,22 @@ use super::super::{
     list_logical::LogicalRow,
     props, role,
     slider::{Adjustment, Direction},
+    split::{DIVIDER_STEP, DividerIndex, DividerMove},
 };
 use gpui::accesskit::{self, Action, ActionData, Node};
 use tansy_core::{Event, EventKind, Kind, NodeId, NodeKind, Props, SliderProps, Tree};
 
-/// A semantic identity and delayed action destination. Placeholder keys have a
-/// separate hash domain from all core ids and retain no per-logical-row storage.
+/// A semantic identity and delayed action destination. Placeholder and divider keys
+/// each have a separate hash domain from all core ids and from each other, and retain
+/// no per-row or per-divider storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActionTarget {
     /// A live core node, revalidated when the request runs.
     Node(NodeId),
     /// An arithmetic row with no core node.
     Placeholder { list: NodeId, row: LogicalRow },
+    /// The `index`th divider of a split View, which has no core node.
+    Divider { split: NodeId, index: DividerIndex },
 }
 
 impl std::hash::Hash for ActionTarget {
@@ -35,6 +39,12 @@ impl std::hash::Hash for ActionTarget {
                 u64::MAX.hash(state);
                 list.get().hash(state);
                 row.hash(state);
+            }
+            Self::Divider { split, index } => {
+                // A second domain marker below MAX_ID's range, distinct from rows'.
+                (u64::MAX - 1).hash(state);
+                split.get().hash(state);
+                index.hash(state);
             }
         }
     }
@@ -57,13 +67,22 @@ impl ActionTarget {
         }
     }
 
+    /// The target of divider `index` of `split`, for tests outside the renderer.
+    #[cfg(test)]
+    pub(crate) fn divider(split: NodeId, index: u16) -> Self {
+        Self::Divider {
+            split,
+            index: DividerIndex(index),
+        }
+    }
+
     /// Identity mapping used only by headless snapshots without GPUI's namespace.
     #[cfg(test)]
     pub(super) fn get(self) -> u64 {
         use std::hash::{Hash, Hasher};
         match self {
             Self::Node(id) => id.get(),
-            Self::Placeholder { .. } => {
+            Self::Placeholder { .. } | Self::Divider { .. } => {
                 let mut hasher = std::hash::DefaultHasher::new();
                 self.hash(&mut hasher);
                 hasher.finish()
@@ -143,6 +162,15 @@ impl Actions {
             scroll_into_view: scrolled,
             adjust: false,
             context_menu: properties.is_some_and(|props| props.context_menu),
+        }
+    }
+
+    /// The actions of a split divider: Increment, Decrement and `SetValue` only.
+    /// Dividers are not focus stops, as in `AppKit`.
+    pub(super) fn divider() -> Self {
+        Self {
+            adjust: true,
+            ..Self::default()
         }
     }
 
@@ -227,14 +255,15 @@ impl Target {
         self.actions
             .listened()
             // Consume unsolicited activation/focus requests too: GPUI's unhandled
-            // Click fallback synthesizes pointer input at the placeholder's box. A
-            // selectable placeholder already listens for Click.
+            // Click fallback synthesizes pointer input at a synthetic node's box, which
+            // on a divider would start a drag. A selectable placeholder already listens
+            // for Click.
             .chain(
                 [Action::Click, Action::Focus]
                     .into_iter()
                     .filter(move |&action| {
-                        matches!(self.id, ActionTarget::Placeholder { .. })
-                            && !(action == Action::Click && self.actions.click)
+                        !(matches!(self.id, ActionTarget::Node(_))
+                            || (action == Action::Click && self.actions.click))
                     }),
             )
             .map(move |action| (self.node, action, self.id))
@@ -267,7 +296,10 @@ impl Renderer {
     /// `ShowContextMenu` needs `context_menu` and a box painted in the latest frame,
     /// and posts only `context_menu` at that box's bottom-left corner. Blur only
     /// clears: it acts when `target` is the focus target or the surface root (the host
-    /// node's request), whatever the target's state.
+    /// node's request), whatever the target's state. A divider takes only Increment,
+    /// Decrement (`DIVIDER_STEP` points toward the end or the start) and `SetValue`,
+    /// when its split qualifies as a node target would; `adjust_divider` revalidates
+    /// the divider itself and moves it without collapsing either pane.
     pub(crate) fn accessibility_action(
         &mut self,
         tree: &mut Tree,
@@ -294,6 +326,17 @@ impl Renderer {
                     return true;
                 }
                 return self.reveal_placeholder(tree, list, row);
+            }
+            ActionTarget::Divider { split, index } => {
+                let request = match action {
+                    AccessibilityAction::Increment => DividerMove::By(DIVIDER_STEP),
+                    AccessibilityAction::Decrement => DividerMove::By(-DIVIDER_STEP),
+                    AccessibilityAction::SetValue(position) => DividerMove::To(position),
+                    // Dividers take no focus, activation, reveal or context menu.
+                    _ => return false,
+                };
+                return self.actionable(tree, split)
+                    && self.adjust_divider(tree, split, index, request);
             }
         };
         match action {

@@ -1,10 +1,12 @@
 //! Split divider paint, pointer bands, cursors and drags through the production
-//! element in GPUI's scale-2 test window, with real pinned Taffy laying the panes out.
+//! element in GPUI's scale-2 test window, with real pinned Taffy laying the panes out,
+//! and the `split_change` snapshots they, resizes, requests and visibility post (SV-5).
 use super::{fixtures::*, *};
-use gpui::{CursorStyle, Pixels, VisualTestContext};
+use gpui::{CursorStyle, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, VisualTestContext};
 use tansy_core::{
     Color, Direction, Layer, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
-    PopoverNavigation, PopoverSide, PropsPatch, Split, SplitPane, SplitThickness, ViewDeclarations,
+    PopoverNavigation, PopoverSide, Position, PropsPatch, Split, SplitPane, SplitPaneRequest,
+    SplitThickness, ViewDeclarations,
 };
 
 const SPLIT: u64 = 65_536;
@@ -257,6 +259,99 @@ impl Window {
         self.cx
             .update(|_, cx| self.entity.read(cx).renderer.blocking_test_focus_target())
     }
+
+    /// Every `split_change` delivered since the last call; other events are dropped.
+    fn snapshots(&mut self) -> Vec<Snapshot> {
+        self.events
+            .take()
+            .into_iter()
+            .filter_map(|event| match event.kind {
+                EventKind::SplitChange(change) => Some(Snapshot {
+                    split: event.node.get(),
+                    panes: change
+                        .panes()
+                        .iter()
+                        .map(|pane| (pane.node.get(), pane.size.get(), pane.collapsed))
+                        .collect(),
+                    active: change.active(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Dispatches `inputs`, then applies `ops` unless empty, inside one update, so
+    /// one frame at most follows them all.
+    fn turn(&mut self, inputs: Vec<PlatformInput>, ops: Vec<Op>) -> TestResult {
+        let entity = self.entity.clone();
+        self.cx
+            .update(|window, cx| -> Result<(), tansy_core::ApplyError> {
+                for input in inputs {
+                    window.dispatch_event(input, cx);
+                }
+                if ops.is_empty() {
+                    return Ok(());
+                }
+                entity.update(cx, |surface, cx| surface.apply(batch(ops), cx))
+            })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+}
+
+/// One delivered `split_change`: panes as (node, size, collapsed).
+#[derive(Debug, PartialEq)]
+struct Snapshot {
+    split: u64,
+    panes: Vec<(u64, f64, bool)>,
+    active: bool,
+}
+
+/// The snapshot of `SPLIT` with `panes` as (node, size) and none collapsed.
+fn shown(panes: &[(u64, f64)], active: bool) -> Snapshot {
+    Snapshot {
+        split: SPLIT,
+        panes: panes
+            .iter()
+            .map(|&(node, size)| (node, size, false))
+            .collect(),
+        active,
+    }
+}
+
+fn moved(x: f32, y: f32) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(x), px(y)),
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn released(x: f32, y: f32) -> PlatformInput {
+    PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position: point(px(x), px(y)),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+fn request(node: u64, size: Option<f64>, collapsed: Option<bool>) -> Result<Op, Box<dyn Error>> {
+    Ok(Op::SetSplitPane(SplitPaneRequest::new(
+        id(node),
+        size.map(number),
+        collapsed,
+    )?))
+}
+
+fn resize(width: f64, height: f64) -> Op {
+    Op::Patch {
+        id: id(SPLIT),
+        props: PropsPatch {
+            style: Patch::Set(sized(width, height).into()),
+            ..PropsPatch::default()
+        },
+    }
 }
 
 fn rgba8(color: gpui::Hsla) -> Color {
@@ -499,19 +594,31 @@ fn edge_grips_restore_collapsed_first_and_last_panes() -> TestResult {
 }
 
 #[test]
-fn a_release_leaves_the_final_inactive_snapshot_owed_even_without_a_move() -> TestResult {
+fn a_release_posts_the_final_inactive_snapshot_even_without_a_move() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, three())?;
+    let resting = shown(&[(FIRST, 200.0), (SECOND, 150.0), (THIRD, 249.0)], false);
     assert_eq!(window.phase(), Some("idle"));
     window.press(200.0, 50.0);
     assert_eq!(window.phase(), Some("active"));
     window.release(200.0, 50.0);
-    assert_eq!(window.phase(), Some("released"));
+    // The release's frame posts the snapshot it owed, once, and owes nothing more.
+    assert_eq!(window.phase(), Some("idle"));
+    assert_eq!(window.snapshots(), [resting]);
+    window.hover(100.0, 50.0);
+    assert!(window.snapshots().is_empty());
     // A move without the button is a release that went elsewhere.
     window.press(351.0, 50.0);
     window.hover(300.0, 50.0);
     assert_eq!(window.dragged(), None);
-    assert_eq!(window.phase(), Some("released"));
+    assert_eq!(window.phase(), Some("idle"));
+    assert_eq!(
+        window.snapshots(),
+        [shown(
+            &[(FIRST, 200.0), (SECOND, 150.0), (THIRD, 249.0)],
+            false
+        )]
+    );
     Ok(())
 }
 
@@ -622,5 +729,287 @@ fn a_held_drag_keeps_its_panes_rigid_while_the_split_resizes() -> TestResult {
     assert_eq!(window.painted(SECOND), Some(rect(181.0, 0.0, 170.0, 100.0)));
     assert_eq!(window.painted(THIRD), Some(rect(352.0, 0.0, 349.0, 100.0)));
     window.release(180.0, 50.0);
+    Ok(())
+}
+
+#[test]
+fn drag_moves_post_one_active_snapshot_per_frame_then_one_inactive_on_release() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, three())?;
+    assert!(
+        window.snapshots().is_empty(),
+        "the first resolution posts nothing"
+    );
+    window.press(200.0, 50.0);
+    assert!(window.snapshots().is_empty(), "a press changes no size");
+    // Three moves before one frame: one snapshot, with the last move's sizes.
+    window.turn(
+        vec![moved(190.0, 50.0), moved(180.0, 50.0), moved(170.0, 50.0)],
+        Vec::new(),
+    )?;
+    assert_eq!(
+        window.snapshots(),
+        [shown(
+            &[(FIRST, 170.0), (SECOND, 180.0), (THIRD, 249.0)],
+            true
+        )]
+    );
+    // A move that changes nothing posts nothing.
+    window.drag(170.0, 50.0);
+    assert!(window.snapshots().is_empty());
+    window.drag(160.0, 50.0);
+    assert_eq!(
+        window.snapshots(),
+        [shown(
+            &[(FIRST, 160.0), (SECOND, 190.0), (THIRD, 249.0)],
+            true
+        )]
+    );
+    // A last move and the release before one frame post the final snapshot only.
+    window.turn(vec![moved(150.0, 50.0), released(150.0, 50.0)], Vec::new())?;
+    assert_eq!(
+        window.snapshots(),
+        [shown(
+            &[(FIRST, 150.0), (SECOND, 200.0), (THIRD, 249.0)],
+            false
+        )]
+    );
+    // A drag that collapses a pane reports it with the size it returns to.
+    window.commit(vec![Op::Patch {
+        id: id(FIRST),
+        props: PropsPatch {
+            view: tansy_core::ViewPatch {
+                split_pane: Patch::Set(SplitPane {
+                    min: number(100.0),
+                    collapsible: true,
+                    ..SplitPane::default()
+                }),
+                ..tansy_core::ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert!(
+        window.snapshots().is_empty(),
+        "a declaration alone moves nothing"
+    );
+    window.press(150.0, 50.0);
+    window.drag(20.0, 50.0);
+    window.release(20.0, 50.0);
+    assert_eq!(
+        window.snapshots(),
+        [
+            Snapshot {
+                split: SPLIT,
+                panes: vec![
+                    (FIRST, 150.0, true),
+                    (SECOND, 351.0, false),
+                    (THIRD, 249.0, false)
+                ],
+                active: true,
+            },
+            Snapshot {
+                split: SPLIT,
+                panes: vec![
+                    (FIRST, 150.0, true),
+                    (SECOND, 351.0, false),
+                    (THIRD, 249.0, false)
+                ],
+                active: false,
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unsubscribed_split_posts_nothing_until_it_subscribes() -> TestResult {
+    let mut props = split(Direction::Row, 601.0, 100.0);
+    let mut quiet = Split {
+        split_change: false,
+        ..Split::default()
+    };
+    props.view = ViewDeclarations {
+        split: Some(quiet),
+        ..ViewDeclarations::default()
+    }
+    .into();
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        mount(props, vec![plain(200.0), plain(150.0), plain(249.0)]),
+    )?;
+    window.press(200.0, 50.0);
+    window.drag(180.0, 50.0);
+    window.release(180.0, 50.0);
+    window.commit(vec![resize(701.0, 100.0)])?;
+    window.commit(vec![request(SECOND, Some(100.0), None)?])?;
+    window.commit(vec![hide(THIRD, true)])?;
+    // Every change above moved the panes, and none posted.
+    assert_ne!(window.pane(FIRST).map(|(size, _)| size), Some(200.0));
+    assert!(window.snapshots().is_empty());
+    // Subscribing posts nothing by itself: the split kept observing its panes.
+    quiet.split_change = true;
+    window.commit(vec![Op::Patch {
+        id: id(SPLIT),
+        props: PropsPatch {
+            view: tansy_core::ViewPatch {
+                split: Patch::Set(quiet),
+                ..tansy_core::ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert!(window.snapshots().is_empty());
+    window.commit(vec![hide(THIRD, false)])?;
+    assert_eq!(window.snapshots().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn resizes_requests_and_pane_list_changes_post_snapshots() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(
+        &mut app,
+        mount(
+            split(Direction::Row, 601.0, 100.0),
+            vec![plain(200.0), plain(400.0)],
+        ),
+    )?;
+    // A container resize: the equal-priority panes absorb 300 points in proportion.
+    window.commit(vec![resize(901.0, 100.0)])?;
+    assert_eq!(
+        window.snapshots(),
+        [shown(&[(FIRST, 300.0), (SECOND, 600.0)], false)]
+    );
+    // A request: the pane keeps its size and its sibling absorbs.
+    window.commit(vec![request(FIRST, Some(100.0), None)?])?;
+    assert_eq!(
+        window.snapshots(),
+        [shown(&[(FIRST, 100.0), (SECOND, 800.0)], false)]
+    );
+    // A request that changes nothing posts nothing.
+    window.commit(vec![request(FIRST, Some(100.0), None)?])?;
+    assert!(window.snapshots().is_empty());
+    // A collapse request: the collapsed pane is listed with its return size.
+    window.commit(vec![request(FIRST, None, Some(true))?])?;
+    assert_eq!(
+        window.snapshots(),
+        [Snapshot {
+            split: SPLIT,
+            panes: vec![(FIRST, 100.0, true), (SECOND, 901.0, false)],
+            active: false,
+        }]
+    );
+    window.commit(vec![request(FIRST, None, Some(false))?])?;
+    assert_eq!(
+        window.snapshots(),
+        [shown(&[(FIRST, 100.0), (SECOND, 800.0)], false)]
+    );
+    // Hiding and unhiding a pane change the pane list.
+    window.commit(vec![hide(SECOND, true)])?;
+    assert_eq!(window.snapshots(), [shown(&[(FIRST, 901.0)], false)]);
+    window.commit(vec![hide(SECOND, false)])?;
+    assert_eq!(
+        window.snapshots(),
+        [shown(&[(FIRST, 100.0), (SECOND, 800.0)], false)]
+    );
+    // An absolute overlay is not a pane; a new child is.
+    let overlay = Props {
+        style: Style {
+            position: Some(Position::Absolute),
+            ..sized(10.0, 10.0)
+        }
+        .into(),
+        ..Props::default()
+    };
+    window.commit(vec![view(THIRD, overlay), append(SPLIT, THIRD)])?;
+    assert!(window.snapshots().is_empty());
+    window.commit(vec![view(THIRD + 1, plain(1.0)), append(SPLIT, THIRD + 1)])?;
+    let snapshots = window.snapshots();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(
+        snapshots.first().map(|snapshot| snapshot
+            .panes
+            .iter()
+            .map(|pane| pane.0)
+            .collect::<Vec<_>>()),
+        Some(vec![FIRST, SECOND, THIRD + 1])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_window_resize_posts_the_stretched_split_sizes() -> TestResult {
+    let mut props = split(Direction::Row, 0.0, 100.0);
+    // No width: the root stretches the split across the window.
+    props.style = Style {
+        height: sized(0.0, 100.0).height,
+        ..Style::default()
+    }
+    .into();
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, mount(props, vec![plain(200.0), plain(400.0)]))?;
+    let width = |window: &mut Window| {
+        window
+            .painted(SPLIT)
+            .map(|bounds| f32::from(bounds.size.width))
+    };
+    assert!(window.snapshots().is_empty());
+    window.cx.simulate_resize(size(px(1001.0), px(600.0)));
+    window.cx.run_until_parked();
+    assert_eq!(width(&mut window), Some(1001.0));
+    let snapshots = window.snapshots();
+    assert_eq!(snapshots.len(), 1);
+    let total: f64 = snapshots
+        .iter()
+        .flat_map(|snapshot| snapshot.panes.iter().map(|pane| pane.1))
+        .sum();
+    assert!(
+        (total - 1000.0).abs() < 0.02,
+        "panes share 1000 points: {total}"
+    );
+    Ok(())
+}
+
+#[test]
+fn hiding_detaching_or_destroying_a_split_drops_what_it_owed() -> TestResult {
+    let restore: [(Vec<Op>, Vec<Op>); 2] = [
+        (vec![hide(SPLIT, true)], vec![hide(SPLIT, false)]),
+        (
+            vec![Op::Remove {
+                parent: id(0),
+                child: id(SPLIT),
+            }],
+            vec![append(0, SPLIT)],
+        ),
+    ];
+    for (retire, revive) in restore {
+        let mut app = TestAppContext::single();
+        let mut window = Window::new(&mut app, three())?;
+        window.press(200.0, 50.0);
+        // The release and the retiring commit land before one frame.
+        window.turn(vec![released(200.0, 50.0)], retire)?;
+        assert_eq!(window.phase(), Some("idle"));
+        assert!(window.snapshots().is_empty());
+        // Back on screen with nothing changed, it owes nothing.
+        window.commit(revive)?;
+        assert!(window.snapshots().is_empty());
+        window.commit(vec![resize(701.0, 100.0)])?;
+        assert_eq!(
+            window.snapshots().len(),
+            1,
+            "it posts again once sizes change"
+        );
+    }
+    // A destroyed split posts nothing for the move its last frame never resolved,
+    // and its channel is retired with it.
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, three())?;
+    window.press(200.0, 50.0);
+    window.turn(vec![moved(150.0, 50.0)], detach_and_destroy(0, SPLIT))?;
+    assert!(window.snapshots().is_empty());
     Ok(())
 }
