@@ -294,11 +294,8 @@ impl Harness {
 #[test]
 fn each_selection_fills_with_the_palette_colour_of_its_emphasis() -> TestResult {
     let mut harness = Harness::new(1.0)?;
-    // Selectable Text is the key responder; the unfocused inputs keep their ranges.
-    assert_eq!(
-        harness.fills()?,
-        [Some(ACTIVE), Some(INACTIVE), Some(INACTIVE)]
-    );
+    // Selectable Text is the key responder; only the multiline range stays visible.
+    assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
     harness.focus(SINGLE, AccessibilityAction::Focus);
     assert_eq!(harness.focused(), Some(id(SINGLE)));
     assert_eq!(
@@ -306,24 +303,61 @@ fn each_selection_fills_with_the_palette_colour_of_its_emphasis() -> TestResult 
         [Some(INACTIVE), Some(ACTIVE), Some(INACTIVE)]
     );
     harness.focus(MULTI, AccessibilityAction::Focus);
-    assert_eq!(
-        harness.fills()?,
-        [Some(INACTIVE), Some(INACTIVE), Some(ACTIVE)]
-    );
+    assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
     // Back to no retained focus target: Text is the responder again.
     harness.focus(MULTI, AccessibilityAction::Blur);
     assert_eq!(harness.focused(), None);
-    assert_eq!(
-        harness.fills()?,
-        [Some(ACTIVE), Some(INACTIVE), Some(INACTIVE)]
-    );
+    assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
     // The surface losing GPUI focus makes every selection inactive.
     harness.cx.update(gpui::Window::blur);
     harness.redraw();
+    assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(INACTIVE)]);
+    Ok(())
+}
+
+#[test]
+fn single_line_blur_hides_only_the_highlight_and_refocus_restores_it() -> TestResult {
+    let mut harness = Harness::new(1.0)?;
+    harness.focus(SINGLE, AccessibilityAction::Focus);
+    let before = harness.edit(SINGLE)?;
     assert_eq!(
-        harness.fills()?,
-        [Some(INACTIVE), Some(INACTIVE), Some(INACTIVE)]
+        before.0,
+        Selection {
+            anchor: ByteOffset(0),
+            head: ByteOffset(6),
+        }
     );
+    let selected = harness.single()?.selection.ok_or("missing focused range")?;
+    assert_eq!(harness.single()?.selection_color, ACTIVE);
+    let work_before = harness
+        .cx
+        .update(|_, cx| harness.entity.read(cx).renderer.counters());
+    let multiline_before = harness.edit(MULTI)?;
+    let multiline_quads = harness.multi()?.selection;
+    assert!(!multiline_quads.is_empty());
+    assert_eq!(harness.multi()?.fill, INACTIVE);
+
+    harness.focus(MULTI, AccessibilityAction::Focus);
+    assert_eq!(harness.focused(), Some(id(MULTI)));
+    assert_eq!(harness.single()?.selection, None);
+    assert!(!harness.caret(false)?);
+    assert_eq!(harness.edit(SINGLE)?, before);
+    assert_eq!(harness.multi()?.fill, ACTIVE);
+
+    harness.focus(SINGLE, AccessibilityAction::Focus);
+    assert_eq!(harness.focused(), Some(id(SINGLE)));
+    assert_eq!(harness.single()?.selection, Some(selected));
+    assert_eq!(harness.single()?.selection_color, ACTIVE);
+    assert_eq!(harness.edit(SINGLE)?, before);
+    assert_eq!(harness.multi()?.selection, multiline_quads);
+    assert_eq!(harness.multi()?.fill, INACTIVE);
+    assert_eq!(harness.edit(MULTI)?, multiline_before);
+    let work_after = harness
+        .cx
+        .update(|_, cx| harness.entity.read(cx).renderer.counters());
+    assert_eq!(work_after.shapes, work_before.shapes);
+    assert_eq!(work_after.layout_writes, work_before.layout_writes);
+    assert_eq!(work_after.measures, work_before.measures);
     Ok(())
 }
 
@@ -380,11 +414,7 @@ fn every_path_multiplies_the_system_alpha_by_ancestor_opacity() -> TestResult {
     let mut harness = Harness::new(0.5)?;
     assert_eq!(
         harness.fills()?,
-        [
-            Some(opaque(ACTIVE, 0.5)),
-            Some(opaque(INACTIVE, 0.5)),
-            Some(opaque(INACTIVE, 0.5)),
-        ]
+        [Some(opaque(ACTIVE, 0.5)), None, Some(opaque(INACTIVE, 0.5)),]
     );
     harness.focus(SINGLE, AccessibilityAction::Focus);
     assert_eq!(harness.fills()?[1], Some(opaque(ACTIVE, 0.5)));
@@ -399,7 +429,7 @@ fn every_path_multiplies_the_system_alpha_by_ancestor_opacity() -> TestResult {
         harness.fills()?,
         [
             Some(opaque(fallback, 0.5)),
-            Some(opaque(fallback, 0.5)),
+            None,
             Some(opaque(fallback, 0.5)),
         ]
     );
@@ -485,10 +515,7 @@ fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -
             .update(|_, cx| harness.entity.read(cx).renderer.frames()),
         frames + 1
     );
-    assert_eq!(
-        harness.fills()?,
-        [Some(INACTIVE), Some(ACTIVE), Some(ACTIVE)]
-    );
+    assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
     // Only colours changed: the same quads, and nothing reshaped.
     assert_eq!(
         (
@@ -550,10 +577,7 @@ fn another_windows_close_keeps_refreshing_and_its_own_close_ends_it() -> TestRes
     harness.cx.update(|window, _| window.activate_window());
     harness.redraw();
     assert_eq!(harness.reads(), base + 1);
-    assert_eq!(
-        harness.fills()?,
-        [Some(INACTIVE), Some(ACTIVE), Some(ACTIVE)]
-    );
+    assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
     let Harness {
         entity,
         mut cx,
@@ -581,10 +605,8 @@ fn text_gesture_takes_active_emphasis_from_a_focused_input() -> TestResult {
     );
     harness.select_text()?;
     assert_eq!(harness.focused(), None);
-    assert_eq!(
-        harness.fills()?,
-        [Some(ACTIVE), Some(INACTIVE), Some(INACTIVE)]
-    );
+    // The input lost focus, so its single-line selection is no longer drawn.
+    assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
     Ok(())
 }
 
@@ -608,9 +630,7 @@ fn redraw_activation_refreshes_changed_palette_without_input() -> TestResult {
             .update(|_, cx| harness.entity.read(cx).renderer.frames())
             > before
     );
-    assert_eq!(
-        harness.fills()?,
-        [Some(INACTIVE), Some(ACTIVE), Some(ACTIVE)]
-    );
+    // No focus target: the unfocused single-line input draws no selection.
+    assert_eq!(harness.fills()?, [Some(INACTIVE), None, Some(ACTIVE)]);
     Ok(())
 }

@@ -4,7 +4,7 @@
 use super::{input::InputState, layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
 use gpui::{Bounds, Hsla, Pixels};
 use std::collections::HashMap;
-use tansy_core::NodeId;
+use tansy_core::{NodeId, NodeMap};
 
 /// Index of one node's derived state. Not a wire identity and not a Taffy node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -315,7 +315,7 @@ struct Entry {
 pub(super) struct Nodes {
     entries: Vec<Entry>,
     free: Vec<Slot>,
-    ids: HashMap<NodeId, Slot>,
+    ids: NodeMap<Slot>,
 }
 
 impl Nodes {
@@ -475,4 +475,33 @@ mod tests {
         assert_eq!(plain, Interest::default());
         assert!(!plain.native() && !plain.any());
     }
+}
+
+/// Only nodes declaring `selected_style` occupy this side table. Row ownership and
+/// ancestor paths are rebuilt on commits touching the row, never during paint.
+#[derive(Default)]
+pub(super) struct SelectionStyles {
+    pub(super) rows: HashMap<NodeId, SelectionRow>,
+    pub(super) active: std::collections::HashSet<NodeId>,
+    pub(super) observed: HashMap<NodeId, SelectionStamp>,
+    pub(super) lists: std::collections::BTreeSet<NodeId>,
+}
+
+pub(super) struct SelectionRow {
+    pub(super) list: NodeId,
+    pub(super) nodes: Vec<SelectedNode>,
+    pub(super) selected: bool,
+}
+
+pub(super) struct SelectedNode {
+    pub(super) id: NodeId,
+    pub(super) ancestors: Vec<NodeId>,
+    pub(super) style: tansy_core::Style,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SelectionStamp {
+    pub(super) revision: u64,
+    pub(super) rows_revision: u64,
+    pub(super) emphasized: bool,
 }

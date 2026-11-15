@@ -115,8 +115,8 @@ struct Placement {
     origin: Point<Pixels>,
     line_height: Pixels,
     scale: f32,
-    /// Non-empty ordered byte selection to draw, focused or not: an input keeps showing
-    /// its selection, in the inactive colour, when focus or the window moves away.
+    /// Non-empty ordered byte selection to draw while this field is the focus target,
+    /// including when its window is inactive.
     selection: Option<Range<usize>>,
     /// The selection colour, ancestor opacity applied.
     selection_color: Hsla,
@@ -134,6 +134,8 @@ pub(super) struct Frame {
     pub(super) opacity: f32,
     /// Draws the caret and owns input-method coordinates.
     pub(super) focused: bool,
+    /// Retained focus target, independent of window activation or GPUI focus.
+    pub(super) focus_target: bool,
     /// The palette colour for this input's selection emphasis, before opacity.
     pub(super) selection: Hsla,
     pub(super) scale: f32,
@@ -153,6 +155,7 @@ impl Frame {
             clip: self.clip,
             opacity: self.opacity,
             focused: self.focused,
+            focus_target: self.focus_target,
             selection: self.selection,
             scale: self.scale,
             scroll,
@@ -390,7 +393,7 @@ impl InputState {
         let selected = Some(
             selection.anchor.0.min(selection.head.0)..selection.anchor.0.max(selection.head.0),
         )
-        .filter(|range| !range.is_empty() && !shaped.placeholder);
+        .filter(|range| frame.focus_target && !range.is_empty() && !shaped.placeholder);
         let head = frame.focused.then_some(if shaped.placeholder {
             0
         } else {
@@ -2460,6 +2463,7 @@ impl MultilineState {
             clip: frame.clip,
             opacity: frame.opacity,
             focused: frame.focused,
+            focus_target: frame.focus_target,
             selection: frame.selection,
             scale: frame.scale,
             scroll: frame.scroll,

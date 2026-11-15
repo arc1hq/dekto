@@ -3337,11 +3337,14 @@ The renderer keeps the result as two `Copy` colours; paint only reads them. No
 render, layout or paint path calls `AppKit`. Emphasis: a TextInput is active iff
 the window is active, the surface holds GPUI focus and the input is the focus
 target. Selectable Text is active iff the window is active, the surface holds GPUI
-focus and no retained node is the focus target. A non-empty TextInput range now
-draws when the input is unfocused or the window inactive, in the inactive colour;
-the caret, input-method coordinates and edit routing still follow focus. All three
-paths (Text, single-line, multiline input) multiply the system alpha by the
-accumulated element opacity once; inputs previously omitted it. The reorder gap
+focus and no retained node is the focus target. A single-line TextInput hides its
+selection highlight when it is not the focus target, matching AppKit NSTextField;
+its range and edit revision are retained and refocusing shows the range again. A
+multiline TextInput keeps drawing its unfocused range in the inactive colour,
+matching NSTextView. Both draw the inactive colour while they remain the focus
+target of an inactive window. The caret, input-method coordinates and edit routing
+still follow focus. All three paths (Text, single-line, multiline input) multiply
+the system alpha by the accumulated element opacity once; inputs previously omitted it. The reorder gap
 line uses the active colour at alpha 1; the reorder preview's placeholder uses the
 active colour at the preview opacity.
 
@@ -3947,6 +3950,79 @@ Deterministic tests observe the resulting frames without follow-up input. GPUI's
 pinned macOS frame source wakes on invalidation and draws/presents dirty windows.
 Headless draws do not establish compositor presentation or screenshot freshness;
 the gallery's reported stale captures still require an on-screen re-check.
+
+## Native list selection paint (LS-5, protocol v34)
+
+A selectable list with `highlight: "native"` records a radius-6 rounded fill at each
+selected item row's border box, underneath the row subtrees and inside the list's
+content mask. Hidden rows, headers and decorations are excluded. The viewport rows
+and their immediate neighbours use the same retained geometry as accessibility;
+unmounted rows use native placeholder geometry, so Cmd+A needs no JS mount. A
+single binary search starts the selection-range cursor, which then advances with
+logical row order: O(viewport rows + intersecting selection ranges) selection work,
+without expanding ranges into indices. Geometry retains the existing list index
+lookup costs. `highlight: "none"` suppresses these fills, independently of overlays.
+The system palette cached by SEL-COLOR supplies both colours. The list is emphasized
+while its View or a descendant holds retained focus, the window is active and the
+surface holds GPUI focus; otherwise it uses the inactive colour.
+
+`selected_style` participates in effective styles and text fields after focus,
+hover and pressed overlays, before `drop_style`. Only an emphasized selected row
+activates it. A side table holds overlay nodes, their nearest list row and ancestor
+paths. Commits rebuild ownership for affected rows; stored paths also find the old
+row of a moved or destroyed subtree. Nested lists stop the outer ownership walk.
+Native selection changes and focus/activation changes compare per-list stamps
+before visiting overlay rows, and restyle only rows whose active state changed.
+Quiet frames compare stamps, with no row walk or allocation. Colour-only changes
+refresh decoration or paragraph runs without layout writes. Layout fields queue
+style conversion and invalidate that row's measurement, like other overlays.
+Inline Text uses its paragraph's rebuild path. Cursor declarations gain hover
+interest and refresh on selection and declaration removal.
+
+Paint preparation runs once per list. The existing out-of-line `queue_sticky` list
+hook records the prepared fills; the per-node `drain` loop gains no new call or
+branch. New paint helpers use `#[inline(never)]`, without `#[cold]`.
+
+`render_timing --selection-only` includes quiet frames before and after Cmd+A on a
+100k windowed list and a 5k fixed list, plus native Cmd+A dispatch time. Dispatch
+excludes its resulting frame, as `Headless::timed_key_down` does. The fixtures have
+empty row Views and a 400-point viewport; a click collapses selection between
+samples without scrolling. See the LS-5 report for measured costs and the design's
+3% frame-overhead target, which these fixtures currently exceed.
+
+Headless tests in `tests/list_selection_paint.rs` cover the range cursor, native
+placeholder fills and radius, system palette/emphasis, no-highlight mode, header
+and hidden-row exclusion, View/Text/inline overlays, colour-only versus layout
+work, active-overlay replacement/removal, untouched ownership tables, overlay
+precedence and selected cursors. All use GPUI's test executor; no sleeps or JS
+responder are involved. Screen comparison and VoiceOver remain LS-9 work.
+
+LS-5b keeps highlight, viewport-row and windowed-rank buffers across recordings;
+clearing a selection preserves their capacities. A surface without selectable
+lists skips preparation and selected-style synchronization at their frame-entry
+registry checks; both helpers are explicitly out of line. Highlight storage is
+outside `Traversal`, and preparation is explicitly out of line, preserving the
+per-node loop's call structure. Quiet selected frames reuse prepared boxes;
+core revision, layout generation, row-island layout writes, selection/row-space
+revisions, logical scroll offset and palette colour invalidate them. Quad colour
+conversion runs once per list recording, with each row's radius clamped separately.
+The benchmark also includes `_realistic` list shapes, with a label Text, secondary
+Text and 12-point icon View per row. Buffer-capacity and preparation counters test
+steady recordings, forced re-recordings, clear/reselect and cache invalidation.
+
+## Node-keyed hashing on the list commit path (GPUI-NODEHASH)
+
+The list commit path keys its tables with core's `NodeMap` / `NodeSet` (`NodeIdState`),
+not std's `RandomState`: `RowIndex` positions, the renderer's `list_indices`,
+`windowed_lists`, `list_restores` and `estimated_lists`, a windowed list's mounted
+`identities`, and the node arena's identity map (`Nodes::ids`). Keys stay random per
+table because bundles choose node ids. std's `SipHash` is fast only when LLVM inlines its
+generic byte-slice code into each lookup, and unrelated code that shares the
+instantiation can flip that choice; `NodeIdState` hashes the one word a `NodeId` writes
+with straight-line code, so an O(n) rebuild costs the same whether or not it inlines.
+`rebuild_list_index` also looks up the list's windowed state once per rebuild instead of
+once per row. Other node-keyed tables in tansy-gpui still use std hashing; convert one
+when a profile shows it per row.
 
 ## Sheet lifecycle and blocking (SH-2)
 

@@ -34,6 +34,9 @@
 //! it lays out again when an overlay touched layout and records once more. That second
 //! recording never resolves again, so an overlay that moves its node off the pointer
 //! cannot loop; the next pointer event resolves it.
+#[path = "selection_paint.rs"]
+pub(super) mod selection_paint;
+
 use super::{
     Counters, Renderer,
     hit::{HitIndex, RegionKind, ScrollerIndex},
@@ -168,6 +171,10 @@ enum PaintOp {
 #[derive(Default)]
 pub(super) struct Scratch {
     ops: Vec<PaintOp>,
+    #[cfg(test)]
+    selection_growths: usize,
+    #[cfg(test)]
+    selection_preparations: usize,
     adapter: gpui::Interactivity,
     quads: Vec<ClippedQuad>,
     /// Borders and indicators queued on the stack by index, keeping stack entries small.
@@ -179,6 +186,15 @@ pub(super) struct Scratch {
 }
 
 impl Scratch {
+    /// Empties what one recording fills, keeping every buffer's capacity.
+    fn clear_recording(&mut self) {
+        self.ops.clear();
+        self.quads.clear();
+        self.deferred.clear();
+        self.clips.0.clear();
+        self.preview_rows.clear();
+    }
+
     fn quad(&mut self, quad: ClippedQuad) {
         self.quads.push(quad);
         match self.ops.last_mut() {
@@ -479,6 +495,9 @@ impl Renderer {
         } else {
             None
         };
+        if self.pointer_selection.is_some() {
+            self.prepare_selection_highlights(tree);
+        }
         let emphasized = self.emphasized_input();
         let Self {
             nodes,
@@ -521,13 +540,20 @@ impl Renderer {
                 topmost_blocking: self.topmost_blocking,
                 layers: &self.layers,
                 animation,
-                list_indices,
+                list_indices: &ListPaint {
+                    indices: list_indices,
+                    selection: self
+                        .pointer_selection
+                        .as_deref()
+                        .and_then(|state| state.paint.as_deref()),
+                },
                 layout,
                 hits,
                 splits: split_layouts,
                 counters,
                 text,
                 tree,
+                focus_target: focus.target,
                 focused: focus.target.filter(|_| !focus.inactive),
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
                 emphasized,
@@ -621,11 +647,7 @@ impl Renderer {
         let scale = window.scale_factor();
         let buffers = preview.buffers;
         let scratch = &mut buffers.scratch;
-        scratch.ops.clear();
-        scratch.quads.clear();
-        scratch.deferred.clear();
-        scratch.clips.0.clear();
-        scratch.preview_rows.clear();
+        scratch.clear_recording();
         let Some(list) = nodes.slot(preview.list) else {
             return;
         };
@@ -663,13 +685,17 @@ impl Renderer {
                     topmost_blocking: None,
                     layers: &layers,
                     animation,
-                    list_indices,
+                    list_indices: &ListPaint {
+                        indices: list_indices,
+                        selection: None,
+                    },
                     layout,
                     hits: &mut buffers.hits,
                     splits: split_layouts,
                     counters,
                     text,
                     tree,
+                    focus_target: None,
                     focused: None,
                     ring: None,
                     emphasized: None,
@@ -756,7 +782,7 @@ fn inherited_opacity(
 fn preview_ready(
     nodes: &Nodes,
     layout: &LayoutTree,
-    list_indices: &std::collections::HashMap<tansy_core::NodeId, super::list::RowIndex>,
+    list_indices: &tansy_core::NodeMap<super::list::RowIndex>,
     list: tansy_core::NodeId,
     row: Slot,
 ) -> bool {
@@ -790,11 +816,24 @@ fn save_subtree(nodes: &Nodes, row: Slot, saved: &mut Vec<Saved>) {
     }
 }
 
+struct ListPaint<'a> {
+    indices: &'a tansy_core::NodeMap<super::list::RowIndex>,
+    selection: Option<&'a selection_paint::Buffers>,
+}
+
+impl std::ops::Deref for ListPaint<'_> {
+    type Target = tansy_core::NodeMap<super::list::RowIndex>;
+
+    fn deref(&self) -> &Self::Target {
+        self.indices
+    }
+}
+
 struct Traversal<'a> {
     topmost_blocking: Option<tansy_core::NodeId>,
     popovers: &'a std::collections::HashMap<tansy_core::NodeId, super::popover::State>,
     layers: &'a std::collections::HashMap<tansy_core::NodeId, bool>,
-    list_indices: &'a std::collections::HashMap<tansy_core::NodeId, super::list::RowIndex>,
+    list_indices: &'a ListPaint<'a>,
     animation: &'a mut super::animation::Animations,
     nodes: &'a mut Nodes,
     layout: &'a LayoutTree,
@@ -806,6 +845,8 @@ struct Traversal<'a> {
     text: &'a WindowTextSystem,
     /// Live edit text of inputs, read while recording; never mutated by a frame.
     tree: &'a Tree,
+    /// Retained focus target, including while its window is inactive.
+    focus_target: Option<tansy_core::NodeId>,
     /// The input that draws a caret: the focus target of an active window.
     focused: Option<tansy_core::NodeId>,
     /// The node that shows its focus style: the keyboard-visible focus target of an
@@ -1019,6 +1060,7 @@ impl Traversal<'_> {
                                     props.pressed_style.style(),
                                     props.focus_style.style(),
                                     props.drop_style.style(),
+                                    props.selected_style.style(),
                                 ]
                                 .into_iter()
                                 .flatten(),
@@ -1733,6 +1775,7 @@ fn record_input(
                 clip,
                 opacity: visited.opacity,
                 focused: traversal.focused == Some(id),
+                focus_target: traversal.focus_target == Some(id),
                 selection: if traversal.emphasized == Some(id) {
                     traversal.selection_colors.active
                 } else {
@@ -1849,7 +1892,7 @@ fn visit_clipping(
                 inner_id,
             );
         }
-        queue_sticky(traversal, stack, slot, children)
+        queue_sticky(traversal, stack, scratch, slot, children)
     } else {
         None
     };
@@ -1869,9 +1912,13 @@ fn visit_clipping(
 fn queue_sticky(
     traversal: &Traversal<'_>,
     stack: &mut Vec<Visit>,
+    scratch: &mut Scratch,
     slot: Slot,
     children: Context,
 ) -> Option<Slot> {
+    if traversal.list_indices.selection.is_some() {
+        selection_paint::record(traversal, scratch, slot, children);
+    }
     let placement = traversal
         .list_indices
         .get(&traversal.nodes.get(slot).id)

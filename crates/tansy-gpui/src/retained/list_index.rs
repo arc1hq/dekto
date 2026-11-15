@@ -1,6 +1,6 @@
 //! Core-order row summaries. Fixed lists use counts; measured geometry uses f64 sums.
 use std::collections::{HashMap, VecDeque};
-use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, Style};
+use tansy_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeIdState, NodeMap, Style};
 
 /// Native extent interpretation selected by the exclusive wire config.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,7 +42,7 @@ impl ExtentDiagnostics {
     }
 
     /// The state that still names a row of `positions`, or nothing when none does.
-    fn surviving(&self, positions: &HashMap<NodeId, RowPosition>) -> Option<Box<Self>> {
+    fn surviving(&self, positions: &NodeMap<RowPosition>) -> Option<Box<Self>> {
         let queue: VecDeque<_> = self
             .queue
             .iter()
@@ -195,7 +195,7 @@ struct CachedWindow {
 /// order whose anchor row a visibility edit hides, or after a user scroll.
 pub(super) struct RowIndex {
     rows: Vec<Row>,
-    positions: HashMap<NodeId, RowPosition>,
+    positions: NodeMap<RowPosition>,
     nodes: Vec<TreeNode>,
     capacity: usize,
     pub(super) mode: ExtentMode,
@@ -331,7 +331,7 @@ impl RowIndex {
         let rows: Vec<_> = rows.collect();
         let capacity = rows.len().max(1).next_power_of_two();
         let mut nodes = vec![TreeNode::default(); capacity * 2];
-        let mut positions = HashMap::with_capacity(rows.len());
+        let mut positions = NodeMap::with_capacity_and_hasher(rows.len(), NodeIdState::default());
         for (position, row) in rows.iter().enumerate() {
             let previous = positions.insert(row.id, RowPosition(position));
             debug_assert!(previous.is_none(), "core child identities are unique");

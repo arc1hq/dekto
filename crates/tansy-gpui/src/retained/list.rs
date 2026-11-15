@@ -13,7 +13,7 @@ use super::scroll::LogicalAxes;
 use super::{Pending, Renderer, Role, live, props};
 use gpui::Window;
 use std::collections::{HashMap, HashSet, VecDeque};
-use tansy_core::{ListAxis, NodeId, NodeRef, Tree};
+use tansy_core::{ListAxis, NodeId, NodeMap, NodeRef, Tree};
 
 pub(super) use super::list_index::RowIndex;
 
@@ -208,7 +208,7 @@ pub(super) struct Windowed {
     leading: LogicalRow,
     binding: RunBinding,
     /// Bounded by mounted children, for focus/hit coordinate conversion only.
-    identities: HashMap<NodeId, LogicalRow>,
+    identities: NodeMap<LogicalRow>,
     geometry: Option<anchor::Geometry>,
     config: WindowedConfig,
     direction: i8,
@@ -257,7 +257,7 @@ impl Windowed {
             remembered_cap: LIST_REMEMBERED_BYTES,
             leading: LogicalRow(0),
             binding: core_invariant(RunBinding::new(0, &[], [])),
-            identities: HashMap::new(),
+            identities: NodeMap::default(),
             geometry: None,
             config,
             direction: 0,
@@ -469,7 +469,7 @@ fn rebind(
     binding: &RunBinding,
     map: &SpliceMap,
     mut sticky: Option<&mut super::list_sticky::StickyIndex>,
-) -> (Vec<(LogicalRow, bool)>, HashMap<NodeId, LogicalRow>) {
+) -> (Vec<(LogicalRow, bool)>, NodeMap<LogicalRow>) {
     let mut unmounted = Vec::new();
     for slot in 0..old.mounted() {
         let row = old
@@ -486,7 +486,7 @@ fn rebind(
     }
     let mut unmounted = unmounted.into_iter().peekable();
     let mut collapse_edits = Vec::new();
-    let mut identities = HashMap::new();
+    let mut identities = NodeMap::default();
     for slot in 0..binding.mounted() {
         let slot = MountedSlot(slot);
         let row = binding
@@ -1753,11 +1753,14 @@ impl Renderer {
                 && matches!(mode, ExtentMode::Estimated(_))
                 && matches!(index.mode, ExtentMode::Estimated(_))
         });
+        // One lookup per rebuild, not per row: the list's windowed state is fixed
+        // while its children are read.
+        let windowed = self.windowed_lists.get(&node.id());
         let mut index = RowIndex::rebuild(
             node.children().enumerate().map(|(position, child)| {
                 self.counters.child_reads += 1;
                 let visible = !props(child).is_some_and(|props| props.hidden);
-                let logical = self.windowed_lists.get(&node.id()).map_or_else(
+                let logical = windowed.map_or_else(
                     || {
                         LogicalRow(
                             u32::try_from(position)
@@ -4473,14 +4476,40 @@ impl Renderer {
         slot: Slot,
         focused: Option<NodeId>,
     ) -> AccessibleRows {
+        let mut buffers = AccessibleRowBuffers::default();
+        let visible = self.accessible_rows_into(tree, slot, focused, &mut buffers);
+        AccessibleRows {
+            visible,
+            rows: buffers.rows,
+        }
+    }
+
+    /// Publishes the same viewport geometry while retaining caller-owned allocations.
+    pub(super) fn accessible_rows_into(
+        &self,
+        tree: &Tree,
+        slot: Slot,
+        focused: Option<NodeId>,
+        buffers: &mut AccessibleRowBuffers,
+    ) -> usize {
+        buffers.rows.clear();
+        buffers.ranks.clear();
+        #[cfg(test)]
+        let capacity = buffers.capacity();
         let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
         let state = self.nodes.get(slot);
         if let Some(logical) = self.windowed_lists.get(&state.id) {
-            let offset = main_axis(self.list_offset(state.id), geometry.axis);
-            return self
-                .accessible_windowed_rows(tree, state.id, logical, geometry, offset, focused);
+            let visible =
+                self.accessible_windowed_rows(tree, state.id, logical, geometry, focused, buffers);
+            #[cfg(test)]
+            buffers.note_growth(capacity);
+            return visible;
         }
-        self.accessible_mounted_rows(tree, slot, focused, geometry)
+        let visible =
+            self.accessible_mounted_rows(tree, slot, focused, geometry, &mut buffers.rows);
+        #[cfg(test)]
+        buffers.note_growth(capacity);
+        visible
     }
 
     /// Validates a still-unmounted pin against current logical visibility and binding.
@@ -4523,7 +4552,8 @@ impl Renderer {
         slot: Slot,
         focused: Option<NodeId>,
         geometry: ListGeometry,
-    ) -> AccessibleRows {
+        rows: &mut Vec<AccessibleRow>,
+    ) -> usize {
         let scale = self.scale.unwrap_or(1.0);
         let state = self.nodes.get(slot);
         let index = self
@@ -4564,7 +4594,7 @@ impl Renderer {
             })
             .map(|row| (index.rank(row), row))
             .filter(|(rank, _)| !span.contains(rank));
-        let mut rows = Vec::with_capacity(span.len() + 1);
+        rows.reserve(span.len() + 1);
         let mut publish = |rank: usize, known: Option<NodeId>| {
             let id = known
                 .or_else(|| index.select(rank))
@@ -4616,10 +4646,7 @@ impl Renderer {
         if let Some((rank, row)) = focused.filter(|&(rank, _)| rank >= span.end) {
             publish(rank, Some(row));
         }
-        AccessibleRows {
-            visible: geometry.count,
-            rows,
-        }
+        geometry.count
     }
 
     /// Selects logical viewport ranks and their immediate neighbours without walking
@@ -4630,9 +4657,11 @@ impl Renderer {
         list: NodeId,
         logical: &Windowed,
         geometry: ListGeometry,
-        offset: f64,
         focused: Option<NodeId>,
-    ) -> AccessibleRows {
+        buffers: &mut AccessibleRowBuffers,
+    ) -> usize {
+        let AccessibleRowBuffers { rows, ranks, .. } = buffers;
+        let offset = main_axis(self.list_offset(list), geometry.axis);
         let scale = self.scale.unwrap_or(1.0);
         let count = logical.rows.visible_count();
         let span = if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
@@ -4650,7 +4679,7 @@ impl Renderer {
             rank_at(bounds.start).saturating_sub(1)
                 ..rank_at(bounds.end).saturating_add(1).min(count)
         };
-        let mut ranks: Vec<_> = span.collect();
+        ranks.extend(span);
         if let Some(row) = focused.map(|id| {
             logical
                 .identities
@@ -4662,67 +4691,59 @@ impl Renderer {
                 ranks.insert(place, rank);
             }
         }
-        let rows = ranks
-            .into_iter()
-            .filter_map(|rank| {
-                let row = logical
-                    .rows
-                    .select(rank)
-                    .unwrap_or_else(|| unreachable!("visible ranks select a logical row"));
-                let start = row_start(&logical.rows, row, geometry);
-                if start >= geometry.length {
-                    return None;
-                }
-                let position = device_position(start, offset, scale);
-                // Measured windowed rows (estimated mode) each take their own extent.
-                let geometry = ListGeometry {
-                    extent: row_extent(&logical.rows, row, geometry),
-                    ..geometry
-                };
-                let mounted = logical.binding.slot(row).map(|slot| {
-                    logical
-                        .binding
-                        .node(slot)
-                        .unwrap_or_else(|| unreachable!("mounted slots name live nodes"))
-                });
-                let (id, layout) = if let Some(id) = mounted {
-                    let layout = self.nodes.slot(id).map_or_else(
-                        || {
-                            let row_props =
-                                props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
-                            let effective =
-                                super::overlay::effective(row_props, self.activity(id, row_props));
-                            RowGeometry::Estimated(
-                                geometry.row_placement(&effective, position, scale),
-                            )
-                        },
-                        RowGeometry::Realized,
-                    );
-                    (id, layout)
-                } else {
-                    (
-                        list,
-                        RowGeometry::Placeholder {
-                            row,
-                            placement: geometry.row_placement(
-                                &tansy_core::Style::default(),
-                                position,
-                                scale,
-                            ),
-                        },
-                    )
-                };
-                Some(AccessibleRow {
-                    id,
-                    position: rank as usize + 1,
-                    layout,
-                })
+        rows.extend(ranks.iter().copied().filter_map(|rank| {
+            let row = logical
+                .rows
+                .select(rank)
+                .unwrap_or_else(|| unreachable!("visible ranks select a logical row"));
+            let start = row_start(&logical.rows, row, geometry);
+            if start >= geometry.length {
+                return None;
+            }
+            let position = device_position(start, offset, scale);
+            // Measured windowed rows (estimated mode) each take their own extent.
+            let geometry = ListGeometry {
+                extent: row_extent(&logical.rows, row, geometry),
+                ..geometry
+            };
+            let mounted = logical.binding.slot(row).map(|slot| {
+                logical
+                    .binding
+                    .node(slot)
+                    .unwrap_or_else(|| unreachable!("mounted slots name live nodes"))
+            });
+            let (id, layout) = if let Some(id) = mounted {
+                let layout = self.nodes.slot(id).map_or_else(
+                    || {
+                        let row_props =
+                            props(live(tree, id)).unwrap_or_else(|| unreachable!("row props"));
+                        let effective =
+                            super::overlay::effective(row_props, self.activity(id, row_props));
+                        RowGeometry::Estimated(geometry.row_placement(&effective, position, scale))
+                    },
+                    RowGeometry::Realized,
+                );
+                (id, layout)
+            } else {
+                (
+                    list,
+                    RowGeometry::Placeholder {
+                        row,
+                        placement: geometry.row_placement(
+                            &tansy_core::Style::default(),
+                            position,
+                            scale,
+                        ),
+                    },
+                )
+            };
+            Some(AccessibleRow {
+                id,
+                position: rank as usize + 1,
+                layout,
             })
-            .collect();
-        AccessibleRows {
-            visible: count as usize,
-            rows,
-        }
+        }));
+        count as usize
     }
 
     /// Reveals the cursor by retained row geometry, including unmounted placeholders.
@@ -5447,6 +5468,29 @@ fn measured_bounds(
             index.rank(row) + usize::from(row_start(index, row, geometry) < upper)
         });
     index.rank(first)..last
+}
+
+/// Caller-owned viewport storage retained between selection paint recordings.
+#[derive(Default)]
+pub(super) struct AccessibleRowBuffers {
+    pub(super) rows: Vec<AccessibleRow>,
+    ranks: Vec<u32>,
+    #[cfg(test)]
+    pub(super) growths: usize,
+}
+
+#[cfg(test)]
+impl AccessibleRowBuffers {
+    fn note_growth(&mut self, capacity: usize) {
+        if self.capacity() > capacity {
+            self.growths += 1;
+        }
+    }
+
+    /// Counts retained row/rank slots so tests detect fresh recording allocations.
+    pub(super) fn capacity(&self) -> usize {
+        self.rows.capacity() + self.ranks.capacity()
+    }
 }
 
 /// What a list publishes to assistive technology; see `Renderer::accessible_rows`.

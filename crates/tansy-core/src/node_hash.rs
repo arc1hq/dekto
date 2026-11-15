@@ -7,18 +7,33 @@
 //! its instantiation: protocol v30's menu validation made every node lookup call it out
 //! of line, making a 5,000-row list mount's tree apply about 25% slower. Straight-line
 //! code stays cheap whether or not it is inlined.
+//!
+//! Public so that renderers keep their own node-keyed tables on the same footing:
+//! std's `SipHash` instantiations are shared crate-wide, so the same inlining flip
+//! reaches any crate's hot lookups.
 use crate::NodeId;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
 /// Map keyed by node identity, hashed with per-map random keys.
-pub(crate) type NodeMap<V> = std::collections::HashMap<NodeId, V, NodeIdState>;
+///
+/// Build one with `NodeMap::default()` or `NodeMap::with_capacity_and_hasher`; every
+/// map draws its own keys, so colliding ids cannot be chosen ahead of time.
+pub type NodeMap<V> = std::collections::HashMap<NodeId, V, NodeIdState>;
 
 /// Set of node identities, hashed with per-set random keys.
-pub(crate) type NodeSet = std::collections::HashSet<NodeId, NodeIdState>;
+///
+/// Build one with `NodeSet::default()`; keys follow the same rules as [`NodeMap`].
+pub type NodeSet = std::collections::HashSet<NodeId, NodeIdState>;
 
-/// `SipHash` keys of one table. Every `default()` draws fresh random keys.
+/// Hasher factory for node-keyed tables: keyed SipHash-1-3, as std's `RandomState`.
+///
+/// Guarantees: every `default()` draws fresh random keys from std's `RandomState`, so
+/// two tables practically never share keys and a bundle that chooses
+/// node ids cannot predict which ids collide. `Debug` never prints the keys. A
+/// `NodeId` hashes as one keyed word through straight-line code, whose cost does not
+/// depend on whether LLVM inlines it. Clones share their keys, as std's do.
 #[derive(Clone, Copy)]
-pub(crate) struct NodeIdState {
+pub struct NodeIdState {
     keys: Keys,
 }
 
@@ -62,8 +77,11 @@ impl BuildHasher for NodeIdState {
     }
 }
 
-/// Keyed hash of the words written so far.
-pub(crate) struct NodeIdHasher {
+/// Keyed hash of the words written so far, built by [`NodeIdState`].
+///
+/// Each `write_u64` absorbs one word under the table's keys; other writes absorb each
+/// byte as a word, so every input stays keyed.
+pub struct NodeIdHasher {
     keys: Keys,
     hash: u64,
 }
@@ -213,6 +231,20 @@ mod tests {
         let second = NodeIdState::default();
         assert!(first.keys != second.keys);
         assert_eq!(format!("{first:?}"), "NodeIdState { .. }");
+    }
+
+    // Through the crate-root exports other crates use: each table gets its own keys,
+    // so one id hashes differently in two tables, and no table's `Debug` shows them.
+    #[test]
+    fn exported_tables_are_keyed_per_table() -> Result<(), crate::ValueError> {
+        let id = NodeId::new(42)?;
+        let first: crate::NodeMap<u8> = crate::NodeMap::default();
+        let second: crate::NodeSet = crate::NodeSet::default();
+        assert_ne!(first.hasher().hash_one(id), second.hasher().hash_one(id));
+        assert_eq!(first.hasher().hash_one(id), first.hasher().hash_one(id));
+        let shown = format!("{:?} {:?}", first.hasher(), second.hasher());
+        assert_eq!(shown, "NodeIdState { .. } NodeIdState { .. }");
+        Ok(())
     }
 
     #[test]

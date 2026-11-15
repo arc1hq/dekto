@@ -6392,6 +6392,7 @@ fn quiet_frames(window: &mut Headless) -> Vec<Duration> {
 /// The SEL-S6 shapes of the selectable Text design's cost table.
 fn report_selection() -> Result<()> {
     println!("bench,shape,metric,median_ms,p95_ms,samples");
+    report_list_selection()?;
     for count in [5_000, 20_000] {
         for (variant, selectable, hover) in [
             ("plain", false, false),
@@ -6505,16 +6506,31 @@ fn drag_list(
     windowed: bool,
     rich: bool,
 ) -> Result<tansy_core::NodeId> {
+    native_selection_list(window, count, windowed, rich, false)
+}
+
+fn native_selection_list(
+    window: &mut Headless,
+    count: u32,
+    windowed: bool,
+    rich: bool,
+    selectable: bool,
+) -> Result<tansy_core::NodeId> {
     let list = shapes::node(0)?;
     let mounted = if windowed { 64 } else { count };
     let mut ops = vec![
         tansy_core::Op::Create {
             id: list,
             kind: tansy_core::Kind::View(tansy_core::Props {
+                focusable: selectable,
                 list: Some(Box::new(tansy_core::ListConfig {
                     outline: false,
-                    reorder: true,
-                    selection: None,
+                    reorder: !selectable,
+                    selection: selectable.then_some(tansy_core::SelectionConfig {
+                        mode: tansy_core::SelectionMode::Multiple,
+                        allow_empty: true,
+                        highlight: tansy_core::SelectionHighlight::Native,
+                    }),
                     row_metadata: tansy_core::ListMetadata::default(),
                     windowed,
                     axis: tansy_core::ListAxis::Vertical,
@@ -6556,7 +6572,7 @@ fn drag_list(
     if rich {
         rich_row(&mut ops, shapes::node(2)?, usize::try_from(mounted)? + 1)?;
     }
-    if windowed {
+    if windowed || selectable {
         ops.push(tansy_core::Op::ListRows(Box::new(
             tansy_core::ListRowsRequest::new(
                 list,
@@ -6970,4 +6986,169 @@ fn report_file_drag() -> Result<()> {
         return Err(format!("{shape}: the drag did not end on exit").into());
     }
     Ok(())
+}
+
+/// Native list selection dispatch and full frames, with no JavaScript row updates.
+struct SelectionFixture {
+    count: u32,
+    windowed: bool,
+    realistic: bool,
+}
+
+fn report_list_selection() -> Result<()> {
+    for SelectionFixture {
+        count,
+        windowed,
+        realistic,
+    } in [
+        SelectionFixture {
+            count: 100_000,
+            windowed: true,
+            realistic: false,
+        },
+        SelectionFixture {
+            count: 5_000,
+            windowed: false,
+            realistic: false,
+        },
+        SelectionFixture {
+            count: 100_000,
+            windowed: true,
+            realistic: true,
+        },
+        SelectionFixture {
+            count: 5_000,
+            windowed: false,
+            realistic: true,
+        },
+    ] {
+        let mut window = Headless::new()?;
+        let list = native_selection_list(&mut window, count, windowed, false, true)?;
+        if realistic {
+            realistic_selection_rows(&mut window, count, windowed)?;
+        }
+        window.render_pass();
+        let bounds = window.painted_bounds(list).ok_or("list not painted")?;
+        window.press_down((bounds.x + 50.0, bounds.y + 10.0));
+        window.release((bounds.x + 50.0, bounds.y + 10.0));
+        let revision = window
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event.kind {
+                tansy_core::EventKind::SelectionChange(change) if event.node == list => {
+                    Some(change.revision)
+                }
+                _ => None,
+            })
+            .next_back()
+            .ok_or("initial row selection was not delivered")?;
+        selection_commit(
+            &mut window,
+            vec![tansy_core::Op::SetListSelection(Box::new(
+                tansy_core::ListSelectionRequest::new(list, revision, vec![].into(), None, None)?,
+            ))],
+        )?;
+        let shape = format!(
+            "list_{count}_{}{}",
+            if windowed { "windowed" } else { "fixed" },
+            if realistic { "_realistic" } else { "" }
+        );
+        let mut samples = quiet_frames(&mut window);
+        print_selection(&shape, "quiet_frame_before_select_all", &mut samples)?;
+        for _ in 0..SELECTION_WARMUP + SELECTION_SAMPLES {
+            // Collapse without moving the viewport, keeping before/after frames comparable.
+            window.press_down((bounds.x + 50.0, bounds.y + 10.0));
+            window.release((bounds.x + 50.0, bounds.y + 10.0));
+            samples.push(window.timed_key_down("a", COMMAND));
+            window.key("a", COMMAND, false, false);
+            if !window.take_events().iter().any(|event| matches!(&event.kind,
+                tansy_core::EventKind::SelectionChange(change) if event.node == list
+                    && change.ranges.as_ref() == [tansy_core::SelectionRange { start: 0, count }]
+            )) {
+                return Err("Cmd+A did not deliver a covering selection".into());
+            }
+        }
+        print_selection(&shape, "cmd_a_dispatch", &mut samples)?;
+        let mut samples = quiet_frames(&mut window);
+        print_selection(&shape, "quiet_frame_select_all", &mut samples)?;
+    }
+    Ok(())
+}
+
+/// Two text columns and a small icon give selection fills a representative frame cost.
+fn realistic_selection_rows(window: &mut Headless, count: u32, windowed: bool) -> Result<()> {
+    let mounted = if windowed { 64 } else { count };
+    let mut ops = Vec::new();
+    for row in 0..mounted {
+        let parent = shapes::node(usize::try_from(row)? + 1)?;
+        ops.push(tansy_core::Op::Patch {
+            id: parent,
+            props: tansy_core::PropsPatch {
+                style: tansy_core::Patch::Set(
+                    tansy_core::Style {
+                        direction: Some(tansy_core::Direction::Row),
+                        ..tansy_core::Style::default()
+                    }
+                    .into(),
+                ),
+                ..tansy_core::PropsPatch::default()
+            },
+        });
+        let first = usize::try_from(mounted + row * 5)? + 1;
+        for (offset, content) in [
+            (0, format!("Document {row:05}")),
+            (2, "Updated yesterday".into()),
+        ] {
+            let text = shapes::node(first + offset)?;
+            let raw = shapes::node(first + offset + 1)?;
+            ops.extend([
+                tansy_core::Op::Create {
+                    id: text,
+                    kind: tansy_core::Kind::Text(tansy_core::Props::default()),
+                },
+                tansy_core::Op::Create {
+                    id: raw,
+                    kind: tansy_core::Kind::Raw(content),
+                },
+                tansy_core::Op::Append {
+                    parent: text,
+                    child: raw,
+                },
+                tansy_core::Op::Append {
+                    parent,
+                    child: text,
+                },
+            ]);
+        }
+        let icon = shapes::node(first + 4)?;
+        ops.extend([
+            tansy_core::Op::Create {
+                id: icon,
+                kind: tansy_core::Kind::View(tansy_core::Props {
+                    style: tansy_core::Style {
+                        width: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                            12.0,
+                        )?)),
+                        height: Some(tansy_core::Length::Points(tansy_core::NonNegative::new(
+                            12.0,
+                        )?)),
+                        background: Some(tansy_core::Color {
+                            r: 52,
+                            g: 120,
+                            b: 246,
+                            a: 255,
+                        }),
+                        ..tansy_core::Style::default()
+                    }
+                    .into(),
+                    ..tansy_core::Props::default()
+                }),
+            },
+            tansy_core::Op::Append {
+                parent,
+                child: icon,
+            },
+        ]);
+    }
+    selection_commit(window, ops)
 }

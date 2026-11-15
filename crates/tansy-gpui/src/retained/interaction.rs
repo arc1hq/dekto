@@ -22,9 +22,20 @@ use tansy_core::{ChangeSet, Cursor, Kind, NodeId, NodeKind, NodeRef, Tree};
 
 /// The cursor hovered `node` declares: its effective style's, else the I-beam for a
 /// `TextInput`, as a browser shows over a text field.
-fn declared_cursor(node: NodeRef<'_>, pressed: bool, focused: bool) -> Option<Cursor> {
+fn declared_cursor(
+    node: NodeRef<'_>,
+    pressed: bool,
+    focused: bool,
+    selected: impl Fn(NodeId) -> bool,
+) -> Option<Cursor> {
     let properties = props(node)?;
-    if let Some(cursor) = overlay::own_cursor(properties, pressed, focused) {
+    if let Some(cursor) = properties
+        .selected_style
+        .style()
+        .filter(|_| selected(node.id()))
+        .and_then(|style| style.cursor)
+        .or_else(|| overlay::own_cursor(properties, pressed, focused))
+    {
         return Some(cursor);
     }
     if matches!(node.kind(), NodeKind::Element(Kind::TextInput(_))) {
@@ -48,7 +59,13 @@ fn declared_cursor(node: NodeRef<'_>, pressed: bool, focused: bool) -> Option<Cu
         let mut selectable = false;
         for ancestor in std::iter::successors(node.parent(), |node| node.parent()) {
             if let Some(properties) = props(ancestor) {
-                if let Some(cursor) = overlay::own_cursor(properties, pressed, focused) {
+                if let Some(cursor) = properties
+                    .selected_style
+                    .style()
+                    .filter(|_| selected(ancestor.id()))
+                    .and_then(|style| style.cursor)
+                    .or_else(|| overlay::own_cursor(properties, pressed, focused))
+                {
                     return Some(cursor);
                 }
                 selectable |= matches!(ancestor.kind(), NodeKind::Element(Kind::Text(_)))
@@ -132,6 +149,7 @@ impl Chain {
 /// Pointer, hover and press state of one surface.
 #[derive(Default)]
 pub(super) struct Interaction {
+    pub(super) selection_styles: super::nodes::SelectionStyles,
     /// Latest pointer position in window coordinates; `None` while outside the window.
     pointer: Option<Point<Pixels>>,
     /// The node hover last resolved to. Compared before any chain work, so a move that
@@ -162,6 +180,7 @@ impl Interaction {
             hovered: self.hovered.contains(id),
             pressed: self.pressed.contains(id),
             drop_target: false,
+            selected: self.selection_styles.active.contains(&id),
         }
     }
 }
@@ -412,7 +431,9 @@ impl Renderer {
 
     fn push_hovered(&mut self, node: NodeRef<'_>) {
         let pressed = self.interaction.pressed.contains(node.id());
-        let own = declared_cursor(node, pressed, self.focus.shows_ring_on(node.id()));
+        let own = declared_cursor(node, pressed, self.focus.shows_ring_on(node.id()), |id| {
+            self.interaction.selection_styles.active.contains(&id)
+        });
         self.interaction.hovered.push(node.id(), own);
     }
 
@@ -479,6 +500,18 @@ impl Renderer {
         let Some(overlay) = props(node).and_then(|props| state.overlay(props)) else {
             return;
         };
+        self.restyle_overlay(node, overlay, pending, effect);
+    }
+
+    /// Applies the consequences of an overlay, including one just removed by a commit.
+    pub(super) fn restyle_overlay(
+        &mut self,
+        node: NodeRef<'_>,
+        overlay: &tansy_core::Style,
+        pending: &mut Pending,
+        effect: &mut Effect,
+    ) {
+        let id = node.id();
         let reach = overlay::reach(overlay);
         if reach.layout
             || overlay.font_size.is_some()
@@ -540,11 +573,19 @@ impl Renderer {
 
     pub(super) fn recompute_cursors(&mut self, tree: &Tree) {
         let Interaction {
-            hovered, pressed, ..
+            hovered,
+            pressed,
+            selection_styles,
+            ..
         } = &mut self.interaction;
         hovered.recompute_cursors(|id| {
             tree.get(id).and_then(|node| {
-                declared_cursor(node, pressed.contains(id), self.focus.shows_ring_on(id))
+                declared_cursor(
+                    node,
+                    pressed.contains(id),
+                    self.focus.shows_ring_on(id),
+                    |id| selection_styles.active.contains(&id),
+                )
             })
         });
     }
@@ -564,6 +605,7 @@ impl Renderer {
     /// nothing hovered or pressed; otherwise two set lookups per changed node, plus
     /// O(depth) while a press is held or when a chain is affected.
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.commit_selection_styles(tree, changes);
         self.commit_text_selection(tree, changes);
         self.commit_slider_drag(tree);
         self.commit_split_drag(tree);
@@ -602,7 +644,8 @@ impl Renderer {
                     || change.style
                     || change.focus_style
                     || change.hover_style
-                    || change.pressed_style);
+                    || change.pressed_style
+                    || change.selected_style());
         }
         for &id in &changes.destroyed {
             self.interaction.stale |= self.interaction.hovered.contains(id);

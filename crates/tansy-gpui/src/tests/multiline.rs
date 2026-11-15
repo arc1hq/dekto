@@ -22,6 +22,7 @@ pub(super) fn frame() -> Frame {
         },
         opacity: 1.,
         focused: true,
+        focus_target: true,
         selection: crate::selection_colors::SelectionColors::FALLBACK.active,
         scale: 2.,
         scroll: Pixels::ZERO,

@@ -72,7 +72,8 @@ pub(crate) use scroll::LogicalAxes;
 use scroll::{Axes, ScrollState};
 use std::collections::{HashMap, HashSet};
 use tansy_core::{
-    ChangeSet, Kind, NodeId, NodeKind, NodeRef, Overflow, Props, Scroll, Style, Tree,
+    ChangeSet, Kind, NodeId, NodeKind, NodeMap, NodeRef, NodeSet, Overflow, Props, Scroll, Style,
+    Tree,
 };
 use text::{ParagraphState, Rebuild};
 
@@ -128,6 +129,7 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
             || change.split()
             || change.layer()
             || change.drop_style()
+            || change.selected_style()
             || input
             || image
             || indicator
@@ -138,7 +140,11 @@ fn accessibility_only(change: &tansy_core::NodeChange) -> bool {
 
 /// Whether a commit changed any of a node's state overlays, applied or not.
 fn overlays_changed(change: &tansy_core::NodeChange) -> bool {
-    change.focus_style || change.hover_style || change.pressed_style || change.drop_style()
+    change.focus_style
+        || change.hover_style
+        || change.pressed_style
+        || change.drop_style()
+        || change.selected_style()
 }
 
 /// Whether a commit changed an overlay that applies to the node in `activity`, which
@@ -148,6 +154,7 @@ fn applied_overlay_changed(change: &tansy_core::NodeChange, activity: Activity) 
         || (change.hover_style && activity.hovered)
         || (change.pressed_style && activity.pressed)
         || (change.drop_style() && activity.drop_target)
+        || (change.selected_style() && activity.selected)
 }
 
 /// Deterministic work counters, the evidence for incrementality tests and benchmarks.
@@ -373,9 +380,9 @@ pub(crate) struct Renderer {
     lists: HashSet<NodeId>,
     /// Row order and visibility of each list in `lists` whose index has been built,
     /// kept current for every commit, whether or not the list is in a window.
-    list_indices: HashMap<NodeId, list::RowIndex>,
+    list_indices: NodeMap<list::RowIndex>,
     /// Logical geometry and mounted binding for fixed windowed lists only.
-    windowed_lists: HashMap<NodeId, list::Windowed>,
+    windowed_lists: NodeMap<list::Windowed>,
     /// Declared mode, including estimated lists awaiting C7.
     windowed_configs: HashSet<NodeId>,
     /// Main-axis geometry each list was last laid out with: what the user sees, and
@@ -383,7 +390,7 @@ pub(crate) struct Renderer {
     list_presented: HashMap<NodeId, list::Presented>,
     /// Anchors captured by commits since the list's last layout, restored by its next
     /// layout against the final geometry of every such commit. Hidden lists keep theirs.
-    list_restores: HashMap<NodeId, list::Restore>,
+    list_restores: NodeMap<list::Restore>,
     /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
     /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
     list_scrolls: HashMap<NodeId, tansy_core::ScrollTarget>,
@@ -411,7 +418,7 @@ pub(crate) struct Renderer {
     // merely because visibility changes. Source replacement and destruction release them.
     ready_images: HashMap<NodeId, image::ReadyImage>,
     // Lists in estimated mode; empty means no measurement bookkeeping runs at all.
-    estimated_lists: HashSet<NodeId>,
+    estimated_lists: NodeSet,
     // Images whose natural size changed since the last layout; their owning estimated
     // rows become stale there. Filled only while some list is estimated.
     resized_images: HashSet<NodeId>,
@@ -470,11 +477,11 @@ impl Renderer {
             split_viewport: None,
             split_passes: 0,
             lists: HashSet::new(),
-            windowed_lists: HashMap::new(),
+            windowed_lists: NodeMap::default(),
             windowed_configs: HashSet::new(),
-            list_indices: HashMap::new(),
+            list_indices: NodeMap::default(),
             list_presented: HashMap::new(),
-            list_restores: HashMap::new(),
+            list_restores: NodeMap::default(),
             list_scrolls: HashMap::new(),
             dormant_scroll: HashMap::new(),
             interaction: Interaction::default(),
@@ -495,7 +502,7 @@ impl Renderer {
             multiline_inputs: std::collections::HashSet::new(),
             slider_drag: None,
             ready_images: HashMap::new(),
-            estimated_lists: HashSet::new(),
+            estimated_lists: NodeSet::default(),
             resized_images: HashSet::new(),
             measurement_frame: 0,
             measurement_retry: None,
@@ -1429,6 +1436,9 @@ impl Renderer {
     /// Converts queued styles at the frame's scale and lays out the visible tree.
     /// Visits: queued nodes, then Taffy's dirtied paths and their direct children.
     pub(crate) fn layout(&mut self, tree: &mut Tree, bounds: Bounds<Pixels>, window: &Window) {
+        if self.pointer_selection.is_some() {
+            self.sync_selection_styles(tree);
+        }
         let retry = self.measurement_retry.take();
         self.measurement_frame = retry.unwrap_or(self.frame);
         if retry.is_none() {

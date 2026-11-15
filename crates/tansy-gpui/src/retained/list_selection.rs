@@ -11,6 +11,7 @@ use tansy_core::{
 #[derive(Default)]
 /// Out-of-line enabled-list registry and bounded state of the current pointer gesture.
 pub(super) struct PointerSelection {
+    pub(super) paint: Option<Box<super::paint::selection_paint::Buffers>>,
     lists: BTreeSet<NodeId>,
     items: BTreeMap<NodeId, LogicalRows>,
     deferred: Option<Deferred>,
@@ -1066,3 +1067,230 @@ fn selection_index(tree: &Tree, list: NodeId) -> LogicalRows {
 #[cfg(test)]
 #[path = "../tests/list_selection_index.rs"]
 mod tests;
+
+impl Renderer {
+    /// Only declared selectable lists need paint preparation; plain lists pay no scan.
+    pub(super) fn selectable_lists(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.pointer_selection
+            .iter()
+            .flat_map(|state| state.lists.iter().copied())
+    }
+
+    /// Emphasis follows retained focus, including focus in a row's controls.
+    pub(super) fn list_emphasized(&self, tree: &Tree, list: NodeId) -> bool {
+        !self.focus.inactive
+            && self.selection_look.surface_focused
+            && self
+                .focus
+                .target
+                .and_then(|target| tree.get(target))
+                .is_some_and(|node| {
+                    std::iter::successors(Some(node), |node| node.parent())
+                        .any(|ancestor| ancestor.id() == list)
+                })
+    }
+
+    /// Rebuilds overlay ownership only for rows touched by a commit. Stored ancestor
+    /// paths find the old row when a subtree moved or was destroyed.
+    pub(super) fn commit_selection_styles(&mut self, tree: &Tree, changes: &ChangeSet) {
+        use std::collections::HashSet;
+        if self
+            .pointer_selection
+            .as_ref()
+            .is_none_or(|state| state.lists.is_empty())
+            && self.interaction.selection_styles.rows.is_empty()
+        {
+            return;
+        }
+        let mut touched = HashSet::new();
+        let structural: HashSet<_> = changes
+            .live
+            .iter()
+            .filter(|change| change.parent || change.hidden || change.list)
+            .map(|change| change.id)
+            .chain(changes.destroyed.iter().copied())
+            .collect();
+        let modified_ids: HashSet<_> = changes
+            .live
+            .iter()
+            .map(|change| change.id)
+            .chain(changes.destroyed.iter().copied())
+            .collect();
+        for (&row, entry) in &self.interaction.selection_styles.rows {
+            if modified_ids.contains(&row)
+                || structural.contains(&entry.list)
+                || entry.nodes.iter().any(|node| {
+                    modified_ids.contains(&node.id)
+                        || node
+                            .ancestors
+                            .iter()
+                            .any(|ancestor| structural.contains(ancestor))
+                })
+            {
+                touched.insert(row);
+            }
+        }
+        for change in &changes.live {
+            if (change.selected_style()
+                || (change.created
+                    && tree
+                        .get(change.id)
+                        .and_then(props)
+                        .is_some_and(|props| !props.selected_style.is_empty()))
+                || (!change.created && (change.parent || change.hidden)))
+                && let Some(row) = tree.get(change.id).and_then(selected_row)
+            {
+                touched.insert(row.id());
+            }
+            if change.list
+                && let Some(list) = tree.get(change.id)
+                && props(list)
+                    .and_then(|props| props.list.as_ref())
+                    .is_some_and(|config| config.selection.is_some())
+            {
+                touched.extend(list.children().map(NodeRef::id));
+            }
+        }
+        if !touched.is_empty() {
+            self.interaction.selection_styles.observed.clear();
+        }
+        let mut pending = super::Pending::default();
+        let mut effect = super::interaction::Effect::default();
+        for row in touched {
+            if let Some(old) = self.interaction.selection_styles.rows.remove(&row) {
+                for entry in old.nodes {
+                    if self.interaction.selection_styles.active.remove(&entry.id)
+                        && let Some(node) = tree.get(entry.id)
+                    {
+                        self.restyle_overlay(node, &entry.style, &mut pending, &mut effect);
+                    }
+                }
+            }
+            if let Some(entry) = self.selection_style_row(tree, row) {
+                self.interaction.selection_styles.rows.insert(row, entry);
+            }
+        }
+        self.interaction.selection_styles.lists = self
+            .interaction
+            .selection_styles
+            .rows
+            .values()
+            .map(|row| row.list)
+            .collect();
+        self.settle(tree, &pending, &mut effect);
+    }
+
+    fn selection_style_row(&self, tree: &Tree, row: NodeId) -> Option<super::nodes::SelectionRow> {
+        let node = tree.get(row)?;
+        let list = node.parent().filter(|list| {
+            config(tree, list.id()).is_some_and(|config| config.selection.is_some())
+        })?;
+        self.list_row_index(list.id(), row)?;
+        let mut nodes = Vec::new();
+        let mut stack = vec![node];
+        while let Some(descendant) = stack.pop() {
+            if let Some(style) = props(descendant).and_then(|props| props.selected_style.style()) {
+                nodes.push(super::nodes::SelectedNode {
+                    id: descendant.id(),
+                    ancestors: std::iter::successors(Some(descendant), |node| node.parent())
+                        .map(NodeRef::id)
+                        .collect(),
+                    style: style.clone(),
+                });
+            }
+            // Descendants of a nested list have their own nearest row.
+            if props(descendant).is_none_or(|props| props.list.is_none()) {
+                stack.extend(descendant.children());
+            }
+        }
+        (!nodes.is_empty()).then_some(super::nodes::SelectionRow {
+            list: list.id(),
+            nodes,
+            selected: false,
+        })
+    }
+
+    /// Quiet frames compare row state only; only nodes whose row changed are restyled.
+    /// No node without an overlay occupies the table or incurs an activity lookup.
+    #[inline(never)]
+    pub(super) fn sync_selection_styles(&mut self, tree: &Tree) {
+        if self.interaction.selection_styles.rows.is_empty() {
+            return;
+        }
+        let mut stamps = Vec::new();
+        for &list in &self.interaction.selection_styles.lists {
+            let stamp = super::nodes::SelectionStamp {
+                revision: tree
+                    .list_selection(list)
+                    .map_or(0, tansy_core::ListSelection::revision),
+                rows_revision: tree
+                    .list_rows(list)
+                    .map_or(0, tansy_core::ListRowsState::revision),
+                emphasized: self.list_emphasized(tree, list),
+            };
+            if self.interaction.selection_styles.observed.get(&list) != Some(&stamp) {
+                stamps.push((list, stamp));
+            }
+        }
+        if stamps.is_empty() {
+            return;
+        }
+        let changed_lists: BTreeSet<_> = stamps.iter().map(|(list, _)| *list).collect();
+        self.interaction.selection_styles.observed.extend(stamps);
+        let mut changed = Vec::new();
+        for (&row, entry) in &self.interaction.selection_styles.rows {
+            if !changed_lists.contains(&entry.list) {
+                continue;
+            }
+            let index = self.list_row_index(entry.list, row);
+            let selected = self.list_emphasized(tree, entry.list)
+                && self.selection_item(tree, entry.list, row).is_some()
+                && index.is_some_and(|index| {
+                    tree.list_selection(entry.list)
+                        .is_some_and(|selection| selection.contains(index))
+                });
+            if selected != entry.selected {
+                changed.push((row, selected));
+            }
+        }
+        let mut pending = super::Pending::default();
+        let mut effect = super::interaction::Effect::default();
+        for (row, selected) in changed {
+            let entry = self
+                .interaction
+                .selection_styles
+                .rows
+                .get_mut(&row)
+                .unwrap_or_else(|| unreachable!("collected row remains in table"));
+            entry.selected = selected;
+            let nodes: Vec<_> = entry.nodes.iter().map(|node| node.id).collect();
+            for id in nodes {
+                if selected {
+                    self.interaction.selection_styles.active.insert(id);
+                } else {
+                    self.interaction.selection_styles.active.remove(&id);
+                }
+                self.restyle_state(
+                    tree,
+                    id,
+                    crate::overlay::State::Selected,
+                    &mut pending,
+                    &mut effect,
+                );
+            }
+        }
+        self.recompute_cursors(tree);
+        self.update_cursor();
+        self.settle(tree, &pending, &mut effect);
+    }
+}
+
+fn selected_row(mut node: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    while let Some(parent) = node.parent() {
+        if props(parent).is_some_and(|props| props.list.is_some()) {
+            return Some(node);
+        }
+        node = parent;
+    }
+    None
+}

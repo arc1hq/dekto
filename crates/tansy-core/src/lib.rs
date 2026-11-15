@@ -17,6 +17,8 @@ pub use menu_bar::*;
 
 mod node_hash;
 
+pub use node_hash::{NodeIdHasher, NodeIdState, NodeMap, NodeSet};
+
 pub use alert::*;
 
 pub mod editing;

@@ -17,6 +17,8 @@ pub(crate) struct Activity {
     pub(crate) pressed: bool,
     /// The node is the resolved target of a file drag over the window.
     pub(crate) drop_target: bool,
+    /// Nearest list row is selected in an emphasized list.
+    pub(crate) selected: bool,
 }
 
 impl Activity {
@@ -26,6 +28,7 @@ impl Activity {
         hovered: false,
         pressed: false,
         drop_target: false,
+        selected: false,
     };
 }
 
@@ -36,6 +39,7 @@ pub(crate) enum State {
     Hovered,
     Pressed,
     DropTarget,
+    Selected,
 }
 
 impl State {
@@ -46,6 +50,7 @@ impl State {
             Self::Hovered => props.hover_style.style(),
             Self::Pressed => props.pressed_style.style(),
             Self::DropTarget => props.drop_style.style(),
+            Self::Selected => props.selected_style.style(),
         }
     }
 }
@@ -56,6 +61,7 @@ pub(crate) fn has_overlays(props: &Props) -> bool {
         || !props.hover_style.is_empty()
         || !props.pressed_style.is_empty()
         || !props.drop_style.is_empty()
+        || !props.selected_style.is_empty()
 }
 
 /// The style a node with `props` is drawn with in `activity`. Borrowed, with no
@@ -65,11 +71,20 @@ pub(crate) fn effective(props: &Props, activity: Activity) -> Cow<'_, Style> {
     let hover = props.hover_style.style().filter(|_| activity.hovered);
     let pressed = props.pressed_style.style().filter(|_| activity.pressed);
     let drop = props.drop_style.style().filter(|_| activity.drop_target);
-    if focus.is_none() && hover.is_none() && pressed.is_none() && drop.is_none() {
+    let selected = props.selected_style.style().filter(|_| activity.selected);
+    if selected.is_none()
+        && focus.is_none()
+        && hover.is_none()
+        && pressed.is_none()
+        && drop.is_none()
+    {
         return Cow::Borrowed(&props.style);
     }
     let mut style = (*props.style).clone();
-    for overlay in [focus, hover, pressed, drop].into_iter().flatten() {
+    for overlay in [focus, hover, pressed, selected, drop]
+        .into_iter()
+        .flatten()
+    {
         style.overlay(overlay);
     }
     Cow::Owned(style)
@@ -100,22 +115,33 @@ pub(crate) fn field<T: Copy>(
             .filter(|_| activity.hovered)
             .and_then(&read)
     };
-    drop.or_else(pressed)
-        .or_else(hovered)
-        .or_else(|| {
-            props
-                .focus_style
-                .style()
-                .filter(|_| activity.focused)
-                .and_then(&read)
-        })
-        .or_else(|| read(&props.style))
+    drop.or_else(|| {
+        props
+            .selected_style
+            .style()
+            .filter(|_| activity.selected)
+            .and_then(&read)
+    })
+    .or_else(pressed)
+    .or_else(hovered)
+    .or_else(|| {
+        props
+            .focus_style
+            .style()
+            .filter(|_| activity.focused)
+            .and_then(&read)
+    })
+    .or_else(|| read(&props.style))
 }
 
 /// Whether the hover chain must reach this node to show it correctly: it has a hover
 /// overlay or a cursor. Such nodes get hit regions even without press interest.
 pub(crate) fn hover_relevant(props: &Props) -> bool {
     !props.hover_style.is_empty()
+        || props
+            .selected_style
+            .style()
+            .is_some_and(|style| style.cursor.is_some())
         || props.style.cursor.is_some()
         || props
             .pressed_style
@@ -132,6 +158,7 @@ pub(crate) fn own_cursor(props: &Props, pressed: bool, focused: bool) -> Option<
             hovered: true,
             pressed,
             drop_target: false,
+            selected: false,
         },
         |style| style.cursor,
     )
