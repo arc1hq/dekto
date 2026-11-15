@@ -69,12 +69,12 @@ fn launch(
 }
 
 /// The engine heap after a full collection, once JS is quiescent.
-fn collected(handle: &Handle) -> Result<JSMemoryUsage, Box<dyn StdError>> {
+pub(super) fn collected(handle: &Handle) -> Result<JSMemoryUsage, Box<dyn StdError>> {
     Ok(handle.collected_heap()?.recv_timeout(DEADLINE)?)
 }
 
 /// The live bytes of a collected heap, comparable with `Limits::memory_bytes`.
-fn live_bytes(usage: &JSMemoryUsage) -> Result<usize, Box<dyn StdError>> {
+pub(super) fn live_bytes(usage: &JSMemoryUsage) -> Result<usize, Box<dyn StdError>> {
     Ok(usize::try_from(usage.malloc_size)?)
 }
 

@@ -188,6 +188,7 @@ mod list;
 mod log;
 mod log_fuzz;
 mod memory;
+mod outline_heap;
 mod regression;
 mod slider;
 mod tasks;

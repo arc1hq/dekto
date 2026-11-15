@@ -29,14 +29,18 @@ const indexes = new WeakMap<object, OutlineIndex<unknown>>();
 
 /** Validates once per immutable items identity, without recursive input traversal. */
 export class OutlineIndex<T> {
-  private readonly entries: readonly OutlineEntry<T>[];
-  private readonly keys: ReadonlyMap<string, OutlineEntry<T>>;
+  private readonly values: T[] = [];
+  private readonly keys: string[] = [];
+  private readonly positions = new Map<string, number>();
+  private readonly columns: {
+    parents: Int32Array;
+    levels: Uint16Array;
+    sizes: Uint32Array;
+  }[] = [];
 
   private constructor(items: readonly OutlineItem<T>[]) {
     if (!Array.isArray(items))
       throw new TypeError("Outline items must be an array");
-    const entries: OutlineEntry<T>[] = [];
-    const keys = new Map<string, OutlineEntry<T>>();
     const seen = new WeakSet<object>();
     let declaredCount = items.length;
     if (declaredCount > MAX_ITEMS)
@@ -44,18 +48,14 @@ export class OutlineIndex<T> {
     const stack: {
       items: readonly OutlineItem<T>[];
       next: number;
-      parent: OutlineEntry<T> | null;
-    }[] = [{ items, next: 0, parent: null }];
+      parent: number;
+    }[] = [{ items, next: 0, parent: -1 }];
     while (stack.length > 0) {
       const frame = stack[stack.length - 1] as (typeof stack)[number];
       if (frame.next === frame.items.length) {
-        if (frame.parent !== null) {
-          // This entry is private until validation finishes; freeze after its boundary is known.
-          Object.assign(frame.parent, {
-            subtreeSize: entries.length - frame.parent.position,
-          });
-          Object.freeze(frame.parent);
-        }
+        if (frame.parent >= 0)
+          this.column(frame.parent).sizes[frame.parent % 4096] =
+            this.count - frame.parent;
         stack.pop();
         continue;
       }
@@ -67,7 +67,7 @@ export class OutlineIndex<T> {
       seen.add(item);
       if (typeof item.key !== "string" || item.key.length === 0)
         throw new TypeError("Outline key must be a nonempty string");
-      if (keys.has(item.key))
+      if (this.positions.has(item.key))
         throw new TypeError(`Duplicate outline key: ${item.key}`);
       const children = item.children;
       if (children !== undefined && !Array.isArray(children))
@@ -81,24 +81,34 @@ export class OutlineIndex<T> {
         if (declaredCount > MAX_ITEMS)
           throw new RangeError("Outline count exceeds 2^24");
       }
-      const entry: OutlineEntry<T> = {
-        key: item.key,
-        value: item.value,
-        parent: frame.parent?.key ?? null,
-        level,
-        position: entries.length,
-        subtreeSize: 1,
-        expandable: children !== undefined && children.length > 0,
-      };
-      entries.push(entry);
-      keys.set(entry.key, entry);
+      const position = this.count;
+      if (position % 4096 === 0)
+        this.columns.push({
+          parents: new Int32Array(4096),
+          levels: new Uint16Array(4096),
+          sizes: new Uint32Array(4096),
+        });
+      this.values.push(item.value);
+      this.keys.push(item.key);
+      this.positions.set(item.key, position);
+      const column = this.column(position);
+      column.parents[position % 4096] = frame.parent;
+      column.levels[position % 4096] = level;
+      column.sizes[position % 4096] = 1;
       if (children !== undefined && children.length > 0)
-        stack.push({ items: children, next: 0, parent: entry });
-      else Object.freeze(entry);
+        stack.push({ items: children, next: 0, parent: position });
     }
-    this.entries = Object.freeze(entries);
-    this.keys = keys;
+    Object.freeze(this.values);
+    Object.freeze(this.keys);
+    Object.freeze(this.columns);
     Object.freeze(this);
+  }
+
+  private column(position: number): (typeof this.columns)[number] {
+    // Only validated preorder positions reach this private storage accessor.
+    return this.columns[
+      Math.floor(position / 4096)
+    ] as (typeof this.columns)[number];
   }
 
   /** Reuses validation for the same immutable input identity. */
@@ -112,19 +122,52 @@ export class OutlineIndex<T> {
 
   /** Number of full-tree items, including hidden descendants. */
   get count(): number {
-    return this.entries.length;
+    return this.keys.length;
   }
 
-  /** Looks up immutable topology by globally unique key. */
+  /** Finds a full preorder coordinate without materializing an entry. */
+  positionOf(key: string): number | undefined {
+    return this.positions.get(key);
+  }
+
+  /** Reads a validated preorder subtree boundary without allocating a row. */
+  subtreeSizeAt(position: number): number {
+    this.check(position);
+    return this.column(position).sizes[position % 4096] as number;
+  }
+
+  /** Reads a key without allocating a row. */
+  keyAt(position: number): string {
+    this.check(position);
+    return this.keys[position] as string;
+  }
+
+  private check(position: number): void {
+    if (!Number.isInteger(position) || position < 0 || position >= this.count)
+      throw new RangeError("Invalid outline position");
+  }
+
+  /** Looks up immutable topology by globally unique key, materialized on demand. */
   get(key: string): OutlineEntry<T> | undefined {
-    return this.keys.get(key);
+    const position = this.positionOf(key);
+    return position === undefined ? undefined : this.at(position);
   }
 
-  /** Reads a full-tree preorder position, rejecting invalid positions. */
+  /** Materializes one full-tree entry; the packed index retains no entry objects. */
   at(position: number): OutlineEntry<T> {
-    const entry = this.entries[position];
-    if (entry === undefined) throw new RangeError("Invalid outline position");
-    return entry;
+    this.check(position);
+    const column = this.column(position);
+    const parent = column.parents[position % 4096] as number;
+    const subtreeSize = column.sizes[position % 4096] as number;
+    return Object.freeze({
+      key: this.keys[position] as string,
+      value: this.values[position] as T,
+      parent: parent < 0 ? null : (this.keys[parent] as string),
+      level: column.levels[position % 4096] as number,
+      position,
+      subtreeSize,
+      expandable: subtreeSize > 1,
+    });
   }
 }
 
@@ -164,6 +207,8 @@ function setBit(
     bit - 1,
     work,
   );
+  if (child === (zero ? (root?.zero ?? null) : (root?.one ?? null)))
+    return root;
   const result = {
     zero: zero ? child : (root?.zero ?? null),
     one: zero ? (root?.one ?? null) : child,
@@ -173,115 +218,199 @@ function setBit(
     : Object.freeze(result);
 }
 
-interface Branch<T> {
-  readonly row: OutlineRow<T>;
-  readonly left: Branch<T> | null;
-  readonly right: Branch<T> | null;
+// A subtree is one contiguous preorder interval. Prune covered trie branches
+// directly, so retained expansion elsewhere is never enumerated or copied.
+function clearRange(
+  root: Bits | null,
+  start: number,
+  end: number,
+  base = 0,
+  width = MAX_ITEMS,
+  work?: OutlineWork,
+): Bits | null {
+  if (work) work.expansionNodes++;
+  if (root === null || end <= base || start >= base + width) return root;
+  if (start <= base && base + width <= end) return null;
+  const half = width / 2;
+  const zero = clearRange(root.zero, start, end, base, half, work);
+  const one = clearRange(root.one, start, end, base + half, half, work);
+  if (zero === root.zero && one === root.one) return root;
+  return zero === null && one === null ? null : Object.freeze({ zero, one });
+}
+
+/** Recursive operations update the whole subtree in one source edit. */
+export interface OutlineToggleOptions {
+  readonly recursive: boolean;
+}
+
+interface Branch {
+  readonly positions: Uint32Array;
+  readonly left: Branch | null;
+  readonly right: Branch | null;
   readonly height: number;
   readonly count: number;
 }
 /**
  * Optional deterministic work instrumentation, never retained in snapshots.
- * Sequence charges are search/split/join/cursor visits plus exposed row materializations;
+ * Sequence charges are search/split/join/cursor visits, chunk binary comparisons,
+ * and exposed preorder positions; fixed-size chunk copies are not charged;
  * expansion charges count actual trie steps (including update terminals).
  */
 export interface OutlineWork {
   sequenceNodes: number;
   expansionNodes: number;
 }
-type Tree<T> = Branch<T> | null;
-function height<T>(tree: Tree<T>): number {
+type Tree = Branch | null;
+function height(tree: Tree): number {
   return tree?.height ?? 0;
 }
-function count<T>(tree: Tree<T>): number {
+function count(tree: Tree): number {
   return tree?.count ?? 0;
 }
 function touch(work?: OutlineWork): void {
   if (work) work.sequenceNodes++;
 }
-function branch<T>(
-  left: Tree<T>,
-  row: OutlineRow<T>,
-  right: Tree<T>,
-): Branch<T> {
+function branch(left: Tree, positions: Uint32Array, right: Tree): Branch {
   return Object.freeze({
     left,
-    row,
+    positions,
     right,
     height: 1 + Math.max(height(left), height(right)),
-    count: 1 + count(left) + count(right),
+    count: positions.length + count(left) + count(right),
   });
 }
-function balance<T>(
-  left: Tree<T>,
-  row: OutlineRow<T>,
-  right: Tree<T>,
-): Branch<T> {
+function balance(left: Tree, positions: Uint32Array, right: Tree): Branch {
   if (left !== null && height(left) > height(right) + 1) {
     if (height(left.left) >= height(left.right))
-      return branch(left.left, left.row, branch(left.right, row, right));
-    const pivot = left.right as Branch<T>;
+      return branch(
+        left.left,
+        left.positions,
+        branch(left.right, positions, right),
+      );
+    const pivot = left.right as Branch;
     return branch(
-      branch(left.left, left.row, pivot.left),
-      pivot.row,
-      branch(pivot.right, row, right),
+      branch(left.left, left.positions, pivot.left),
+      pivot.positions,
+      branch(pivot.right, positions, right),
     );
   }
   if (right !== null && height(right) > height(left) + 1) {
     if (height(right.right) >= height(right.left))
-      return branch(branch(left, row, right.left), right.row, right.right);
-    const pivot = right.left as Branch<T>;
+      return branch(
+        branch(left, positions, right.left),
+        right.positions,
+        right.right,
+      );
+    const pivot = right.left as Branch;
     return branch(
-      branch(left, row, pivot.left),
-      pivot.row,
-      branch(pivot.right, right.row, right.right),
+      branch(left, positions, pivot.left),
+      pivot.positions,
+      branch(pivot.right, right.positions, right.right),
     );
   }
-  return branch(left, row, right);
+  return branch(left, positions, right);
 }
-function join<T>(
-  left: Tree<T>,
-  row: OutlineRow<T>,
-  right: Tree<T>,
+function join(
+  left: Tree,
+  positions: Uint32Array,
+  right: Tree,
   work?: OutlineWork,
-): Branch<T> {
+): Branch {
   touch(work);
   if (left !== null && height(left) > height(right) + 1)
-    return balance(left.left, left.row, join(left.right, row, right, work));
+    return balance(
+      left.left,
+      left.positions,
+      join(left.right, positions, right, work),
+    );
   if (right !== null && height(right) > height(left) + 1)
-    return balance(join(left, row, right.left, work), right.row, right.right);
-  return branch(left, row, right);
+    return balance(
+      join(left, positions, right.left, work),
+      right.positions,
+      right.right,
+    );
+  return branch(left, positions, right);
 }
-function split<T>(
-  tree: Tree<T>,
+function split(
+  tree: Tree,
   position: number,
   work?: OutlineWork,
-): { before: Tree<T>; after: Tree<T> } {
+): { before: Tree; after: Tree } {
   if (tree === null) return { before: null, after: null };
   touch(work);
-  if (position <= tree.row.position) {
+  const first = tree.positions[0] as number;
+  const last = tree.positions[tree.positions.length - 1] as number;
+  if (position <= first) {
     const parts = split(tree.left, position, work);
     return {
       before: parts.before,
-      after: join(parts.after, tree.row, tree.right, work),
+      after: join(parts.after, tree.positions, tree.right, work),
     };
   }
-  const parts = split(tree.right, position, work);
+  if (position > last) {
+    const parts = split(tree.right, position, work);
+    return {
+      before: join(tree.left, tree.positions, parts.before, work),
+      after: parts.after,
+    };
+  }
+  let low = 0;
+  let high = tree.positions.length;
+  while (low < high) {
+    touch(work);
+    const middle = (low + high) >>> 1;
+    if ((tree.positions[middle] as number) < position) low = middle + 1;
+    else high = middle;
+  }
   return {
-    before: join(tree.left, tree.row, parts.before, work),
-    after: parts.after,
+    before: join(tree.left, tree.positions.slice(0, low), null, work),
+    after: join(null, tree.positions.slice(low), tree.right, work),
   };
 }
-function build<T>(
-  rows: readonly OutlineRow<T>[],
+
+// Coalesce boundary chunks after every splice. Without this, repeated single-row
+// edits would eventually recreate the singleton-node memory cost.
+function concat(left: Tree, right: Tree, work?: OutlineWork): Tree {
+  if (left === null) return right;
+  if (right === null) return left;
+  let maximum = left;
+  while (maximum.right !== null) {
+    touch(work);
+    maximum = maximum.right;
+  }
+  const prefix = split(left, maximum.positions[0] as number, work).before;
+  let minimum = right;
+  while (minimum.left !== null) {
+    touch(work);
+    minimum = minimum.left;
+  }
+  if (maximum.positions.length + minimum.positions.length <= CHUNK_SIZE) {
+    const suffix = split(
+      right,
+      (minimum.positions[minimum.positions.length - 1] as number) + 1,
+      work,
+    ).after;
+    const merged = new Uint32Array(
+      maximum.positions.length + minimum.positions.length,
+    );
+    merged.set(maximum.positions);
+    merged.set(minimum.positions, maximum.positions.length);
+    return join(prefix, merged, suffix, work);
+  }
+  return join(prefix, maximum.positions, right, work);
+}
+
+const CHUNK_SIZE = 64;
+function build(
+  rows: readonly number[],
   start = 0,
-  end = rows.length,
-): Tree<T> {
+  end = Math.ceil(rows.length / CHUNK_SIZE),
+): Tree {
   if (start === end) return null;
   const middle = Math.floor((start + end) / 2);
   return branch(
     build(rows, start, middle),
-    rows[middle] as OutlineRow<T>,
+    new Uint32Array(rows.slice(middle * CHUNK_SIZE, (middle + 1) * CHUNK_SIZE)),
     build(rows, middle + 1, end),
   );
 }
@@ -291,14 +420,14 @@ function exposed<T>(
   end: number,
   bits: Bits | null,
   work?: OutlineWork,
-): OutlineRow<T>[] {
-  const rows: OutlineRow<T>[] = [];
+): number[] {
+  const rows: number[] = [];
   for (let position = start; position < end; ) {
-    const entry = index.at(position);
-    const expanded = entry.expandable && hasBit(bits, position, work);
-    rows.push(Object.freeze({ ...entry, expanded }));
+    const size = index.subtreeSizeAt(position);
+    const expanded = size > 1 && hasBit(bits, position, work);
+    rows.push(position);
     touch(work);
-    position += expanded ? 1 : entry.subtreeSize;
+    position += expanded ? 1 : size;
   }
   return rows;
 }
@@ -313,11 +442,11 @@ export interface OutlineEdit<T> {
   } | null;
 }
 
-/** Persistent AVL singleton chunks, sorted by full preorder, with visible subtree counts. */
+/** Persistent AVL packed position chunks, sorted by full preorder, with visible subtree counts. */
 export class OutlineSource<T> implements RowSource<OutlineRow<T>> {
   private constructor(
     readonly index: OutlineIndex<T>,
-    private readonly root: Tree<T>,
+    private readonly root: Tree,
     private readonly expanded: Bits | null,
   ) {
     Object.freeze(this);
@@ -352,118 +481,152 @@ export class OutlineSource<T> implements RowSource<OutlineRow<T>> {
 
   /** O(log V) key-to-visible-rank lookup; hidden and unknown keys return undefined. */
   rankOf(key: string, work?: OutlineWork): number | undefined {
-    const entry = this.index.get(key);
-    if (entry === undefined) return undefined;
+    const position = this.index.positionOf(key);
+    if (position === undefined) return undefined;
     let tree = this.root;
     let rank = 0;
     while (tree !== null) {
       touch(work);
-      if (entry.position === tree.row.position) return rank + count(tree.left);
-      if (entry.position < tree.row.position) tree = tree.left;
+      const first = tree.positions[0] as number;
+      const last = tree.positions[tree.positions.length - 1] as number;
+      if (position >= first && position <= last) {
+        let low = 0;
+        let high = tree.positions.length;
+        while (low < high) {
+          touch(work);
+          const middle = (low + high) >>> 1;
+          if ((tree.positions[middle] as number) < position) low = middle + 1;
+          else high = middle;
+        }
+        return tree.positions[low] === position
+          ? rank + count(tree.left) + low
+          : undefined;
+      }
+      if (position < first) tree = tree.left;
       else {
-        rank += count(tree.left) + 1;
+        rank += count(tree.left) + tree.positions.length;
         tree = tree.right;
       }
     }
     return undefined;
   }
 
-  itemAt(index: number): OutlineRow<T> {
+  private positionAt(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this.count)
       throw new RangeError("Invalid outline row");
     let tree = this.root;
     let remaining = index;
     while (tree !== null) {
       const left = count(tree.left);
-      if (remaining === left) return tree.row;
+      if (remaining >= left && remaining < left + tree.positions.length)
+        return tree.positions[remaining - left] as number;
       if (remaining < left) tree = tree.left;
       else {
-        remaining -= left + 1;
+        remaining -= left + tree.positions.length;
         tree = tree.right;
       }
     }
     throw new Error("Outline sequence invariant");
   }
-  keyAt(index: number): string {
-    return this.itemAt(index).key;
-  }
-  identityAt(index: number): unknown {
-    return this.itemAt(index);
+  private rowAt(position: number): OutlineRow<T> {
+    const entry = this.index.at(position);
+    return Object.freeze({
+      ...entry,
+      expanded: entry.expandable && hasBit(this.expanded, position),
+    });
   }
 
-  /** Independent bidirectional monotonic reader: O(log V + W) for a contiguous walk. */
+  itemAt(index: number): OutlineRow<T> {
+    return this.rowAt(this.positionAt(index));
+  }
+
+  keyAt(index: number): string {
+    return this.index.keyAt(this.positionAt(index));
+  }
+
+  identityAt(index: number): unknown {
+    return this.identity(this.positionAt(index));
+  }
+
+  /** Identity coordinates are meaningful only inside this immutable topology. */
+  identityScopeAt(_index: number): unknown {
+    return this.index;
+  }
+
+  private identity(position: number): unknown {
+    // Keys are stable within the immutable index; distinct primitive types encode disclosure.
+    return hasBit(this.expanded, position)
+      ? position
+      : this.index.keyAt(position);
+  }
+
+  /** Independent bidirectional reader: O(log V + W), with no retained row objects. */
   cursor(start: number, work?: OutlineWork): RowReader {
-    const stack: Branch<T>[] = [];
+    const stack: Branch[] = [];
     let current = -1;
-    const read = (index: number): OutlineRow<T> => {
-      if (!Number.isInteger(index) || index < 0 || index >= this.count)
-        throw new RangeError("Invalid outline row");
-      if (index !== current) {
-        if (index === current + 1 && stack.length > 0) {
-          touch(work);
-          const previous = stack.pop() as Branch<T>;
-          let next = previous.right;
-          if (next !== null) {
-            stack.push(previous);
-            while (next !== null) {
-              touch(work);
-              stack.push(next);
-              next = next.left;
-            }
-          } else {
-            let child = previous;
-            while (
-              stack.length > 0 &&
-              (stack[stack.length - 1] as Branch<T>).right === child
-            ) {
-              touch(work);
-              child = stack.pop() as Branch<T>;
-            }
-          }
-        } else if (index === current - 1 && stack.length > 0) {
-          touch(work);
-          const previous = stack.pop() as Branch<T>;
-          let next = previous.left;
-          if (next !== null) {
-            stack.push(previous);
-            while (next !== null) {
-              touch(work);
-              stack.push(next);
-              next = next.right;
-            }
-          } else {
-            let child = previous;
-            while (
-              stack.length > 0 &&
-              (stack[stack.length - 1] as Branch<T>).left === child
-            ) {
-              touch(work);
-              child = stack.pop() as Branch<T>;
-            }
-          }
-        } else {
-          stack.length = 0;
-          let tree = this.root;
-          let remaining = index;
-          while (tree !== null) {
-            touch(work);
-            stack.push(tree);
-            const left = count(tree.left);
-            if (remaining === left) break;
-            if (remaining < left) tree = tree.left;
-            else {
-              remaining -= left + 1;
-              tree = tree.right;
-            }
-          }
+    let offset = 0;
+    const seek = (rank: number): void => {
+      stack.length = 0;
+      let tree = this.root;
+      while (tree !== null) {
+        touch(work);
+        stack.push(tree);
+        const left = count(tree.left);
+        if (rank >= left && rank < left + tree.positions.length) {
+          offset = rank - left;
+          return;
         }
-        current = index;
+        if (rank < left) tree = tree.left;
+        else {
+          rank -= left + tree.positions.length;
+          tree = tree.right;
+        }
       }
-      return (stack[stack.length - 1] as Branch<T>).row;
     };
-    // RowReader allows an empty walk with an invalid start; initialize on first read.
+    const read = (rank: number): number => {
+      if (!Number.isInteger(rank) || rank < 0 || rank >= this.count)
+        throw new RangeError("Invalid outline row");
+      if (rank !== current) {
+        const node = stack[stack.length - 1];
+        const forward = rank === current + 1;
+        if (node !== undefined && (forward || rank === current - 1)) {
+          touch(work);
+          const nextOffset = offset + (forward ? 1 : -1);
+          if (nextOffset >= 0 && nextOffset < node.positions.length)
+            offset = nextOffset;
+          else {
+            stack.pop();
+            let next = forward ? node.right : node.left;
+            if (next !== null) {
+              stack.push(node);
+              while (next !== null) {
+                touch(work);
+                stack.push(next);
+                next = forward ? next.left : next.right;
+              }
+            } else {
+              let child = node;
+              while (stack.length > 0) {
+                const parent = stack[stack.length - 1] as Branch;
+                if ((forward ? parent.right : parent.left) !== child) break;
+                touch(work);
+                child = stack.pop() as Branch;
+              }
+            }
+            const found = stack[stack.length - 1] as Branch;
+            offset = forward ? 0 : found.positions.length - 1;
+          }
+        } else seek(rank);
+        current = rank;
+      }
+      return (stack[stack.length - 1] as Branch).positions[offset] as number;
+    };
     void start;
-    return { keyAt: (index) => read(index).key, identityAt: read };
+    return {
+      keyAt: (rank) => this.index.keyAt(read(rank)),
+      identityAt: (rank) => this.identity(read(rank)),
+      identityScopeAt: () => this.index,
+    };
   }
 
   /** Reads retained expansion in constant bounded work, including hidden branches. */
@@ -498,29 +661,59 @@ export class OutlineSource<T> implements RowSource<OutlineRow<T>> {
   }
 
   /** Opens one visible branch, respecting retained descendant expansion state. */
-  expand(key: string, work?: OutlineWork): OutlineEdit<T> {
-    return this.toggle(key, true, work);
+  expand(
+    key: string,
+    options?: OutlineToggleOptions | OutlineWork,
+    work?: OutlineWork,
+  ): OutlineEdit<T> {
+    return this.toggle(
+      key,
+      true,
+      options !== undefined && "recursive" in options && options.recursive,
+      options !== undefined && "sequenceNodes" in options ? options : work,
+    );
   }
   /** Hides descendants but retains their expansion state for a later reopening. */
-  collapse(key: string, work?: OutlineWork): OutlineEdit<T> {
-    return this.toggle(key, false, work);
+  collapse(
+    key: string,
+    options?: OutlineToggleOptions | OutlineWork,
+    work?: OutlineWork,
+  ): OutlineEdit<T> {
+    return this.toggle(
+      key,
+      false,
+      options !== undefined && "recursive" in options && options.recursive,
+      options !== undefined && "sequenceNodes" in options ? options : work,
+    );
   }
 
   private toggle(
     key: string,
     expanded: boolean,
+    recursive: boolean,
     work?: OutlineWork,
   ): OutlineEdit<T> {
     const rank = this.rankOf(key, work);
     if (rank === undefined) return { source: this, splice: null };
     const entry = this.index.get(key) as OutlineEntry<T>;
-    if (
-      !entry.expandable ||
-      hasBit(this.expanded, entry.position, work) === expanded
-    )
-      return { source: this, splice: null };
-    const bits = setBit(this.expanded, entry.position, expanded, 23, work);
-    const first = split(this.root, entry.position, work);
+    if (!entry.expandable) return { source: this, splice: null };
+    let bits = this.expanded;
+    if (recursive) {
+      const end = entry.position + entry.subtreeSize;
+      if (expanded) {
+        for (let position = entry.position; position < end; position++) {
+          touch(work);
+          if (this.index.subtreeSizeAt(position) > 1)
+            bits = setBit(bits, position, true, 23, work);
+        }
+      } else bits = clearRange(bits, entry.position, end, 0, MAX_ITEMS, work);
+    } else {
+      if (hasBit(bits, entry.position, work) === expanded)
+        return { source: this, splice: null };
+      bits = setBit(bits, entry.position, expanded, 23, work);
+    }
+    if (bits === this.expanded) return { source: this, splice: null };
+    const first = split(this.root, entry.position + 1, work);
     const last = split(first.after, entry.position + entry.subtreeSize, work);
     const rows = expanded
       ? exposed(
@@ -532,27 +725,12 @@ export class OutlineSource<T> implements RowSource<OutlineRow<T>> {
         )
       : [];
     const middle = build(rows);
-    // Join around the changed row, then append the untouched suffix via its minimum.
-    let root = join(
-      first.before,
-      Object.freeze({ ...entry, expanded }),
-      middle,
-      work,
-    );
-    if (last.after !== null) {
-      let minimum = last.after;
-      while (minimum.left !== null) {
-        touch(work);
-        minimum = minimum.left;
-      }
-      const suffix = split(last.after, minimum.row.position + 1, work);
-      root = join(root, minimum.row, suffix.after, work);
-    }
+    const root = concat(concat(first.before, middle, work), last.after, work);
     return {
       source: new OutlineSource(this.index, root, bits),
       splice: {
         index: rank + 1,
-        removed: count(last.before) - 1,
+        removed: count(last.before),
         inserted: rows.length,
       },
     };

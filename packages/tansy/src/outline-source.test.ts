@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
+import { diffRows } from "./list-diff.js";
 import {
   OutlineIndex,
   type OutlineItem,
@@ -58,7 +59,7 @@ function assertReference(
     }).toEqual(expected[index]);
     expect(source.rankOf(row.key)).toBe(index);
     expect(forward.keyAt(index)).toBe(row.key);
-    expect(forward.identityAt(index)).toBe(row);
+    expect(forward.identityAt(index)).toBe(source.identityAt(index));
     const reverseIndex = source.count - index - 1;
     expect(backward.keyAt(reverseIndex)).toBe(source.keyAt(reverseIndex));
   }
@@ -284,7 +285,16 @@ describe("persistent visible outline", () => {
         );
         expect(before).toEqual(keys(source));
       }
-      assertReference(source, roots, expanded);
+      // Keys, expansion state and exact splices are checked every step; the
+      // expensive rank/cursor/metadata cross-check is periodic, independent of load.
+      if (operation % 100 === 0 || operation === 2499)
+        assertReference(source, roots, expanded);
+      else {
+        expect(keys(source)).toEqual(
+          reference(roots, expanded).map((row) => row.key),
+        );
+        expect([...source.expandedKeys()].sort()).toEqual([...expanded].sort());
+      }
       if (operation % 250 === 0)
         historical.push({ source, keys: keys(source) });
     }
@@ -396,7 +406,7 @@ test("edits preserve AVL balance and physically share untouched branches", () =>
   interface Node {
     readonly left: Node | null;
     readonly right: Node | null;
-    readonly row: { readonly position: number };
+    readonly positions: Uint32Array;
     readonly height: number;
     readonly count: number;
   }
@@ -409,21 +419,33 @@ test("edits preserve AVL balance and physically share untouched branches", () =>
     ): { height: number; count: number } => {
       if (node === null) return { height: 0, count: 0 };
       visited.add(node);
-      expect(node.row.position).toBeGreaterThan(lower);
-      expect(node.row.position).toBeLessThan(upper);
-      const left = walk(node.left, lower, node.row.position);
-      const right = walk(node.right, node.row.position, upper);
-      expect(Math.abs(left.height - right.height)).toBeLessThanOrEqual(1);
-      expect(node.height).toBe(1 + Math.max(left.height, right.height));
-      expect(node.count).toBe(1 + left.count + right.count);
-      expect(Object.isFrozen(node)).toBe(true);
+      if (node.positions.length === 0 || node.positions.length > 64)
+        throw new Error("Invalid packed chunk length");
+      let previous = lower;
+      for (const position of node.positions) {
+        if (position <= previous || position >= upper)
+          throw new Error("Invalid preorder chunk ordering");
+        previous = position;
+      }
+      const first = node.positions[0] as number;
+      const last = node.positions[node.positions.length - 1] as number;
+      const left = walk(node.left, lower, first);
+      const right = walk(node.right, last, upper);
+      if (
+        Math.abs(left.height - right.height) > 1 ||
+        node.height !== 1 + Math.max(left.height, right.height)
+      )
+        throw new Error("Invalid AVL height or balance");
+      if (node.count !== node.positions.length + left.count + right.count)
+        throw new Error("Invalid cached visible count");
+      if (!Object.isFrozen(node)) throw new Error("Mutable AVL branch");
       return { height: node.height, count: node.count };
     };
     // Tests inspect private storage to check persistence and balancing directly.
     walk((source as unknown as { root: Node | null }).root, -1, Infinity);
     return visited;
   };
-  const items = Array.from({ length: 1024 }, (_, index) =>
+  const items = Array.from({ length: 8192 }, (_, index) =>
     item(String(index), [item(`child-${index}`)]),
   );
   let source = OutlineSource.from(items);
@@ -433,11 +455,300 @@ test("edits preserve AVL balance and physically share untouched branches", () =>
     const after = inspect(next);
     let shared = 0;
     for (const node of after) if (before.has(node)) shared++;
-    expect(shared).toBeGreaterThan(source.count - 80);
+    expect(shared).toBeGreaterThan(before.size - 32);
     source = next;
   }
   for (const key of ["512", "0", "128", "1023", "900", "700"]) {
     source = source.collapse(key).source;
     inspect(source);
   }
+});
+
+test("recursive edits change one subtree, including retained hidden expansion", () => {
+  const items = [
+    item("a", [item("b", [item("c")]), item("d", [item("e")])]),
+    item("outside", [item("leaf")]),
+  ];
+  const initial = OutlineSource.from(items, ["b", "outside"]);
+  const edit = initial.expand("a", { recursive: true });
+  expect(edit.splice).toEqual({ index: 1, removed: 0, inserted: 4 });
+  expect([...edit.source.expandedKeys()]).toEqual(["a", "b", "d", "outside"]);
+  expect(edit.source.expand("a", { recursive: true }).source).toBe(edit.source);
+  const hidden = edit.source.collapse("a").source;
+  const cleared = hidden.collapse("a", { recursive: true });
+  expect(cleared.splice).toEqual({ index: 1, removed: 0, inserted: 0 });
+  expect([...cleared.source.expandedKeys()]).toEqual(["outside"]);
+  expect([...hidden.expandedKeys()]).toEqual(["b", "d", "outside"]);
+  expect(keys(cleared.source.expand("a").source)).toEqual([
+    "a",
+    "b",
+    "d",
+    "outside",
+    "leaf",
+  ]);
+  expect(cleared.source.collapse("a", { recursive: true }).source).toBe(
+    cleared.source,
+  );
+  expect(cleared.source.expand("b", { recursive: true }).source).toBe(
+    cleared.source,
+  );
+  expect(cleared.source.collapse("unknown", { recursive: true }).source).toBe(
+    cleared.source,
+  );
+});
+
+test("recursive expansion of an open parent exposes closed descendant branches", () => {
+  const items = [item("a", [item("b", [item("c")]), item("d")])];
+  const initial = OutlineSource.from(items, ["a"]);
+  const edit = initial.expand("a", { recursive: true });
+  expect(edit.splice).toEqual({ index: 1, removed: 2, inserted: 3 });
+  expect(keys(edit.source)).toEqual(["a", "b", "c", "d"]);
+  expect(keys(initial)).toEqual(["a", "b", "d"]);
+  const collapsed = edit.source.collapse("a", { recursive: true });
+  expect(collapsed.splice).toEqual({ index: 1, removed: 3, inserted: 0 });
+  expect([...collapsed.source.expandedKeys()]).toEqual([]);
+});
+
+test("seeded recursive and ordinary mixes match a reference and preserve snapshots", () => {
+  const nodes = Array.from({ length: 300 }, (_, position) => ({
+    key: String(position),
+    value: position,
+    children: [] as Item[],
+  }));
+  for (let position = 1; position < nodes.length; position++)
+    nodes[Math.floor((position - 1) / 4)]?.children.push(
+      nodes[position] as Item,
+    );
+  const roots = [nodes[0] as Item];
+  let source = OutlineSource.from(roots);
+  const expanded = new Set<string>();
+  const historical: {
+    source: OutlineSource<number>;
+    keys: string[];
+    expanded: string[];
+  }[] = [];
+  let seed = 0x781238;
+  const random = (limit: number): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % limit;
+  };
+  for (let operation = 0; operation < 1500; operation++) {
+    const key = String(random(nodes.length));
+    const recursive = random(7) < 4;
+    const open = random(5) < 3;
+    const before = keys(source);
+    const entry = source.index.get(key) as NonNullable<
+      ReturnType<typeof source.index.get>
+    >;
+    const rank = source.rankOf(key);
+    if (rank !== undefined && entry.expandable) {
+      const end = recursive
+        ? entry.position + entry.subtreeSize
+        : entry.position + 1;
+      for (let position = entry.position; position < end; position++) {
+        const descendant = source.index.at(position);
+        if (descendant.expandable) {
+          if (open) expanded.add(descendant.key);
+          else expanded.delete(descendant.key);
+        }
+      }
+    }
+    const edit = open
+      ? source.expand(key, { recursive })
+      : source.collapse(key, { recursive });
+    source = edit.source;
+    if (edit.splice !== null) {
+      expect(edit.splice.index).toBe((rank ?? 0) + 1);
+      const { index, removed, inserted } = edit.splice;
+      before.splice(
+        index,
+        removed,
+        ...keys(source).slice(index, index + inserted),
+      );
+      expect(before).toEqual(keys(source));
+    }
+    if (operation % 75 === 0 || operation === 1499)
+      assertReference(source, roots, expanded);
+    else {
+      expect(keys(source)).toEqual(
+        reference(roots, expanded).map((row) => row.key),
+      );
+      expect([...source.expandedKeys()].sort()).toEqual([...expanded].sort());
+    }
+    if (operation % 150 === 0)
+      historical.push({
+        source,
+        keys: keys(source),
+        expanded: [...source.expandedKeys()],
+      });
+  }
+  for (const snapshot of historical) {
+    expect(keys(snapshot.source)).toEqual(snapshot.keys);
+    expect([...snapshot.source.expandedKeys()]).toEqual(snapshot.expanded);
+  }
+});
+
+test("recursive collapse prunes an indexed range instead of scanning unrelated expansion", () => {
+  const items = Array.from({ length: 32768 }, (_, position) =>
+    item(String(position), [
+      item(`child-${position}`, [item(`leaf-${position}`)]),
+    ]),
+  );
+  const source = OutlineSource.from(
+    items,
+    items.flatMap((node) => [node.key, `child-${node.key}`]),
+  );
+  const visits = work();
+  const edit = source.collapse("16384", { recursive: true }, visits);
+  expect(edit.splice).toEqual({ index: 49153, removed: 2, inserted: 0 });
+  expect(edit.source.isExpanded("child-16384")).toBe(false);
+  expect(edit.source.isExpanded("child-16385")).toBe(true);
+  expect(visits.expansionNodes).toBeLessThanOrEqual(97);
+  expect(visits.sequenceNodes).toBeLessThanOrEqual(256);
+  console.info("outline recursive range visits", visits);
+});
+
+test("recursive expansion traverses only its subtree and supports maximum input depth", () => {
+  let nested = item("deep-4095");
+  for (let position = 4094; position >= 0; position--)
+    nested = item(`deep-${position}`, [nested]);
+  const roots = Array.from({ length: 100000 }, (_, position) =>
+    item(`root-${position}`),
+  );
+  roots[50000] = nested;
+  const source = OutlineSource.from(roots);
+  const visits = work();
+  const edit = source.expand("deep-0", { recursive: true }, visits);
+  expect(edit.splice).toEqual({ index: 50001, removed: 0, inserted: 4095 });
+  expect(visits.sequenceNodes).toBeLessThanOrEqual(256 + 2 * 4096);
+  expect(visits.expansionNodes).toBeLessThanOrEqual(49 * 4096);
+  expect(edit.source.keyAt(54095)).toBe("deep-4095");
+  expect(edit.source.collapse("deep-0", { recursive: true }).source.count).toBe(
+    source.count,
+  );
+  expect(source.count).toBe(100000);
+});
+
+test("rows are lazy and identities include topology and disclosure state", () => {
+  const value = { name: "reference" };
+  const source = OutlineSource.from([
+    { key: "a", value, children: [{ key: "b", value }] },
+  ]);
+  expect(source.itemAt(0)).not.toBe(source.itemAt(0));
+  expect(source.itemAt(0)).toEqual(source.itemAt(0));
+  expect(source.itemAt(0).value).toBe(value);
+  const reader = source.cursor(0);
+  expect(reader.identityAt(0)).toBe(source.identityAt(0));
+  expect(reader.identityScopeAt?.(0)).toBe(source.identityScopeAt(0));
+  const opened = source.expand("a").source;
+  expect(opened.identityAt(0)).not.toBe(source.identityAt(0));
+  expect(opened.identityScopeAt(0)).toBe(source.identityScopeAt(0));
+  expect(OutlineSource.from([{ key: "a", value }]).identityScopeAt(0)).not.toBe(
+    source.identityScopeAt(0),
+  );
+  for (const invalid of [NaN, 0.5, -1, 2])
+    expect(() => source.index.at(invalid)).toThrow(RangeError);
+});
+
+test("repeated boundary edits retain packed storage rather than singleton rows", () => {
+  const items = Array.from({ length: 2048 }, (_, position) =>
+    item(String(position), [item(`child-${position}`)]),
+  );
+  let source = OutlineSource.from(items);
+  const initial = source;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let position = 0; position < items.length; position++)
+      source = source.expand(String(position)).source;
+    for (let position = 0; position < items.length; position++)
+      source = source.collapse(String(position)).source;
+  }
+  interface Chunk {
+    positions: Uint32Array;
+    left: Chunk | null;
+    right: Chunk | null;
+  }
+  const stack = [(source as unknown as { root: Chunk }).root];
+  let chunks = 0;
+  while (stack.length > 0) {
+    const chunk = stack.pop() as Chunk;
+    chunks++;
+    if (chunk.left !== null) stack.push(chunk.left);
+    if (chunk.right !== null) stack.push(chunk.right);
+  }
+  expect(chunks).toBeLessThanOrEqual(4 * Math.ceil(source.count / 64));
+  expect(keys(source)).toEqual(keys(initial));
+});
+
+test("lazy identity scopes preserve diffs across topology replacement and disclosure", () => {
+  const value = { version: 1 };
+  const source = OutlineSource.from([
+    { key: "a", value, children: [{ key: "b", value }] },
+  ]);
+  const replacement = OutlineSource.from([
+    { key: "a", value: { version: 2 }, children: [{ key: "b", value }] },
+  ]);
+  expect(source.identityScopeAt(0)).not.toBe(replacement.identityScopeAt(0));
+  expect(replacement.itemAt(0).value).toEqual({ version: 2 });
+  expect(diffRows(source, replacement)).toEqual([]);
+  const expanded = source.expand("a").source;
+  expect(diffRows(source, expanded)).toEqual([{ at: 1, remove: 0, insert: 1 }]);
+  expect(diffRows(source, expanded.collapse("a").source)).toEqual([]);
+});
+
+test("index retains packed columns and references, never per-item entries", () => {
+  const items = Array.from({ length: 10000 }, (_, position) =>
+    item(String(position)),
+  );
+  const index = OutlineIndex.from(items);
+  const storage = index as unknown as {
+    keys: readonly string[];
+    values: readonly number[];
+    positions: ReadonlyMap<string, number>;
+    columns: readonly {
+      parents: Int32Array;
+      levels: Uint16Array;
+      sizes: Uint32Array;
+    }[];
+  };
+  expect(storage.keys).toHaveLength(items.length);
+  expect(storage.values).toHaveLength(items.length);
+  expect(storage.positions.get("9999")).toBe(9999);
+  expect(storage.columns).toHaveLength(Math.ceil(items.length / 4096));
+  let bytes = 0;
+  for (const column of storage.columns) {
+    expect(column.parents).toBeInstanceOf(Int32Array);
+    expect(column.levels).toBeInstanceOf(Uint16Array);
+    expect(column.sizes).toBeInstanceOf(Uint32Array);
+    bytes +=
+      column.parents.byteLength +
+      column.levels.byteLength +
+      column.sizes.byteLength;
+  }
+  expect(bytes).toBe(10 * 4096 * Math.ceil(items.length / 4096));
+  expect(index.get("9999")).not.toBe(index.get("9999"));
+});
+
+test("recursive range deletion prunes a large unaligned subtree in bounded work", () => {
+  const descendants = Array.from({ length: 10000 }, (_, position) =>
+    item(`branch-${position}`, [item(`leaf-${position}`)]),
+  );
+  const items = [
+    item("prefix", [item("prefix-leaf")]),
+    item("target", descendants),
+    item("suffix", [item("suffix-leaf")]),
+  ];
+  const initial = OutlineSource.from(items, [
+    "prefix",
+    "target",
+    ...descendants.map((entry) => entry.key),
+    "suffix",
+  ]);
+  const visits = work();
+  const edit = initial.collapse("target", { recursive: true }, visits);
+  expect(edit.splice).toEqual({ index: 3, removed: 20000, inserted: 0 });
+  expect([...edit.source.expandedKeys()]).toEqual(["prefix", "suffix"]);
+  expect([...initial.expandedKeys()]).toHaveLength(10003);
+  expect(visits.expansionNodes).toBeLessThanOrEqual(97);
+  expect(visits.sequenceNodes).toBeLessThanOrEqual(256);
+  console.info("outline large subtree clear visits", visits);
 });
