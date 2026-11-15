@@ -443,7 +443,7 @@
           "op": "create",
           "id": 65557,
           "kind": {
-            "raw": "H:c"
+            "raw": "H:a"
           }
         },
         {
@@ -467,7 +467,7 @@
           "kind": {
             "view": {
               "accessibility": {
-                "label": "accessible:c:0:c0"
+                "label": "accessible:a:1:a1"
               }
             }
           }
@@ -483,7 +483,7 @@
           "op": "create",
           "id": 65560,
           "kind": {
-            "raw": "c:0:c0"
+            "raw": "a:1:a1"
           }
         },
         {
@@ -500,6 +500,166 @@
           "op": "append",
           "parent": 65536,
           "child": 65558
+        },
+        {
+          "op": "create",
+          "id": 65561,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "label": "accessible:a:2:a2"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65562,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65563,
+          "kind": {
+            "raw": "a:2:a2"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65562,
+          "child": 65563
+        },
+        {
+          "op": "append",
+          "parent": 65561,
+          "child": 65562
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65561
+        },
+        {
+          "op": "create",
+          "id": 65564,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "label": "accessible:a:3:a3"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65565,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65566,
+          "kind": {
+            "raw": "a:3:a3"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65565,
+          "child": 65566
+        },
+        {
+          "op": "append",
+          "parent": 65564,
+          "child": 65565
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65564
+        },
+        {
+          "op": "create",
+          "id": 65567,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "role": "header"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65568,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65569,
+          "kind": {
+            "raw": "H:c"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65568,
+          "child": 65569
+        },
+        {
+          "op": "append",
+          "parent": 65567,
+          "child": 65568
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65567
+        },
+        {
+          "op": "create",
+          "id": 65570,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "label": "accessible:c:0:c0"
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65571,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65572,
+          "kind": {
+            "raw": "c:0:c0"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65572
+        },
+        {
+          "op": "append",
+          "parent": 65570,
+          "child": 65571
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65570
         },
         {
           "op": "patch",
@@ -538,8 +698,12 @@
           "count": 13,
           "mounted": [
             {
-              "start": 8,
-              "count": 2
+              "start": 3,
+              "count": 1
+            },
+            {
+              "start": 5,
+              "count": 5
             }
           ],
           "splices": [
@@ -558,64 +722,42 @@
         {
           "op": "remove",
           "parent": 65536,
-          "child": 65555
+          "child": 65561
         },
         {
           "op": "destroy",
-          "id": 65555
+          "id": 65561
         },
         {
           "op": "remove",
           "parent": 65536,
-          "child": 65558
+          "child": 65564
         },
         {
           "op": "destroy",
-          "id": 65558
+          "id": 65564
         },
         {
-          "op": "create",
-          "id": 65561,
-          "kind": {
-            "view": {
-              "accessibility": {
-                "role": "header"
-              }
-            }
-          }
-        },
-        {
-          "op": "create",
-          "id": 65562,
-          "kind": {
-            "text": {}
-          }
-        },
-        {
-          "op": "create",
-          "id": 65563,
-          "kind": {
-            "raw": "H:a"
-          }
-        },
-        {
-          "op": "append",
-          "parent": 65562,
-          "child": 65563
-        },
-        {
-          "op": "append",
-          "parent": 65561,
-          "child": 65562
-        },
-        {
-          "op": "append",
+          "op": "remove",
           "parent": 65536,
-          "child": 65561
+          "child": 65567
+        },
+        {
+          "op": "destroy",
+          "id": 65567
+        },
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65570
+        },
+        {
+          "op": "destroy",
+          "id": 65570
         },
         {
           "op": "create",
-          "id": 65564,
+          "id": 65573,
           "kind": {
             "view": {
               "accessibility": {
@@ -626,72 +768,33 @@
         },
         {
           "op": "create",
-          "id": 65565,
+          "id": 65574,
           "kind": {
             "text": {}
           }
         },
         {
           "op": "create",
-          "id": 65566,
+          "id": 65575,
           "kind": {
             "raw": "a:0:a0"
           }
         },
         {
           "op": "append",
-          "parent": 65565,
-          "child": 65566
+          "parent": 65574,
+          "child": 65575
         },
         {
           "op": "append",
-          "parent": 65564,
-          "child": 65565
+          "parent": 65573,
+          "child": 65574
         },
         {
-          "op": "append",
+          "op": "insert",
           "parent": 65536,
-          "child": 65564
-        },
-        {
-          "op": "create",
-          "id": 65567,
-          "kind": {
-            "view": {
-              "accessibility": {
-                "label": "accessible:a:1:a1"
-              }
-            }
-          }
-        },
-        {
-          "op": "create",
-          "id": 65568,
-          "kind": {
-            "text": {}
-          }
-        },
-        {
-          "op": "create",
-          "id": 65569,
-          "kind": {
-            "raw": "a:1:a1"
-          }
-        },
-        {
-          "op": "append",
-          "parent": 65568,
-          "child": 65569
-        },
-        {
-          "op": "append",
-          "parent": 65567,
-          "child": 65568
-        },
-        {
-          "op": "append",
-          "parent": 65536,
-          "child": 65567
+          "child": 65573,
+          "before": 65558
         },
         {
           "op": "list_rows",
@@ -729,24 +832,24 @@
         {
           "op": "remove",
           "parent": 65536,
-          "child": 65561
+          "child": 65555
         },
         {
           "op": "destroy",
-          "id": 65561
+          "id": 65555
         },
         {
           "op": "remove",
           "parent": 65536,
-          "child": 65564
+          "child": 65573
         },
         {
           "op": "destroy",
-          "id": 65564
+          "id": 65573
         },
         {
           "op": "create",
-          "id": 65570,
+          "id": 65576,
           "kind": {
             "view": {
               "accessibility": {
@@ -757,32 +860,32 @@
         },
         {
           "op": "create",
-          "id": 65571,
+          "id": 65577,
           "kind": {
             "text": {}
           }
         },
         {
           "op": "create",
-          "id": 65572,
+          "id": 65578,
           "kind": {
             "raw": "a:2:a2"
           }
         },
         {
           "op": "append",
-          "parent": 65571,
-          "child": 65572
+          "parent": 65577,
+          "child": 65578
         },
         {
           "op": "append",
-          "parent": 65570,
-          "child": 65571
+          "parent": 65576,
+          "child": 65577
         },
         {
           "op": "append",
           "parent": 65536,
-          "child": 65570
+          "child": 65576
         },
         {
           "op": "patch",
@@ -830,7 +933,7 @@
       "ops": [
         {
           "op": "create",
-          "id": 65573,
+          "id": 65579,
           "kind": {
             "view": {
               "accessibility": {
@@ -841,33 +944,33 @@
         },
         {
           "op": "create",
-          "id": 65574,
+          "id": 65580,
           "kind": {
             "text": {}
           }
         },
         {
           "op": "create",
-          "id": 65575,
+          "id": 65581,
           "kind": {
             "raw": "H:a"
           }
         },
         {
           "op": "append",
-          "parent": 65574,
-          "child": 65575
+          "parent": 65580,
+          "child": 65581
         },
         {
           "op": "append",
-          "parent": 65573,
-          "child": 65574
+          "parent": 65579,
+          "child": 65580
         },
         {
           "op": "insert",
           "parent": 65536,
-          "child": 65573,
-          "before": 65567
+          "child": 65579,
+          "before": 65558
         },
         {
           "op": "patch",

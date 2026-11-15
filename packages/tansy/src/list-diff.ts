@@ -309,6 +309,90 @@ export function mapWindow(
   };
 }
 
+/** Row counts on each side of an order edit, and how native restores its anchor. */
+export interface WindowCounts {
+  readonly previous: number;
+  readonly next: number;
+  /** Native restores an outline's removed anchor to the surviving row before it. */
+  readonly outline: boolean;
+}
+
+/**
+ * Maps a window as `mapWindow` does, unless that mapping holds fewer rows than
+ * `min(length, MAX_REQUEST_ROWS, next count)`: rows the window mounted were removed
+ * or moved out of it (a sort, a reload with new keys, a filter). Then the window
+ * keeps that length and moves to where native's anchor restore puts the viewport
+ * (see `restoreTop`), clamped into the new count, so the edit's commit mounts the
+ * rows native shows next instead of leaving placeholders for a later request.
+ * A window starting at row 0 stays there, as an unscrolled native list does. Pins
+ * map as in `mapWindow`. Runs in O(splices), visiting no rows.
+ */
+export function mapFilledWindow(
+  window: ListWindow,
+  splices: readonly ListSplice[],
+  counts: WindowCounts,
+): ListWindow {
+  const mapped = mapWindow(window, splices);
+  const length = Math.min(
+    window.end - window.start,
+    MAX_REQUEST_ROWS,
+    counts.next,
+  );
+  if (splices.length === 0 || mapped.end - mapped.start >= length)
+    return mapped;
+  const top = window.start === 0 ? 0 : restoreTop(window, splices, counts);
+  const start = Math.min(Math.max(0, top), counts.next - length);
+  return { ...mapped, start, end: start + length };
+}
+
+/**
+ * The lowest new index native's keyed anchor restore can put at the leading edge
+ * when that edge held any old row of `window`. A surviving row keeps its place. A
+ * removed (or moved) row falls back as native does: to the nearest survivor after
+ * the removed run, keeping that survivor's screen start, else to the one before it
+ * (an outline tries the one before first and pins it to the edge); with no
+ * survivor at all the list returns to offset 0. Fixed extents are assumed, so an
+ * estimated list may land a few rows off, which native's next request corrects.
+ */
+function restoreTop(
+  window: ListWindow,
+  splices: readonly ListSplice[],
+  counts: WindowCounts,
+): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  // Survivors from `row` on shift by `shift` until the next removed run.
+  let row = window.start;
+  let shift = 0;
+  const regions = removedRegions(splices);
+  let index = 0;
+  while (index < regions.length) {
+    const first = indexed(regions, index);
+    const shiftBefore = shift;
+    // Touching regions remove one contiguous run of old rows.
+    let last = first;
+    while (index + 1 < regions.length && regions[index + 1]?.start === last.end)
+      last = indexed(regions, ++index);
+    index++;
+    shift = last.shift;
+    if (last.end <= window.start) continue;
+    if (first.start >= window.end) break;
+    if (row < first.start) lowest = Math.min(lowest, row + shiftBefore);
+    const removed = Math.max(first.start, row);
+    if (removed < last.end) {
+      const before = first.start > 0;
+      const after = last.end < counts.previous;
+      let top = 0;
+      if (before && counts.outline) top = first.start - 1 + shiftBefore;
+      else if (after) top = removed + shift;
+      else if (before) top = removed + shiftBefore;
+      lowest = Math.min(lowest, top);
+    }
+    row = Math.max(row, last.end);
+  }
+  if (row < window.end) lowest = Math.min(lowest, row + shift);
+  return lowest;
+}
+
 /** A nonempty half-open run of logical rows, as the selection wire carries it. */
 export interface RowRange {
   readonly start: number;

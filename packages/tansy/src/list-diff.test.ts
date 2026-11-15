@@ -3,6 +3,7 @@ import {
   diff,
   type ListSplice,
   type ListWindow,
+  mapFilledWindow,
   mapWindow,
 } from "./list-diff.js";
 import { MAX_REQUEST_ROWS } from "./protocol.js";
@@ -407,4 +408,148 @@ test("a coarse 10 to 1M replacement sharing one key maps to a bounded window", (
     end: MAX_REQUEST_ROWS,
     focus: null,
   });
+});
+
+const window500 = { start: 500, end: 540, focus: null };
+const flat = (previous: number, next: number) => ({
+  previous,
+  next,
+  outline: false,
+});
+
+test("a window no row of which survives refills at native's restored offset", () => {
+  // No survivor: native returns to offset 0.
+  expect(
+    mapFilledWindow(
+      window500,
+      [{ at: 0, remove: 1000, insert: 1000 }],
+      flat(1000, 1000),
+    ),
+  ).toEqual({ start: 0, end: 40, focus: null });
+  // Only a survivor before the run: native keeps the offset, so the indices stay.
+  expect(
+    mapFilledWindow(
+      window500,
+      [{ at: 1, remove: 999, insert: 999 }],
+      flat(1000, 1000),
+    ),
+  ).toEqual(window500);
+  // Fewer rows than the window: it shrinks to the count.
+  expect(
+    mapFilledWindow(
+      window500,
+      [{ at: 0, remove: 1000, insert: 30 }],
+      flat(1000, 30),
+    ),
+  ).toEqual({ start: 0, end: 30, focus: null });
+  // Emptied: nothing to mount, as mapWindow says.
+  expect(
+    mapFilledWindow(
+      window500,
+      [{ at: 0, remove: 1000, insert: 0 }],
+      flat(1000, 0),
+    ),
+  ).toEqual(mapWindow(window500, [{ at: 0, remove: 1000, insert: 0 }]));
+});
+
+test("a removed run with a survivor after it follows that survivor's screen start", () => {
+  // Old rows 480..520 become 10 new rows; old row 520 (now 490) stays still, so
+  // removed row 500, 20 rows above it, would sit at 470.
+  const splices = [{ at: 480, remove: 40, insert: 10 }];
+  expect(mapWindow(window500, splices)).toEqual({
+    start: 490,
+    end: 510,
+    focus: null,
+  });
+  expect(mapFilledWindow(window500, splices, flat(1000, 970))).toEqual({
+    start: 470,
+    end: 510,
+    focus: null,
+  });
+  // An outline pins the row before the removed run (old 479) to the leading edge.
+  expect(
+    mapFilledWindow(window500, splices, { ...flat(1000, 970), outline: true }),
+  ).toEqual({ start: 479, end: 519, focus: null });
+  // A run starting at row 0 has no row before it: an outline falls back as a flat list.
+  expect(
+    mapFilledWindow(
+      { start: 5, end: 45, focus: null },
+      [{ at: 0, remove: 20, insert: 0 }],
+      { ...flat(1000, 980), outline: true },
+    ),
+  ).toEqual({ start: 0, end: 40, focus: null });
+});
+
+test("touching splices remove one run, so its survivor's shift includes the insertion", () => {
+  const splices = [
+    { at: 500, remove: 10, insert: 0 },
+    { at: 500, remove: 0, insert: 30 },
+  ];
+  // Old row 510, five rows below removed row 505, is now 530.
+  expect(mapFilledWindow(window500, splices, flat(1000, 1020))).toEqual({
+    start: 520,
+    end: 560,
+    focus: null,
+  });
+});
+
+test("a window at row 0 stays there, as native keeps an unscrolled list at its start", () => {
+  const top = { start: 0, end: 40, focus: null };
+  const splices = [{ at: 0, remove: 10, insert: 20 }];
+  expect(mapWindow(top, splices)).toEqual({ start: 20, end: 50, focus: null });
+  expect(mapFilledWindow(top, splices, flat(1000, 1010))).toEqual(top);
+});
+
+test("a refilled window keeps at most the request cap and the pins mapWindow gives", () => {
+  // An equal-length replacement with survivors after it keeps the indices.
+  const long = { start: 1000, end: 2000, focus: 3000, drag: 10 };
+  const splices = [{ at: 500, remove: 2000, insert: 2000 }];
+  expect(mapFilledWindow(long, splices, flat(5000, 5000))).toEqual({
+    start: 1000,
+    end: 1000 + MAX_REQUEST_ROWS,
+    focus: 3000,
+    drag: 10,
+  });
+});
+
+test("mapFilledWindow is mapWindow unless that loses rows, and is bounded and in range", () => {
+  // A deterministic LCG; each case is a random valid edit of a random window.
+  let seed = 7;
+  const random = (bound: number) => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed % bound;
+  };
+  for (let round = 0; round < 2000; round++) {
+    const previous = 1 + random(2000);
+    const start = random(previous);
+    const end = start + random(Math.min(previous - start, 700) + 1);
+    const window = {
+      start,
+      end,
+      focus: random(3) === 0 ? random(previous) : null,
+    };
+    const splices: ListSplice[] = [];
+    let count = previous;
+    let at = 0;
+    for (let edit = random(4); edit > 0 && at < count; edit--) {
+      at += random(Math.max(1, Math.floor((count - at) / 2)));
+      const remove = random(count - at + 1);
+      const insert = random(3) === 0 ? random(300) : random(remove + 2);
+      if (remove === 0 && insert === 0) continue;
+      splices.push({ at, remove, insert });
+      count += insert - remove;
+      at += insert;
+    }
+    const mapped = mapWindow(window, splices);
+    const filled = mapFilledWindow(window, splices, flat(previous, count));
+    const length = Math.min(end - start, MAX_REQUEST_ROWS, count);
+    if (splices.length === 0 || mapped.end - mapped.start >= length)
+      expect(filled).toEqual(mapped);
+    else {
+      expect(filled.end - filled.start).toBe(length);
+      expect(filled.start).toBeGreaterThanOrEqual(0);
+      expect(filled.end).toBeLessThanOrEqual(count);
+      expect(filled.focus).toBe(mapped.focus);
+    }
+  }
 });

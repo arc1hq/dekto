@@ -154,13 +154,18 @@ test("golden section-list-windowed-edits: section edits in the range answer's co
     { start: 8, count: 1 },
     { start: 10, count: 2 },
   ]);
-  // Deleting b, which holds the pinned header, maps [10,15) to c's header and item.
+  // Deleting b, which holds the pinned header, removes most of [10,15). Native keeps
+  // c's header (old row 13, three rows below the edge) still, so its viewport starts
+  // at row 5: the window refills to [5,10) under a's pinned header.
   before = app.batches.length;
   app.post(10, 15);
   app.render([z, a, c], plain);
   app.drain();
   expect(app.batches).toHaveLength(before + 1);
-  expect(mountedRuns(app.batches.at(-1))).toEqual([{ start: 8, count: 2 }]);
+  expect(mountedRuns(app.batches.at(-1))).toEqual([
+    { start: 3, count: 1 },
+    { start: 5, count: 5 },
+  ]);
   expect(JSON.stringify(app.batches.at(-1))).not.toContain("H:b");
   // Reordering to z, c, a moves a's header from 3 to 8 with the range [4,6).
   before = app.batches.length;

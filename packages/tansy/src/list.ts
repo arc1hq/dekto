@@ -16,7 +16,7 @@ import {
   diffRows,
   type ListSplice,
   type ListWindow,
-  mapWindow,
+  mapFilledWindow,
   type RowSource,
   remapRanges,
   remapRow,
@@ -922,13 +922,19 @@ function WindowedList<T>(
       : requested.window;
   // A list that held no rows has no window to map: data that arrives later (the usual
   // load-then-show pattern) mounts the initial reservoir, as on a first mount, instead
-  // of nothing until native's first request.
+  // of nothing until native's first request. An edit that empties part of the window
+  // (a sort, a reload, a filter) refills it where native's viewport lands, so this
+  // commit's one batch mounts the rows native draws next.
   const window =
     previous === null
       ? baseline
       : previous.source.count === 0
         ? initialWindow(props.source.count)
-        : mapWindow(baseline, splices);
+        : mapFilledWindow(baseline, splices, {
+            previous: previous.source.count,
+            next: props.source.count,
+            outline: props.outline === true,
+          });
   const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
   const selection = useListSelection(props, true, revision, splices);
   // The sticky pin is derived, never stored: this render's table and mapped window
