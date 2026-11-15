@@ -1033,3 +1033,65 @@ fn measured_alignment_settles_exactly_at_both_positions_and_the_last_row() -> Te
     }
     Ok(())
 }
+
+#[::core::prelude::v1::test]
+fn a_scrolled_reverse_sort_keeps_offset_and_paints_its_new_window() -> TestResult {
+    for headers in [vec![], vec![500]] {
+        let mut app = TestAppContext::single();
+        let mut shape = Shape::windowed(100_000, 40);
+        shape.headers = headers;
+        let (entity, cx, _) = open(&mut app, &shape)?;
+        commit(cx, &entity, vec![to_offset(10_000.0)?])?;
+        let mount = rows(100_000, &[(500, 40)], false)?;
+        commit(cx, &entity, vec![mount])?;
+        assert_eq!(offset(cx, &entity), 10_000.0);
+        assert_eq!(top(cx, &entity, 0), Some(0.0));
+
+        let mut sorted = Vec::new();
+        for row in 0..40 {
+            sorted.extend([
+                Op::Remove {
+                    parent: id(LIST),
+                    child: id(FIRST + row),
+                },
+                Op::Destroy {
+                    id: id(FIRST + row),
+                },
+            ]);
+        }
+        // Allocate in ascending identity order, as the protocol requires, then
+        // attach sorted[500..540) in the reverse permutation's order.
+        for row in 0..40 {
+            sorted.push(view(FIRST + 99_460 + row, styled(sized(200.0, 20.0))));
+        }
+        for row in 0..40 {
+            sorted.push(append(LIST, FIRST + 99_499 - row));
+        }
+        sorted.push(Op::ListRows(Box::new(ListRowsRequest::new(
+            id(LIST),
+            2,
+            100_000,
+            vec![ListRun {
+                start: 500,
+                count: 40,
+            }]
+            .into(),
+            vec![ListSplice {
+                at: 0,
+                remove: 100_000,
+                insert: 100_000,
+            }]
+            .into(),
+        )?)));
+        commit(cx, &entity, sorted)?;
+        assert_eq!(offset(cx, &entity), 10_000.0);
+        // All five viewport slots paint their sorted row, leaving no placeholder.
+        for row in 0..5 {
+            assert_eq!(
+                top(cx, &entity, 99_999 - (500 + row)),
+                Some(f32::from(u16::try_from(row)?) * 20.0)
+            );
+        }
+    }
+    Ok(())
+}

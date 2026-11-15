@@ -252,11 +252,10 @@ impl<K: Copy + PartialEq + std::fmt::Debug> Position<K> {
                         new_geometry.within(new, key, anchor.within_row_points, old_extent, extent);
                     new_geometry.start(new, key) + bounded
                 } else {
+                    let old_offset = old_geometry.start(old, anchor.key) + anchor.within_row_points;
                     correspondence
                         .fallback(anchor.key.0, survived)
-                        .map_or(0.0, |fallback| {
-                            let old_offset =
-                                old_geometry.start(old, anchor.key) + anchor.within_row_points;
+                        .map_or(old_offset, |fallback| {
                             let screen_start = fallback.placement.screen_start(
                                 old_geometry.start(old, RowKey(fallback.old)) - old_offset,
                             );
@@ -315,6 +314,7 @@ impl Position<LogicalRow> {
     /// row's old screen position (an outline tries the row before it first, as
     /// [`Shape::Outline`] says); inserted rows are never fallbacks. A list that was
     /// at its start stays there, so rows inserted at the top become visible.
+    /// Without a surviving fallback, it keeps its old offset, clamped to the new content.
     pub(super) fn restore_spliced(
         self,
         old: &LogicalRows,
@@ -424,7 +424,7 @@ impl Position<LogicalRow> {
                     spliced_fallback(rows, splices, anchor.0, shape),
                     "pending edits predict the fallback row"
                 );
-                fallback.map_or(0.0, |old| {
+                fallback.map_or(old_offset, |old| {
                     geometry.start(rows, RowKey(old.row.new)) - old.screen_start
                 })
             }

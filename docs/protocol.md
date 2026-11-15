@@ -709,9 +709,9 @@ moved or removed mounted rows), the window instead keeps that length and starts
 where the native anchor restore above puts the leading edge, given any of its old
 rows there and assuming fixed extents: a surviving row keeps its place, a removed one
 follows the nearest survivor after its removed run (an outline: the one before,
-pinned to the edge), else the one before, and with no survivor the list returns to
-row 0. A window at row 0 stays there, and the start is clamped so the window ends
-within the count. Pins map as before. The edit's one batch thus carries the splices
+pinned to the edge), else the one before, and with no survivor the list keeps the
+offset, clamped to the new content. A window at row 0 stays there, and the start is
+clamped so the window ends within the count. Pins map as before. The edit's one batch thus carries the splices
 and the rows native draws next; a misprediction (estimated extents, hidden rows)
 costs only native's next request. A range answer may share a commit with other app
 updates; each commit still sends at most one batch.

@@ -351,8 +351,9 @@ export function mapFilledWindow(
  * removed (or moved) row falls back as native does: to the nearest survivor after
  * the removed run, keeping that survivor's screen start, else to the one before it
  * (an outline tries the one before first and pins it to the edge); with no
- * survivor at all the list returns to offset 0. Fixed extents are assumed, so an
- * estimated list may land a few rows off, which native's next request corrects.
+ * survivor at all the list keeps its offset, clamped by the caller. Fixed extents
+ * are assumed, so an estimated list may land a few rows off, which native's next
+ * request corrects.
  */
 function restoreTop(
   window: ListWindow,
@@ -381,7 +382,7 @@ function restoreTop(
     if (removed < last.end) {
       const before = first.start > 0;
       const after = last.end < counts.previous;
-      let top = 0;
+      let top = window.start;
       if (before && counts.outline) top = first.start - 1 + shiftBefore;
       else if (after) top = removed + shift;
       else if (before) top = removed + shiftBefore;

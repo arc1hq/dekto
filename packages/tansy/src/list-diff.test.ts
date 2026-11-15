@@ -418,14 +418,28 @@ const flat = (previous: number, next: number) => ({
 });
 
 test("a window no row of which survives refills at native's restored offset", () => {
-  // No survivor: native returns to offset 0.
+  // No survivor: native keeps its offset, clamped to the new content.
   expect(
     mapFilledWindow(
       window500,
       [{ at: 0, remove: 1000, insert: 1000 }],
       flat(1000, 1000),
     ),
-  ).toEqual({ start: 0, end: 40, focus: null });
+  ).toEqual(window500);
+  expect(
+    mapFilledWindow(window500, [{ at: 0, remove: 1000, insert: 1000 }], {
+      ...flat(1000, 1000),
+      outline: true,
+    }),
+  ).toEqual(window500);
+  // The old offset exceeds the shortened content's range.
+  expect(
+    mapFilledWindow(
+      window500,
+      [{ at: 0, remove: 1000, insert: 300 }],
+      flat(1000, 300),
+    ),
+  ).toEqual({ start: 260, end: 300, focus: null });
   // Only a survivor before the run: native keeps the offset, so the indices stay.
   expect(
     mapFilledWindow(

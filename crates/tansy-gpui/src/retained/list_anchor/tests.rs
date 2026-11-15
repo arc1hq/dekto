@@ -451,7 +451,7 @@ fn nearest_predecessor_fallback_and_bounds_clamp() {
 }
 
 #[test]
-fn all_deleted_replaced_or_hidden_resets_start() {
+fn all_replaced_keeps_offset_and_deleted_or_hidden_clamps_to_start() {
     let old = rows(&[20.0, 30.0]);
     let mut replaced = rows(&[100.0]);
     replaced[0].key = key(99);
@@ -463,7 +463,7 @@ fn all_deleted_replaced_or_hidden_resets_start() {
         25.0,
         Change::Structural,
     );
-    assert_position(&result, 99, 0.0, 0.0);
+    assert_position(&result, 99, 25.0, 25.0);
     for new in [
         Vec::new(),
         old.iter()
@@ -926,7 +926,7 @@ fn reference_restore(
                     .skip(anchor_position + 1)
                     .find(eligible)
                     .or_else(|| old.iter().take(anchor_position).rev().find(eligible));
-                fallback.map_or(0.0, |row| {
+                fallback.map_or(old_box.1 + anchor.within_row_points, |row| {
                     let old_start = old_boxes
                         .iter()
                         .find(|entry| entry.0 == row.key)
@@ -1616,7 +1616,8 @@ fn an_outline_anchor_that_is_only_hidden_or_moved_falls_back_as_a_plain_list()
 }
 
 #[test]
-fn removing_every_logical_row_resets_to_the_start() -> Result<(), LogicalRowsError> {
+fn removing_every_logical_row_clamps_to_start_and_replacing_keeps_offset()
+-> Result<(), LogicalRowsError> {
     let model = rows(&[20.0; 6]);
     let emptied = LogicalTransition::new(&model, 20.0, &[remove(0, 6)])?;
     let result = emptied.restore(geometry(), geometry(), 45.0);
@@ -1633,8 +1634,7 @@ fn removing_every_logical_row_resets_to_the_start() -> Result<(), LogicalRowsErr
         }],
     )?;
     let result = replaced.restore(geometry(), geometry(), 45.0);
-    close(result.offset, 0.0);
-    assert_logical(&result, 0, 0.0, 0.0);
+    assert_logical(&result, 2, 5.0, 45.0);
     // An empty list captures absolutely and stays at zero when rows arrive.
     let arriving = LogicalTransition::new(&[], 20.0, &[insert(0, 5)])?;
     let result = arriving.restore(geometry(), geometry(), 30.0);
@@ -2672,5 +2672,67 @@ fn seeded_outline_edited_restores_match_the_snapshot_restore_bit_for_bit() -> Ed
     }
     // The outline order, not only the plain list's, decides many fallbacks.
     assert!(preceded > 200, "{preceded}");
+    Ok(())
+}
+
+#[test]
+fn no_survivor_keeps_offset_clamped_for_mounted_fixed_and_measured_rows() {
+    for extents in [[20.0; 6], [10.0, 30.0, 15.0, 25.0, 18.0, 22.0]] {
+        let old = rows(&extents);
+        for shape in [Shape::Flat, Shape::Outline] {
+            for (count, expected) in [(6, 45.0), (2, 35.0), (0, 0.0)] {
+                let mut new = rows(&vec![20.0; count]);
+                for (index, row) in new.iter_mut().enumerate() {
+                    row.key = key(100
+                        + u64::try_from(index).unwrap_or_else(|_| unreachable!("bounded fixture")));
+                }
+                let result = shaped_transition(
+                    &old,
+                    &new,
+                    (geometry(), geometry()),
+                    45.0,
+                    Change::Structural,
+                    shape,
+                );
+                close(result.offset, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn no_survivor_splices_keep_offset_for_fixed_and_estimated_rows() -> Result<(), LogicalRowsError> {
+    for extents in [[20.0; 6], [10.0, 30.0, 15.0, 25.0, 18.0, 22.0]] {
+        let model = rows(&extents);
+        for shape in [Shape::Flat, Shape::Outline] {
+            for (count, expected) in [(6, 45.0), (2, 35.0), (0, 0.0)] {
+                // A reverse permutation arrives as the same full replacement splice
+                // as all-new keys: moved rows are not surviving anchors.
+                let transition = LogicalTransition::new(
+                    &model,
+                    20.0,
+                    &[Splice {
+                        at: 0,
+                        remove: 6,
+                        insert: count,
+                    }],
+                )?;
+                let position = Position::capture(&transition.old, geometry(), 45.0);
+                close(
+                    transition
+                        .restore_shaped(geometry(), geometry(), 45.0, shape)
+                        .offset,
+                    expected,
+                );
+                let mut edited = transition.old.clone();
+                close(
+                    position
+                        .restore_edited(&mut edited, geometry(), &transition.map, &[], 20.0, shape)?
+                        .offset,
+                    expected,
+                );
+            }
+        }
+    }
     Ok(())
 }

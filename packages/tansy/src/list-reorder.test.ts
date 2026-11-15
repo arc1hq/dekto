@@ -195,18 +195,17 @@ test("a 100k reverse sort mounts the rows native shows in the sort's own batch",
   expect(app.batches).toHaveLength(before + 1);
   const batch = app.batches.at(-1);
   // Every row moved, so the diff is one replacement and no row survives; native's
-  // anchor restore then returns to offset 0 (removing_every_logical_row_resets_to_
-  // the_start), and the batch mounts the sorted rows at 0..40, not placeholders.
+  // anchor restore keeps its offset, and this same batch mounts rows 500..540.
   expect(rowsOp(batch)).toEqual({
     op: "list_rows",
     id: LIST,
     revision: 2,
     count: 100_000,
-    mounted: [{ start: 0, count: 40 }],
+    mounted: [{ start: 500, count: 40 }],
     splices: [{ at: 0, remove: 100_000, insert: 100_000 }],
   });
   const { created, destroyed } = app.rows(batch);
-  expect(created).toEqual(range(sorted, 0, 40));
+  expect(created).toEqual(range(sorted, 500, 540));
   expect([...destroyed].sort()).toEqual(range(data, 500, 540));
   // A request for the new revision mounts as before; one for the old is ignored.
   app.request({ start: 500, end: 540, revision: 1 });
@@ -216,7 +215,7 @@ test("a 100k reverse sort mounts the rows native shows in the sort's own batch",
   expect(rowsOp(app.batches.at(-1)).mounted).toEqual([
     { start: 490, count: 50 },
   ]);
-  expect(app.rows(app.batches.at(-1)).created).toEqual(range(sorted, 490, 540));
+  expect(app.rows(app.batches.at(-1)).created).toEqual(range(sorted, 490, 500));
 });
 
 test("a sort that keeps the first row keeps the window's indices", () => {
@@ -291,10 +290,10 @@ test("a reload with all-new keys, a growing replacement and a filter refill the 
   const fresh = data.map((key) => `n${key}`);
   reloaded.list(fresh);
   expect(rowsOp(reloaded.batches.at(-1)).mounted).toEqual([
-    { start: 0, count: 40 },
+    { start: 500, count: 40 },
   ]);
   expect(reloaded.rows(reloaded.batches.at(-1)).created).toEqual(
-    range(fresh, 0, 40),
+    range(fresh, 500, 540),
   );
 
   // 100 new rows replace 500..540: native keeps old row 540 (now 600) still, 40

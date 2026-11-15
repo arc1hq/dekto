@@ -651,7 +651,9 @@ commit's splice map, its sorted collapse edits (in rows after the splices) and t
 new estimate, in O((S + M)(log S + log C + 64)) for S splices and M edits.
 
 The fallback is the nearest old row after the anchor (else before it) that
-survives the splices and will be positive. Inserted rows never qualify. Splices
+survives the splices and will be positive. With no survivor, the list keeps its
+current offset, clamped to `0 ..= max(0, total - viewport)` in the new content;
+an emptied list therefore lands at 0. Inserted rows never qualify. Splices
 and edits keep every survivor's remembered extent and state, so it is the nearer
 of two candidates:
 
