@@ -123,6 +123,24 @@ pub enum Reason {
         /// Rejected pane.
         id: NodeId,
     },
+    /// Controlled stepper mode cannot change.
+    #[error("invalid stepper mode at {id:?}")]
+    StepperMode {
+        /// Rejected stepper.
+        id: NodeId,
+    },
+    /// Stepper request revision is ahead, duplicated or exhausted.
+    #[error("invalid stepper revision at {id:?}")]
+    StepperRevision {
+        /// Rejected stepper.
+        id: NodeId,
+    },
+    /// Stepper maximum is below its minimum.
+    #[error("invalid stepper range at {id:?}")]
+    StepperRange {
+        /// Rejected stepper.
+        id: NodeId,
+    },
     /// Controlled slider mode cannot change.
     #[error("invalid slider mode at {id:?}")]
     SliderMode {
@@ -330,6 +348,15 @@ enum ReasonWire {
     SplitRequest {
         id: NodeId,
     },
+    StepperMode {
+        id: NodeId,
+    },
+    StepperRevision {
+        id: NodeId,
+    },
+    StepperRange {
+        id: NodeId,
+    },
     SliderMode {
         id: NodeId,
     },
@@ -409,6 +436,9 @@ impl From<crate::protocol::MapOnly<ReasonWire>> for Reason {
             ReasonWire::OutlineRow { id } => Self::OutlineRow { id },
             ReasonWire::SplitRange { id } => Self::SplitRange { id },
             ReasonWire::SplitRequest { id } => Self::SplitRequest { id },
+            ReasonWire::StepperMode { id } => Self::StepperMode { id },
+            ReasonWire::StepperRevision { id } => Self::StepperRevision { id },
+            ReasonWire::StepperRange { id } => Self::StepperRange { id },
             ReasonWire::SliderMode { id } => Self::SliderMode { id },
             ReasonWire::SliderRevision { id } => Self::SliderRevision { id },
             ReasonWire::SliderRange { id } => Self::SliderRange { id },

@@ -1895,6 +1895,14 @@ impl Tree {
         props: &mut crate::PropsPatch,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
+        if props
+            .slider
+            .as_ref()
+            .and_then(|numeric| numeric.stepper.as_ref())
+            .is_some_and(|patch| !patch.is_keep())
+        {
+            return Err(Reason::Kind { id });
+        }
         if matches!(self.node(slot).kind, NodeKind::Element(Kind::Slider(_)))
             && let Some(input) = &mut props.input
         {
@@ -1954,8 +1962,7 @@ impl Tree {
         validate_searchbox_patch(id, &self.node(slot).kind, props.accessibility.as_deref())?;
         let old_metadata = metadata_len(&self.node(slot).kind);
         self.apply_leaf_props(id, slot, &mut props, journal)?;
-        let node = self.node_mut(slot);
-        let current = match &mut node.kind {
+        let current = match &mut self.node_mut(slot).kind {
             NodeKind::Element(Kind::View(current)) if props.selectable == Patch::Keep => current,
             NodeKind::Element(Kind::ActivityIndicator(indicator)) if keeps_leaf_only(&props) => {
                 &mut indicator.props
@@ -1974,7 +1981,8 @@ impl Tree {
                 | Kind::TextInput(_)
                 | Kind::Image(_)
                 | Kind::ActivityIndicator(_)
-                | Kind::Slider(_),
+                | Kind::Slider(_)
+                | Kind::Stepper(_),
             ) => {
                 return Err(Reason::Kind { id });
             }
@@ -2321,6 +2329,10 @@ impl Tree {
         mut kind: Kind,
         journal: &mut Vec<Undo>,
     ) -> Result<(), Reason> {
+        // ST-1 is wire-only: refuse creation until ST-2 supplies atomic native state.
+        if matches!(kind, Kind::Stepper(_)) {
+            return Err(Reason::Kind { id });
+        }
         if id.get() < FIRST_NODE_ID || self.high_water.is_some_and(|high_water| id <= high_water) {
             return Err(Reason::Id {
                 id,
@@ -2880,6 +2892,7 @@ impl Tree {
                 self.destroy(id, journal)?;
             }
             Op::SetInputState(request) => self.set_input_state(request, journal)?,
+            Op::SetStepperValue(request) => return Err(Reason::Kind { id: request.id }),
             Op::SetSliderValue(request) => self.request_slider_value(&request, journal)?,
         }
         Ok(())
@@ -3376,6 +3389,7 @@ impl Tree {
         let target = match &mut self.node_mut(slot).kind {
             NodeKind::Element(Kind::View(target) | Kind::Text(target)) => target,
             NodeKind::Element(Kind::TextInput(input)) => &mut input.props,
+            NodeKind::Element(Kind::Stepper(stepper)) => &mut stepper.props,
             NodeKind::Element(Kind::Slider(slider)) => &mut slider.props,
             NodeKind::Element(Kind::Image(image)) => &mut image.props,
             NodeKind::Element(Kind::ActivityIndicator(indicator)) => &mut indicator.props,
@@ -3683,6 +3697,7 @@ fn kind_props(kind: &Kind) -> Option<&Props> {
         Kind::View(props) | Kind::Text(props) => Some(props),
         Kind::TextInput(input) => Some(&input.props),
         Kind::Image(image) => Some(&image.props),
+        Kind::Stepper(stepper) => Some(&stepper.props),
         Kind::Slider(slider) => Some(&slider.props),
         Kind::ActivityIndicator(indicator) => Some(&indicator.props),
         Kind::Raw(_) => None,
@@ -3694,6 +3709,7 @@ fn kind_props_mut(kind: &mut Kind) -> Option<&mut Props> {
         Kind::View(props) | Kind::Text(props) => Some(props),
         Kind::TextInput(input) => Some(&mut input.props),
         Kind::Image(image) => Some(&mut image.props),
+        Kind::Stepper(stepper) => Some(&mut stepper.props),
         Kind::Slider(slider) => Some(&mut slider.props),
         Kind::ActivityIndicator(indicator) => Some(&mut indicator.props),
         Kind::Raw(_) => None,

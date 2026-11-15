@@ -182,6 +182,7 @@ fn rust_built_non_views_reject_drop_declarations() {
                 Kind::TextInput(input) => &mut input.props,
                 Kind::Image(image) => &mut image.props,
                 Kind::ActivityIndicator(indicator) => &mut indicator.props,
+                Kind::Stepper(stepper) => &mut stepper.props,
                 Kind::Slider(slider) => &mut slider.props,
                 Kind::View(_) | Kind::Raw(_) => {
                     unreachable!("test cases contain only non-Views with props")

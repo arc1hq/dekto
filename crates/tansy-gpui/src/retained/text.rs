@@ -654,7 +654,8 @@ fn props(node: NodeRef<'_>) -> &tansy_core::Props {
             | Kind::TextInput(_)
             | Kind::Image(_)
             | Kind::ActivityIndicator(_)
-            | Kind::Slider(_),
+            | Kind::Slider(_)
+            | Kind::Stepper(_),
         ) => {
             unreachable!("paragraph state belongs to a Text node")
         }

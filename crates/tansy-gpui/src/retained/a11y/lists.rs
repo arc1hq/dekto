@@ -891,7 +891,8 @@ fn walk_summary<'tree>(
                 tansy_core::Kind::View(_)
                 | tansy_core::Kind::Image(_)
                 | tansy_core::Kind::ActivityIndicator(_)
-                | tansy_core::Kind::Slider(_),
+                | tansy_core::Kind::Slider(_)
+                | tansy_core::Kind::Stepper(_),
             ) => false,
         };
         if paragraph && !inline {

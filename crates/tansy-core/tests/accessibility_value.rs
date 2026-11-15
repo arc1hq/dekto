@@ -86,6 +86,7 @@ fn props_of(tree: &Tree, node: u64) -> &Props {
         Kind::View(props) | Kind::Text(props) => props,
         Kind::TextInput(input) => &input.props,
         Kind::Image(image) => &image.props,
+        Kind::Stepper(stepper) => &stepper.props,
         Kind::Slider(slider) => &slider.props,
         Kind::ActivityIndicator(indicator) => &indicator.props,
         Kind::Raw(_) => panic!("raw has no props"),

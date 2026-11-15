@@ -207,9 +207,12 @@ impl SliderProps {
     }
 }
 
-/// Slider-only patches; `default_value` is validated but never reinitializes state.
+/// Numeric patches shared by Slider and Stepper (Stepper's own flags live in `stepper`);
+/// `default_value` is validated but never reinitializes state.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SliderPatch {
+    /// Stepper-only flags sharing the numeric patch allocation; non-Stepper targets reject them.
+    pub stepper: Option<Box<crate::StepperPatch>>,
     /// Mounted sliders reject every non-keep value patch.
     pub value: Patch<f64>,
     /// Keep, reset or replace `min`.

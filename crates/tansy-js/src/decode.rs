@@ -155,6 +155,10 @@ pub(crate) struct Keys {
     expanded: Persistent<Atom<'static>>,
     busy: Persistent<Atom<'static>>,
 
+    stepper: Persistent<Atom<'static>>,
+    set_stepper_value: Persistent<Atom<'static>>,
+    wraps: Persistent<Atom<'static>>,
+    autorepeat: Persistent<Atom<'static>>,
     slider: Persistent<Atom<'static>>,
     now: Persistent<Atom<'static>>,
     min: Persistent<Atom<'static>>,
@@ -369,6 +373,10 @@ impl Keys {
             expanded: key("expanded")?,
             busy: key("busy")?,
 
+            stepper: key("stepper")?,
+            set_stepper_value: key("set_stepper_value")?,
+            wraps: key("wraps")?,
+            autorepeat: key("autorepeat")?,
             slider: key("slider")?,
             now: key("now")?,
             min: key("min")?,
@@ -839,6 +847,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_list_selection => self.list_selection(object),
             tag if tag == self.keys.set_split_pane => self.split_pane_request(object),
+            tag if tag == self.keys.set_stepper_value => self.stepper_value(object),
             tag if tag == self.keys.set_slider_value => self.slider_value(object),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
@@ -1415,6 +1424,30 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             .map_err(|error| fail(error.into()))
     }
 
+    fn stepper_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let (object, present) = self.scan_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.id,
+                &self.keys.expected_revision,
+                &self.keys.value,
+            ],
+        )?;
+        for (bit, name) in [(1, "id"), (2, "expected_revision"), (3, "value")] {
+            if present & (1 << bit) == 0 {
+                return Err(fail(Reason::MissingField)).field(name);
+            }
+        }
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let value = slider_number(self.get(&object, &self.keys.value)?).field("value")?;
+        tansy_core::StepperValueRequest::new(target, revision, value)
+            .map(|request| Op::SetStepperValue(Box::new(request)))
+            .map_err(|error| fail(error.into()))
+    }
+
     fn input_state(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
         let (object, present) = self.scan_object(
             object,
@@ -1487,9 +1520,14 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.image,
                 &self.keys.activity_indicator,
                 &self.keys.slider,
+                &self.keys.stepper,
             ],
         )?;
         let kind = match present {
+            128 => self
+                .stepper(self.get(&object, &self.keys.stepper)?)
+                .map(|stepper| Kind::Stepper(Box::new(stepper)))
+                .field("stepper"),
             64 => self
                 .slider(self.get(&object, &self.keys.slider)?)
                 .map(|slider| Kind::Slider(Box::new(slider)))
@@ -1533,6 +1571,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             Kind::View(props) | Kind::Text(props) => props,
             Kind::Image(props) => &props.props,
             Kind::Slider(props) => &props.props,
+            Kind::Stepper(props) => &props.props,
             Kind::ActivityIndicator(props) => &props.props,
             Kind::TextInput(_) | Kind::Raw(_) => return Ok(kind),
         };
@@ -2128,6 +2167,76 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         Ok(result)
     }
 
+    fn stepper(&mut self, value: Value<'_>) -> Result<tansy_core::StepperProps, DecodeError> {
+        let (object, present) = self.scan(
+            value,
+            &[
+                &self.keys.style,
+                &self.keys.hover_style,
+                &self.keys.pressed_style,
+                &self.keys.press,
+                &self.keys.hidden,
+                &self.keys.focus_style,
+                &self.keys.focusable,
+                &self.keys.accessibility,
+                &self.keys.default_value,
+                &self.keys.min,
+                &self.keys.max,
+                &self.keys.step,
+                &self.keys.disabled,
+                &self.keys.value_change,
+                &self.keys.wraps,
+                &self.keys.autorepeat,
+                &self.keys.value,
+            ],
+        )?;
+        if present & (1 << 3) != 0 {
+            return Err(fail(Reason::UnknownField)).field("press");
+        }
+        let mut result = tansy_core::StepperProps {
+            props: self.common_props(&object, present, Scrollable::No, true)?,
+            ..Default::default()
+        };
+        if present & (1 << 16) != 0 {
+            result.value =
+                Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
+        }
+        result.props.accessibility = self.declaration(&object, present, 7)?;
+        if present & (1 << 8) != 0 {
+            result.default_value = Some(
+                slider_number(self.get(&object, &self.keys.default_value)?)
+                    .field("default_value")?,
+            );
+        }
+        if present & (1 << 9) != 0 {
+            result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
+        }
+        if present & (1 << 10) != 0 {
+            result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
+        }
+        if present & (1 << 11) != 0 {
+            result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
+            if result.step <= 0.0 {
+                return Err(fail(Reason::UnknownVariant)).field("step");
+            }
+        }
+        if present & (1 << 12) != 0 {
+            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        }
+        if present & (1 << 13) != 0 {
+            result.value_change =
+                boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
+        }
+        if present & (1 << 14) != 0 {
+            result.wraps = boolean(self.get(&object, &self.keys.wraps)?).field("wraps")?;
+        }
+        if present & (1 << 15) != 0 {
+            result.autorepeat =
+                boolean(self.get(&object, &self.keys.autorepeat)?).field("autorepeat")?;
+        }
+        Ok(result)
+    }
+
     fn indicator(
         &mut self,
         value: Value<'_>,
@@ -2660,6 +2769,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.split,
                 &self.keys.split_pane,
                 &self.keys.outline_row,
+                &self.keys.wraps,
+                &self.keys.autorepeat,
             ],
         )
     }
@@ -2667,7 +2778,28 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
     fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
         let (object, present) = self.scan_props_patch(value)?;
         let mut result = self.common_props_patch(&object, present)?;
+        let stepper = tansy_core::StepperPatch {
+            wraps: if present & (1 << 43) != 0 {
+                self.patch(self.get(&object, &self.keys.wraps)?, |_, value| {
+                    boolean(value)
+                })
+                .field("wraps")?
+            } else {
+                Patch::Keep
+            },
+            autorepeat: if present & (1 << 44) != 0 {
+                self.patch(self.get(&object, &self.keys.autorepeat)?, |_, value| {
+                    boolean(value)
+                })
+                .field("autorepeat")?
+            } else {
+                Patch::Keep
+            },
+        };
         self.slider_patch(&object, present, &mut result)?;
+        if !stepper.is_keep() {
+            result.slider.get_or_insert_with(Box::default).stepper = Some(Box::new(stepper));
+        }
         result.image = self.image_patch(&object, present)?;
         result.layer = self.layer_patch(&object, present)?;
         if present & (1 << 36) != 0 {

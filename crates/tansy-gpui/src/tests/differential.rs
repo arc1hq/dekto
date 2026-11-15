@@ -288,7 +288,8 @@ fn parents_for(tree: &Tree, child: NodeId) -> Vec<NodeId> {
                 | Kind::TextInput(_)
                 | Kind::Image(_)
                 | Kind::ActivityIndicator(_)
-                | Kind::Slider(_),
+                | Kind::Slider(_)
+                | Kind::Stepper(_),
             ) => false,
         })
         .map(NodeRef::id)
@@ -386,7 +387,8 @@ fn toggle(model: &Tree, node: usize) -> Option<Vec<Op>> {
                 | Kind::TextInput(_)
                 | Kind::Image(_)
                 | Kind::ActivityIndicator(_)
-                | Kind::Slider(_),
+                | Kind::Slider(_)
+                | Kind::Stepper(_),
             ) => None,
         })
         .collect();

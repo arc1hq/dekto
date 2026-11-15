@@ -520,8 +520,26 @@ export const sliderProps = leafProps
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+export const stepperProps = leafProps
+  .omit({ press: true })
+  .safeExtend({
+    min: sliderNumber.optional(),
+    max: sliderNumber.optional(),
+    step: sliderNumber.positive().optional(),
+    value: sliderNumber.optional(),
+    default_value: sliderNumber.optional(),
+    wraps: z.boolean().optional(),
+    autorepeat: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+    value_change: z.boolean().optional(),
+  })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
 export const propsPatch = z
   .strictObject({
+    wraps: patch(z.boolean()),
+    autorepeat: patch(z.boolean()),
     min: patch(sliderNumber),
     max: patch(sliderNumber),
     step: patch(sliderNumber.min(0)),
@@ -577,6 +595,7 @@ export const propsPatch = z
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 export const kind = z
   .union([
+    z.strictObject({ stepper: stepperProps }),
     z.strictObject({ slider: sliderProps }),
     z.strictObject({ activity_indicator: activityIndicatorProps }),
     z.strictObject({ image: imageProps }),
@@ -596,7 +615,9 @@ export const kind = z
             ? kind.image
             : "slider" in kind
               ? kind.slider
-              : kind.activity_indicator;
+              : "stepper" in kind
+                ? kind.stepper
+                : kind.activity_indicator;
     return declaration.accessibility?.role !== "searchbox";
   }, "searchbox role requires TextInput");
 const setInputStateFields = {
@@ -938,7 +959,7 @@ export const op = z.union([
       })
       .refine((value) => !("splices" in value) || value.splices !== undefined),
     z.strictObject({
-      op: z.literal("set_slider_value"),
+      op: z.enum(["set_slider_value", "set_stepper_value"]),
       id,
       expected_revision: utf16Offset,
       value: sliderNumber,
@@ -1392,6 +1413,9 @@ export const reasonSchema = z.union([
   z.strictObject({ code: z.literal("missing"), id }),
   z.strictObject({ code: z.literal("kind"), id }),
   z.strictObject({ code: z.literal("conflict"), id }),
+  z.strictObject({ code: z.literal("stepper_range"), id }),
+  z.strictObject({ code: z.literal("stepper_mode"), id }),
+  z.strictObject({ code: z.literal("stepper_revision"), id }),
   z.strictObject({ code: z.literal("slider_range"), id }),
   z.strictObject({ code: z.literal("slider_mode"), id }),
   z.strictObject({ code: z.literal("slider_revision"), id }),

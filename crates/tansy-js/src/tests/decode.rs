@@ -615,6 +615,15 @@ fn input_error_encoders_match_core_wire_shape() -> TestResult {
     let context = rquickjs::Context::full(&runtime)?;
     context.with(|ctx| -> TestResult {
         for reason in [
+            tansy_core::Reason::StepperRange {
+                id: NodeId::new(65536)?,
+            },
+            tansy_core::Reason::StepperMode {
+                id: NodeId::new(65536)?,
+            },
+            tansy_core::Reason::StepperRevision {
+                id: NodeId::new(65536)?,
+            },
             tansy_core::Reason::InputMode {
                 id: NodeId::new(65536)?,
             },
@@ -2195,6 +2204,29 @@ fn outline_rejects_explicit_undefined() -> TestResult {
                 .iter()
                 .any(|output| matches!(output, Output::Console { text, .. } if text == "true"))
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn stepper_rejects_nonfinite_and_explicit_undefined() -> TestResult {
+    for field in ["min", "max", "step", "value", "default_value"] {
+        for value in ["NaN", "Infinity", "-Infinity", "undefined"] {
+            let outputs = evaluate(&format!(
+                "__tansy.acknowledge({{version:__tansy.startup.version}}); try {{ __tansy.commit({{version:__tansy.startup.version,ops:[{{op:'create',id:65536,kind:{{stepper:{{{field}:{value}}}}}}}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+            ))?;
+            assert!(
+                outputs
+                    .iter()
+                    .all(|output| !matches!(output, Output::Batch(_))),
+                "{field}: {value}: {outputs:?}"
+            );
+            assert!(
+                outputs
+                    .iter()
+                    .any(|output| matches!(output, Output::Console { text, .. } if text == "true"))
+            );
+        }
     }
     Ok(())
 }

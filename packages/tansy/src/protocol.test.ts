@@ -1116,3 +1116,82 @@ test("outline declarations reject explicit undefined", () => {
 test("sheet open rejects explicit undefined", () => {
   expect(layer.safeParse({ sheet: { open: undefined } }).success).toBe(false);
 });
+
+describe("stepper wire v38", () => {
+  test("rejects nonfinite numbers and explicit undefined optional fields", () => {
+    for (const field of ["min", "max", "step", "value", "default_value"]) {
+      for (const value of [NaN, Infinity, -Infinity, undefined]) {
+        expect(
+          isBatch({
+            version: PROTOCOL_VERSION,
+            ops: [
+              {
+                op: "create",
+                id: 65536,
+                kind: { stepper: { [field]: value } },
+              },
+            ],
+          }),
+        ).toBe(false);
+      }
+    }
+    for (const field of [
+      "wraps",
+      "autorepeat",
+      "disabled",
+      "value_change",
+      "hidden",
+      "focusable",
+    ]) {
+      expect(
+        isBatch({
+          version: PROTOCOL_VERSION,
+          ops: [
+            {
+              op: "create",
+              id: 65536,
+              kind: { stepper: { [field]: undefined } },
+            },
+          ],
+        }),
+      ).toBe(false);
+    }
+  });
+  test("v37 and v38 are incompatible", () => {
+    expect(PROTOCOL_VERSION).toBe(38);
+    const fixture = JSON.parse(
+      readFileSync(new URL("startup.json", directory), "utf8"),
+    ) as { startup: Record<string, unknown> };
+    expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
+    expect(
+      startupSchema.safeParse({ ...fixture.startup, version: 37 }).success,
+    ).toBe(false);
+    // Batch version disagreement is checked during application, preserving the shared envelope.
+    expect(isBatch({ version: 37, ops: [] })).toBe(true);
+    expect(isBatch({ version: 38, ops: [] })).toBe(true);
+  });
+});
+
+test("stepper reasons require exactly code and id", () => {
+  for (const code of ["stepper_range", "stepper_mode", "stepper_revision"]) {
+    expect(reasonSchema.safeParse({ code, id: 65536 }).success).toBe(true);
+    expect(reasonSchema.safeParse({ code }).success).toBe(false);
+    expect(reasonSchema.safeParse({ code, id: null }).success).toBe(false);
+    expect(
+      reasonSchema.safeParse({ code, id: 65536, extra: true }).success,
+    ).toBe(false);
+  }
+});
+
+test("stepper requests reject nonfinite values", () => {
+  for (const value of [NaN, Infinity, -Infinity, undefined]) {
+    expect(
+      isBatch({
+        version: PROTOCOL_VERSION,
+        ops: [
+          { op: "set_stepper_value", id: 65536, expected_revision: 0, value },
+        ],
+      }),
+    ).toBe(false);
+  }
+});

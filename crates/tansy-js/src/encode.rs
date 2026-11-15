@@ -286,6 +286,16 @@ fn window_point(
     Ok(kind)
 }
 
+fn version_reason(
+    object: &Object<'_>,
+    actual: u32,
+    expected: u32,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "actual", actual)?;
+    define_own(object, "expected", expected)?;
+    Ok("version")
+}
+
 fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     let code = match reason {
@@ -305,11 +315,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::SplitRange { id } => node_reason(&object, *id, "split_range")?,
         Reason::OutlineRow { id } => node_reason(&object, *id, "outline_row")?,
         Reason::SplitRequest { id } => node_reason(&object, *id, "split_request")?,
-        Reason::Version { actual, expected } => {
-            define_own(&object, "actual", *actual)?;
-            define_own(&object, "expected", *expected)?;
-            "version"
-        }
+        Reason::Version { actual, expected } => version_reason(&object, *actual, *expected)?,
         Reason::Limit {
             resource,
             limit,
@@ -367,6 +373,9 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             define_own(&object, "child", child.get())?;
             "not_child"
         }
+        Reason::StepperMode { id } => node_reason(&object, *id, "stepper_mode")?,
+        Reason::StepperRevision { id } => node_reason(&object, *id, "stepper_revision")?,
+        Reason::StepperRange { id } => node_reason(&object, *id, "stepper_range")?,
         Reason::SliderMode { id } => node_reason(&object, *id, "slider_mode")?,
         Reason::SliderRevision { id } => node_reason(&object, *id, "slider_revision")?,
         Reason::SliderRange { id } => node_reason(&object, *id, "slider_range")?,

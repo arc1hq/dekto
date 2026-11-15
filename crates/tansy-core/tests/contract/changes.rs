@@ -47,6 +47,7 @@ fn common(kind: &NodeKind) -> Option<&Props> {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
         NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
         NodeKind::Element(Kind::Image(image)) => Some(&image.props),
+        NodeKind::Element(Kind::Stepper(stepper)) => Some(&stepper.props),
         NodeKind::Element(Kind::Slider(slider)) => Some(&slider.props),
         NodeKind::Element(Kind::ActivityIndicator(indicator)) => Some(&indicator.props),
         NodeKind::Element(Kind::Raw(_)) | NodeKind::Root => None,

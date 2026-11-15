@@ -645,7 +645,7 @@ impl TextInputPatch {
     serde(from = "MapOnly<props_patch::Wire>", into = "props_patch::Wire")
 )]
 pub struct PropsPatch {
-    /// Slider-only declarations, stored out of line.
+    /// Shared numeric declarations, stored out of line.
     pub slider: Option<Box<crate::SliderPatch>>,
     /// Keep, restore true or replace the activity-indicator animation declaration.
     pub animating: Patch<bool>,
@@ -747,6 +747,8 @@ impl Default for TextInputProps {
 pub enum Kind {
     /// Native uncontrolled numeric leaf.
     Slider(Box<crate::SliderProps>),
+    /// Arrows-only numeric leaf; native state is introduced separately.
+    Stepper(Box<crate::StepperProps>),
     /// Styled leaf with a native animation declaration and no intrinsic size.
     ActivityIndicator(Box<ActivityIndicatorProps>),
     /// Replaced leaf; this stage paints only its styled box.
@@ -776,6 +778,7 @@ impl<'de> serde::Deserialize<'de> for Kind {
         #[serde(rename_all = "snake_case")]
         enum Wire {
             Slider(Box<crate::SliderProps>),
+            Stepper(Box<crate::StepperProps>),
             ActivityIndicator(Box<ActivityIndicatorProps>),
             Image(Box<ImageProps>),
             View(Props),
@@ -786,6 +789,7 @@ impl<'de> serde::Deserialize<'de> for Kind {
 
         let kind = match Wire::deserialize(deserializer)? {
             Wire::Slider(props) => Self::Slider(props),
+            Wire::Stepper(props) => Self::Stepper(props),
             Wire::ActivityIndicator(props) => Self::ActivityIndicator(props),
             Wire::Image(props) => Self::Image(props),
             Wire::View(props) => Self::View(props),
@@ -797,6 +801,7 @@ impl<'de> serde::Deserialize<'de> for Kind {
             Self::View(props) | Self::Text(props) => props,
             Self::Image(props) => &props.props,
             Self::Slider(props) => &props.props,
+            Self::Stepper(props) => &props.props,
             Self::ActivityIndicator(props) => &props.props,
             Self::TextInput(_) | Self::Raw(_) => return Ok(kind),
         };
@@ -901,6 +906,8 @@ pub enum Op {
     SetInputState(InputStateRequest),
     /// Conditionally replace a controlled slider value.
     SetSliderValue(Box<SliderValueRequest>),
+    /// Conditionally replace a controlled stepper value.
+    SetStepperValue(Box<StepperValueRequest>),
 }
 
 /// A validated `set_input_state` request: replace the live text, the selection or both
@@ -2705,6 +2712,10 @@ mod props_patch {
         #[serde(default)]
         min: Patch<crate::slider::SliderNumber>,
         #[serde(default)]
+        wraps: Patch<bool>,
+        #[serde(default)]
+        autorepeat: Patch<bool>,
+        #[serde(default)]
         max: Patch<crate::slider::SliderNumber>,
         #[serde(default)]
         step: Patch<crate::slider::StepNumber>,
@@ -2801,7 +2812,12 @@ mod props_patch {
                 load: wire.load,
                 error: wire.error,
             };
+            let stepper = crate::StepperPatch {
+                wraps: wire.wraps,
+                autorepeat: wire.autorepeat,
+            };
             let mut slider = crate::SliderPatch {
+                stepper: (!stepper.is_keep()).then(|| Box::new(stepper)),
                 min: wire.min.map_number(),
                 max: wire.max.map_number(),
                 step: wire.step.map_number(),
@@ -2882,10 +2898,17 @@ mod props_patch {
 
     impl From<PropsPatch> for Wire {
         fn from(patch: PropsPatch) -> Self {
-            let slider = patch.slider.map(|slider| *slider).unwrap_or_default();
+            let mut slider = patch.slider.map(|slider| *slider).unwrap_or_default();
+            let stepper = slider
+                .stepper
+                .take()
+                .map(|stepper| *stepper)
+                .unwrap_or_default();
             let image = patch.image.map(|image| *image).unwrap_or_default();
             let input = patch.input.map(|input| *input).unwrap_or_default();
             Self {
+                wraps: stepper.wraps,
+                autorepeat: stepper.autorepeat,
                 min: slider.min.into_number(),
                 max: slider.max.into_number(),
                 step: slider.step.into_number(),
@@ -3585,6 +3608,68 @@ impl TryFrom<MapOnly<SliderValueWire>> for SliderValueRequest {
 #[cfg(feature = "serde")]
 impl From<SliderValueRequest> for SliderValueWire {
     fn from(request: SliderValueRequest) -> Self {
+        Self {
+            id: request.id,
+            expected_revision: request.expected_revision,
+            value: request.value,
+        }
+    }
+}
+
+/// Validated conditional stepper request; numeric bounds hold before application.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "MapOnly<StepperValueWire>", into = "StepperValueWire")
+)]
+pub struct StepperValueRequest {
+    pub(crate) id: NodeId,
+    pub(crate) expected_revision: u64,
+    pub(crate) value: f64,
+}
+
+impl StepperValueRequest {
+    /// Constructs a request with a safe revision and finite bounded value.
+    ///
+    /// # Errors
+    /// Rejects revisions beyond `MAX_ID` and invalid stepper numbers.
+    pub fn new(id: NodeId, expected_revision: u64, value: f64) -> Result<Self, crate::ValueError> {
+        crate::slider::validate_number(value)?;
+        if expected_revision > crate::MAX_ID {
+            return Err(crate::ValueError::EditRevision {
+                value: expected_revision,
+                maximum: crate::MAX_ID,
+            });
+        }
+        Ok(Self {
+            id,
+            expected_revision,
+            value,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepperValueWire {
+    id: NodeId,
+    expected_revision: u64,
+    value: f64,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MapOnly<StepperValueWire>> for StepperValueRequest {
+    type Error = crate::ValueError;
+    fn try_from(MapOnly(wire): MapOnly<StepperValueWire>) -> Result<Self, Self::Error> {
+        Self::new(wire.id, wire.expected_revision, wire.value)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<StepperValueRequest> for StepperValueWire {
+    fn from(request: StepperValueRequest) -> Self {
         Self {
             id: request.id,
             expected_revision: request.expected_revision,

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 37 as const;
+export const PROTOCOL_VERSION = 38 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -269,6 +269,8 @@ export interface TextInputNodeProps extends LeafNodeProps {
 }
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
+  wraps?: Patch<boolean>;
+  autorepeat?: Patch<boolean>;
   min?: Patch<number>;
   max?: Patch<number>;
   step?: Patch<number>;
@@ -372,8 +374,31 @@ export interface SliderNodeProps extends LeafNodeProps {
   fill_color?: Color;
   thumb_color?: Color;
 }
+/** Arrows-only leaf; positive step, focusable true, wraps/autorepeat true. */
+export interface StepperNodeProps extends Omit<LeafNodeProps, "press"> {
+  min?: number;
+  max?: number;
+  step?: number;
+  value?: number;
+  default_value?: number;
+  wraps?: boolean;
+  autorepeat?: boolean;
+  disabled?: boolean;
+  value_change?: boolean;
+}
 export type Kind =
   | {
+      stepper: StepperNodeProps;
+      slider?: never;
+      activity_indicator?: never;
+      image?: never;
+      text_input?: never;
+      view?: never;
+      text?: never;
+      raw?: never;
+    }
+  | {
+      stepper?: never;
       slider: SliderNodeProps;
       activity_indicator?: never;
       image?: never;
@@ -383,6 +408,7 @@ export type Kind =
       raw?: never;
     }
   | {
+      stepper?: never;
       slider?: never;
       activity_indicator: ActivityIndicatorNodeProps;
       view?: never;
@@ -392,6 +418,7 @@ export type Kind =
       text_input?: never;
     }
   | {
+      stepper?: never;
       slider?: never;
       activity_indicator?: never;
       image: ImageNodeProps;
@@ -401,6 +428,7 @@ export type Kind =
       text_input?: never;
     }
   | {
+      stepper?: never;
       text_input: TextInputNodeProps;
       view?: never;
       text?: never;
@@ -410,6 +438,7 @@ export type Kind =
       image?: never;
     }
   | {
+      stepper?: never;
       view: Props;
       text?: never;
       raw?: never;
@@ -419,6 +448,7 @@ export type Kind =
       text_input?: never;
     }
   | {
+      stepper?: never;
       text: TextNodeProps;
       view?: never;
       raw?: never;
@@ -428,6 +458,7 @@ export type Kind =
       text_input?: never;
     }
   | {
+      stepper?: never;
       raw: string;
       view?: never;
       text?: never;
@@ -545,6 +576,12 @@ export type Op =
   | { op: "insert"; parent: NodeId; child: NodeId; before: NodeId }
   | { op: "remove"; parent: NodeId; child: NodeId }
   | { op: "destroy"; id: NodeId }
+  | {
+      op: "set_stepper_value";
+      id: NodeId;
+      expected_revision: number;
+      value: number;
+    }
   | SetInputStateOp
   | {
       op: "set_slider_value";
@@ -758,6 +795,9 @@ export type Reason =
         | "missing"
         | "kind"
         | "conflict"
+        | "stepper_range"
+        | "stepper_mode"
+        | "stepper_revision"
         | "slider_range"
         | "slider_mode"
         | "slider_revision"

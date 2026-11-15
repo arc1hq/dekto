@@ -262,7 +262,11 @@ fn role(node: NodeRef<'_>) -> Option<Role> {
     match node.kind() {
         NodeKind::Root => Some(Role::Root),
         NodeKind::Element(
-            Kind::View(_) | Kind::Image(_) | Kind::ActivityIndicator(_) | Kind::Slider(_),
+            Kind::View(_)
+            | Kind::Image(_)
+            | Kind::ActivityIndicator(_)
+            | Kind::Slider(_)
+            | Kind::Stepper(_),
         ) => Some(Role::View),
         NodeKind::Element(Kind::TextInput(_)) => Some(Role::Input),
         NodeKind::Element(Kind::Text(_)) => match node.parent().map(NodeRef::kind) {
@@ -273,7 +277,8 @@ fn role(node: NodeRef<'_>) -> Option<Role> {
                 | Kind::TextInput(_)
                 | Kind::Image(_)
                 | Kind::ActivityIndicator(_)
-                | Kind::Slider(_),
+                | Kind::Slider(_)
+                | Kind::Stepper(_),
             ))
             | None => None,
         },
@@ -286,6 +291,7 @@ pub(crate) fn props(node: NodeRef<'_>) -> Option<&Props> {
         NodeKind::Element(Kind::View(props) | Kind::Text(props)) => Some(props),
         NodeKind::Element(Kind::TextInput(input)) => Some(&input.props),
         NodeKind::Element(Kind::Image(image)) => Some(&image.props),
+        NodeKind::Element(Kind::Stepper(stepper)) => Some(&stepper.props),
         NodeKind::Element(Kind::Slider(slider)) => Some(&slider.props),
         NodeKind::Element(Kind::ActivityIndicator(indicator)) => Some(&indicator.props),
         NodeKind::Root | NodeKind::Element(Kind::Raw(_)) => None,
@@ -307,7 +313,8 @@ fn owning_paragraph(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
                 | Kind::TextInput(_)
                 | Kind::Image(_)
                 | Kind::ActivityIndicator(_)
-                | Kind::Slider(_),
+                | Kind::Slider(_)
+                | Kind::Stepper(_),
             ) => {
                 unreachable!("leaf has no children")
             }

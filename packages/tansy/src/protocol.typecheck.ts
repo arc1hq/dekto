@@ -772,3 +772,39 @@ export type RowMetadataChecks = [
       : false
   >,
 ];
+
+export type StepperWireTypeChecks = [
+  Reject<{ stepper: { value: undefined } } extends Kind ? true : false>,
+  Reject<{ stepper: { wraps: undefined } } extends Kind ? true : false>,
+  Reject<{ stepper: { step: string } } extends Kind ? true : false>,
+  Reject<
+    "press" extends keyof import("./protocol.js").StepperNodeProps
+      ? true
+      : false
+  >,
+  Reject<
+    "children" extends keyof import("./protocol.js").StepperNodeProps
+      ? true
+      : false
+  >,
+  Reject<
+    { stepper: { min: number }; slider: { min: number } } extends Kind
+      ? true
+      : false
+  >,
+  Reject<
+    { op: "set_stepper_value"; id: number; value: number } extends Op
+      ? true
+      : false
+  >,
+  Reject<
+    {
+      op: "set_stepper_value";
+      id: number;
+      expected_revision: number;
+      value: string;
+    } extends Op
+      ? true
+      : false
+  >,
+];

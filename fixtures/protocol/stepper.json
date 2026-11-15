@@ -1,0 +1,2270 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {}
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": 4,
+                "max": 4
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": 10,
+                "max": 0
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      },
+      "st2_reason": {
+        "code": "stepper_range",
+        "id": 65536
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": 100,
+                "wraps": false,
+                "autorepeat": false
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": -9007199254740991,
+                "max": 9007199254740991,
+                "step": 5e-324,
+                "default_value": -0.0
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": 1,
+                "default_value": 2
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      },
+      "st2_reason": {
+        "code": "stepper_mode",
+        "id": 65536
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "style": {},
+                "hover_style": {},
+                "pressed_style": {},
+                "focus_style": {},
+                "hidden": false,
+                "focusable": true,
+                "accessibility": {
+                  "label": "Count"
+                },
+                "disabled": false,
+                "value_change": true
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": "1"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": 9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "min": -9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": "1"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": 9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "max": -9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": "1"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": 9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": -9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": "1"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": 9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value": -9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": "1"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": true
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": 9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "default_value": -9007199254740992
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": -0.0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "step": -1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "wraps": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "wraps": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "wraps": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "autorepeat": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "autorepeat": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "autorepeat": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "disabled": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "disabled": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "disabled": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value_change": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value_change": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "value_change": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "hidden": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "hidden": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "hidden": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "focusable": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "focusable": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "focusable": "false"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "children": []
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "press": false
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "scroll": "none"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "list": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "layer": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "slide": false
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "track_color": [0, 0, 0, 255]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "context_menu": false
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "focus_group": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "unknown": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": null,
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": "1",
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": true,
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": {},
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": [],
+            "expected_revision": 0,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": null,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": "1",
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": true,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": {},
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": [],
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": "1"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": true
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": {}
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": []
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": -1,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0.5,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 9007199254740992,
+            "value": 7.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": -9007199254740992
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": 9007199254740992
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 0,
+            "value": 7.5,
+            "extra": true
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": "keep"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": false
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": false,
+                "extra": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": "keep"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": false
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": 0
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": false,
+                "extra": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "wraps": {
+                "set": false
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": "reset"
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": true
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "autorepeat": {
+                "set": false
+              }
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": []
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "stepper": {
+                "accessibility": {
+                  "role": "searchbox"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "version": 38,
+        "ops": [
+          {
+            "op": "set_stepper_value",
+            "id": 65536,
+            "expected_revision": 9007199254740991,
+            "value": -9007199254740991
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "version": 37,
+        "ops": []
+      },
+      "error": {
+        "level": "batch",
+        "reason": {
+          "code": "version",
+          "actual": 37,
+          "expected": 38
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": {
+        "node": 65536,
+        "kind": "value_change",
+        "value": 7.0,
+        "revision": 4,
+        "sync": false,
+        "priority": "discrete"
+      }
+    }
+  ]
+}

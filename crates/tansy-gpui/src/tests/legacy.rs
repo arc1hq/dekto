@@ -172,6 +172,10 @@ fn element(node: NodeRef<'_>, event: &EventSink) -> AnyElement {
                 let children = built.drain(start..).collect::<Vec<_>>();
                 let mut view = div();
                 match node.kind() {
+                    NodeKind::Element(Kind::Stepper(stepper)) => {
+                        *view.style() =
+                            layout(&style::bounded_percentages(&stepper.props.style, growth).0);
+                    }
                     NodeKind::Element(Kind::Slider(slider)) => {
                         *view.style() =
                             layout(&style::bounded_percentages(&slider.props.style, growth).0);

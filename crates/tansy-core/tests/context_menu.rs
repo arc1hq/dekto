@@ -112,6 +112,7 @@ fn interested_leaves() -> Vec<Kind> {
             Kind::TextInput(input) => &mut input.props,
             Kind::Image(image) => &mut image.props,
             Kind::ActivityIndicator(indicator) => &mut indicator.props,
+            Kind::Stepper(stepper) => &mut stepper.props,
             Kind::Slider(slider) => &mut slider.props,
             Kind::View(_) | Kind::Text(_) | Kind::Raw(_) => unreachable!("only leaf kinds"),
         };

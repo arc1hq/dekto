@@ -102,6 +102,7 @@ fn interested_non_text() -> Vec<Kind> {
             Kind::TextInput(input) => &mut input.props,
             Kind::Image(image) => &mut image.props,
             Kind::ActivityIndicator(indicator) => &mut indicator.props,
+            Kind::Stepper(stepper) => &mut stepper.props,
             Kind::Slider(slider) => &mut slider.props,
             Kind::Text(_) | Kind::Raw(_) => unreachable!("only leaf kinds"),
         };

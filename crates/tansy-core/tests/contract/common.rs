@@ -53,6 +53,7 @@ pub(super) fn invariants(tree: &Tree) {
             }
             NodeKind::Element(Kind::View(props) | Kind::Text(props)) => declared(props),
             NodeKind::Element(Kind::Image(image)) => declared(&image.props),
+            NodeKind::Element(Kind::Stepper(stepper)) => declared(&stepper.props),
             NodeKind::Element(Kind::Slider(slider)) => declared(&slider.props),
             NodeKind::Element(Kind::ActivityIndicator(indicator)) => declared(&indicator.props),
             NodeKind::Root => 0,
