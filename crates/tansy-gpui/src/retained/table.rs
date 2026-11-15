@@ -437,7 +437,7 @@ impl Renderer {
     }
 
     /// Table work done so far.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn table_counters(&self) -> TableCounters {
         self.tables.counters
     }

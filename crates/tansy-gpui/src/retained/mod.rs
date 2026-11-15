@@ -74,7 +74,7 @@ use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
 pub(crate) use scroll::LogicalAxes;
 use scroll::{Axes, ScrollState};
 use std::collections::{HashMap, HashSet};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use table::TableCounters;
 use tansy_core::{
     ChangeSet, Kind, NodeId, NodeKind, NodeMap, NodeRef, NodeSet, Overflow, Props, Scroll, Style,

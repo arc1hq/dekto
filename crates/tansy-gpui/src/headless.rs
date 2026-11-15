@@ -112,6 +112,20 @@ impl Drop for RevealWork {
     }
 }
 
+/// Cumulative table work, read without walking cells or changing renderer state.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableWork {
+    /// Headers read by the mirror.
+    pub mirrors: u64,
+    /// Cells queued for restyle by changed column geometry.
+    pub cell_restyles: u64,
+    /// Active cell style conversions.
+    pub cell_styles: u64,
+    /// Children inspected during table commits.
+    pub commit_reads: u64,
+}
+
 /// Scroll position of a container, in logical points from the top-left of its content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollOffset {
@@ -547,6 +561,29 @@ impl Headless {
     pub fn sticky_work(&mut self) -> StickyWork {
         self.context
             .update(|_, cx| self.view.read(cx).renderer.sticky_benchmark_work())
+    }
+
+    /// Reads cumulative table counters without changing renderer state or walking cells.
+    #[cfg(feature = "test-support")]
+    pub fn table_work(&mut self) -> TableWork {
+        let counters: crate::retained::TableCounters = self
+            .context
+            .update(|_, cx| self.view.read(cx).renderer.table_counters());
+        TableWork {
+            mirrors: counters.mirrors,
+            cell_restyles: counters.cell_restyles,
+            cell_styles: counters.cell_styles,
+            commit_reads: counters.commit_reads,
+        }
+    }
+
+    /// Resizes only this test window through GPUI's platform resize path and drains
+    /// the resulting frame work; other windows and the default size are unchanged.
+    #[cfg(feature = "test-support")]
+    pub fn resize(&mut self, width: f32, height: f32) {
+        self.context
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        self.context.run_until_parked();
     }
 
     /// Reads per-decision reveal work and resets only its placement high-water mark.

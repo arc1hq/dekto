@@ -4544,6 +4544,17 @@ surfaces with splits; `TableCounters` stay zero. Contract for an aligned body: t
 header and the list share the same horizontal inset and rows have no horizontal padding
 or margin; a bundle that breaks it gets misaligned pixels, never a panic.
 
+`render_timing -- --table-only` at `6ed453d` (release, mock text, stripes off,
+100 samples after 20 warmups) measured 600pt-window quiet medians of 0.0698–0.0702 ms
+against the plain List's 0.0675 ms (+3.5–4.0%, just above the +3% target), and scroll
+steps of 0.1002–0.1015 ms against 0.0966 ms (+3.7–5.1%). With 75 realized rows,
+quiet overhead was +0.6–0.8% and scroll +1.4–1.7%; first/last divider drag medians
+were 0.517–0.528 ms (p95 0.649–0.690 ms), below the 2 ms target, with exactly 150
+restyles and unchanged untouched columns. At 24 rows drags cost 48 restyles.
+LastColumn/uniform 10pt resize medians were 0.175/0.350 ms at 24 rows and
+0.559/1.125 ms at 75 rows (plain fixed-width control: 0.145/0.473 ms). This single
+run does not establish exact scroll parity; the manager's release A/B remains authoritative.
+
 **Limits.** A table inside a list row is realized during list layout, after the mirror,
 so its cells take their columns one frame later (a frame is requested), and a header laid
 out in a row island is read as of the previous frame. Paint (stripes, TB-4) and
