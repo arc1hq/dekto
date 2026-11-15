@@ -6,7 +6,8 @@
 //! width alternates by 10pt under lastColumn/uniform priorities. Input timings
 //! include dispatch and exactly one drawn frame; counters/assertions are untimed.
 //! Fails on unexpected frame counts or mirror restyles (2 per realized row on drag,
-//! 1 on lastColumn resize, 8 on uniform resize, zero on quiet/control). Timing is
+//! 1 on lastColumn resize, 8 on uniform resize, zero on quiet/control; the lastDrag
+//! shape's header uses drag "last", so divider k restyles (8 - k) per row). Timing is
 //! observational: compare quiet (+3%), scroll (equal), and drag (2ms) design targets.
 //!
 //! `-- --list-scroll-only` runs bounded imperative list-scroll shapes (SC5).
@@ -7576,7 +7577,12 @@ fn realistic_selection_rows(window: &mut Headless, count: u32, windowed: bool) -
 /// JS Table's composition, with a bounded mounted reservoir and no JS responder.
 // Keeping the declarative fixture together makes the table/control differences auditable.
 #[allow(clippy::too_many_lines)]
-fn table_batch(root: tansy_core::NodeId, table: bool, uniform: bool) -> Result<tansy_core::Batch> {
+fn table_batch(
+    root: tansy_core::NodeId,
+    table: bool,
+    uniform: bool,
+    drag: tansy_core::DividerDrag,
+) -> Result<tansy_core::Batch> {
     use tansy_core::{
         Batch, Direction, ItemExtent, Kind, Length, ListAxis, ListConfig, ListExtent, ListMetadata,
         ListRowsRequest, ListRun, ListSplice, NodeId, NonNegative, Op, Overflow, Overscan,
@@ -7633,7 +7639,10 @@ fn table_batch(root: tansy_core::NodeId, table: bool, uniform: bool) -> Result<t
             }
             .into(),
             view: ViewDeclarations {
-                split: table.then(Split::default),
+                split: table.then(|| Split {
+                    drag,
+                    ..Split::default()
+                }),
                 ..ViewDeclarations::default()
             }
             .into(),
@@ -7855,16 +7864,17 @@ fn table_batch(root: tansy_core::NodeId, table: bool, uniform: bool) -> Result<t
 fn report_tables() -> Result<()> {
     println!("table,shape,metric,median_ms,p95_ms,samples");
     for height in [600.0, 1829.0] {
-        for (name, table, uniform) in [
-            ("control", false, false),
-            ("lastColumn", true, false),
-            ("uniform", true, true),
+        for (name, table, uniform, drag) in [
+            ("control", false, false, tansy_core::DividerDrag::Adjacent),
+            ("lastColumn", true, false, tansy_core::DividerDrag::Adjacent),
+            ("uniform", true, true, tansy_core::DividerDrag::Adjacent),
+            ("lastDrag", true, false, tansy_core::DividerDrag::Last),
         ] {
             let mut native = Headless::new()?;
             native.resize(807.0, height);
             native
                 .handle()
-                .submit(table_batch(native.root(), table, uniform)?)?;
+                .submit(table_batch(native.root(), table, uniform, drag)?)?;
             native.apply_next()?;
             let body = tansy_core::NodeId::new(65551)?;
             native.scroll_node(body, 0.0, -1536.0);
@@ -7900,7 +7910,7 @@ fn report_tables() -> Result<()> {
                 }
             }
             if table {
-                table_drags(&mut native, name, height, rows)?;
+                table_drags(&mut native, name, height, rows, drag)?;
             }
             // Resize in its own steady sequence so scroll/quiet see the same geometry.
             for step in 0..120 {
@@ -7948,8 +7958,20 @@ fn report_tables() -> Result<()> {
 }
 
 /// Assert bounded mirror work outside the timed region for both divider positions.
-fn table_drags(native: &mut Headless, name: &str, height: f32, rows: usize) -> Result<()> {
+fn table_drags(
+    native: &mut Headless,
+    name: &str,
+    height: f32,
+    rows: usize,
+    drag: tansy_core::DividerDrag,
+) -> Result<()> {
     for divider in [0_u64, 6] {
+        // Under "last" divider k trades with column 7, so columns k..=7 restyle (TB-9).
+        let partner = match drag {
+            tansy_core::DividerDrag::Adjacent => divider + 1,
+            tansy_core::DividerDrag::Last => 7,
+        };
+        let expected = u64::try_from(rows)? * (partner - divider + 1);
         let pane = tansy_core::NodeId::new(65540 + divider)?;
         let bounds = native
             .painted_bounds(pane)
@@ -7971,17 +7993,29 @@ fn table_drags(native: &mut Headless, name: &str, height: f32, rows: usize) -> R
             native.timed_drag((origin + if step % 2 == 0 { 1.0 } else { 0.0 }, 14.0));
             let elapsed = start.elapsed();
             let restyles = native.table_work().cell_restyles - work.cell_restyles;
-            if native.frames() != before + 1 || restyles != 2 * u64::try_from(rows)? {
-                return Err(format!("divider {divider}: expected one frame and {} restyles, got {} frames and {restyles}", 2 * rows, native.frames() - before).into());
+            if native.frames() != before + 1 || restyles != expected {
+                return Err(format!(
+                    "divider {divider}: expected one frame and {expected} restyles, got {} frames and {restyles}",
+                    native.frames() - before
+                )
+                .into());
             }
             for (column, old) in panes.iter().enumerate() {
-                if u64::try_from(column)? != divider
-                    && u64::try_from(column)? != divider + 1
-                    && native
-                        .painted_bounds(tansy_core::NodeId::new(65540 + u64::try_from(column)?)?)
-                        != Some(*old)
-                {
-                    return Err(format!("untouched column {column} moved").into());
+                let column = u64::try_from(column)?;
+                if column == divider || column == partner {
+                    continue;
+                }
+                let now = native
+                    .painted_bounds(tansy_core::NodeId::new(65540 + column)?)
+                    .ok_or("missing header pane")?;
+                // Columns between a "last" pair shift in x but keep their width.
+                let kept = if column > divider && column < partner {
+                    (now.width - old.width).abs() < 1e-3
+                } else {
+                    now == *old
+                };
+                if !kept {
+                    return Err(format!("untouched column {column} changed").into());
                 }
             }
             if step >= 20 {
@@ -7994,11 +8028,7 @@ fn table_drags(native: &mut Headless, name: &str, height: f32, rows: usize) -> R
             "table,{name}_{height},drag_tick_{divider},{median:.6},{p95:.6},{}",
             samples.len()
         );
-        println!(
-            "table,{name}_{height},drag_restyles_{divider},{},{},1",
-            2 * rows,
-            2 * rows
-        );
+        println!("table,{name}_{height},drag_restyles_{divider},{expected},{expected},1");
     }
     Ok(())
 }
