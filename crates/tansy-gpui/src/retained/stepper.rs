@@ -5,6 +5,7 @@ use gpui::{
     BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Path, Pixels, Point, point, px, quad,
     size,
 };
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::time::{Duration, Instant};
 use tansy_core::{
     Batch, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch, StepperAdjustError,
@@ -364,26 +365,66 @@ const DIVIDER_INSET: f32 = 3.0;
 /// Thickness of the idle divider line; at least one device pixel.
 const DIVIDER: f32 = 1.0;
 
-/// Half the width of one chevron's centre line (11 pt across in the capture).
-const CHEVRON_HALF_WIDTH: f32 = 5.5;
+/// Offset of a chevron's centre-line apex from its half's centre, towards where it
+/// points. This and the three constants below are fitted to the 2x ST-7 focus captures,
+/// where the arms leave the apex at 45 degrees and end in round caps.
+const CHEVRON_APEX: f32 = 2.25;
 
-/// Rise of one chevron from its ends to its apex.
-const CHEVRON_DEPTH: f32 = 4.5;
+/// Horizontal reach of each arm's centre line from the apex.
+const CHEVRON_REACH: f32 = 5.0;
 
-/// Vertical thickness of each chevron arm: about 1.6 pt perpendicular to it.
-const CHEVRON_STROKE: f32 = 2.25;
+/// Vertical drop of each arm's centre line from the apex.
+const CHEVRON_DROP: f32 = 5.0;
 
-/// Width of the keyboard focus ring drawn outside the frame.
-const FOCUS_RING: f32 = 2.0;
+/// Half the stroke width, measured perpendicular to an arm, and the end caps' radius.
+const CHEVRON_RADIUS: f32 = 0.8;
 
-/// Ink and divider alpha of a disabled control, whose face stays fully drawn.
-const DISABLED_INK: f32 = 0.35;
+/// A round cap's vertices as weights of the arm's outer normal and its direction: a
+/// semicircle from the outer edge round the end to the inner edge, in four triangles.
+/// With 45 degree arms two vertices land on the cap's lowest and outermost points, so
+/// the path's bounds are the true shape's.
+const CAP: [(f32, f32); 5] = [
+    (1.0, 0.0),
+    (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    (0.0, 1.0),
+    (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    (-1.0, 0.0),
+];
+
+/// How far the keyboard focus ring reaches outside the frame (ST-7 focus captures).
+const FOCUS_RING_OUTSET: f32 = 3.0;
+
+/// How far the ring overlaps the face: the captures tint its outermost device pixel.
+const FOCUS_RING_INSET: f32 = 0.5;
+
+/// Arrows that cannot act at the live value and so draw dimmed, as `AppKit` dims them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Unavailable {
+    pub(super) increment: bool,
+    pub(super) decrement: bool,
+}
+
+impl Unavailable {
+    /// A non-wrapping Stepper's arrow is unavailable while one step would not change its
+    /// live value (core's `repeatable` rule), so a value that reaches a bound by any path
+    /// dims that arrow in the next frame. A wrapping Stepper never dims an arrow.
+    pub(super) fn of(props: &StepperProps) -> Self {
+        let blocked = |direction| !props.wraps && !props.repeatable(direction);
+        Self {
+            increment: blocked(StepperDirection::Increment),
+            decrement: blocked(StepperDirection::Decrement),
+        }
+    }
+}
 
 /// How one Stepper draws this frame.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Look {
     pub(super) pressed: Option<StepperDirection>,
+    /// Draws both halves in the disabled colours, with no pressed half.
     pub(super) disabled: bool,
+    /// Halves drawn in the disabled colours while the control stays enabled.
+    pub(super) unavailable: Unavailable,
     /// The native focus ring shows: keyboard-visible focus, no declared focus style.
     pub(super) ring: bool,
     pub(super) colors: StepperColors,
@@ -391,15 +432,22 @@ pub(super) struct Look {
     pub(super) opacity: f32,
 }
 
-/// The parts of one Stepper in paint order: the face, then a pressed half or the idle
-/// divider, then both chevrons as one path, then the focus ring.
+/// A chevron path and the ink it fills with.
+pub(super) type Inked = (Path<Pixels>, Hsla);
+
+/// The parts of one Stepper in paint order: the face, the fills over it, the chevrons
+/// and then the focus ring.
 pub(super) struct Chrome {
+    /// The whole face, or only the enabled half when exactly one half is dimmed.
     pub(super) face: PaintQuad,
-    /// The pressed half, or the divider while no half is pressed. `None` only when the
-    /// face is too narrow for a divider.
-    pub(super) middle: Option<PaintQuad>,
-    pub(super) chevrons: Path<Pixels>,
-    pub(super) ink: Hsla,
+    /// In order: the dimmed half beside a partial `face`, then the pressed half or the
+    /// idle divider. The divider is split at the halves' boundary into two colours only
+    /// when one half is dimmed; at 1x it lies below the boundary and stays whole.
+    pub(super) fills: [Option<PaintQuad>; 3],
+    /// Both chevrons as one path when they share an ink, else the Up chevron alone.
+    pub(super) chevrons: Inked,
+    /// The Down chevron, only when its ink differs from the Up chevron's.
+    pub(super) down: Option<Inked>,
     pub(super) ring: Option<PaintQuad>,
 }
 
@@ -423,25 +471,23 @@ impl Chrome {
             .min(bounds.size.width / 2.0)
             .min(bounds.size.height / 2.0);
         let colors = look.colors;
-        let dim = if look.disabled { DISABLED_INK } else { 1.0 };
-        let face = fill(
-            bounds,
-            Corners::all(radius),
-            colors.face.opacity(look.opacity),
-        );
+        let opacity = look.opacity;
+        let dim_up = look.disabled || look.unavailable.increment;
+        let dim_down = look.disabled || look.unavailable.decrement;
         let top = bounds.origin.y;
         let bottom = bounds.bottom();
-        let middle = match look.pressed.filter(|_| !look.disabled) {
-            Some(StepperDirection::Increment) => Some(fill(
+        let upper = || {
+            (
                 Bounds::new(bounds.origin, size(bounds.size.width, divider - top)),
                 Corners {
                     top_left: radius,
                     top_right: radius,
                     ..Corners::default()
                 },
-                colors.pressed.opacity(look.opacity),
-            )),
-            Some(StepperDirection::Decrement) => Some(fill(
+            )
+        };
+        let lower = || {
+            (
                 Bounds::new(
                     point(bounds.origin.x, divider),
                     size(bounds.size.width, bottom - divider),
@@ -451,49 +497,132 @@ impl Chrome {
                     bottom_right: radius,
                     ..Corners::default()
                 },
-                colors.pressed.opacity(look.opacity),
-            )),
+            )
+        };
+        let half = |(area, corners): (Bounds<Pixels>, Corners<Pixels>), color: Hsla| {
+            fill(area, corners, color.opacity(opacity))
+        };
+        // Two halves that tile the face rather than a dimmed half over it, so inherited
+        // opacity never composites one face colour over the other.
+        let (face, dimmed) = match (dim_up, dim_down) {
+            (true, false) => (
+                half(lower(), colors.face),
+                Some(half(upper(), colors.disabled_face)),
+            ),
+            (false, true) => (
+                half(upper(), colors.face),
+                Some(half(lower(), colors.disabled_face)),
+            ),
+            (both, _) => (
+                half(
+                    (bounds, Corners::all(radius)),
+                    if both {
+                        colors.disabled_face
+                    } else {
+                        colors.face
+                    },
+                ),
+                None,
+            ),
+        };
+        let middle = match look.pressed.filter(|_| !look.disabled) {
+            Some(StepperDirection::Increment) => [Some(half(upper(), colors.pressed)), None],
+            Some(StepperDirection::Decrement) => [Some(half(lower(), colors.pressed)), None],
             None => {
-                let thickness = (DIVIDER * scale).round().max(1.0);
-                let line_top = (f32::from(divider) * scale - (thickness / 2.0).floor()) / scale;
-                let width = bounds.size.width - px(2.0 * DIVIDER_INSET);
-                (width > Pixels::ZERO).then(|| {
-                    fill(
-                        Bounds::new(
-                            point(bounds.origin.x + px(DIVIDER_INSET), px(line_top)),
-                            size(width, px(thickness / scale)),
-                        ),
-                        Corners::default(),
-                        colors.pressed.opacity(look.opacity * dim),
-                    )
-                })
+                let line = |dim: bool| {
+                    if dim {
+                        colors.disabled_divider
+                    } else {
+                        colors.pressed
+                    }
+                    .opacity(opacity)
+                };
+                divider_line(bounds, divider, scale, line(dim_up), line(dim_down))
             }
-        }
-        .filter(|part| has_area(part.bounds));
+        };
+        let [first, second] = middle;
+        let fills = [dimmed, first, second].map(|part| part.filter(|part| has_area(part.bounds)));
         let centre_x = snap(bounds.origin.x + bounds.size.width / 2.0);
         let up = point(centre_x, snap(top + (divider - top) / 2.0));
         let down = point(centre_x, snap(divider + (bottom - divider) / 2.0));
-        let ring = look.ring.then(|| {
-            let outer = bounds.dilate(px(FOCUS_RING));
-            let mut clear = colors.ring;
-            clear.a = 0.0;
-            quad(
-                outer,
-                Corners::all(radius + px(FOCUS_RING)),
-                clear,
-                Edges::all(px(FOCUS_RING)),
-                colors.ring.opacity(look.opacity),
-                BorderStyle::default(),
-            )
-        });
+        let ink = |dim: bool| if dim { colors.disabled_ink } else { colors.ink }.opacity(opacity);
+        let (chevrons, down) = chevron_paths(up, down, ink(dim_up), ink(dim_down));
+        let ring = look
+            .ring
+            .then(|| focus_ring(bounds, radius, colors.ring.opacity(opacity)));
         Some(Self {
             face,
-            middle,
-            chevrons: chevrons(up, down),
-            ink: colors.ink.opacity(look.opacity * dim),
+            fills,
+            chevrons,
+            down,
             ring,
         })
     }
+}
+
+/// Both chevrons as one path in their shared ink, or each in its own path and ink.
+fn chevron_paths(
+    up: Point<Pixels>,
+    down: Point<Pixels>,
+    up_ink: Hsla,
+    down_ink: Hsla,
+) -> (Inked, Option<Inked>) {
+    let mut upper = Path::new(chevron_tip(up, -1.0));
+    chevron(&mut upper, up, -1.0);
+    if up_ink == down_ink {
+        chevron(&mut upper, down, 1.0);
+        return ((upper, up_ink), None);
+    }
+    let mut lower = Path::new(chevron_tip(down, 1.0));
+    chevron(&mut lower, down, 1.0);
+    ((upper, up_ink), Some((lower, down_ink)))
+}
+
+/// The keyboard focus ring around a face at `bounds` with corner `radius`: from
+/// `FOCUS_RING_OUTSET` outside the frame to `FOCUS_RING_INSET` inside it.
+fn focus_ring(bounds: Bounds<Pixels>, radius: Pixels, color: Hsla) -> PaintQuad {
+    let mut clear = color;
+    clear.a = 0.0;
+    quad(
+        bounds.dilate(px(FOCUS_RING_OUTSET)),
+        Corners::all(radius + px(FOCUS_RING_OUTSET)),
+        clear,
+        Edges::all(px(FOCUS_RING_OUTSET + FOCUS_RING_INSET)),
+        color,
+        BorderStyle::default(),
+    )
+}
+
+/// The idle divider line of a face at `bounds` whose halves split at `divider`: the part
+/// above the split in `up` and the part below in `down`, as one quad when they agree.
+/// Nothing when the face is too narrow for a line.
+fn divider_line(
+    bounds: Bounds<Pixels>,
+    divider: Pixels,
+    scale: f32,
+    up: Hsla,
+    down: Hsla,
+) -> [Option<PaintQuad>; 2] {
+    let thickness = (DIVIDER * scale).round().max(1.0);
+    let line_top = px((f32::from(divider) * scale - (thickness / 2.0).floor()) / scale);
+    let line_bottom = line_top + px(thickness / scale);
+    let left = bounds.origin.x + px(DIVIDER_INSET);
+    let width = bounds.size.width - px(2.0 * DIVIDER_INSET);
+    if width <= Pixels::ZERO {
+        return [None, None];
+    }
+    let band = |from: Pixels, to: Pixels, color: Hsla| {
+        Some(fill(
+            Bounds::new(point(left, from), size(width, to - from)),
+            Corners::default(),
+            color,
+        ))
+    };
+    if up == down {
+        return [band(line_top, line_bottom, up), None];
+    }
+    let split = divider.max(line_top).min(line_bottom);
+    [band(line_top, split, up), band(split, line_bottom, down)]
 }
 
 fn has_area(bounds: Bounds<Pixels>) -> bool {
@@ -513,30 +642,45 @@ fn fill(bounds: Bounds<Pixels>, corners: Corners<Pixels>, color: Hsla) -> PaintQ
     )
 }
 
-/// Both chevrons as one solid path: an up chevron centred on `up` and a down chevron
-/// centred on `down`. Each arm is a parallelogram whose edges are the chevron's centre
-/// line moved half the stroke along the pointing axis, as `outline::chevron` builds one.
-fn chevrons(up: Point<Pixels>, down: Point<Pixels>) -> Path<Pixels> {
-    let height = CHEVRON_DEPTH + CHEVRON_STROKE;
-    let apex =
-        |centre: Point<Pixels>, sign: f32| point(centre.x, centre.y + px(sign * height / 2.0));
-    let mut path = Path::new(apex(up, -1.0));
-    for (centre, sign) in [(up, -1.0), (down, 1.0)] {
-        // `sign` points from the centre towards the apex.
-        let outer = |across: f32, along: f32| {
-            point(
-                centre.x + px(across),
-                centre.y + px(sign * (height / 2.0 - along)),
+/// The outer point of a chevron's mitre: where both arms' outer edges meet on the centre
+/// line. `pointing` is -1 for an Up chevron and 1 for a Down one.
+fn chevron_tip(centre: Point<Pixels>, pointing: f32) -> Point<Pixels> {
+    let mitre = CHEVRON_RADIUS * CHEVRON_REACH.hypot(CHEVRON_DROP) / CHEVRON_REACH;
+    point(centre.x, centre.y + px(pointing * (CHEVRON_APEX + mitre)))
+}
+
+/// Appends one chevron centred on `centre` that points up (`pointing` -1) or down (1):
+/// two arms of constant width that meet in a mitre on the centre line, each ending in a
+/// round cap. Twelve triangles that never overlap, so a translucent ink stays even.
+fn chevron(path: &mut Path<Pixels>, centre: Point<Pixels>, pointing: f32) {
+    let length = CHEVRON_REACH.hypot(CHEVRON_DROP);
+    let mitre = CHEVRON_RADIUS * length / CHEVRON_REACH;
+    let at = |x: f32, y: f32| point(centre.x + px(x), centre.y + px(y));
+    let apex = pointing * CHEVRON_APEX;
+    let outer_tip = chevron_tip(centre, pointing);
+    let inner_tip = at(0.0, apex - pointing * mitre);
+    let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
+    for side in [-1.0, 1.0] {
+        let end = (side * CHEVRON_REACH, apex - pointing * CHEVRON_DROP);
+        // Unit direction from the apex to the end, and the normal on the pointing side.
+        let along = (end.0 / length, -pointing * CHEVRON_DROP / length);
+        let normal = (
+            side * CHEVRON_DROP / length,
+            pointing * CHEVRON_REACH / length,
+        );
+        let offset = |(normal_weight, along_weight): (f32, f32)| {
+            at(
+                end.0 + CHEVRON_RADIUS * (normal_weight * normal.0 + along_weight * along.0),
+                end.1 + CHEVRON_RADIUS * (normal_weight * normal.1 + along_weight * along.1),
             )
         };
-        let inner = |across: f32, along: f32| outer(across, along + CHEVRON_STROKE);
-        let tip = (outer(0.0, 0.0), inner(0.0, 0.0));
-        for side in [-CHEVRON_HALF_WIDTH, CHEVRON_HALF_WIDTH] {
-            let end = (outer(side, CHEVRON_DEPTH), inner(side, CHEVRON_DEPTH));
-            let solid = (point(0.0, 1.0), point(0.0, 1.0), point(0.0, 1.0));
-            path.push_triangle((tip.0, end.0, end.1), solid);
-            path.push_triangle((tip.0, end.1, tip.1), solid);
+        let end_outer = offset((1.0, 0.0));
+        let end_inner = offset((-1.0, 0.0));
+        path.push_triangle((outer_tip, end_outer, end_inner), solid);
+        path.push_triangle((outer_tip, end_inner, inner_tip), solid);
+        let centre_of_cap = at(end.0, end.1);
+        for (from, to) in CAP.iter().zip(CAP.iter().skip(1)) {
+            path.push_triangle((centre_of_cap, offset(*from), offset(*to)), solid);
         }
     }
-    path
 }

@@ -30,8 +30,9 @@ pub(crate) struct SelectionColors {
 }
 
 /// Stepper chrome. The face, pressed and ink members are raw sRGB samples of an on-screen
-/// `NSStepper` at 2x (ST-0 probe, `sizeToFit` 20x26 pt), chosen by appearance; `AppKit`
-/// exposes no dynamic colour for them. The ring is the platform's keyboard focus colour.
+/// `NSStepper` at 2x (ST-0 probe, `sizeToFit` 20x26 pt), and the disabled members of the
+/// ST-7 probe's disabled captures, chosen by appearance; `AppKit` exposes no dynamic colour
+/// for them. The ring is the platform's keyboard focus colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StepperColors {
     /// Control face: Light #ECECEC, Dark #2F2F2F.
@@ -40,6 +41,15 @@ pub(crate) struct StepperColors {
     pub(crate) pressed: Hsla,
     /// Chevron ink: Light #242424, Dark #DFDFDF.
     pub(crate) ink: Hsla,
+    /// Face of a disabled control, and of an arrow's half that cannot act at a
+    /// non-wrapping bound: Light #F5F5F5, Dark #262626. `AppKit` draws a lighter face,
+    /// not a translucent one.
+    pub(crate) disabled_face: Hsla,
+    /// Idle divider line where it crosses a disabled or unavailable half: Light #DDDDDD,
+    /// Dark #3B3B3B.
+    pub(crate) disabled_divider: Hsla,
+    /// Chevron ink of a disabled or unavailable arrow: Light #B6B6B6, Dark #5C5C5C.
+    pub(crate) disabled_ink: Hsla,
     /// `NSColor.keyboardFocusIndicatorColor`, alpha kept.
     pub(crate) ring: Hsla,
 }
@@ -61,6 +71,9 @@ impl StepperColors {
         face: grey(236.0 / 255.0),
         pressed: grey(213.0 / 255.0),
         ink: grey(36.0 / 255.0),
+        disabled_face: grey(245.0 / 255.0),
+        disabled_divider: grey(221.0 / 255.0),
+        disabled_ink: grey(182.0 / 255.0),
         ring: Hsla {
             h: 0.61512,
             s: 0.84348,
@@ -74,6 +87,9 @@ impl StepperColors {
         face: grey(47.0 / 255.0),
         pressed: grey(67.0 / 255.0),
         ink: grey(223.0 / 255.0),
+        disabled_face: grey(38.0 / 255.0),
+        disabled_divider: grey(59.0 / 255.0),
+        disabled_ink: grey(92.0 / 255.0),
         ..Self::LIGHT
     };
 }

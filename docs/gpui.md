@@ -4400,7 +4400,14 @@ and keyboard input: one adjustment, only `value_change` (sync false when subscri
 or controlled), no focus move and no repeat session. The Surface requests a frame
 when the action changes state. Delayed requests revalidate live identity,
 visibility, accessibility visibility and modal scope; disabled, detached, removed
-or blocked targets do nothing. Unsupported SetValue does nothing.
+or blocked targets do nothing. Unsupported SetValue does nothing. On macOS
+`AXValueSettable` still reads true and an AT value write returns success without
+changing the value: the adapter/AppKit settable-query discrepancy described for
+TextInputs in [section 4](#4-focus-host-div-and-synthetic-accesskit-hierarchy). A
+disabled Stepper advertises no Increment or Decrement but still advertises
+`AXScrollToVisible`: disabled nodes keep the ordinary ScrollIntoView of any node with a
+scrolling ancestor, which the macOS adapter offers as that action
+(accesskit_macos-0.26.3/src/node.rs:1184).
 
 Native edits refresh cached numeric entries without a tree revision or layout
 change, including mounted controls published from estimated list rows. A row's
@@ -4433,26 +4440,45 @@ The Traversal gains one small `Option<(NodeId, StepperDirection)>`: the held Ste
 the half `stepper_pressed_half` reports (endpoint stops included, paused-outside excluded).
 
 Recorded per visible Stepper, between its declared background and border, under its clip:
-the face (rounded 5 pt), then either the pressed half or the idle divider line, then both
-chevrons as one `PaintOp::Path`, then the focus ring. At most one pressed-half fill; the
-divider is hidden while a half is pressed, as AppKit hides it. Halves split at the
-device-rounded midpoint of the visible part, the same split pointer hits use
-(`stepper_geometry`), so a clipped Stepper shows the half that will act. The divider line
-is 1 pt (at least one device pixel) inset 3 pt, straddling the split at 2x and below it
-at 1x. Each chevron is 11 pt across and 6.75 pt tall with a 2.25 pt vertical arm
-thickness, centred on device pixels in its half. No border: the captures show none. No
-hover look: AppKit draws none on the arrows, so `stepper_hovered_half` stays unused.
-Disabled draws the face as usual and the divider and chevrons at alpha 0.35 (an estimate;
-no disabled capture was taken), with no pressed half and no ring. Focus-visible draws a
-2 pt ring outside the frame (corner radius 7 pt) in `keyboardFocusIndicatorColor`; a
+the face (rounded 5 pt), then a dimmed half if exactly one half is dimmed, then either the
+pressed half or the idle divider line, then the chevrons as `PaintOp::Path`s, then the
+focus ring. At most one pressed-half fill; the divider is hidden while a half is pressed,
+as AppKit hides it. Halves split at the device-rounded midpoint of the visible part, the
+same split pointer hits use (`stepper_geometry`), so a clipped Stepper shows the half that
+will act. The divider line is 1 pt (at least one device pixel) inset 3 pt, straddling the
+split at 2x and below it at 1x. No border: the captures show none. No hover look: AppKit
+draws none on the arrows, so `stepper_hovered_half` stays unused.
+
+Each chevron is a constant-width stroke fitted to the 2x ST-7 focus captures: centre-line
+arms 5 pt across and 5 pt down (45 degrees) from an apex 2.25 pt from its half's centre,
+1.6 pt wide, meeting in a mitre and ending in round caps. Each arm is two triangles plus a
+four-triangle cap fan, twelve non-overlapping triangles per chevron, so the path's size
+is fixed and a translucent ink stays even. The path is 11.6 pt across, centred on device
+pixels in its half.
+
+Disabled draws the measured disabled colours (ST-7 captures), not an alpha: a lighter
+face, divider and ink, with no pressed half and no ring. AppKit dims a single arrow the
+same way while it cannot act: at the bound of a non-wrapping Stepper (core's
+`StepperProps::repeatable` is false) the Down half at the minimum, or the Up half at the
+maximum, takes the disabled face and ink, and the divider takes the disabled colour on
+that half's side of the split. Paint reads the live value each frame, so a pointer,
+key, AT or held-repeat step and a JS value request all dim or restore the arrow in the
+frame they request. The face is then drawn as two non-overlapping halves, so inherited
+opacity never stacks one face colour on the other. Both chevrons share one path when
+they share an ink, the common case; only a dimmed arrow splits them into two. A wrapping
+Stepper never dims an arrow. Pressing an unavailable half still shows the pressed fill:
+no native capture shows that state. Focus-visible draws a ring from 3 pt outside the frame
+to 0.5 pt inside it (3.5 pt wide, outer corner radius 8 pt) in
+`keyboardFocusIndicatorColor`, as the captures tint the face's outermost device pixel; a
 nonempty `focus_style` replaces it, as Slider does, and pointer focus alone draws none. A
 zero-area or fully clipped Stepper records nothing. Common hover, pressed and focus
 overlays still restyle the whole leaf.
 
 Colours ride the selection-colour appearance lane: `SelectionColors::stepper` holds the
 face, pressed/divider and ink samples for the window's appearance (Light #ECECEC,
-#D5D5D5, #242424; Dark #2F2F2F, #434343, #DFDFDF, raw sRGB from the 2x captures) and
-the ring resolved inside the window's drawing appearance. Paint only reads them; an
+#D5D5D5, #242424; Dark #2F2F2F, #434343, #DFDFDF, raw sRGB from the 2x captures), the
+disabled face, divider and ink (Light #F5F5F5, #DDDDDD, #B6B6B6; Dark #262626, #3B3B3B,
+#5C5C5C) and the ring resolved inside the window's drawing appearance. Paint only reads them; an
 appearance change re-resolves and redraws with no other input. High-contrast variants
 were not measured.
 

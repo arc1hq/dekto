@@ -125,7 +125,10 @@ const styles = StyleSheet.create({
     backgroundColor: "#fffdf8",
   },
   fieldFocus: { borderColor: "#5c940d" },
-  stepperValue: { fontSize: 13, minWidth: 120 },
+  // A fixed, unshrinking label column: no readout change can move a stepper.
+  stepperValue: { fontSize: 13, width: 120, flexShrink: 0 },
+  // After its stepper, so its changing width moves nothing that sits before it.
+  stepperReadout: { fontSize: 13 },
   stepperField: {
     width: 36,
     fontSize: 13,
@@ -3686,9 +3689,7 @@ function StepperSection(): ReactNode {
         <Stepper defaultValue={5} disabled accessibilityLabel="Disabled" />
       </View>
       <View style={styles.row}>
-        <Text style={styles.stepperValue}>
-          {`Uncontrolled: ${reported ?? "no change yet"}`}
-        </Text>
+        <Text style={styles.stepperValue}>Uncontrolled:</Text>
         <Stepper
           defaultValue={10}
           step={5}
@@ -3696,6 +3697,9 @@ function StepperSection(): ReactNode {
           onValueChange={setReported}
           accessibilityLabel="Uncontrolled, steps of 5"
         />
+        <Text style={styles.stepperReadout}>
+          {reported === null ? "no change yet" : String(reported)}
+        </Text>
       </View>
       <View style={styles.row}>
         <NativeButton

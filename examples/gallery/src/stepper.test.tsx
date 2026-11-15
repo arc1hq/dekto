@@ -145,6 +145,26 @@ function raw(runtime: Runtime, text: string): number {
   return op.id;
 }
 
+/** Parents and ordered children after every batch so far. */
+function shape(runtime: Runtime) {
+  const parent = new Map<number, number>();
+  const children = new Map<number, number[]>();
+  for (const op of runtime.batches.flatMap((batch) => batch.ops)) {
+    if (op.op === "append" || op.op === "insert") {
+      const siblings = children.get(op.parent) ?? [];
+      const at = op.op === "insert" ? siblings.indexOf(op.before) : -1;
+      siblings.splice(at < 0 ? siblings.length : at, 0, op.child);
+      children.set(op.parent, siblings);
+      parent.set(op.child, op.parent);
+    } else if (op.op === "remove") {
+      const siblings = children.get(op.parent) ?? [];
+      siblings.splice(siblings.indexOf(op.child), 1);
+      parent.delete(op.child);
+    }
+  }
+  return { parent, children };
+}
+
 function labelledInput(runtime: Runtime, label: string): number {
   const op = creates(runtime).find(
     (create) => create.kind.text_input?.accessibility?.label === label,
@@ -202,7 +222,7 @@ test("card 39 mounts four steppers with their declarations and readouts", () => 
   for (const label of ["Copies", "Minutes", "Disabled"])
     expect(stepper(runtime, label).props).not.toHaveProperty("style");
   raw(runtime, "Copies: 1");
-  raw(runtime, "Uncontrolled: no change yet");
+  raw(runtime, "no change yet");
   expect(runtime.errors).toEqual([]);
 });
 
@@ -219,11 +239,7 @@ test("an accepted native step updates its readout in one batch with no request",
   const uncontrolled = stepper(runtime, "Uncontrolled, steps of 5").id;
   step(runtime, uncontrolled, 15, 1);
   expect(runtime.batches.at(-1)?.ops).toEqual([
-    {
-      op: "text",
-      id: raw(runtime, "Uncontrolled: no change yet"),
-      text: "Uncontrolled: 15",
-    },
+    { op: "text", id: raw(runtime, "no change yet"), text: "15" },
   ]);
   expect(runtime.errors).toEqual([]);
 });
@@ -292,5 +308,30 @@ test("the stall button blocks JS for 3 s and then commits its count", () => {
   expect(runtime.batches.at(-1)?.ops).toEqual([
     { op: "text", id: raw(runtime, "stalls 0"), text: "stalls 1" },
   ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("no card 39 readout that a step changes can move a stepper", () => {
+  const runtime = realm();
+  const kinds = new Map(creates(runtime).map((op) => [op.id, op.kind]));
+  const before = runtime.batches.length;
+  step(runtime, stepper(runtime, "Copies").id, 99, 1);
+  step(runtime, stepper(runtime, "Uncontrolled, steps of 5").id, 15, 1);
+  const changed = runtime.batches.slice(before).flatMap((batch) => batch.ops);
+  expect(changed.map((op) => op.op)).toEqual(["text", "text"]);
+  const { parent, children } = shape(runtime);
+  for (const op of changed) {
+    if (op.op !== "text") throw new Error(`unexpected ${op.op}`);
+    const text = parent.get(op.id) ?? -1;
+    const row = children.get(parent.get(text) ?? -1) ?? [];
+    const stepperAt = row.findIndex((id) => kinds.get(id)?.stepper);
+    expect(stepperAt).toBeGreaterThanOrEqual(0);
+    // A readout ahead of its stepper keeps a fixed, unshrinking width; any other
+    // follows the stepper, so its width moves nothing before it.
+    const style = kinds.get(text)?.text?.style;
+    if (row.indexOf(text) < stepperAt)
+      expect(style).toMatchObject({ width: { points: 120 }, shrink: 0 });
+    else expect(row.indexOf(text)).toBeGreaterThan(stepperAt);
+  }
   expect(runtime.errors).toEqual([]);
 });

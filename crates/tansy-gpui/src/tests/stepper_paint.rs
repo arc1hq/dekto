@@ -173,6 +173,30 @@ fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
+/// An opaque grey whose sRGB channels are each `channel`, as the captures report it.
+fn grey(channel: u8) -> Hsla {
+    Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: f32::from(channel) / 255.0,
+        a: 1.0,
+    }
+}
+
+/// How far an Up chevron's path reaches above its half's centre, and a Down chevron's
+/// below: the centre-line apex (2.25) plus the mitre of a 0.8-point half stroke on 45
+/// degree arms (0.8 * sqrt 2).
+const CHEVRON_REACH: f32 = 2.25 + 0.8 * std::f32::consts::SQRT_2;
+
+/// How far a chevron's round caps reach on the other side of its half's centre: the
+/// arm ends 2.75 from it plus the cap radius.
+const CAP_REACH: f32 = 2.75 + 0.8;
+
+/// Whether two logical lengths agree to well under a device pixel.
+fn near(left: Pixels, right: f32) -> bool {
+    (f32::from(left) - right).abs() < 1e-3
+}
+
 fn stepper(node: u64, props: StepperProps) -> Op {
     Op::Create {
         id: id(node),
@@ -302,14 +326,20 @@ fn halves_and_divider_round_to_device_pixels_at_both_scales() -> TestResult {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     assert_eq!(*ink, LIGHT.ink);
-    // Up and down chevrons are 11 across and centred in their halves, 6.75 tall each;
-    // centres snap to device pixels, 16.25 to 16.5 and 28.75 to 29.
-    assert_eq!(chevrons.size.width, px(11.0));
-    assert_eq!(chevrons.origin.x, px(14.5));
+    // Arms reach 5 across from the centre line plus a 0.8 round cap: 11.6 wide, centred.
+    // Half centres snap to device pixels, 16.25 to 16.5 and 28.75 to 29.
+    assert!(near(chevrons.size.width, 11.6), "{chevrons:?}");
+    assert!(near(chevrons.origin.x, 14.2), "{chevrons:?}");
     let up_centre = 16.5;
     let down_centre = 29.0;
-    assert_eq!(chevrons.origin.y, px(up_centre - 6.75 / 2.0));
-    assert_eq!(chevrons.bottom(), px(down_centre + 6.75 / 2.0));
+    assert!(
+        near(chevrons.origin.y, up_centre - CHEVRON_REACH),
+        "{chevrons:?}"
+    );
+    assert!(
+        near(chevrons.bottom(), down_centre + CHEVRON_REACH),
+        "{chevrons:?}"
+    );
 
     window.cx.update(|window, _| window.set_scale_factor(1.0));
     window.redraw();
@@ -321,9 +351,15 @@ fn halves_and_divider_round_to_device_pixels_at_both_scales() -> TestResult {
         return Err(format!("one chevron path: {paths:?}").into());
     };
     // Halves end at 23 now; centres snap to whole pixels: 16.5 rounds to 17, 29 stays.
-    assert_eq!(chevrons.origin.y, px(17.0 - 6.75 / 2.0));
-    assert_eq!(chevrons.bottom(), px(29.0 + 6.75 / 2.0));
-    assert_eq!(chevrons.origin.x, px(14.5));
+    assert!(
+        near(chevrons.origin.y, 17.0 - CHEVRON_REACH),
+        "{chevrons:?}"
+    );
+    assert!(
+        near(chevrons.bottom(), 29.0 + CHEVRON_REACH),
+        "{chevrons:?}"
+    );
+    assert!(near(chevrons.origin.x, 14.2), "{chevrons:?}");
     Ok(())
 }
 
@@ -396,31 +432,34 @@ fn the_pressed_half_follows_the_held_accessor() -> TestResult {
     )?;
     let upper = bounds(10.0, 10.0, 20.0, 13.0);
     let lower = bounds(10.0, 23.0, 20.0, 13.0);
-    let line = bounds(13.0, 22.5, 14.0, 1.0);
+    // At a non-wrapping bound the divider takes the dimmed colour in the unavailable half:
+    // at the maximum only its lower half point keeps the idle colour, at 0 its upper.
+    let line_at_max = bounds(13.0, 23.0, 14.0, 0.5);
+    let line_at_min = bounds(13.0, 22.5, 14.0, 0.5);
     window.press(20.0, 15.0);
     // 0 → 1 reaches the non-wrapping maximum: repeat stops, the half stays pressed.
     assert_eq!(window.value(STEPPER), Some(1.0));
     assert_eq!(window.fills(LIGHT.pressed), [upper]);
     // Leaving the half pauses the hold and shows the idle divider.
     window.drag(60.0, 15.0);
-    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    assert_eq!(window.fills(LIGHT.pressed), [line_at_max]);
     window.drag(20.0, 12.0);
     assert_eq!(window.fills(LIGHT.pressed), [upper]);
     // Moving into the other half never changes direction: nothing shows pressed.
     window.drag(20.0, 30.0);
-    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    assert_eq!(window.fills(LIGHT.pressed), [line_at_max]);
     window.release(20.0, 30.0);
-    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    assert_eq!(window.fills(LIGHT.pressed), [line_at_max]);
     window.press(20.0, 30.0);
     assert_eq!(window.value(STEPPER), Some(0.0));
     assert_eq!(window.fills(LIGHT.pressed), [lower]);
     window.release(20.0, 30.0);
-    assert_eq!(window.fills(LIGHT.pressed), [line]);
+    assert_eq!(window.fills(LIGHT.pressed), [line_at_min]);
     Ok(())
 }
 
 #[test]
-fn a_disabled_stepper_dims_its_ink_and_never_shows_pressed_or_ring() -> TestResult {
+fn a_disabled_stepper_draws_lighter_opaque_colours_and_never_shows_pressed_or_ring() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = mounted(
         &mut app,
@@ -429,15 +468,20 @@ fn a_disabled_stepper_dims_its_ink_and_never_shows_pressed_or_ring() -> TestResu
             ..StepperProps::default()
         },
     )?;
-    assert_eq!(window.fills(LIGHT.face), [bounds(10.0, 10.0, 20.0, 26.0)]);
+    // A lighter face, divider and ink, not the enabled colours at an alpha.
+    assert!(window.fills(LIGHT.face).is_empty());
     assert_eq!(
-        window.fills(LIGHT.pressed.opacity(0.35)),
+        window.fills(LIGHT.disabled_face),
+        [bounds(10.0, 10.0, 20.0, 26.0)]
+    );
+    assert_eq!(
+        window.fills(LIGHT.disabled_divider),
         [bounds(13.0, 22.5, 14.0, 1.0)]
     );
     let paths = window.paths();
     assert_eq!(
         paths.iter().map(|path| path.2).collect::<Vec<_>>(),
-        [LIGHT.ink.opacity(0.35)]
+        [LIGHT.disabled_ink]
     );
     window.press(20.0, 15.0);
     window.key("tab");
@@ -458,9 +502,11 @@ fn the_ring_shows_only_for_keyboard_visible_focus() -> TestResult {
     assert!(window.rings(LIGHT.ring).is_empty());
     window.key("tab");
     window.key("tab");
+    // 3 points outside the frame and half a point over the face's edge, with the face's
+    // corner radius grown by the outset.
     assert_eq!(
         window.rings(LIGHT.ring),
-        [(bounds(8.0, 8.0, 24.0, 30.0), 2.0, 7.0)]
+        [(bounds(7.0, 7.0, 26.0, 32.0), 3.5, 8.0)]
     );
     Ok(())
 }
@@ -629,5 +675,194 @@ fn a_plain_tree_records_no_stepper_work_and_no_extra_ops() -> TestResult {
     );
     assert_eq!(window.records(), 0);
     assert!(window.paths().is_empty());
+    Ok(())
+}
+
+#[test]
+fn enabled_and_disabled_chrome_use_the_measured_colours_in_each_appearance() -> TestResult {
+    let mut app = TestAppContext::single();
+    let dark = SelectionColors::FALLBACK.with_appearance(gpui::WindowAppearance::Dark);
+    // Raw 2x samples, face / divider / ink: ST-0 for enabled, ST-7 for disabled.
+    for (palette, enabled, disabled) in [
+        (SelectionColors::FALLBACK, [236, 213, 36], [245, 221, 182]),
+        (dark, [47, 67, 223], [38, 59, 92]),
+    ] {
+        app.update(|cx| cx.set_global(TestReader(Rc::new(move |_| palette))));
+        let mut window = Window::new(
+            &mut app,
+            vec![
+                padded(&Style::default())?,
+                stepper(OTHER, StepperProps::default()),
+                stepper(
+                    STEPPER,
+                    StepperProps {
+                        disabled: true,
+                        ..StepperProps::default()
+                    },
+                ),
+                append(PARENT, OTHER),
+                append(PARENT, STEPPER),
+                append(0, PARENT),
+            ],
+        )?;
+        let [face, divider, ink] = enabled.map(grey);
+        assert_eq!(window.fills(face), [bounds(10.0, 10.0, 20.0, 26.0)]);
+        assert_eq!(window.fills(divider), [bounds(13.0, 22.5, 14.0, 1.0)]);
+        let [disabled_face, disabled_divider, disabled_ink] = disabled.map(grey);
+        assert_eq!(
+            window.fills(disabled_face),
+            [bounds(10.0, 36.0, 20.0, 26.0)]
+        );
+        assert_eq!(
+            window.fills(disabled_divider),
+            [bounds(13.0, 48.5, 14.0, 1.0)]
+        );
+        let paths = window.paths();
+        assert_eq!(
+            paths.iter().map(|path| path.2).collect::<Vec<_>>(),
+            [ink, disabled_ink]
+        );
+    }
+    Ok(())
+}
+
+/// A non-wrapping 0…10 Stepper whose live value starts at `value`.
+fn bounded(value: f64, wraps: bool) -> StepperProps {
+    StepperProps {
+        max: 10.0,
+        wraps,
+        default_value: Some(value),
+        ..StepperProps::default()
+    }
+}
+
+/// Inks of the latest frame's chevron paths, in paint order.
+fn inks(window: &mut Window) -> Vec<Hsla> {
+    window.paths().into_iter().map(|path| path.2).collect()
+}
+
+#[test]
+fn a_non_wrapping_bound_dims_the_half_that_cannot_act() -> TestResult {
+    let mut app = TestAppContext::single();
+    let upper = bounds(10.0, 10.0, 20.0, 13.0);
+    let lower = bounds(10.0, 23.0, 20.0, 13.0);
+    let line_above = bounds(13.0, 22.5, 14.0, 0.5);
+    let line_below = bounds(13.0, 23.0, 14.0, 0.5);
+
+    // At the minimum Down cannot act: its half, its side of the divider and its chevron
+    // take the disabled colours, and the two chevrons become two paths.
+    let mut window = mounted(&mut app, bounded(0.0, false))?;
+    assert_eq!(window.fills(LIGHT.face), [upper]);
+    assert_eq!(window.fills(LIGHT.disabled_face), [lower]);
+    assert_eq!(window.fills(LIGHT.pressed), [line_above]);
+    assert_eq!(window.fills(LIGHT.disabled_divider), [line_below]);
+    let paths = window.paths();
+    let [(up, _, up_ink), (down, _, down_ink)] = paths.as_slice() else {
+        return Err(format!("two chevron paths: {paths:?}").into());
+    };
+    assert_eq!((*up_ink, *down_ink), (LIGHT.ink, LIGHT.disabled_ink));
+    // Each path is one chevron centred in its half (16.5 and 29.5): the apex mitre on the
+    // pointing side and the round caps on the other.
+    assert!(near(up.origin.y, 16.5 - CHEVRON_REACH), "{up:?}");
+    assert!(near(up.bottom(), 16.5 + CAP_REACH), "{up:?}");
+    assert!(near(down.origin.y, 29.5 - CAP_REACH), "{down:?}");
+    assert!(near(down.bottom(), 29.5 + CHEVRON_REACH), "{down:?}");
+    assert!(near(up.size.width, 11.6) && near(down.size.width, 11.6));
+
+    // At the maximum the reverse.
+    let mut window = mounted(&mut app, bounded(10.0, false))?;
+    assert_eq!(window.fills(LIGHT.disabled_face), [upper]);
+    assert_eq!(window.fills(LIGHT.face), [lower]);
+    assert_eq!(window.fills(LIGHT.disabled_divider), [line_above]);
+    assert_eq!(window.fills(LIGHT.pressed), [line_below]);
+    assert_eq!(inks(&mut window), [LIGHT.disabled_ink, LIGHT.ink]);
+
+    // Inside the range, and at either bound of a wrapping Stepper, nothing dims and both
+    // chevrons stay one path.
+    for (value, wraps) in [(5.0, false), (0.0, true), (10.0, true)] {
+        let mut window = mounted(&mut app, bounded(value, wraps))?;
+        assert_eq!(
+            window.fills(LIGHT.face),
+            [bounds(10.0, 10.0, 20.0, 26.0)],
+            "{value} {wraps}"
+        );
+        assert!(window.fills(LIGHT.disabled_face).is_empty());
+        assert!(window.fills(LIGHT.disabled_divider).is_empty());
+        assert_eq!(inks(&mut window), [LIGHT.ink], "{value} {wraps}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_held_repeat_dims_the_arrow_on_the_frame_it_reaches_the_bound() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(
+        &mut app,
+        StepperProps {
+            max: 2.0,
+            wraps: false,
+            ..StepperProps::default()
+        },
+    )?;
+    assert_eq!(inks(&mut window), [LIGHT.ink, LIGHT.disabled_ink]);
+    window.press(20.0, 15.0);
+    assert_eq!(window.value(STEPPER), Some(1.0));
+    assert_eq!(inks(&mut window), [LIGHT.ink]);
+    let frames = window.frames();
+    // The repeat timer is the only input: its step to the maximum draws the dimmed Up
+    // half in the frame it requests, under the held half's pressed fill.
+    window
+        .cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    window.cx.run_until_parked();
+    assert_eq!(window.value(STEPPER), Some(2.0));
+    assert_eq!(window.frames(), frames + 1);
+    assert_eq!(inks(&mut window), [LIGHT.disabled_ink, LIGHT.ink]);
+    assert_eq!(
+        window.fills(LIGHT.disabled_face),
+        [bounds(10.0, 10.0, 20.0, 13.0)]
+    );
+    assert_eq!(
+        window.fills(LIGHT.pressed),
+        [bounds(10.0, 10.0, 20.0, 13.0)]
+    );
+    window.release(20.0, 15.0);
+    assert_eq!(inks(&mut window), [LIGHT.disabled_ink, LIGHT.ink]);
+    Ok(())
+}
+
+#[test]
+fn a_js_value_request_across_a_bound_flips_the_dim_in_its_commit() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = mounted(
+        &mut app,
+        StepperProps {
+            max: 10.0,
+            wraps: false,
+            value: Some(5.0),
+            ..StepperProps::default()
+        },
+    )?;
+    assert_eq!(inks(&mut window), [LIGHT.ink]);
+    for (value, expected) in [
+        (10.0, vec![LIGHT.disabled_ink, LIGHT.ink]),
+        (0.0, vec![LIGHT.ink, LIGHT.disabled_ink]),
+        (5.0, vec![LIGHT.ink]),
+    ] {
+        let revision = window
+            .read(|surface| {
+                surface
+                    .tree
+                    .stepper_state(id(STEPPER))
+                    .map(tansy_core::StepperState::revision)
+            })
+            .ok_or("stepper state")?;
+        window.commit(vec![Op::SetStepperValue(Box::new(
+            tansy_core::StepperValueRequest::new(id(STEPPER), revision, value)?,
+        ))])?;
+        assert_eq!(window.value(STEPPER), Some(value));
+        assert_eq!(inks(&mut window), expected, "{value}");
+    }
     Ok(())
 }

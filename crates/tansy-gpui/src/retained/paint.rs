@@ -1859,10 +1859,11 @@ fn record_slider(
     }
 }
 
-/// Queues a Stepper's face, pressed half or divider, chevrons and focus ring between its
-/// background and its border, under the clip in effect at the node, in the colours the
-/// appearance lane cached. The ring shows while the Stepper shows its focus style,
-/// unless it is disabled or declares a focus style of its own.
+/// Queues a Stepper's face, dimmed half, pressed half or divider, chevrons and focus ring
+/// between its background and its border, under the clip in effect at the node, in the
+/// colours the appearance lane cached. The ring shows while the Stepper shows its focus
+/// style, unless it is disabled or declares a focus style of its own. Arrows dim from
+/// the live value each frame, so no input path needs to invalidate them.
 ///
 /// Out of line and not `#[cold]` (see `record_node`), taking scalars as `record_native`
 /// does.
@@ -1898,6 +1899,7 @@ fn record_stepper(
             .filter(|(held, _)| *held == id)
             .map(|(_, direction)| direction),
         disabled: stepper.disabled,
+        unavailable: super::stepper::Unavailable::of(stepper),
         ring: traversal.ring == Some(id)
             && !stepper.disabled
             && stepper.props.focus_style.is_empty(),
@@ -1911,14 +1913,16 @@ fn record_stepper(
     let Some(chrome) = super::stepper::Chrome::new(bounds, visible, look, traversal.scale) else {
         return;
     };
-    for quad in std::iter::once(chrome.face).chain(chrome.middle) {
+    for quad in std::iter::once(chrome.face).chain(chrome.fills.into_iter().flatten()) {
         scratch.quad(ClippedQuad { quad, clip });
     }
-    scratch.ops.push(PaintOp::Path {
-        path: chrome.chevrons,
-        color: chrome.ink,
-        clip: visible,
-    });
+    for (path, color) in std::iter::once(chrome.chevrons).chain(chrome.down) {
+        scratch.ops.push(PaintOp::Path {
+            path,
+            color,
+            clip: visible,
+        });
+    }
     if let Some(quad) = chrome.ring {
         scratch.quad(ClippedQuad { quad, clip });
     }
