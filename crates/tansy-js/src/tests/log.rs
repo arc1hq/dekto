@@ -824,3 +824,46 @@ fn selection_tail_budget_matches_documented_aggregate_arithmetic() {
             + tansy_core::MAX_NODES * size_of::<tansy_core::SplitPaneSnapshot>()
     );
 }
+
+#[test]
+fn resetting_split_declaration_retires_pending_native_snapshots() -> TestResult {
+    use tansy_core::{Batch, Kind, Op, Patch, Props, PropsPatch, Split, Tree, ViewDeclarations};
+    let split = NodeId::new(65_536)?;
+    let mut tree = Tree::default();
+    let batch = |ops| Batch {
+        version: tansy_core::PROTOCOL_VERSION,
+        ops,
+    };
+    tree.apply(batch(vec![Op::Create {
+        id: split,
+        kind: Kind::View(Props {
+            view: ViewDeclarations {
+                split: Some(Split::default()),
+                ..ViewDeclarations::default()
+            }
+            .into(),
+            ..Props::default()
+        }),
+    }]))?;
+    let mut log = EventLog::new(8);
+    log.post(split_snapshot(split.get(), 20.0, true)?)?;
+    log.post(press(2)?)?;
+    log.post(split_snapshot(split.get(), 30.0, false)?)?;
+    let changes = tree.apply(batch(vec![Op::Patch {
+        id: split,
+        props: PropsPatch {
+            view: tansy_core::ViewPatch {
+                split: Patch::Reset,
+                ..tansy_core::ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }]))?;
+    assert_eq!(changes.retired_channels, [split]);
+    assert_eq!(log.retire(&changes.retired_channels).len(), 2);
+    assert_eq!(log.pop(), Some(press(2)?));
+    assert_eq!(log.pop(), None);
+    log.audit()?;
+    Ok(())
+}

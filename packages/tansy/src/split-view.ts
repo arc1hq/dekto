@@ -1,11 +1,10 @@
 import {
-  Children,
   createContext,
   createElement,
-  isValidElement,
   type ReactNode,
   type Ref,
   useContext,
+  useEffect,
   useImperativeHandle,
   useInsertionEffect,
   useMemo,
@@ -86,8 +85,8 @@ export interface SplitViewPaneProps {
   collapsed?: boolean;
   /**
    * Called when native reports a collapsed state different from the last one
-   * reported or commanded. Render the Pane as a direct child element of SplitView,
-   * which subscribes to native snapshots only when a handler is present.
+   * reported or commanded. Registers native snapshot interest through context;
+   * subscription changes take effect in the next React commit.
    */
   onCollapsedChange?: (collapsed: boolean) => void;
   /**
@@ -105,12 +104,13 @@ interface Registry {
   /** Ref commands not yet committed, merged per pane. */
   readonly pending: Map<SplitPaneHandle, SplitPaneCommand>;
   dispatch: (() => void) | null;
+  readonly interests: Set<SplitPaneHandle>;
+  readonly interestChanged: (interested: boolean) => void;
 }
 
 interface SplitContext {
   registry: Registry;
   direction: "row" | "column";
-  subscribed: boolean;
 }
 
 const SplitViewContext = createContext<SplitContext | null>(null);
@@ -149,24 +149,6 @@ function paneId(id: unknown): string {
   return id;
 }
 
-/** Whether a direct child element asks for collapse reports. */
-function wantsCollapseReports(children: ReactNode): boolean {
-  let wanted = false;
-  Children.forEach(children, (child) => {
-    if (
-      isValidElement<SplitViewPaneProps>(child) &&
-      child.type === SplitViewPane &&
-      child.props.onCollapsedChange !== undefined
-    )
-      wanted = true;
-  });
-  return wanted;
-}
-
-function createRegistry(): Registry {
-  return { panes: new Map(), pending: new Map(), dispatch: null };
-}
-
 function SplitView(props: SplitViewProps): ReactNode {
   const direction = props.direction ?? "row";
   if (direction !== "row" && direction !== "column")
@@ -189,8 +171,15 @@ function SplitView(props: SplitViewProps): ReactNode {
         ? DARK_DIVIDER
         : LIGHT_DIVIDER
       : parseColor(props.dividerColor, "SplitView", "dividerColor");
-  const subscribed =
-    props.onPanesChange !== undefined || wantsCollapseReports(props.children);
+  const [paneInterest, interestChanged] = useState(false);
+  const [registry] = useState<Registry>(() => ({
+    panes: new Map(),
+    pending: new Map(),
+    dispatch: null,
+    interests: new Set(),
+    interestChanged,
+  }));
+  const subscribed = props.onPanesChange !== undefined || paneInterest;
   // Canonical: fields equal to the wire defaults are omitted.
   const split: Split = {};
   if (direction === "column") split.direction = "column";
@@ -199,7 +188,6 @@ function SplitView(props: SplitViewProps): ReactNode {
   if (color.some((channel, index) => channel !== LIGHT_DIVIDER[index]))
     split.divider_color = color;
   if (subscribed) split.split_change = true;
-  const [registry] = useState(createRegistry);
   useImperativeHandle(props.ref, () => {
     const queue = (id: string, command: SplitPaneCommand) => {
       const handle = registry.panes.get(id);
@@ -234,8 +222,8 @@ function SplitView(props: SplitViewProps): ReactNode {
     };
   }, [registry]);
   const context = useMemo(
-    () => ({ registry, direction, subscribed }),
-    [registry, direction, subscribed],
+    () => ({ registry, direction }),
+    [registry, direction],
   );
   const host: HostProps = {
     style: [styles.clip, props.style],
@@ -331,7 +319,18 @@ function SplitViewPane(props: SplitViewPaneProps): ReactNode {
     collapsed: initial.collapsed,
     binding: null,
   }));
-  const { registry, direction, subscribed } = context;
+  const { registry, direction } = context;
+  const interested = props.onCollapsedChange !== undefined;
+  // Passive effects schedule a new commit; insertion effects must never set state.
+  useEffect(() => {
+    if (!interested) return;
+    registry.interests.add(handle);
+    registry.interestChanged(true);
+    return () => {
+      registry.interests.delete(handle);
+      registry.interestChanged(registry.interests.size > 0);
+    };
+  }, [registry, handle, interested]);
   useInsertionEffect(() => {
     handle.id = id;
     const existing = registry.panes.get(id);
@@ -361,12 +360,10 @@ function SplitViewPane(props: SplitViewPaneProps): ReactNode {
   const warned = useRef(false);
   if (process.env.NODE_ENV !== "production" && !warned.current) {
     const ignored = ignoredSizing(props.style, direction);
-    if (ignored.length > 0 || (props.onCollapsedChange && !subscribed)) {
+    if (ignored.length > 0) {
       warned.current = true;
       console.warn(
-        ignored.length > 0
-          ? `SplitView.Pane "${id}": native sizing ignores style ${ignored.join(", ")}; use defaultSize, minSize and maxSize`
-          : `SplitView.Pane "${id}": onCollapsedChange needs the Pane to be a direct child element of SplitView, or an onPanesChange handler`,
+        `SplitView.Pane "${id}": native sizing ignores style ${ignored.join(", ")}; use defaultSize, minSize and maxSize`,
       );
     }
   }

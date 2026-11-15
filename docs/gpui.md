@@ -3655,9 +3655,11 @@ whole `split_pane`, carrying the mount-time initial state that native retains. T
 default divider colour follows `useColorScheme()`: 15% black, the wire default, or
 15% white when dark, so a scheme change patches `split`.
 
-The split subscribes to `split_change` only when `onPanesChange` is set or a direct
-child Pane element has `onCollapsedChange`; a Pane wrapped in another component with
-only `onCollapsedChange` gets a development warning. The renderer routes each
+The split subscribes to `split_change` when `onPanesChange` is set or any Pane under
+it has `onCollapsedChange`. Panes register that interest through a context the split
+provides, so a Pane rendered by a wrapper component, a fragment or a condition
+subscribes too; a change in the interest set patches `split` in the next commit
+(SV-7a). Routing ignores a snapshot for a node that is no longer a split View. The renderer routes each
 snapshot to the split View, including while it is hidden. For every listed node that
 is a pane of this split it records the pane's state under its `id` and updates the
 pane's observed collapsed state, then calls `onCollapsedChange` for each pane whose

@@ -27,6 +27,9 @@ import {
   type SectionListHandle,
   SegmentedControl,
   Slider,
+  SplitView,
+  type SplitViewHandle,
+  type SplitPaneState,
   StyleSheet,
   Switch,
   Tabs,
@@ -3160,6 +3163,75 @@ const searchNames = [
   "Vint",
 ];
 
+function SplitViewSection(): ReactNode {
+  const split = useRef<SplitViewHandle>(null);
+  const [panes, setPanes] = useState<Record<string, SplitPaneState>>({});
+  const [inner, setInner] = useState<Record<string, SplitPaneState>>({});
+  const [collapsed, setCollapsed] = useState(false);
+  const status = (states: Record<string, SplitPaneState>) =>
+    Object.entries(states)
+      .map(
+        ([id, state]) =>
+          `${id}: ${Math.round(state.size)} pt${state.collapsed ? " (collapsed)" : ""}`,
+      )
+      .join(" · ") || "Drag a divider to report pane sizes";
+  return (
+    <Card number={36} title="SplitView" accent={accents.controls}>
+      <NativeButton
+        title="Toggle sidebar"
+        onPress={() => split.current?.togglePane("sidebar")}
+      />
+      <Text>{`Sidebar collapsed: ${collapsed}`}</Text>
+      <Text style={styles.caption}>{status(panes)}</Text>
+      <SplitView
+        ref={split}
+        style={{ height: 240 }}
+        onPanesChange={(next) => {
+          setPanes(next);
+          if (next.sidebar) setCollapsed(next.sidebar.collapsed);
+        }}
+      >
+        <SplitView.Pane
+          id="sidebar"
+          defaultSize={90}
+          minSize={60}
+          maxSize={140}
+          holdingPriority={260}
+          collapsible
+          onCollapsedChange={setCollapsed}
+        >
+          <Text>Sidebar</Text>
+          <Text style={styles.caption}>Drag to collapse</Text>
+        </SplitView.Pane>
+        <SplitView.Pane id="content" minSize={90}>
+          <SplitView
+            direction="column"
+            style={{ flexGrow: 1 }}
+            onPanesChange={setInner}
+          >
+            <SplitView.Pane id="editor" minSize={40} defaultSize={140}>
+              <Text>Content editor</Text>
+            </SplitView.Pane>
+            <SplitView.Pane id="console" minSize={40}>
+              <Text>Console</Text>
+            </SplitView.Pane>
+          </SplitView>
+        </SplitView.Pane>
+        <SplitView.Pane
+          id="inspector"
+          defaultSize={75}
+          minSize={50}
+          maxSize={120}
+          holdingPriority={270}
+        >
+          <Text>Inspector</Text>
+        </SplitView.Pane>
+      </SplitView>
+      <Text style={styles.caption}>{status(inner)}</Text>
+    </Card>
+  );
+}
+
 function SearchSection(): ReactNode {
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
@@ -3334,6 +3406,7 @@ function Gallery(): ReactNode {
           <TooltipsSection />
           <SelectionSection />
           <SearchSection />
+          <SplitViewSection />
         </View>
       </View>
     </ScrollView>

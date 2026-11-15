@@ -2346,9 +2346,21 @@ the split state stage, not by v35's first stage.
 - Delivery is latest, keyed by (node, `split`), the new channel; priority is
   `continuous`. The transport charges 24 bytes per pane (one in-memory pane record)
   plus its per-entry overhead.
+- Destroying a split View or resetting its `split` declaration retires its pending
+  latest channel in the same batch, including a reset followed by a set.
 - Native posts only for a subscribed split, when a pane's size changes by more than
   0.01 pt or its collapsed state changes, or the list of panes changes, after the
   split's first resolution; the first resolution posts nothing.
+
+### 4.6 Divider accessibility
+
+Each visible divider is a synthetic `Splitter`, interleaved with the pane nodes.
+Its numeric value is its position in points from the content-box start; numeric
+minimum and maximum are the non-collapsed drag clamps. Orientation is vertical
+for a row split and horizontal for a column split. `Increment` and `Decrement`
+move by 10 points, and `SetValue` requests an absolute position. All three clamp
+to the allowed range and never collapse a pane. Dividers are not Tab stops;
+collapsed edge grips are not accessibility nodes.
 
 ## Version 36: outline wire
 

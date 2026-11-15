@@ -381,6 +381,7 @@ enum Undo {
         slot: Slot,
         props: Box<Props>,
         children: Option<usize>,
+        retired_split: Option<NodeId>,
     },
     Attached {
         parent: Slot,
@@ -1499,6 +1500,15 @@ impl Tree {
         let mut last_reset = NodeMap::default();
         let mut retired: NodeSet = changes.retired_channels.iter().copied().collect();
         for (position, undo) in journal.iter().enumerate() {
+            if let Undo::Props {
+                retired_split: Some(id),
+                ..
+            } = undo
+                && !is_created(*id)
+                && retired.insert(*id)
+            {
+                changes.retired_channels.push(*id);
+            }
             if let Undo::Rows {
                 id,
                 reset: true,
@@ -1969,6 +1979,8 @@ impl Tree {
                 return Err(Reason::Kind { id });
             }
         };
+        // Preserve reset history even when a later set restores the declaration.
+        let retired_split = (current.split.is_some() && props.split == Patch::Reset).then_some(id);
         let old = current.clone();
         patch(&mut current.style, props.style);
         patch(&mut current.hover_style, props.hover_style);
@@ -2008,6 +2020,7 @@ impl Tree {
             slot,
             props: Box::new(old),
             children,
+            retired_split,
         });
         if conflict {
             return Err(Reason::Conflict { id });
@@ -3447,14 +3460,14 @@ impl Tree {
                     slot,
                     props,
                     children,
+                    ..
                 } => self.restore_props(slot, *props, children),
                 Undo::Attached { child, .. } => {
                     // link creates the parent before recording this inverse.
                     let parent = self.node(child).parent;
-                    match parent {
-                        Some(parent) => self.detach(parent, child),
-                        None => unreachable!("attached journal target lost parent"),
-                    }
+                    let parent = parent
+                        .unwrap_or_else(|| unreachable!("attached journal target lost parent"));
+                    self.detach(parent, child);
                 }
                 Undo::Removed {
                     parent,

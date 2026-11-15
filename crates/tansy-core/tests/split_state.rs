@@ -386,3 +386,60 @@ fn resetting_split_before_destroy_still_retires_its_pending_channel() {
     .unwrap();
     assert_eq!(changes.retired_channels, [id(65536)]);
 }
+
+#[test]
+fn split_reset_retires_once_even_when_redeclared_in_the_same_batch() {
+    for redeclare in [false, true] {
+        let mut tree = tree();
+        let mut ops = vec![json!({"op":"patch","id":65536,"props":{"split":"reset"}})];
+        if redeclare {
+            ops.push(json!({"op":"patch","id":65536,"props":{"split":{"set":{}}}}));
+        }
+        let changes = apply(&mut tree, Value::Array(ops)).unwrap();
+        assert_eq!(changes.retired_channels, [id(65536)]);
+        let changes = apply(
+            &mut tree,
+            json!([
+                {"op":"patch","id":65536,"props":{"split":"reset"}}
+            ]),
+        )
+        .unwrap();
+        if redeclare {
+            assert_eq!(changes.retired_channels, [id(65536)]);
+        } else {
+            assert!(changes.retired_channels.is_empty());
+        }
+    }
+}
+
+#[test]
+fn rolled_back_split_reset_does_not_retire_the_channel() {
+    let mut tree = tree();
+    assert!(
+        apply(
+            &mut tree,
+            json!([
+                {"op":"patch","id":65536,"props":{"split":"reset"}},
+                {"op":"destroy","id":99999}
+            ])
+        )
+        .is_err()
+    );
+    assert!(
+        apply(&mut tree, json!([]))
+            .unwrap()
+            .retired_channels
+            .is_empty()
+    );
+    assert_eq!(
+        apply(
+            &mut tree,
+            json!([
+                {"op":"patch","id":65536,"props":{"split":"reset"}}
+            ])
+        )
+        .unwrap()
+        .retired_channels,
+        [id(65536)]
+    );
+}

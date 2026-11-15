@@ -23,13 +23,17 @@ import {createRoot, SplitView, Text, View} from './src/index.ts';
 const root = createRoot(0);
 const h = React.createElement;
 const ref = createRef();
-function Wrapped(props) { return h(SplitView.Pane, props); }
+function Wrapped(props) { return h(React.Fragment, null, h(SplitView.Pane, props)); }
 globalThis.api = {
   render({panes, wrap, hidden, absent, ...props}) {
-    root.render(h(View, {hidden: Boolean(hidden)}, absent ? null : h(SplitView, {...props, ref},
+    root.render(h(React.Profiler, {id: "split", onRender: () => globalThis.markCommit()}, h(View, {hidden: Boolean(hidden)}, absent ? null : h(SplitView, {...props, ref},
       panes.map(({key, nested, ...pane}) => h(wrap ? Wrapped : SplitView.Pane, {key: key ?? pane.id, ...pane},
         nested ? h(SplitView, null, h(SplitView.Pane, {id: nested}, h(Text, null, nested)))
-          : h(Text, null, pane.id))))));
+          : h(Text, null, pane.id)))))));
+  },
+  raw(split, callback) {
+    root.render(h('View', {split: split ? {} : undefined, onSplitChange: callback},
+      h('View', {splitPane: {}, splitPaneHandle: {id: 'raw', collapsed: false, binding: null}, onSplitPaneCollapsedChange: callback})));
   },
   handle() { return ref.current; },
 };`;
@@ -61,11 +65,14 @@ interface Spec extends Record<string, unknown> {
 
 interface Api {
   render(spec: Spec): void;
+  raw(split: boolean, callback: () => void): void;
   handle(): SplitViewHandle | null;
 }
 
 function realm(scheme: "light" | "dark" | null = null) {
   const batches: Batch[] = [];
+  const batchCommits: number[] = [];
+  let commits = 0;
   const errors: unknown[][] = [];
   const warnings: unknown[][] = [];
   const tasks = new Map<number, () => void>();
@@ -87,6 +94,7 @@ function realm(scheme: "light" | "dark" | null = null) {
     commit(batch) {
       batchSchema.parse(batch);
       batches.push(JSON.parse(JSON.stringify(batch)));
+      batchCommits.push(commits);
     },
     listen(handlers) {
       receivers = handlers;
@@ -111,6 +119,9 @@ function realm(scheme: "light" | "dark" | null = null) {
       "Object.fromEntries(Object.getOwnPropertyNames(globalThis).map(key => [key, globalThis[key]]))",
     ),
     __tansy: environmentHost,
+    markCommit() {
+      commits++;
+    },
     console: {
       log() {},
       info() {},
@@ -151,6 +162,11 @@ function realm(scheme: "light" | "dark" | null = null) {
   }
   return {
     batches,
+    batchCommits,
+    raw(split: boolean, callback: () => void) {
+      api.raw(split, callback);
+      drain();
+    },
     errors,
     warnings,
     render(spec: Spec) {
@@ -405,7 +421,7 @@ test("the split subscribes only when a handler is present", () => {
     },
   ]);
   runtime.render(twoPanes({ onCollapsedChange: () => {} }));
-  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches).toHaveLength(4);
   runtime.render(twoPanes());
   expect(lastOps(runtime)).toEqual([
     {
@@ -547,7 +563,15 @@ test("a Pane's onCollapsedChange alone subscribes the split", () => {
       { id: "a", onCollapsedChange: (next: boolean) => calls.push(next) },
     ],
   });
-  expect(splitNode(runtime).props.split).toEqual({ split_change: true });
+  expect(splitNode(runtime).props.split).toEqual({});
+  expect(runtime.batches).toHaveLength(2);
+  expect(lastOps(runtime)).toEqual([
+    {
+      op: "patch",
+      id: splitNode(runtime).id,
+      props: { split: { set: { split_change: true } } },
+    },
+  ]);
   runtime.post(
     snapshot(runtime, [{ node: paneId(runtime, 0), size: 0, collapsed: true }]),
   );
@@ -574,7 +598,7 @@ test("collapsed sends one command on change and none when native already agrees"
     collapsible: true,
   });
   render(false);
-  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.batches).toHaveLength(2);
   render(true);
   expect(lastOps(runtime)).toEqual([
     { op: "set_split_pane", id: paneId(runtime, 0), collapsed: true },
@@ -596,12 +620,12 @@ test("collapsed sends one command on change and none when native already agrees"
   );
   expect(calls).toEqual([false]);
   render(true);
-  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches).toHaveLength(3);
   // The app follows native: the prop changes to what native reported, so no op.
   render(false);
-  expect(runtime.batches).toHaveLength(2);
-  render(true);
   expect(runtime.batches).toHaveLength(3);
+  render(true);
+  expect(runtime.batches).toHaveLength(4);
   expect(runtime.errors).toEqual([]);
 });
 
@@ -777,22 +801,98 @@ test("development warnings name duplicate ids and ignored sizing styles", () => 
   ]);
 });
 
-test("onCollapsedChange on a wrapped Pane warns that it is not subscribed", () => {
-  const wrapped = realm();
-  wrapped.render({ wrap: true, panes: [{ id: "a", onCollapsedChange() {} }] });
-  expect(splitNode(wrapped).props.split).toEqual({});
-  expect(wrapped.warnings).toEqual([
-    [
-      'SplitView.Pane "a": onCollapsedChange needs the Pane to be a direct child element of SplitView, or an onPanesChange handler',
-    ],
+test("interest added and removed patches exactly once in the next commit", () => {
+  const runtime = realm();
+  runtime.render({ wrap: true, panes: [{ id: "a" }] });
+  runtime.render({ wrap: true, panes: [{ id: "a", onCollapsedChange() {} }] });
+  expect(runtime.batchCommits).toEqual([0, 2]);
+  expect(lastOps(runtime)).toEqual([
+    {
+      op: "patch",
+      id: splitNode(runtime).id,
+      props: { split: { set: { split_change: true } } },
+    },
   ]);
-  const subscribed = realm();
-  subscribed.render({
+  runtime.render({ wrap: true, panes: [{ id: "a", onCollapsedChange() {} }] });
+  expect(runtime.batches).toHaveLength(2);
+  runtime.render({ wrap: true, panes: [{ id: "a" }] });
+  expect(runtime.batchCommits).toEqual([0, 2, 5]);
+  expect(lastOps(runtime)).toEqual([
+    { op: "patch", id: splitNode(runtime).id, props: { split: { set: {} } } },
+  ]);
+});
+
+test("conditional pane removal retains other interest and unsubscribes after the last observer", () => {
+  const runtime = realm();
+  const observer = () => {};
+  runtime.render({
     wrap: true,
-    onPanesChange() {},
-    panes: [{ id: "a", onCollapsedChange() {} }],
+    panes: [
+      { id: "a", onCollapsedChange: observer },
+      { id: "b", onCollapsedChange: observer },
+    ],
   });
-  expect(subscribed.warnings).toEqual([]);
+  expect(runtime.batchCommits).toEqual([0, 1]);
+  runtime.render({
+    wrap: true,
+    panes: [{ id: "b", onCollapsedChange: observer }],
+  });
+  expect(lastOps(runtime).some((op) => op.op === "patch")).toBe(false);
+  runtime.render({ wrap: true, panes: [] });
+  expect(runtime.batchCommits).toEqual([0, 1, 2, 3, 4]);
+  expect(lastOps(runtime)).toEqual([
+    { op: "patch", id: splitNode(runtime).id, props: { split: { set: {} } } },
+  ]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("stale split snapshots are ignored after the declaration is reset", () => {
+  const runtime = realm();
+  let calls = 0;
+  const callback = () => {
+    calls++;
+  };
+  runtime.raw(true, callback);
+  const event = snapshot(runtime, [
+    { node: paneId(runtime, 0), size: 120, collapsed: true },
+  ]);
+  runtime.raw(false, callback);
+  runtime.post(event);
+  expect(calls).toBe(0);
+});
+
+test("wrapped and fragment panes register interest, receive snapshots and unsubscribe", () => {
+  const runtime = realm();
+  const calls: boolean[] = [];
+  runtime.render({
+    wrap: true,
+    panes: [
+      { id: "a", onCollapsedChange: (next: boolean) => calls.push(next) },
+    ],
+  });
+  expect(splitNode(runtime).props.split).toEqual({});
+  expect(runtime.batches).toHaveLength(2);
+  expect(lastOps(runtime)).toEqual([
+    {
+      op: "patch",
+      id: splitNode(runtime).id,
+      props: { split: { set: { split_change: true } } },
+    },
+  ]);
+  runtime.post(
+    snapshot(runtime, [
+      { node: paneId(runtime, 0), size: 120, collapsed: true },
+    ]),
+  );
+  expect(calls).toEqual([true]);
+  runtime.render({ wrap: true, panes: [{ id: "a" }] });
+  expect(runtime.batches).toHaveLength(3);
+  expect(lastOps(runtime)).toEqual([
+    { op: "patch", id: splitNode(runtime).id, props: { split: { set: {} } } },
+  ]);
+  runtime.render({ wrap: true, panes: [] });
+  expect(runtime.warnings).toEqual([]);
+  expect(runtime.errors).toEqual([]);
 });
 
 test("invalid props throw before anything reaches the wire", () => {
