@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "create",
@@ -1202,7 +1202,7 @@
       ]
     },
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "text",
@@ -1269,7 +1269,7 @@
       ]
     },
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "remove",
@@ -1416,7 +1416,7 @@
       ]
     },
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "set_split_pane",

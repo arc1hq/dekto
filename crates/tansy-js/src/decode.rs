@@ -243,6 +243,8 @@ pub(crate) struct Keys {
     value: Persistent<Atom<'static>>,
     change_text: Persistent<Atom<'static>>,
     multiline: Persistent<Atom<'static>>,
+    combobox: Persistent<Atom<'static>>,
+    button: Persistent<Atom<'static>>,
     enter: Persistent<Atom<'static>>,
     min_lines: Persistent<Atom<'static>>,
     max_lines: Persistent<Atom<'static>>,
@@ -470,6 +472,8 @@ impl Keys {
             value: key("value")?,
             change_text: key("change_text")?,
             multiline: key("multiline")?,
+            combobox: key("combobox")?,
+            button: key("button")?,
             enter: key("enter")?,
             min_lines: key("min_lines")?,
             max_lines: key("max_lines")?,
@@ -2411,6 +2415,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             &self.keys.submit,
             &self.keys.accessibility,
             &self.keys.multiline,
+            &self.keys.combobox,
         ];
         let (object, present) = self.scan(value, &input_keys)?;
         let mut props = self.common_props(&object, present, Scrollable::No, true)?;
@@ -2475,7 +2480,29 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                     .field("multiline")?,
             );
         }
+        if present & (1 << 16) != 0 {
+            result.combobox = Some(
+                self.combobox(self.get(&object, &self.keys.combobox)?)
+                    .field("combobox")?,
+            );
+        }
         Ok(result)
+    }
+
+    fn combobox(&mut self, value: Value<'_>) -> Result<Box<tansy_core::Combobox>, DecodeError> {
+        let (object, present) = self.scan(value, &[&self.keys.list, &self.keys.button])?;
+        Ok(Box::new(tansy_core::Combobox {
+            list: if present & 1 != 0 {
+                Some(id(self.get(&object, &self.keys.list)?).field("list")?)
+            } else {
+                None
+            },
+            button: if present & 2 != 0 {
+                Some(id(self.get(&object, &self.keys.button)?).field("button")?)
+            } else {
+                None
+            },
+        }))
     }
 
     fn multiline(&mut self, value: Value<'_>) -> Result<tansy_core::Multiline, DecodeError> {
@@ -2860,6 +2887,7 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
                 &self.keys.number_of_lines,
                 &self.keys.ellipsize_mode,
                 &self.keys.window_drag,
+                &self.keys.combobox,
             ],
         )
     }
@@ -3350,8 +3378,8 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
         object: &Object<'_>,
         present: Presence,
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
-        // Bits 9 to 15 and bit 33 are the input keys in the scan list of `props_patch`.
-        const INPUT_KEYS: Presence = (0x7f << 9) | (1 << 33);
+        // Bits 9 to 15, 33 and 50 are input keys in the `props_patch` scan list.
+        const INPUT_KEYS: Presence = (0x7f << 9) | (1 << 33) | (1 << 50);
         if present & INPUT_KEYS == 0 {
             return Ok(None);
         }
@@ -3420,6 +3448,11 @@ impl<const STRICT: bool> Decoder<'_, STRICT> {
             result.multiline = self
                 .patch(self.get(object, &self.keys.multiline)?, Decoder::multiline)
                 .field("multiline")?;
+        }
+        if present & (1 << 50) != 0 {
+            result.combobox = self
+                .patch(self.get(object, &self.keys.combobox)?, Decoder::combobox)
+                .field("combobox")?;
         }
         // Explicit "keep" fields mean no change; normalise as the serde wire does.
         Ok((!result.is_keep()).then(|| Box::new(result)))
@@ -3873,6 +3906,7 @@ fn popover_navigation(value: Value<'_>) -> Result<PopoverNavigation, DecodeError
     match text(value, 32)?.as_str() {
         "menu" => Ok(PopoverNavigation::Menu),
         "tab" => Ok(PopoverNavigation::Tab),
+        "none" => Ok(PopoverNavigation::None),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

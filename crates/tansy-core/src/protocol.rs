@@ -685,6 +685,37 @@ impl std::ops::DerefMut for PropsPatch {
     }
 }
 
+/// Editable combobox links. IDs need only be in range; dangling and self links are legal.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Combobox {
+    /// Optional popup list node, resolved by native behavior in a later stage.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub list: Option<NodeId>,
+    /// Optional disclosure button node, resolved by native behavior in a later stage.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub button: Option<NodeId>,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Combobox {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default, deserialize_with = "present")]
+            list: Option<NodeId>,
+            #[serde(default, deserialize_with = "present")]
+            button: Option<NodeId>,
+        }
+        let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
+        Ok(Self {
+            list: wire.list,
+            button: wire.button,
+        })
+    }
+}
+
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
 /// line so that the much more common ops of other kinds stay compact.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -707,6 +738,8 @@ pub struct TextInputPatch {
     pub submit: Patch<bool>,
     /// Replace configuration without changing the creation-fixed multiline mode.
     pub multiline: Patch<crate::Multiline>,
+    /// Replace or remove the single-line combobox links.
+    pub combobox: Patch<Box<Combobox>>,
 }
 
 impl TextInputPatch {
@@ -802,6 +835,8 @@ pub struct TextInputProps {
     pub submit: bool,
     /// Presence selects creation-fixed multiline mode.
     pub multiline: Option<crate::Multiline>,
+    /// Single-line combobox declaration; links are range-checked, not resolved.
+    pub combobox: Option<Box<Combobox>>,
 }
 
 impl Default for TextInputProps {
@@ -819,6 +854,7 @@ impl Default for TextInputProps {
             change_text: false,
             submit: false,
             multiline: None,
+            combobox: None,
         }
     }
 }
@@ -2484,6 +2520,8 @@ pub enum PopoverAlign {
 pub enum PopoverNavigation {
     /// Native roving menu navigation.
     Menu,
+    /// Passive navigation declaration; native behavior arrives in a later stage.
+    None,
     /// Native Tab-based focus navigation.
     #[default]
     Tab,
@@ -2807,7 +2845,9 @@ fn decode_overscan<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(feature = "serde")]
 mod props_patch {
-    use super::{FocusGroup, Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch};
+    use super::{
+        Combobox, FocusGroup, Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch,
+    };
     use crate::Overlay;
 
     /// The flat wire record. Field order matches the order before the input fields
@@ -2867,6 +2907,8 @@ mod props_patch {
         submit: Patch<bool>,
         #[serde(default)]
         multiline: Patch<crate::Multiline>,
+        #[serde(default)]
+        combobox: Patch<Box<Combobox>>,
         #[serde(default)]
         style: Patch<crate::StyleStorage>,
         #[serde(default)]
@@ -2972,6 +3014,7 @@ mod props_patch {
                 change_text: wire.change_text,
                 submit: wire.submit,
                 multiline: wire.multiline,
+                combobox: wire.combobox,
             };
             Self {
                 slider: (!slider.is_keep()).then(|| Box::new(slider)),
@@ -3073,6 +3116,7 @@ mod props_patch {
                 change_text: input.change_text,
                 submit: input.submit,
                 multiline: input.multiline,
+                combobox: input.combobox,
                 style: patch.style,
                 hover_style: patch.hover_style,
                 focus_style: patch.focus_style,
@@ -3117,7 +3161,7 @@ mod props_patch {
 
 #[cfg(feature = "serde")]
 mod input_props {
-    use super::{Props, TextInputProps};
+    use super::{Combobox, Props, TextInputProps};
     use crate::Overlay;
 
     #[derive(serde::Serialize, serde::Deserialize)]
@@ -3170,6 +3214,12 @@ mod input_props {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        combobox: Option<Box<Combobox>>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
             deserialize_with = "crate::accessibility::decode_declaration"
         )]
         accessibility: Option<Box<crate::Accessibility>>,
@@ -3207,6 +3257,7 @@ mod input_props {
                 change_text: wire.change_text,
                 submit: wire.submit,
                 multiline: wire.multiline,
+                combobox: wire.combobox,
             }
         }
     }
@@ -3229,6 +3280,7 @@ mod input_props {
                 change_text: input.change_text,
                 submit: input.submit,
                 multiline: input.multiline,
+                combobox: input.combobox,
                 accessibility: input.props.accessibility,
             }
         }

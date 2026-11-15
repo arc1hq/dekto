@@ -1,4 +1,4 @@
-# Tansy protocol version 43
+# Tansy protocol version 44
 
 ## Ownership and transport
 
@@ -30,7 +30,7 @@
 | Message                                | Required fields                                             | Example          |
 | -------------------------------------- | ----------------------------------------------------------- | ---------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See v31 below    |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":43}` |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":44}` |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -69,7 +69,7 @@ may parent it.
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | View          | `{"view":{}}`                                                                                                                                                                    | Container with View Props                                                                                                                                                        |
 | Text          | `{"text":{}}`                                                                                                                                                                    | Paragraph with Text Props; nested Text is an inline span                                                                                                                         |
-| TextInput     | `{"text_input":{}}`                                                                                                                                                              | Single-line leaf with core-owned live edit state                                                                                                                                 |
+| TextInput     | `{"text_input":{}}`                                                                                                                                                              | Input leaf with core-owned live edit state; optional single-line `combobox` links (v44)                                                                                          |
 | Raw           | `{"raw":"hello"}`                                                                                                                                                                | React text instance; no props/events/children                                                                                                                                    |
 | View Props    | `{"style":{},"hover_style":{},"pressed_style":{},"press":false,"focusable":false,"focus_style":{},"hidden":false,"scroll":"none"}`                                               | All fields optional; defaults shown; also `accessibility`, `list`, `layer`, `focus_group`                                                                                        |
 | `window_drag` | `true` only, optional View prop                                                                                                                                                  | Native window drag-region declaration; no native effect in TL-1                                                                                                                  |
@@ -883,12 +883,12 @@ Optional fields (absence selects the default):
 - `align`: `start` (default), `center`, `end`, on the side's cross axis.
 - `offset`: finite nonnegative points, at most 2^24, default 0.
 - `match_width`: boolean, default false; intended to match anchor width for top/bottom only.
-- `navigation`: `menu` or `tab` (default).
+- `navigation`: `menu`, `tab` (default), or `none` (v44). In this wire-only stage, `none` behaves like `tab`; passive native behavior follows in CB-2.
 - `initial_focus` (v25): `first` (default) or `checked`. With `checked`, a
   `navigation: "menu"` popover opens focused on its first focusable, shown node whose
   declared `state.checked` is `true`, after a keyboard or a pointer open, and falls back
   to the `first` rules when there is none; `first` keeps the menu's own open rules.
-  With `navigation: "tab"` it decodes and is stored without effect, so the decoder has
+  With `navigation: "tab"` or `"none"` it decodes and is stored without effect, so the decoder has
   no cross-field rule. Native applies it when the menu becomes the topmost blocking
   layer: the first such node in pre-order inside the layer (hidden and unfocusable
   items are skipped; `mixed` is not `true`) takes focus, with focus-visible after a
@@ -1101,7 +1101,7 @@ committed handler and discards absent handlers and unmounted targets.
 
 ## Ordered operations
 
-A Batch is `{"version":43,"ops":[]}`. Both fields are required.
+A Batch is `{"version":44,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -1130,7 +1130,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 43,
+  "version": 44,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -1711,6 +1711,7 @@ keeping the value.
 - `value`: string, optional. Present on create, it makes the input **controlled** (see Controlled TextInput) and initializes the edit state exactly as `default_value` would: that text, a caret at EOF, edit revision zero. It obeys the same string rules as `default_value` and is retained, like it, as historical declaration data that is never the live buffer.
 - `placeholder`: string, default empty; patchable. Initial text (`default_value` or `value`) and placeholder reject CR, U+2028 and U+2029, and also LF in single-line mode, lone surrogates and strings over `MAX_TEXT_BYTES` UTF-8 bytes.
 - `multiline`: optional exact object `{"enter":"newline","min_lines":1,"max_lines":5}`. Presence selects creation-fixed multiline mode; absence selects single-line. `enter` defaults to `"newline"` and also accepts `"submit"`. `min_lines` defaults to 1; `max_lines` is optional (unbounded when absent). Both counts are integers in 1..=10,000; minimum above maximum is a decode failure. Boolean `multiline` and unknown object keys fail decode. On a mounted multiline input, `{"set":…}` replaces the complete config and invalidates layout without changing live text, selection or edit revision. Reset is `input_mode`; on single-line inputs any non-keep multiline patch is `input_mode`. Remount to switch modes. LF counts as one UTF-16 unit; line count itself has no extra cap beyond the existing byte limit.
+- `combobox` (v44): optional exact object `{list?: NodeId, button?: NodeId}`. Both IDs decode by range only; dangling and self links and `{}` are legal. Null, arrays, unknown keys and wrong types fail decode. Single-line only: a create with `multiline`, or any non-keep combobox patch on a multiline input, returns `input_mode`. Keep preserves it, reset removes it, set replaces it. A real change sets `NodeChange::input`; equal values set nothing. Rollback restores the declaration. Native behavior follows in later stages.
 - `editable`: boolean, default true; reset restores true. Read-only inputs remain focusable.
 - `max_length_utf16`: optional integer in 0..=1,048,576, counted in UTF-16 code units (a surrogate pair is two). Like a browser `maxlength`, it bounds what is _added_: native insertions, initial text and `set_input_state` text. A patch that lowers it below the live text succeeds and keeps that text unchanged (no truncation, no error, no edit revision), because the user may have typed past the new limit before JS saw the edit; deletions are then always allowed, and an edit that inserts text is refused unless its result fits the limit. Reset removes the limit. An oversized limit, initial text over the limit at creation and request text over it return `input_text`.
 - `change_text`, `submit`: boolean subscription flags, default false; patch/reset like press. The public TS handlers are `onChangeText(text, {revision, selection, composing})` and `onSubmit()`. JS dispatch wiring comes in D6.
@@ -1868,7 +1869,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":43}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":44}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -2073,7 +2074,7 @@ required `environment` data, independent of Batch, Op, Event and tree revision:
 
 ```json
 {
-  "version": 43,
+  "version": 44,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -2907,3 +2908,21 @@ publication rules apply. Native publishes standard style and zero metrics by def
 mode publishes its reserved height and live control leading space (zero in full
 screen or with missing buttons), keeping the last valid sample on invalid metrics. `useTitlebar()` returns referentially stable metrics and subscribes only to
 that slice; titlebar-only changes do not notify dimensions or appearance subscribers.
+
+## Version 44: combobox wire
+
+Host interface remains 3. Version 43 bundles and hosts are incompatible with version 44.
+
+| Declaration | Added wire field                             | Meaning in CB-1                                                                        |
+| ----------- | -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| TextInput   | `combobox: {list?: NodeId, button?: NodeId}` | Optional single-line links; keep/reset/set, stored without native behavior             |
+| Popover     | `navigation: "none"`                         | Closed enum addition; tab-like interim behavior; `initial_focus` stored without effect |
+
+TextInput adds the optional exact `combobox: {list?: NodeId, button?: NodeId}`
+declaration described above, with keep/reset/set patches and single-line `input_mode`
+validation. IDs are range-checked only; empty, dangling and self links are legal.
+The declaration is stored out of line and does not grow `Props`.
+Popover navigation adds `"none"`; `initial_focus` decodes and is stored without effect,
+as on `"tab"`. This stage retains tab-like renderer behavior, including the implicit
+Dialog accessibility role. Passive popovers and combobox native behavior arrive in
+later stages; there is no new op, event, error code, or host channel.

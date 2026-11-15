@@ -3,7 +3,7 @@
   "roots": [0],
   "batches": [
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "create",
@@ -44,7 +44,7 @@
       ]
     },
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "create",
@@ -113,7 +113,7 @@
       ]
     },
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "patch",
@@ -131,7 +131,7 @@
       ]
     },
     {
-      "version": 43,
+      "version": 44,
       "ops": [
         {
           "op": "remove",

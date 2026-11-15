@@ -191,7 +191,7 @@ export const layer = z.union([
         align: z.enum(["start", "center", "end"]).optional(),
         offset: nonnegative.optional(),
         match_width: z.boolean().optional(),
-        navigation: z.enum(["menu", "tab"]).optional(),
+        navigation: z.enum(["menu", "tab", "none"]).optional(),
         initial_focus: z.enum(["first", "checked"]).optional(),
       })
       .refine((value) =>
@@ -454,6 +454,12 @@ export const multiline = z
       (value.max_lines === undefined ||
         (value.min_lines ?? 1) <= value.max_lines),
   );
+export const combobox = z
+  .strictObject({ list: id.optional(), button: id.optional() })
+  .refine((value) =>
+    Object.values(value).every((field) => field !== undefined),
+  );
+
 export const textInputProps = leafProps
   .safeExtend({
     default_value: z
@@ -478,6 +484,7 @@ export const textInputProps = leafProps
     change_text: z.boolean().optional(),
     submit: z.boolean().optional(),
     multiline: multiline.optional(),
+    combobox: combobox.optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -587,6 +594,7 @@ export const propsPatch = z
     change_text: patch(z.boolean()),
     submit: patch(z.boolean()),
     multiline: patch(multiline),
+    combobox: patch(combobox),
     style: patch(styleSchema),
     hover_style: patch(styleSchema),
     focus_style: patch(styleSchema),

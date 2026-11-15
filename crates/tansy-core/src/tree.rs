@@ -2251,12 +2251,18 @@ impl Tree {
         if patch.value != Patch::Keep
             || matches!(patch.multiline, Patch::Reset)
             || (input.multiline.is_none() && patch.multiline != Patch::Keep)
+            || (input.multiline.is_some() && patch.combobox != Patch::Keep)
         {
             return Err(Reason::InputMode { id });
         }
         let mut next = input.clone();
         if let Patch::Set(config) = patch.multiline {
             next.multiline = Some(config);
+        }
+        match &patch.combobox {
+            Patch::Keep => {}
+            Patch::Reset => next.combobox = None,
+            Patch::Set(value) => next.combobox = Some(value.clone()),
         }
         match &patch.default_value {
             Patch::Set(text) => {
@@ -3979,7 +3985,9 @@ fn validate_input_text(id: NodeId, text: &str, multiline: bool) -> Result<(), Re
 /// Create-time declaration rules. An empty `default_value` is its default, so it is
 /// indistinguishable from absence and does not conflict with a controlled `value`.
 fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Result<(), Reason> {
-    if input.value.is_some() && !input.default_value.is_empty() {
+    if (input.value.is_some() && !input.default_value.is_empty())
+        || (input.multiline.is_some() && input.combobox.is_some())
+    {
         return Err(Reason::InputMode { id });
     }
     if input.props.scroll != Scroll::None || input.props.list.is_some() {

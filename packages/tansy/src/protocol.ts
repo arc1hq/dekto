@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 43 as const;
+export const PROTOCOL_VERSION = 44 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -137,7 +137,7 @@ export interface PopoverLayer {
   align?: "start" | "center" | "end";
   offset?: number;
   match_width?: boolean;
-  navigation?: "menu" | "tab";
+  navigation?: "menu" | "tab" | "none";
   /** Which item a menu-navigation popover focuses on open (v25); default `"first"`. */
   initial_focus?: "first" | "checked";
 }
@@ -267,6 +267,12 @@ export interface Multiline {
   min_lines?: number;
   max_lines?: number;
 }
+/** Range-only links for a single-line editable combobox. */
+export interface Combobox {
+  list?: number;
+  button?: number;
+}
+
 /**
  * Input leaf declaration. `value` on create makes the input controlled with
  * that initial text; later values travel only as `set_input_state` ops.
@@ -280,6 +286,7 @@ export interface TextInputNodeProps extends LeafNodeProps {
   change_text?: boolean;
   submit?: boolean;
   multiline?: Multiline;
+  combobox?: Combobox;
 }
 export type Patch<T> = "keep" | "reset" | { set: T };
 export interface PropsPatch {
@@ -309,6 +316,7 @@ export interface PropsPatch {
   change_text?: Patch<boolean>;
   submit?: Patch<boolean>;
   multiline?: Patch<Multiline>;
+  combobox?: Patch<Combobox>;
   style?: Patch<Style>;
   hover_style?: Patch<Style>;
   focus_style?: Patch<Style>;

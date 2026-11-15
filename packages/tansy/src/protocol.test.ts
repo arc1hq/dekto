@@ -1169,18 +1169,18 @@ describe("stepper wire v38", () => {
       ).toBe(false);
     }
   });
-  test("v41 and v42 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(43);
+  test("v43 and v44 are incompatible", () => {
+    expect(PROTOCOL_VERSION).toBe(44);
     const fixture = JSON.parse(
       readFileSync(new URL("startup.json", directory), "utf8"),
     ) as { startup: Record<string, unknown> };
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 41 }).success,
+      startupSchema.safeParse({ ...fixture.startup, version: 43 }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
+    expect(isBatch({ version: 44, ops: [] })).toBe(true);
     expect(isBatch({ version: 43, ops: [] })).toBe(true);
-    expect(isBatch({ version: 41, ops: [] })).toBe(true);
   });
 });
 

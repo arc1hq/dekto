@@ -1034,7 +1034,9 @@ fn semantic_role(
             tansy_core::Layer::Modal(_) | tansy_core::Layer::Sheet(_) => Role::Dialog,
             tansy_core::Layer::Popover(popover) => match popover.navigation {
                 tansy_core::PopoverNavigation::Menu => Role::Menu,
-                tansy_core::PopoverNavigation::Tab => Role::Dialog,
+                tansy_core::PopoverNavigation::Tab | tansy_core::PopoverNavigation::None => {
+                    Role::Dialog
+                }
             },
         });
     match declaration.and_then(|declaration| declaration.role) {

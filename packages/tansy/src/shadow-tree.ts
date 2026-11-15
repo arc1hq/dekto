@@ -9,6 +9,7 @@ import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
   Accessibility,
   ChangeTextEvent,
+  Combobox,
   Layer,
   ListConfig,
   ListRun,
@@ -211,6 +212,8 @@ export interface HostProps
    * single-line one. Presence is fixed for the node's lifetime.
    */
   multiline?: Multiline;
+  /** Literal native links; token resolution belongs to the composed ComboBox. */
+  combobox?: Combobox;
   editable?: boolean;
   maxLength?: number;
   onChangeText?: (

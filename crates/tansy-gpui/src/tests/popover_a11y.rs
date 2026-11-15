@@ -265,6 +265,7 @@ fn open_menu_publishes_only_itself_with_item_roles_and_checked_then_closing_rest
 fn declared_role_wins_and_a_tab_popover_is_a_non_modal_dialog() -> TestResult {
     for (navigation, declared, expected) in [
         (PopoverNavigation::Tab, None, Role::Dialog),
+        (PopoverNavigation::None, None, Role::Dialog),
         (
             PopoverNavigation::Menu,
             Some(AccessibilityRole::List),

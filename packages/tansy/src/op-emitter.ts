@@ -672,6 +672,7 @@ export function createEmitter(
             );
           if (current.props.placeholder !== undefined)
             props.placeholder = inputText(current, current.props.placeholder);
+          if (current.props.combobox) props.combobox = current.props.combobox;
           if (current.props.multiline)
             props.multiline = current.props.multiline;
           if (current.props.editable !== undefined)
@@ -1142,6 +1143,14 @@ export function createEmitter(
         !multilineEqual(props.multiline, instance.props.multiline)
       )
         inputPatch.multiline = { set: props.multiline };
+      if (
+        (props.combobox === undefined) !==
+          (instance.props.combobox === undefined) ||
+        props.combobox?.list !== instance.props.combobox?.list ||
+        props.combobox?.button !== instance.props.combobox?.button
+      )
+        inputPatch.combobox =
+          props.combobox === undefined ? "reset" : { set: props.combobox };
       if (props.placeholder !== instance.props.placeholder)
         inputPatch.placeholder =
           props.placeholder === undefined

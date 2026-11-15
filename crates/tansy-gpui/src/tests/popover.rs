@@ -1044,6 +1044,9 @@ fn navigation_ops(navigation: PopoverNavigation) -> Vec<Op> {
         [Finite::new(0.0).unwrap_or_else(|error| unreachable!("fixture point: {error}")); 2],
     ));
     config.navigation = navigation;
+    if navigation == PopoverNavigation::None {
+        config.initial_focus = tansy_core::PopoverInitialFocus::Checked;
+    }
     let mut layer = menu(config);
     layer.focusable = true;
     let mut ops = vec![view(70000, layer), append(0, 70000)];
@@ -1315,17 +1318,19 @@ fn menu_close_restores_trigger_and_dialog_scope_and_tab_popover_wraps() -> TestR
                 .any(|event| event.kind == EventKind::Focus)
         );
     }
-    let mut native = Headless::new()?;
-    apply(&mut native, navigation_ops(PopoverNavigation::Tab))?;
-    native.take_events();
-    for expected in [70001, 70004, 70000, 70001] {
-        native.key("tab", tansy_core::Modifiers::default(), true, false);
-        assert!(
-            native
-                .take_events()
-                .iter()
-                .any(|event| event.node == id(expected) && event.kind == EventKind::Focus)
-        );
+    for navigation in [PopoverNavigation::Tab, PopoverNavigation::None] {
+        let mut native = Headless::new()?;
+        apply(&mut native, navigation_ops(navigation))?;
+        native.take_events();
+        for expected in [70001, 70004, 70000, 70001] {
+            native.key("tab", tansy_core::Modifiers::default(), true, false);
+            assert!(
+                native
+                    .take_events()
+                    .iter()
+                    .any(|event| event.node == id(expected) && event.kind == EventKind::Focus)
+            );
+        }
     }
     Ok(())
 }

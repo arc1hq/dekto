@@ -3679,3 +3679,36 @@ scenario("window-drag-wire", (app) => {
     props: { window_drag: { set: true } },
   });
 });
+
+test("literal combobox links emit create, set, reset and no equal patch", () => {
+  const runtime = realm(script);
+  runtime.api.input({ combobox: {} });
+  runtime.drain();
+  expect(runtime.batches[0]?.ops).toContainEqual(
+    expect.objectContaining({
+      op: "create",
+      kind: { text_input: { combobox: {}, focusable: true } },
+    }),
+  );
+  runtime.api.input({ combobox: {} });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(1);
+  runtime.api.input({ combobox: { list: 65536, button: 65537 } });
+  runtime.drain();
+  expect(runtime.batches[1]?.ops).toEqual([
+    {
+      op: "patch",
+      id: 65536,
+      props: { combobox: { set: { list: 65536, button: 65537 } } },
+    },
+  ]);
+  runtime.api.input({ combobox: { button: 65537, list: 65536 } });
+  runtime.drain();
+  expect(runtime.batches).toHaveLength(2);
+  runtime.api.input({});
+  runtime.drain();
+  expect(runtime.batches[2]?.ops).toEqual([
+    { op: "patch", id: 65536, props: { combobox: "reset" } },
+  ]);
+  expect(runtime.errors).toEqual([]);
+});

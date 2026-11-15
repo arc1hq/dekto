@@ -902,7 +902,7 @@
   "startup_cases": [
     {
       "value": {
-        "version": 43,
+        "version": 44,
         "roots": [0],
         "environment": {
           "root": 0,
@@ -948,7 +948,7 @@
     },
     {
       "value": {
-        "version": 43,
+        "version": 44,
         "roots": [],
         "environment": {
           "root": 0,
@@ -967,7 +967,7 @@
     },
     {
       "value": {
-        "version": 43,
+        "version": 44,
         "roots": [0, 1],
         "environment": {
           "root": 0,
@@ -986,7 +986,7 @@
     },
     {
       "value": {
-        "version": 43,
+        "version": 44,
         "roots": [1],
         "environment": {
           "root": 0,
@@ -1005,7 +1005,7 @@
     },
     {
       "value": {
-        "version": 43,
+        "version": 44,
         "roots": [0],
         "environment": null
       },
@@ -1013,7 +1013,7 @@
     },
     {
       "value": {
-        "version": 43,
+        "version": 44,
         "roots": [0],
         "environment": {
           "root": 0,
