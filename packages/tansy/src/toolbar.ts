@@ -1,0 +1,152 @@
+import {
+  createContext,
+  createElement,
+  type ReactNode,
+  useContext,
+} from "react";
+import { useColorScheme } from "./appearance.js";
+import { useTitlebar } from "./titlebar.js";
+import { Image, type ImageProps, Pressable, Text, View } from "./renderer.js";
+import type { StyleInput, ViewStyle } from "./style.js";
+
+/** A toolbar declaration, placed as the first child of the root column. */
+export interface ToolbarProps {
+  /** Actions, spaces and optional app-owned title text, in display order. */
+  children?: ReactNode;
+  /** Applied after the row, inset and minimum-height defaults. */
+  style?: StyleInput<ViewStyle>;
+  /** Names the toolbar for assistive technology. */
+  accessibilityLabel?: string;
+  /** Overrides accessibilityLabel when both are present. */
+  "aria-label"?: string;
+  /** Makes empty space a native window drag region; defaults to true. */
+  windowDrag?: boolean;
+}
+
+/** A labelled toolbar action; selection remains owned by the app. */
+export interface ToolbarItemProps {
+  /** Accessible name and visible text when no icon is supplied. */
+  label: string;
+  /** Overrides the label used by assistive technology. */
+  accessibilityLabel?: string;
+  /** Decorative image, centred in the item. */
+  icon?: ImageProps["source"];
+  /** Shows text alongside an icon; defaults to false. */
+  showsLabel?: boolean;
+  /** Called for native pointer, keyboard and assistive activation. */
+  onPress?: () => void;
+  /** Removes activation and focus and dims the item. */
+  disabled?: boolean;
+  /** Declares checked state and paints a selected background. */
+  selected?: boolean;
+}
+
+/** Spacing inside a toolbar. */
+export interface ToolbarSpacerProps {
+  /** Grows to fill unused space; otherwise reserves eight points. */
+  flexible?: boolean;
+}
+
+const Unified = /* @__PURE__ */ createContext(false);
+
+/**
+ * Horizontal manual focus group with native dragging. Place first in the root
+ * column; add title text as a Text child. Inactive dimming is not implemented.
+ */
+export function Toolbar({
+  windowDrag = true,
+  style,
+  children,
+  ...labels
+}: ToolbarProps): ReactNode {
+  const titlebar = useTitlebar();
+  return createElement(
+    Unified.Provider,
+    { value: titlebar.height >= 52 },
+    createElement(
+      View,
+      {
+        ...labels,
+        ...(windowDrag ? { windowDrag: true } : {}),
+        accessibilityRole: "toolbar",
+        focusGroup: {
+          orientation: "horizontal",
+          wrap: false,
+          activation: "manual",
+        },
+        style: [
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingRight: 8,
+            minHeight: titlebar.style === "transparent" ? titlebar.height : 40,
+            paddingLeft: Math.max(titlebar.leading, 8),
+          },
+          style,
+        ],
+      },
+      children,
+    ),
+  );
+}
+
+/** Native interaction styles; icon-only defaults are 36×36 unified or 30×24 compact. */
+export function ToolbarItem(props: ToolbarItemProps): ReactNode {
+  const unified = useContext(Unified);
+  const dark = useColorScheme() === "dark";
+  const background = dark ? "#303033" : "#e5e5ea";
+  const disabled = props.disabled === true;
+  const showsLabel = !props.icon || props.showsLabel;
+  return createElement(
+    Pressable,
+    {
+      accessibilityRole: "button",
+      accessibilityLabel: props.accessibilityLabel ?? props.label,
+      accessibilityState: { checked: props.selected === true, disabled },
+      focusable: !disabled,
+      ...(!disabled && props.onPress ? { onPress: props.onPress } : {}),
+      hoverStyle: disabled ? undefined : { backgroundColor: background },
+      pressedStyle: disabled
+        ? undefined
+        : { backgroundColor: dark ? "#555558" : "#c6c6c8" },
+      focusStyle: disabled ? undefined : { borderColor: "#99caff" },
+      style: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        minWidth: unified ? 36 : 30,
+        height: unified ? 36 : 24,
+        paddingHorizontal: showsLabel ? 8 : 0,
+        borderRadius: 6,
+        borderWidth: 2,
+        borderColor: "transparent",
+        backgroundColor: props.selected ? background : "transparent",
+        opacity: disabled ? 0.5 : 1,
+      },
+    },
+    props.icon &&
+      createElement(Image, {
+        source: props.icon,
+        accessibilityElementsHidden: true,
+        style: { width: 16, height: 16 },
+      }),
+    showsLabel &&
+      createElement(
+        Text,
+        {
+          accessibilityElementsHidden: true,
+          style: { fontSize: 13, color: dark ? "#f5f5f7" : "#1d1d1f" },
+        },
+        props.label,
+      ),
+  );
+}
+
+/** Non-interactive space that preserves the toolbar's native drag region. */
+export function ToolbarSpacer({ flexible }: ToolbarSpacerProps): ReactNode {
+  return createElement(View, {
+    style: flexible ? { flexGrow: 1 } : { width: 8 },
+  });
+}

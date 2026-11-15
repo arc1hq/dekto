@@ -42,6 +42,7 @@ export type {
   EnvironmentErrorCode,
   EnvironmentSubscription,
 } from "./environment.js";
+export { useTitlebar } from "./titlebar.js";
 export type {
   ContextMenuRequestEvent,
   DroppedFile,
@@ -79,6 +80,7 @@ export { Modal, type ModalProps } from "./modal.js";
 export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export { Popover, type PopoverProps } from "./popover.js";
+export type { Titlebar } from "./protocol.js";
 export * from "./protocol.js";
 export {
   RadioGroup,
@@ -142,6 +144,11 @@ export {
   type TableTextProps,
 } from "./table.js";
 export { Tabs, type TabsItem, type TabsProps } from "./tabs.js";
-
-export { useTitlebar } from "./environment.js";
-export type { Titlebar } from "./protocol.js";
+export {
+  Toolbar,
+  ToolbarItem,
+  type ToolbarItemProps,
+  type ToolbarProps,
+  ToolbarSpacer,
+  type ToolbarSpacerProps,
+} from "./toolbar.js";

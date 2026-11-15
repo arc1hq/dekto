@@ -572,8 +572,8 @@ test("environment facades add at most 1 KiB gzip and are dropped when unused", a
               return {
                 contents: source.replace(
                   strip
-                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|split-view|search-field|sheet|table)\.js";\n/g
-                    : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table)\.js";\n/g,
+                    ? /export \{[^}]*\} from "\.\/(environment|appearance|dimensions|titlebar|split-view|search-field|sheet|table|toolbar)\.js";\n/g
+                    : /export \{[^}]*\} from "\.\/(split-view|search-field|sheet|table|toolbar)\.js";\n/g,
                   "",
                 ),
                 loader: "ts",
