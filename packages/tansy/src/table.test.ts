@@ -841,7 +841,7 @@ test("selection props, row actions and the alternating declaration pass through"
   expect(quiet.batches).toHaveLength(1);
 });
 
-test("TableText is a 13 pt line with white selected text", () => {
+test("TableText is one truncating 13 pt line with white selected text", () => {
   const runtime = realm();
   runtime.render(files({ windowed: false }));
   const text = opsOf(runtime.batches[0], "create").find(
@@ -849,8 +849,9 @@ test("TableText is a 13 pt line with white selected text", () => {
   );
   expect(text?.kind).toEqual({
     text: {
-      style: { font_size: 13 },
+      style: { font_size: 13, min_width: { points: 0 } },
       selected_style: { color: [255, 255, 255, 255] },
+      number_of_lines: 1,
     },
   });
 });

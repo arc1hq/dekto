@@ -150,11 +150,8 @@ const TABLE_COLORS = {
   },
 } as const;
 
-/**
- * Line props of every TableText. Native single-line truncation (Text
- * `numberOfLines: 1`, TX-1) goes here; until then the cell clips the text.
- */
-const TABLE_TEXT_LINE_PROPS = {};
+/** Every TableText stays on one line and truncates natively at the column's width. */
+const TABLE_TEXT_LINE_PROPS = { numberOfLines: 1 };
 
 const DEFAULT_ITEM_EXTENT = 24;
 
@@ -187,7 +184,8 @@ const styles = StyleSheet.create({
 const textStyles = StyleSheet.create({
   primary: { fontWeight: "semibold" },
   indicator: { flexShrink: 0, fontSize: 9 },
-  text: { fontSize: 13 },
+  // No min-content floor, so a narrowing column constrains the line.
+  text: { fontSize: 13, minWidth: 0 },
   selected: { color: "#ffffff" },
 });
 

@@ -475,11 +475,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -528,11 +532,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -581,11 +589,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -634,11 +646,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -699,11 +715,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -752,11 +772,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -805,11 +829,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -858,11 +886,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -923,11 +955,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -976,11 +1012,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -1029,11 +1069,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
@@ -1082,11 +1126,15 @@
           "kind": {
             "text": {
               "style": {
-                "font_size": 13
+                "font_size": 13,
+                "min_width": {
+                  "points": 0
+                }
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
-              }
+              },
+              "number_of_lines": 1
             }
           }
         },
