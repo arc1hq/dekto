@@ -241,15 +241,25 @@ test("card 40 ends the right column with a four-column, inset, windowed file tab
   const current = tree(runtime);
   const tables = [...current.nodes].filter(([, node]) => node.props.table);
   expect(tables).toHaveLength(1);
-  // The card sets only the height; the AppKit inset is the Table's own.
+  // The card sets only the height; the AppKit inset, on the header and the
+  // body so the scroller reaches the table's edge, and the Light
+  // controlBackgroundColor are the Table's own.
   expect(tables[0]?.[1].props).toMatchObject({
     table: { alternating: true },
     style: {
       height: { points: 320 },
-      padding: [0, 10, 0, 10],
+      padding: [0, 0, 0, 0],
+      background: [255, 255, 255, 255],
     },
   });
-  expect(current.get(current.body).props.style?.padding).toEqual([5, 0, 0, 0]);
+  expect(current.get(current.body).props.style?.padding).toEqual([
+    5, 10, 0, 10,
+  ]);
+  // 27 points of header above the 1-point rule: AppKit's 28 in total.
+  expect(current.get(current.header).props.style).toMatchObject({
+    height: { points: 27 },
+    padding: [0, 10, 0, 10],
+  });
   expect(current.get(current.body).props.list).toMatchObject({
     selection: { mode: "multiple" },
     windowed: true,
@@ -355,7 +365,7 @@ test("100k-file header sorts commit rows and the moving indicator together", () 
   expect(runtime.errors).toEqual([]);
 });
 
-test("resize snapshots update live widths, save only on release, and reset commands every column", () => {
+test("resize snapshots update live widths, save only on release, and reset requests all but the last column", () => {
   const runtime = realm();
   const current = tree(runtime);
   const panes = current.get(current.header).children;
@@ -385,13 +395,40 @@ test("resize snapshots update live widths, save only on release, and reset comma
   const before = runtime.batches.length;
   press(runtime, "Reset widths");
   expect(runtime.batches).toHaveLength(before + 1);
+  // Only Name, Size and Kind are pinned. Requesting Date too pinned all four
+  // at one holding tier, and native scaled them together to fit (TB-8 saw
+  // 177.5/89/116/150.5 in a 556.5-point table: 533.5/390 of each request).
   expect(runtime.batches.at(-1)?.ops).toEqual(
-    panes.map((id, index) => ({
+    panes.slice(0, 3).map((id, index) => ({
       op: "set_split_pane",
       id,
-      size: [130, 65, 85, 110][index],
+      size: [130, 65, 85][index],
     })),
   );
+  // Native's answer for that table: the requested columns exactly, the last
+  // column taking the remaining 533.5 - 280 points. The readouts follow it.
+  runtime.event({
+    node: current.header,
+    kind: "split_change",
+    priority: "continuous",
+    active: false,
+    panes: panes.map((node, index) => ({
+      node,
+      size: [130, 65, 85, 253.5][index] ?? 0,
+      collapsed: false,
+    })),
+  });
+  const reset = "Name: 130 / Size: 65 / Kind: 85 / Date Modified: 254";
+  expect(allText(runtime)).toContain(`Widths · ${reset}`);
+  expect(allText(runtime)).toContain(`Saved · ${reset}`);
+  // A second Reset requests the same three widths again, never the last column.
+  press(runtime, "Reset widths");
+  expect(
+    runtime.batches
+      .at(-1)
+      ?.ops.filter((op) => op.op === "set_split_pane")
+      .map((op) => op.id),
+  ).toEqual(panes.slice(0, 3));
   expect(runtime.errors).toEqual([]);
 });
 

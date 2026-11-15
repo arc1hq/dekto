@@ -90,11 +90,23 @@ interface Handle {
   scrollToIndex(params: { index: number }): void;
 }
 
+type Factory = (
+  type: unknown,
+  props: Spec | null,
+  ...children: unknown[]
+) => unknown;
+
+interface Components {
+  Table: unknown;
+  TableText: unknown;
+}
+
 interface Api {
   log: Log;
   reads: { renders: number };
   render(spec: Spec): void;
   sorting(spec: Spec): void;
+  raw(element: (h: Factory, components: Components) => unknown): void;
   clear(): void;
   handle(): Handle | null;
 }
@@ -188,6 +200,10 @@ function realm(
     },
     sorting(spec: Spec) {
       api.sorting(spec);
+      drain();
+    },
+    raw(element: (h: Factory, components: Components) => unknown) {
+      api.raw(element);
       drain();
     },
     clear() {
@@ -327,8 +343,15 @@ test("mount emits the container, header, rule and body in one batch", () => {
   expect(runtime.warnings).toEqual([]);
   expect(runtime.batches).toHaveLength(1);
   const table = tableNode(runtime);
+  // The Table paints AppKit's controlBackgroundColor and keeps no side padding,
+  // so the rule and the body's scroller reach its edges (TB-8).
   expect(table.props).toEqual({
-    style: { direction: "column", overflow: "hidden", padding: [0, 10, 0, 10] },
+    style: {
+      direction: "column",
+      overflow: "hidden",
+      padding: [0, 0, 0, 0],
+      background: [255, 255, 255, 255],
+    },
     table: {},
   });
   // Header, rule and body are the table's only children, in that order.
@@ -342,14 +365,19 @@ test("mount emits the container, header, rule and body in one batch", () => {
     style: {
       height: { points: 1 },
       shrink: 0,
-      margin: [0, -10, 0, -10],
       background: [0, 0, 0, 25],
     },
   });
   // Light divider colour, thickness 1 (the wire default), the widths subscription,
   // and AppKit's column drag (trading with the last column) and 6-point inset.
+  // 27 points above the 1-point rule: AppKit's 28-point header counts the rule.
   expect(headerNode(runtime).props).toEqual({
-    style: { overflow: "hidden", shrink: 0, height: { points: 28 } },
+    style: {
+      overflow: "hidden",
+      shrink: 0,
+      padding: [0, 10, 0, 10],
+      height: { points: 27 },
+    },
     split: {
       divider_color: [0, 0, 0, 25],
       split_change: true,
@@ -363,7 +391,7 @@ test("mount emits the container, header, rule and body in one batch", () => {
       shrink: 1,
       basis: { points: 0 },
       min_height: { points: 0 },
-      padding: [5, 0, 0, 0],
+      padding: [5, 10, 0, 10],
     },
     accessibility: { label: "Files" },
     list: { axis: "vertical", item_extent: 24 },
@@ -862,13 +890,97 @@ test("TableText is one truncating 13 pt line with white selected text", () => {
   const text = opsOf(runtime.batches[0], "create").find(
     (op) => "text" in op.kind && op.kind.text.style?.font_size === 13,
   );
+  // AppKit's labelColor in Light: black at 85%, measured RGB 39 over white.
   expect(text?.kind).toEqual({
     text: {
-      style: { font_size: 13, min_width: { points: 0 } },
+      style: { font_size: 13, min_width: { points: 0 }, color: [0, 0, 0, 216] },
       selected_style: { color: [255, 255, 255, 255] },
       number_of_lines: 1,
     },
   });
+});
+
+/** The colours of every 13 pt cell text created or patched so far, by node. */
+function cellInks(runtime: Runtime): Map<number, unknown> {
+  const inks = new Map<number, unknown>();
+  for (const batch of runtime.batches)
+    for (const op of batch.ops) {
+      if (
+        op.op === "create" &&
+        "text" in op.kind &&
+        op.kind.text.style?.font_size === 13
+      )
+        inks.set(op.id, op.kind.text.style.color);
+      const style = op.op === "patch" ? op.props.style : undefined;
+      if (
+        op.op === "patch" &&
+        inks.has(op.id) &&
+        style &&
+        typeof style === "object" &&
+        "set" in style
+      )
+        inks.set(op.id, style.set.color);
+    }
+  return inks;
+}
+
+test("Dark appearance gives the table its own background and cells light ink", () => {
+  const dark = realm("dark");
+  dark.render(files({ windowed: false }));
+  // controlBackgroundColor measured RGB 30 under the native Dark header and rows.
+  expect(tableNode(dark).props.style?.background).toEqual([30, 30, 30, 255]);
+  // labelColor: white at 85%, measured RGB 221 over RGB 30.
+  const inks = [...cellInks(dark).values()];
+  expect(inks).toHaveLength(12);
+  for (const ink of inks) expect(ink).toEqual([255, 255, 255, 216]);
+  // A live change re-inks every cell and repaints the background in one batch.
+  const light = realm("light");
+  light.render(files({ windowed: false }));
+  light.scheme("dark");
+  expect(light.batches).toHaveLength(2);
+  expect(opsOf(light.batches[1], "create")).toEqual([]);
+  expect([...cellInks(light).values()]).toEqual(
+    Array(12).fill([255, 255, 255, 216]),
+  );
+  expect(opsOf(light.batches[1], "patch")).toContainEqual({
+    op: "patch",
+    id: tableNode(light).id,
+    props: {
+      style: {
+        set: {
+          direction: "column",
+          overflow: "hidden",
+          padding: [0, 0, 0, 0],
+          background: [30, 30, 30, 255],
+        },
+      },
+    },
+  });
+  light.scheme("light");
+  expect([...cellInks(light).values()]).toEqual(Array(12).fill([0, 0, 0, 216]));
+});
+
+test("the app's own cell colour and table background win over the defaults", () => {
+  const runtime = realm("dark");
+  runtime.raw((h, { Table, TableText }) =>
+    h(Table, {
+      data: [1],
+      keyExtractor: String,
+      accessibilityLabel: "Files",
+      style: { backgroundColor: "#102030" },
+      columns: [
+        {
+          key: "name",
+          title: "Name",
+          renderCell: () =>
+            h(TableText, { style: { color: "#ff0000" } }, "red"),
+        },
+      ],
+    }),
+  );
+  expect(runtime.errors).toEqual([]);
+  expect(tableNode(runtime).props.style?.background).toEqual([16, 32, 48, 255]);
+  expect([...cellInks(runtime).values()]).toEqual([[255, 0, 0, 255]]);
 });
 
 test("one batch per commit and none for an unchanged render", () => {
@@ -894,10 +1006,10 @@ test("one batch per commit and none for an unchanged render", () => {
   expect(runtime.errors).toEqual([]);
 });
 
-test("the inset style: equal 10-point gutters once, a full-width rule and a scrolled 5-point top", () => {
+test("the inset style: equal 10-point gutters on header and body, edge-to-edge rule and scroller, a scrolled 5-point top", () => {
   const runtime = realm();
-  // App padding cannot move the gutters off the rule's margins; its top and
-  // bottom still apply.
+  // App padding cannot move the rule or the scroller in from the table's
+  // edges; its top and bottom still apply.
   runtime.render(
     files({
       alternatingRowBackgrounds: true,
@@ -908,18 +1020,21 @@ test("the inset style: equal 10-point gutters once, a full-width rule and a scro
   expect(tableNode(runtime).props.style).toEqual({
     direction: "column",
     overflow: "hidden",
+    background: [255, 255, 255, 255],
     height: { points: 200 },
-    padding: [4, 10, 4, 10],
+    padding: [4, 0, 4, 0],
   });
-  // The gutters are the container's only: header and body add no side padding,
-  // so both sit exactly 10 points in and cells align natively (TB-2).
-  expect(headerNode(runtime).props.style).not.toHaveProperty("padding");
+  // Header and body carry equal 10-point gutters, so cells align natively
+  // (TB-2), while the body's viewport, and its scroller, spans the table (TB-8).
+  // Stripes and the selection fill follow the padded row boxes (TB-4).
+  expect(headerNode(runtime).props.style?.padding).toEqual([0, 10, 0, 10]);
   expect(headerNode(runtime).props.style).not.toHaveProperty("margin");
   expect(bodyNode(runtime).props.style).not.toHaveProperty("margin");
   // The top inset is list padding, which native lays out as scrolled content
   // ahead of row 0 (protocol: content length is start padding plus the rows).
-  expect(bodyNode(runtime).props.style?.padding).toEqual([5, 0, 0, 0]);
-  expect(ruleNode(runtime).props.style?.margin).toEqual([0, -10, 0, -10]);
+  expect(bodyNode(runtime).props.style?.padding).toEqual([5, 10, 0, 10]);
+  // With no container side padding the rule spans the table without a margin.
+  expect(ruleNode(runtime).props.style).not.toHaveProperty("margin");
   // No spacer row: the first child is row 0, so stripe parity starts there.
   const rows = views(runtime).filter(
     (view) => view.parent === bodyNode(runtime).id,
@@ -934,12 +1049,33 @@ test("the inset style: equal 10-point gutters once, a full-width rule and a scro
   expect(tableNode(runtime).props.table).toEqual({ alternating: true });
 });
 
+test("headerHeight counts the 1-point rule: the split is one point shorter", () => {
+  for (const [headerHeight, split] of [
+    [undefined, 27],
+    [22, 21],
+    [40.5, 39.5],
+    [1, 0],
+    // Below one point only the rule remains; the split never goes negative.
+    [0.5, 0],
+  ] as const) {
+    const runtime = realm();
+    runtime.render(files(headerHeight === undefined ? {} : { headerHeight }));
+    expect(runtime.errors).toEqual([]);
+    expect(
+      headerNode(runtime).props.style?.height,
+      String(headerHeight),
+    ).toEqual({ points: split });
+    expect(ruleNode(runtime).props.style?.height).toEqual({ points: 1 });
+  }
+});
+
 test("headerHeight 0 keeps the header split but drops its rule", () => {
   const runtime = realm();
   runtime.render(files({ headerHeight: 0 }));
   expect(headerNode(runtime).props.style).toEqual({
     overflow: "hidden",
     shrink: 0,
+    padding: [0, 10, 0, 10],
     height: { points: 0 },
   });
   expect(
@@ -1001,7 +1137,6 @@ test("dark appearance picks the dark separator, rule, title and pressed colours"
         set: {
           height: { points: 1 },
           shrink: 0,
-          margin: [0, -10, 0, -10],
           background: [255, 255, 255, 29],
         },
       },

@@ -3876,7 +3876,10 @@ function TableSection(): ReactNode {
       <NativeButton
         title="Reset widths"
         onPress={() => {
-          for (const { key } of FILE_COLUMNS)
+          // AppKit-like: the last column is not requested, so it alone takes
+          // the remaining width. Requesting every column pins them all at one
+          // holding tier, and native then scales them together to fit.
+          for (const { key } of FILE_COLUMNS.slice(0, -1))
             table.current?.setColumnWidth(key, TABLE_WIDTHS[key] ?? 100);
         }}
       />

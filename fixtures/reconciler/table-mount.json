@@ -13,7 +13,8 @@
               "style": {
                 "direction": "column",
                 "overflow": "hidden",
-                "padding": [0, 10, 0, 10]
+                "background": [255, 255, 255, 255],
+                "padding": [0, 0, 0, 0]
               },
               "table": {
                 "alternating": true
@@ -30,8 +31,9 @@
                 "overflow": "hidden",
                 "shrink": 0,
                 "height": {
-                  "points": 28
-                }
+                  "points": 27
+                },
+                "padding": [0, 10, 0, 10]
               },
               "split": {
                 "divider_color": [0, 0, 0, 25],
@@ -409,8 +411,7 @@
                   "points": 1
                 },
                 "shrink": 0,
-                "background": [0, 0, 0, 25],
-                "margin": [0, -10, 0, -10]
+                "background": [0, 0, 0, 25]
               }
             }
           }
@@ -434,7 +435,7 @@
                 "min_height": {
                   "points": 0
                 },
-                "padding": [5, 0, 0, 0]
+                "padding": [5, 10, 0, 10]
               },
               "focusable": true,
               "accessibility": {
@@ -483,7 +484,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -540,7 +542,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -597,7 +600,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -654,7 +658,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -723,7 +728,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -780,7 +786,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -837,7 +844,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -894,7 +902,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -963,7 +972,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -1020,7 +1030,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -1077,7 +1088,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]
@@ -1134,7 +1146,8 @@
                 "font_size": 13,
                 "min_width": {
                   "points": 0
-                }
+                },
+                "color": [0, 0, 0, 216]
               },
               "selected_style": {
                 "color": [255, 255, 255, 255]

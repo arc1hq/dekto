@@ -4577,9 +4577,26 @@ stripe, so the alternation stays unbroken; with no hidden rows the visible rank 
 logical index. `alternating: false` paints none.
 
 The 10-point gutters and the 5-point space above the first row that TB-0 measured are not
-paint: they come from the table's horizontal inset and the body's top padding, which the
-JS Table sets (TB-7). Space above the first row scrolls with the rows and is unstriped,
-as in AppKit.
+paint: they come from padding the JS Table sets (TB-7, moved in TB-10). The header split
+and the body list each carry 10 points of left and right padding, and the table View
+none, so the rule under the header spans the table and the body's viewport, and with it
+its scroller, reaches the table's edges as in AppKit (TB-8 measured Tansy's scroller
+9 points inward while the gutters were container padding). Stripes and the selection
+fill use the row boxes, which list padding insets, and the stripes past the last row
+use the body's padding box, so both stay 10 points in from each edge. The body's top
+padding is the 5-point space; it scrolls with the rows and is unstriped, as in AppKit.
+
+**JS-owned look (TB-10).** `headerHeight` (default 28) is AppKit's total: the header
+split is `headerHeight - 1` points above the 1-point rule, so the body starts 28 points
+below the header top; 0 drops both. Like NSTableView, the table View paints
+`controlBackgroundColor` (Light white, Dark RGB 30, sampled under the native Dark
+header and unstriped rows) unless the app's own `backgroundColor` replaces it, and
+`TableText` defaults to `labelColor` ink by appearance (black or white at 85%, measured
+RGB 39 over white and RGB 221 over RGB 30), under the app's own `color`. Header colours
+stay the measured `TABLE_COLORS`; the global default Text colour is unchanged.
+`set_split_pane` pins a pane at the top holding tier for the next resolution, so pinning
+every column makes them one tier that Taffy scales together; card 40's Reset therefore
+requests only the non-last columns, and the last column takes the remainder.
 
 **Colours.** The SEL-COLOR palette gains the stripe pair, resolved with the other
 members on install, appearance change and activation: `alternatingContentBackgroundColors`

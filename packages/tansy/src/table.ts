@@ -69,8 +69,11 @@ export interface SortDescriptor {
  * busy, over a windowed List of rows. Cells align to the header natively.
  *
  * Every Table has AppKit's inset style (macOS 11+), its only style: header and rows
- * sit 10 points in from both sides while the rule under the header spans the full
- * width, and 5 points of space above the first row scroll away with the rows.
+ * sit 10 points in from both sides while the rule under the header and the body's
+ * scroller reach the table's edges, and 5 points of space above the first row
+ * scroll away with the rows. Like NSTableView, the Table paints its own background
+ * (AppKit's `controlBackgroundColor`) and `TableText` its own ink, so both stay
+ * readable in Dark appearance.
  */
 export interface TableProps<T>
   extends ListSelectionProps<{ item: T; index: number }> {
@@ -106,7 +109,11 @@ export interface TableProps<T>
   columnResizing?: "lastColumn" | "uniform";
   /** Native alternating row backgrounds. */
   alternatingRowBackgrounds?: boolean;
-  /** Header height in points, default 28; 0 hides the header and its dividers. */
+  /**
+   * Header height in points including the 1-point rule under it, default 28
+   * (AppKit); 0 hides the header, its dividers and the rule. A value between 0
+   * and 1 leaves the rule alone.
+   */
   headerHeight?: number;
   /** Mount only the requested reservoir of rows; defaults to true. Fixed at mount. */
   windowed?: boolean;
@@ -116,7 +123,9 @@ export interface TableProps<T>
   accessibilityLabel: string;
   /**
    * Container style; give the Table a height or flex. Its direction is a column.
-   * Its left and right padding are always the table's 10-point inset.
+   * Its left and right padding are always 0: the 10-point inset belongs to the
+   * header and the body, so the rule and the scroller reach the table's edges.
+   * `backgroundColor` replaces the Table's own background.
    */
   style?: StyleInput<ViewStyle>;
   /** Hides the table and its descendants without unmounting them. */
@@ -133,13 +142,16 @@ export interface TableHandle extends ListHandle {
 /** What `TableText` takes. */
 export interface TableTextProps {
   children: string;
-  /** Merged over the 13 pt default. */
+  /** Merged over the 13 pt default and its appearance-aware ink; `color` wins. */
   style?: StyleInput<TextStyle>;
 }
 
 /**
  * Colours measured on NSTableView (TB-0, macOS 26.5) as RGBA hex. Header dividers
  * and the rule under the header differ in Dark, so each has its own entry.
+ * `background` is `controlBackgroundColor` (Dark: RGB 30 under the header and
+ * unstriped rows, TB-8) and `ink` is `labelColor`, 85% black or white: cell text
+ * measured RGB 39 over white and RGB 221 over RGB 30 (TB-8).
  */
 const TABLE_COLORS = {
   light: {
@@ -148,6 +160,8 @@ const TABLE_COLORS = {
     pressed: "#0000000d",
     title: "#000000d8",
     indicator: "#7f7f7f",
+    background: "#ffffff",
+    ink: "#000000d8",
   },
   dark: {
     divider: "#ffffff29",
@@ -155,6 +169,8 @@ const TABLE_COLORS = {
     pressed: "#ffffff14",
     title: "#ffffff",
     indicator: "#9e9e9e",
+    background: "#1e1e1e",
+    ink: "#ffffffd8",
   },
 } as const;
 
@@ -165,6 +181,9 @@ const DEFAULT_ITEM_EXTENT = 24;
 
 const DEFAULT_HEADER_HEIGHT = 28;
 
+/** The rule under the header, counted in `headerHeight` as AppKit counts it. */
+const RULE_HEIGHT = 1;
+
 const DEFAULT_COLUMN_WIDTH = 100;
 
 const DEFAULT_MIN_WIDTH = 10;
@@ -174,7 +193,10 @@ const HEADER_DIVIDER_INSET = 6;
 
 /**
  * AppKit's inset style (TB-4, measured on macOS 26.5): 10-point side gutters for the
- * header and rows alike, and 5 points above row 0 inside the scrolled content.
+ * header and rows alike, and 5 points above row 0 inside the scrolled content. The
+ * gutters are header and body padding, not container padding, so the body's
+ * viewport, and with it the native scroller, spans the table (TB-8). Stripes and
+ * the selection fill follow the row boxes, which list padding insets.
  */
 const INSET_GUTTER = 10;
 
@@ -189,18 +211,24 @@ const DESCENDING_INDICATOR = "▼";
 
 const styles = StyleSheet.create({
   container: { flexDirection: "column", overflow: "hidden" },
-  // Side-specific keys, applied after the app's style, so no padding there
-  // moves the gutters away from the rule's full-width margins.
-  gutters: { paddingLeft: INSET_GUTTER, paddingRight: INSET_GUTTER },
-  header: { flexShrink: 0 },
+  // Side-specific keys, applied after the app's style, so no app padding moves
+  // the rule or the scroller in from the table's edges.
+  edges: { paddingLeft: 0, paddingRight: 0 },
+  header: {
+    flexShrink: 0,
+    paddingLeft: INSET_GUTTER,
+    paddingRight: INSET_GUTTER,
+  },
   // List padding is scrolled content: the top inset scrolls away, and rows,
-  // and so stripes, start below it.
+  // and so stripes, start below it and between the side gutters.
   body: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 0,
     minHeight: 0,
     paddingTop: INSET_TOP,
+    paddingLeft: INSET_GUTTER,
+    paddingRight: INSET_GUTTER,
   },
   headerCell: {
     flexGrow: 1,
@@ -221,16 +249,17 @@ const textStyles = StyleSheet.create({
 
 function schemeStyles(colors: (typeof TABLE_COLORS)["light" | "dark"]) {
   return StyleSheet.create({
-    // AppKit's rule runs under the gutters to the table's edges.
+    // The container has no side padding, so the rule spans the table.
     rule: {
-      height: 1,
+      height: RULE_HEIGHT,
       flexShrink: 0,
-      marginHorizontal: -INSET_GUTTER,
       backgroundColor: colors.rule,
     },
+    background: { backgroundColor: colors.background },
     pressed: { backgroundColor: colors.pressed },
     title: { color: colors.title },
     indicator: { color: colors.indicator },
+    ink: { color: colors.ink },
   });
 }
 
@@ -538,7 +567,11 @@ export function Table<T>(props: TableProps<T>): ReactNode {
       dividerInset: HEADER_DIVIDER_INSET,
       dividerThickness: 1,
       dividerColor: TABLE_COLORS[palette].divider,
-      style: [styles.header, { height: headerHeight }],
+      // The header and the rule under it share `headerHeight`, as in AppKit.
+      style: [
+        styles.header,
+        { height: Math.max(headerHeight - RULE_HEIGHT, 0) },
+      ],
       ...(onColumnWidthsChange === undefined
         ? {}
         : {
@@ -613,20 +646,24 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     : {};
   const container: HostProps = {
     table,
-    style: [styles.container, props.style, styles.gutters],
+    style: [styles.container, scheme.background, props.style, styles.edges],
   };
   if (props.hidden !== undefined) container.hidden = props.hidden;
   // Positional children: the header, the rule and the body never reorder.
   return createElement("View", container, header, rule, body);
 }
 
-/** The default cell content: one 13 pt line, white in an emphasized selected row. */
+/**
+ * The default cell content: one 13 pt line in AppKit's label ink for the current
+ * appearance, white in an emphasized selected row.
+ */
 export function TableText(props: TableTextProps): ReactNode {
+  const scheme = SCHEMES[useColorScheme() === "dark" ? "dark" : "light"];
   return createElement(
     "Text",
     {
       ...TABLE_TEXT_LINE_PROPS,
-      style: [textStyles.text, props.style],
+      style: [textStyles.text, scheme.ink, props.style],
       selectedStyle: textStyles.selected,
     },
     props.children,
