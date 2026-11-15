@@ -1144,7 +1144,13 @@ fn record_preview(
 /// takes the few values it reads by value rather than `&Visited`: handing the loop's
 /// `Visited` to an out-of-line call, or keeping its fields alive for a test placed
 /// later in the loop, made every node about 20% slower even without splits.
-// The loop passes scalars it already holds, so none has to be stored for the call.
+///
+/// The bounds arrive as a corner and a size, not one `Bounds`: the Rust ABI passes
+/// each of those two-float pairs in registers but a whole `Bounds` behind a pointer.
+/// LLVM may point that argument straight into the loop's `Visited`, and then every
+/// node stores all of `Visited` to the stack: an unrelated change elsewhere once made
+/// quiet sibling frames about 10% slower that way.
+// The loop passes register-sized values it already holds, so none has to be stored.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn record_native(
@@ -1152,7 +1158,8 @@ fn record_native(
     scratch: &mut Scratch,
     stack: &mut Vec<Visit>,
     slot: Slot,
-    bounds: Bounds<Pixels>,
+    corner: gpui::Point<Pixels>,
+    size: gpui::Size<Pixels>,
     origin: Origin,
     opacity: f32,
     clip: Option<ClipId>,
@@ -1165,6 +1172,10 @@ fn record_native(
             Content::Root | Content::View | Content::Image(_)
         );
     if interest.slider() {
+        let bounds = Bounds {
+            origin: corner,
+            size,
+        };
         record_slider(traversal, scratch, slot, bounds, opacity, clip);
     }
     // Pushed before the children, so it pops after the panes.
@@ -1535,7 +1546,8 @@ fn record_native_leaf(
             scratch,
             stack,
             visited.slot,
-            visited.bounds,
+            visited.bounds.origin,
+            visited.bounds.size,
             visited.absolute,
             visited.opacity,
             visited.context.clip,
