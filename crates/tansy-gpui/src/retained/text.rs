@@ -1018,6 +1018,12 @@ impl ParagraphState {
         if let Some(memo) = hit {
             return memo;
         }
+        if wrap_width.is_some()
+            && self.number_of_lines.is_some_and(|limit| limit.get() == 1)
+            && self.unwrapped.is_none()
+        {
+            self.shaped(None, text, scale, counters);
+        }
         let (shaped, display) = self.shape(wrap_width, text, scale, counters);
         let memo = if wrap_width.is_some() {
             Memo::Wrapped
@@ -1051,7 +1057,10 @@ impl ParagraphState {
             Memo::Unwrapped => displays.unwrapped = display,
             Memo::Wrapped => displays.wrapped = display,
         }
-        if displays.unwrapped.is_none() && displays.wrapped.is_none() {
+        if displays.unwrapped.is_none()
+            && displays.wrapped.is_none()
+            && displays.ellipses.is_empty()
+        {
             self.displays = None;
         }
     }
@@ -1068,56 +1077,59 @@ impl ParagraphState {
     }
 
     fn shape(
-        &self,
+        &mut self,
         wrap_width: Option<Pixels>,
         text: &WindowTextSystem,
         scale: f32,
         counters: &mut Counters,
     ) -> (Shaped, Option<Rc<Display>>) {
         counters.shapes += 1;
-        // GPUI's text element treats a shaping failure as empty text of zero size.
-        let mut lines = text
-            .shape_text(
+        let single =
+            self.number_of_lines.is_some_and(|limit| limit.get() == 1) && wrap_width.is_some();
+        let (lines, display) = if single {
+            let source = self
+                .unwrapped
+                .take()
+                .unwrap_or_else(|| unreachable!("single-line shaping primes max-content first"));
+            let width = wrap_width.unwrap_or_else(|| unreachable!("single-line path has a width"));
+            let result = if fits_lines(&source.lines, width, 1) {
+                (
+                    shape_source(
+                        text,
+                        self.content.clone(),
+                        self.metrics.font_size,
+                        &self.runs,
+                        wrap_width,
+                    ),
+                    None,
+                )
+            } else {
+                let (display, lines) = self.single_line_display(width, text, &source.lines);
+                (lines, Some(Rc::new(display)))
+            };
+            self.unwrapped = Some(source);
+            result
+        } else {
+            let mut lines = shape_source(
+                text,
                 self.content.clone(),
                 self.metrics.font_size,
                 &self.runs,
                 wrap_width,
-                None,
-            )
-            .map(|lines| lines.into_iter().collect::<Vec<WrappedLine>>())
-            .unwrap_or_default();
-        let display = self
-            .number_of_lines
-            .zip(wrap_width)
-            .and_then(|(limit, width)| {
-                if fits_lines(&lines, width, usize::from(limit.get())) {
-                    return None;
-                }
-                let display =
-                    truncate_display(&self.content, &self.runs, self.ellipsize_mode, |display| {
-                        text.shape_text(
-                            display.content.clone(),
-                            self.metrics.font_size,
-                            &display.runs,
-                            Some(width),
-                            None,
-                        )
-                        .is_ok_and(|candidate| {
-                            fits_lines(&candidate, width, usize::from(limit.get()))
-                        })
-                    });
-                lines = text
-                    .shape_text(
-                        display.content.clone(),
-                        self.metrics.font_size,
-                        &display.runs,
-                        Some(width),
-                        None,
-                    )
-                    .map(|lines| lines.into_iter().collect())
-                    .unwrap_or_default();
-                Some(Rc::new(display))
-            });
+            );
+            let display = self
+                .number_of_lines
+                .zip(wrap_width)
+                .and_then(|(limit, width)| {
+                    if fits_lines(&lines, width, usize::from(limit.get())) {
+                        return None;
+                    }
+                    let display = self.search_display(width, usize::from(limit.get()), text);
+                    lines = truncation_shape(text, &display, self.metrics.font_size, width);
+                    Some(Rc::new(display))
+                });
+            (lines, display)
+        };
         let line_height = self.metrics.snapped_line_height(scale);
         let mut size = gpui::Size::<Pixels>::default();
         for line in &lines {
@@ -1139,18 +1151,231 @@ impl ParagraphState {
             display,
         )
     }
+
+    fn search_display(&self, width: Pixels, limit: usize, text: &WindowTextSystem) -> Display {
+        truncate_display(&self.content, &self.runs, self.ellipsize_mode, |display| {
+            fits_lines(
+                &truncation_shape(text, display, self.metrics.font_size, width),
+                width,
+                limit,
+            )
+        })
+    }
+
+    fn single_line_display(
+        &mut self,
+        width: Pixels,
+        text: &WindowTextSystem,
+        source_lines: &[WrappedLine],
+    ) -> (Display, Vec<WrappedLine>) {
+        // Font advances survive width and colour changes. Keep them in the rare
+        // display allocation so ordinary paragraphs pay no inline storage cost.
+        let cache = self.displays.get_or_insert_with(Box::default);
+        let mut estimate = |display: &Display| {
+            let advance = if display.affix == 0 {
+                Pixels::ZERO
+            } else {
+                let run = display
+                    .runs
+                    .iter()
+                    .scan(0, |end, run| {
+                        *end += run.len;
+                        Some((*end, run))
+                    })
+                    .find(|(end, _)| *end > display.prefix)
+                    .map_or_else(
+                        || unreachable!("ellipsis has a covering run"),
+                        |(_, run)| run,
+                    );
+                let cached = cache
+                    .ellipses
+                    .iter()
+                    .find(|entry| entry.font == run.font)
+                    .map(|entry| entry.advance);
+                if let Some(advance) = cached {
+                    advance
+                } else {
+                    let mut ellipsis = run.clone();
+                    ellipsis.len = "…".len();
+                    count_truncation_shape();
+                    let lines =
+                        shape_source(text, "…".into(), self.metrics.font_size, &[ellipsis], None);
+                    let advance = lines.first().map_or(Pixels::ZERO, |line| line.width());
+                    cache.ellipses.push(EllipsisAdvance {
+                        font: run.font.clone(),
+                        advance,
+                    });
+                    advance
+                }
+            };
+            range_advance(source_lines, 0..display.prefix)
+                + advance
+                + range_advance(source_lines, display.suffix..self.content.len())
+        };
+        let display = truncate_display(&self.content, &self.runs, self.ellipsize_mode, |display| {
+            estimate(display) <= width
+        });
+        let mut shaped = truncation_shape(text, &display, self.metrics.font_size, width);
+        let fits = fits_lines(&shaped, width, 1);
+        // A cut that fits is kept even when kerning across it makes the joined advance
+        // differ from the estimate: at worst it keeps one grapheme fewer than the exact
+        // search would, and real fonts would otherwise send most width changes of a
+        // column drag down the full search.
+        if fits && !force_truncation_fallback() {
+            return (display, shaped);
+        }
+        // Cross-cut kerning can defeat the source advance estimate. Bound local
+        // repairs, then retain the old search as the correctness backstop.
+        if !fits && !force_truncation_fallback() {
+            let boundaries = GraphemeBoundaries::new(&self.content);
+            let retained = boundaries
+                .offsets
+                .partition_point(|offset| *offset < display.prefix)
+                + boundaries.offsets.len()
+                - boundaries
+                    .offsets
+                    .partition_point(|offset| *offset < display.suffix)
+                - 1;
+            for step in 1..=3.min(retained) {
+                let repaired = boundaries.display(
+                    &self.runs,
+                    self.ellipsize_mode,
+                    retained - step,
+                    display.affix > 0,
+                );
+                shaped = truncation_shape(text, &repaired, self.metrics.font_size, width);
+                if fits_lines(&shaped, width, 1) {
+                    return (repaired, shaped);
+                }
+            }
+        }
+        count_truncation_fallback();
+        let display = self.search_display(width, 1, text);
+        shaped = truncation_shape(text, &display, self.metrics.font_size, width);
+        (display, shaped)
+    }
 }
 
 #[derive(Default)]
 struct DisplayMaps {
     unwrapped: Option<Rc<Display>>,
     wrapped: Option<Rc<Display>>,
+    ellipses: Vec<EllipsisAdvance>,
+}
+
+struct EllipsisAdvance {
+    font: gpui::Font,
+    advance: Pixels,
+}
+
+fn range_advance(lines: &[WrappedLine], range: Range<usize>) -> Pixels {
+    if range.is_empty() {
+        return Pixels::ZERO;
+    }
+    let mut start = 0;
+    for line in lines {
+        let end = start + line.len();
+        if range.start >= start && range.end <= end {
+            return line.unwrapped_layout.x_for_index(range.end - start)
+                - line.unwrapped_layout.x_for_index(range.start - start);
+        }
+        start = end + 1;
+    }
+    // A retained hard break cannot fit in a single row.
+    px(f32::INFINITY)
+}
+
+fn shape_source(
+    text: &WindowTextSystem,
+    content: SharedString,
+    font_size: Pixels,
+    runs: &[TextRun],
+    width: Option<Pixels>,
+) -> Vec<WrappedLine> {
+    // Match GPUI's empty geometry on a shaping error.
+    text.shape_text(content, font_size, runs, width, None)
+        .map(|lines| lines.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn truncation_shape(
+    text: &WindowTextSystem,
+    display: &Display,
+    font_size: Pixels,
+    width: Pixels,
+) -> Vec<WrappedLine> {
+    count_truncation_shape();
+    shape_source(
+        text,
+        display.content.clone(),
+        font_size,
+        &display.runs,
+        Some(width),
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    static TRUNCATION_STATS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    static FORCE_TRUNCATION_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn count_truncation_shape() {
+    #[cfg(test)]
+    TRUNCATION_STATS.with(|stats| {
+        let (shapes, fallbacks) = stats.get();
+        stats.set((shapes + 1, fallbacks));
+    });
+}
+
+fn count_truncation_fallback() {
+    #[cfg(test)]
+    TRUNCATION_STATS.with(|stats| {
+        let (shapes, fallbacks) = stats.get();
+        stats.set((shapes, fallbacks + 1));
+    });
+}
+
+fn force_truncation_fallback() -> bool {
+    #[cfg(test)]
+    return FORCE_TRUNCATION_FALLBACK.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
 }
 
 /// Tests derive display text from the exact retained lines the painter used, without
 /// adding test-only storage to paragraphs or their painted geometry.
 #[cfg(test)]
 impl super::Renderer {
+    /// Reads and resets actual truncation shape calls and fallback searches on this thread.
+    pub(crate) fn take_truncation_stats() -> (usize, usize) {
+        TRUNCATION_STATS.with(|stats| stats.replace((0, 0)))
+    }
+
+    /// Forces the correctness backstop without relying on platform font kerning.
+    pub(crate) fn force_truncation_fallback(force: bool) {
+        FORCE_TRUNCATION_FALLBACK.with(|value| value.set(force));
+    }
+
+    /// Compares the exact display and retained run attributes to TX-1's shaping search.
+    pub(crate) fn assert_truncation_oracle(
+        &self,
+        id: NodeId,
+        width: Pixels,
+        text: &WindowTextSystem,
+    ) -> Option<()> {
+        let paragraph = self.nodes.get(self.nodes.slot(id)?).paragraph_ref()?;
+        let expected = paragraph.search_display(width, 1, text);
+        let actual = paragraph.display(Memo::Wrapped)?;
+        assert_eq!(actual.content, expected.content, "width {width:?}");
+        assert_eq!(actual.runs, expected.runs);
+        assert_eq!(
+            (actual.prefix, actual.suffix, actual.affix),
+            (expected.prefix, expected.suffix, expected.affix)
+        );
+        Some(())
+    }
+
     /// Reconstructs the last painted display from retained lines without shaping.
     pub(crate) fn displayed_text(&self, id: NodeId) -> Option<String> {
         let paragraph = self.nodes.get(self.nodes.slot(id)?).paragraph_ref()?;
@@ -1287,26 +1512,25 @@ impl<'a> GraphemeBoundaries<'a> {
     }
 }
 
-/// Search grapheme boundaries using actual multi-font shaping, rather than a single
-/// font's estimated character widths. Work is restricted to capped paragraphs.
-fn truncate_display(
-    source: &str,
-    runs: &[TextRun],
-    mode: tansy_core::EllipsizeMode,
-    fits: impl Fn(&Display) -> bool,
-) -> Display {
-    use tansy_core::EllipsizeMode;
-    let boundaries = GraphemeBoundaries::new(source);
-    let clusters = boundaries.offsets.len() - 1;
-    let make = |retained: usize, ellipsis: bool| {
+impl GraphemeBoundaries<'_> {
+    fn display(
+        &self,
+        runs: &[TextRun],
+        mode: tansy_core::EllipsizeMode,
+        retained: usize,
+        ellipsis: bool,
+    ) -> Display {
+        use tansy_core::EllipsizeMode;
+        let source = self.source;
+        let clusters = self.offsets.len() - 1;
         let (prefix_count, suffix_count) = match mode {
             EllipsizeMode::Tail | EllipsizeMode::Clip => (retained, 0),
             EllipsizeMode::Head => (0, retained),
             EllipsizeMode::Middle => (retained.div_ceil(2), retained / 2),
         };
         // Counts are bounded by `clusters`; boundaries contains both ends.
-        let prefix = boundaries.at(prefix_count);
-        let suffix = boundaries.at(clusters - suffix_count);
+        let prefix = self.at(prefix_count);
+        let suffix = self.at(clusters - suffix_count);
         let affix = if ellipsis { "…" } else { "" };
         let mut display_runs = Vec::new();
         slice_runs(runs, 0..prefix, &mut display_runs);
@@ -1331,8 +1555,8 @@ fn truncate_display(
         slice_runs(runs, suffix..source.len(), &mut display_runs);
         let content = format!(
             "{}{affix}{}",
-            boundaries.prefix(prefix_count),
-            boundaries.suffix(clusters - suffix_count)
+            self.prefix(prefix_count),
+            self.suffix(clusters - suffix_count)
         )
         .into();
         Display {
@@ -1343,7 +1567,21 @@ fn truncate_display(
             affix: affix.len(),
             source_len: source.len(),
         }
-    };
+    }
+}
+
+/// Search grapheme boundaries using actual multi-font shaping, rather than a single
+/// font's estimated character widths. Work is restricted to capped paragraphs.
+fn truncate_display(
+    source: &str,
+    runs: &[TextRun],
+    mode: tansy_core::EllipsizeMode,
+    mut fits: impl FnMut(&Display) -> bool,
+) -> Display {
+    use tansy_core::EllipsizeMode;
+    let boundaries = GraphemeBoundaries::new(source);
+    let clusters = boundaries.offsets.len() - 1;
+    let make = |retained, ellipsis| boundaries.display(runs, mode, retained, ellipsis);
     let ellipsis = mode != EllipsizeMode::Clip;
     let mut best = make(0, ellipsis);
     if !fits(&best) {

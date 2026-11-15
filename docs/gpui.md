@@ -4637,12 +4637,21 @@ shape/paint path. Paragraph source content remains full for AX and selection.
 The pinned `WindowTextSystem::shape_text` accepts wrap width and line clamp
 (crates/gpui/src/text_system.rs:716), and `LineWrapper::truncate_line` preserves
 runs while estimating width with one font (text_system/line_wrapper.rs:348).
-TX-1 instead tests candidate source ranges with actual multi-font `shape_text`
-results, so differently weighted spans use their real advances. A binary search
-retains source grapheme boundaries and copies intersecting run attributes; the
-ellipsis inherits the adjacent retained run (the first surviving run for head). One capped shaping
-cache miss can perform multiple GPUI candidate shapes. The paragraph shape
-counter counts the resulting memo rebuild, as before.
+TX-2 uses the retained max-content shape for all single-row modes: candidate
+prefix and suffix advances come from `x_for_index` at source grapheme boundaries.
+Ellipsis advances are shaped once per adjacent font and cached in the optional
+display box. A changed truncating width normally shapes only the final display
+(plus an ellipsis on first use of a font); an unchanged frame shapes nothing.
+The max-content source is shaped once per content/font/metric change, never per
+width. ParagraphState remains 200 bytes in production. Retained ranges preserve
+all run attributes, and the ellipsis inherits the adjacent retained run.
+
+A cut that fits after reshaping is kept even when kerning across the cut changes the
+joined advance, so it may keep one grapheme fewer than the exact search would. Only
+an overshoot uses the backstop: at most three shorter grapheme cuts, then TX-1's
+actual-shaping binary search. Multi-row caps keep TX-1's search.
+Test-only counters count actual truncation `shape_text` calls and fallback
+searches, separately from the existing paragraph memo-rebuild counter.
 
 Tail and clip support multiple rows; head/middle become tail for multiple rows
 and selectable paragraphs. Pointer hits on generated ellipses map to the source

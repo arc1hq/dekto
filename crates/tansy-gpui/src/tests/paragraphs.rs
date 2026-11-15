@@ -1,4 +1,5 @@
 use super::*;
+use crate::retained::Renderer;
 
 #[::core::prelude::v1::test]
 fn nested_utf8_runs_and_interest() -> TestResult {
@@ -330,6 +331,7 @@ fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
         };
         props.number_of_lines = std::num::NonZeroU16::new(1);
         props.ellipsize_mode = mode;
+        Renderer::take_truncation_stats();
         commit(
             cx,
             &entity,
@@ -340,6 +342,9 @@ fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
                 append(0, 65536),
             ],
         )?;
+        let (shapes, fallbacks) = Renderer::take_truncation_stats();
+        assert_eq!(shapes, if mode == EllipsizeMode::Clip { 1 } else { 2 });
+        assert_eq!(fallbacks, 0);
         let frame = cx
             .update(|_, cx| entity.read(cx).renderer.painted_lines(id(65536)))
             .ok_or("text frame")?;
@@ -635,5 +640,139 @@ fn text_line_limit_keeps_full_max_content_width() -> TestResult {
             px(if limit.is_some() { 24.0 } else { 48.0 })
         );
     }
+    Ok(())
+}
+
+/// Width sweeps exercise the production memo, mixed fonts and Unicode against
+/// the old shaping search, while counting real native shaping calls separately.
+#[::core::prelude::v1::test]
+fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
+    use fixtures::{append, raw, text};
+    use tansy_core::{EllipsizeMode, NonNegative, Patch, PropsPatch};
+    for source in [
+        "0123456789012345678901234567890123456789",
+        "ae\u{301}👨‍👩‍👧🇯🇵\r\nxyz01234567890123456789",
+        "office affine AVATAR Toffee 01234567890123456789",
+    ] {
+        for mode in [
+            EllipsizeMode::Tail,
+            EllipsizeMode::Head,
+            EllipsizeMode::Middle,
+            EllipsizeMode::Clip,
+        ] {
+            let mut app = TestAppContext::single();
+            let (entity, cx) =
+                app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+            let style = |width| -> Result<Style, Box<dyn Error>> {
+                Ok(Style {
+                    width: Some(points(width)),
+                    font_size: Some(NonNegative::new(20.0)?),
+                    ..Style::default()
+                })
+            };
+            let mut props = Props {
+                style: style(20.0)?.into(),
+                ..Props::default()
+            };
+            props.number_of_lines = std::num::NonZeroU16::new(1);
+            props.ellipsize_mode = mode;
+            let mut span = Props::default();
+            span.style.font_weight = Some(tansy_core::FontWeight::Semibold);
+            span.style.color = Some(tansy_core::Color::from([255, 0, 0, 255]));
+            Renderer::take_truncation_stats();
+            commit(
+                cx,
+                &entity,
+                vec![
+                    text(65536, props),
+                    raw(65537, source),
+                    text(65538, span),
+                    raw(65539, "012"),
+                    append(65538, 65539),
+                    append(65536, 65538),
+                    append(65536, 65537),
+                    append(0, 65536),
+                ],
+            )?;
+            let mut fast_total = 0;
+            let mut old_total = 0;
+            let mut fallback_total = 0;
+            Renderer::take_truncation_stats();
+            for step in 0_u8..20 {
+                let width = 21.0 + f32::from(step) * 4.0;
+                commit(
+                    cx,
+                    &entity,
+                    vec![Op::Patch {
+                        id: id(65536),
+                        props: PropsPatch {
+                            style: Patch::Set(style(f64::from(width))?.into()),
+                            ..PropsPatch::default()
+                        },
+                    }],
+                )?;
+                let (shapes, fallbacks) = Renderer::take_truncation_stats();
+                assert!(shapes <= 2, "{mode:?}, {source:?}, {width}: {shapes}");
+                fast_total += shapes;
+                fallback_total += fallbacks;
+                cx.update(|window, cx| {
+                    entity.read(cx).renderer.assert_truncation_oracle(
+                        id(65536),
+                        px(width),
+                        window.text_system(),
+                    )
+                })
+                .ok_or("truncated display")?;
+                old_total += Renderer::take_truncation_stats().0 + 2; // TX-1 also shaped source and final display.
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert_eq!(Renderer::take_truncation_stats(), (0, 0));
+            }
+            assert_eq!(fallback_total, 0);
+            eprintln!(
+                "TX2 {mode:?} {source:?}: 20 widths TX1={old_total} TX2={fast_total}, fallbacks={fallback_total}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn text_truncation_fast_path_fallback_is_counted() -> TestResult {
+    use fixtures::{append, raw, text};
+    let mut app = TestAppContext::single();
+    let (entity, cx) = app.add_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let mut props = Props {
+        style: Style {
+            width: Some(points(40.0)),
+            ..Style::default()
+        }
+        .into(),
+        ..Props::default()
+    };
+    props.number_of_lines = std::num::NonZeroU16::new(1);
+    Renderer::take_truncation_stats();
+    Renderer::force_truncation_fallback(true);
+    let result = commit(
+        cx,
+        &entity,
+        vec![
+            text(65536, props),
+            raw(65537, "012345678901234567890123456789"),
+            append(65536, 65537),
+            append(0, 65536),
+        ],
+    );
+    Renderer::force_truncation_fallback(false);
+    result?;
+    let (shapes, fallbacks) = Renderer::take_truncation_stats();
+    assert_eq!(fallbacks, 1);
+    assert!(shapes > 2);
+    cx.update(|window, cx| {
+        entity
+            .read(cx)
+            .renderer
+            .assert_truncation_oracle(id(65536), px(40.0), window.text_system())
+    })
+    .ok_or("fallback display")?;
     Ok(())
 }
