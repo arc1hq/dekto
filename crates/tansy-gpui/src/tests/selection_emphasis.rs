@@ -39,6 +39,7 @@ const INACTIVE: Hsla = Hsla {
 const PALETTE: SelectionColors = SelectionColors {
     active: ACTIVE,
     inactive: INACTIVE,
+    ..SelectionColors::FALLBACK
 };
 
 /// What the test reader returns, and how often the surface called it.
@@ -505,6 +506,7 @@ fn redraw_appearance_change_notifies_and_draws_only_when_the_palette_changed() -
     let swapped = SelectionColors {
         active: INACTIVE,
         inactive: ACTIVE,
+        ..SelectionColors::FALLBACK
     };
     harness.platform.palette.set(swapped);
     harness.appearance_changed();
@@ -546,6 +548,7 @@ fn activation_picks_up_a_palette_changed_while_inactive() -> TestResult {
     harness.platform.palette.set(SelectionColors {
         active: accent,
         inactive: INACTIVE,
+        ..SelectionColors::FALLBACK
     });
     harness.redraw();
     assert_eq!(harness.fills()?[0], Some(INACTIVE));
@@ -572,6 +575,7 @@ fn another_windows_close_keeps_refreshing_and_its_own_close_ends_it() -> TestRes
     let swapped = SelectionColors {
         active: INACTIVE,
         inactive: ACTIVE,
+        ..SelectionColors::FALLBACK
     };
     harness.platform.palette.set(swapped);
     harness.cx.update(|window, _| window.activate_window());
@@ -618,6 +622,7 @@ fn redraw_activation_refreshes_changed_palette_without_input() -> TestResult {
     harness.platform.palette.set(SelectionColors {
         active: INACTIVE,
         inactive: ACTIVE,
+        ..SelectionColors::FALLBACK
     });
     let before = harness
         .cx

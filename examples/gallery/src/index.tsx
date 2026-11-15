@@ -3480,6 +3480,7 @@ function SelectionSection(): ReactNode {
               </Text>
               <Text
                 style={styles.caption}
+                selectedStyle={{ color: "#ffffff" }}
               >{`Subject: Project mail ${item + 1}`}</Text>
             </View>
           )}

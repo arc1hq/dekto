@@ -221,6 +221,16 @@ test("Selection mail uses native text overlays, opens mounted rows and ignores s
   expect(text?.kind.text?.selected_style).toEqual({
     color: [255, 255, 255, 255],
   });
+  const subjectRaw = opsOf(first, "create").find(
+    (op) => op.kind.raw === "Subject: Project mail 1",
+  );
+  const subjectId = opsOf(first, "append").find(
+    (op) => op.child === subjectRaw?.id,
+  )?.parent;
+  expect(
+    opsOf(first, "create").find((op) => op.id === subjectId)?.kind.text
+      ?.selected_style,
+  ).toEqual({ color: [255, 255, 255, 255] });
   const count = runtime.batches.length;
   runtime.event({
     node: mail,

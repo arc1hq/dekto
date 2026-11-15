@@ -134,9 +134,9 @@ impl Renderer {
                 continue;
             };
             let color = if self.list_emphasized(tree, list) {
-                self.selection_look.colors.active
+                self.selection_look.colors.content_active
             } else {
-                self.selection_look.colors.inactive
+                self.selection_look.colors.content_inactive
             };
             let stamp = self.selection_paint_stamp(tree, list, slot, color);
             let entry = buffers.highlights.entry(list).or_default();
@@ -259,6 +259,62 @@ pub(super) fn record(
                 });
             }
         }
+    }
+}
+
+/// Uses the same emphasis predicate as list fills; only disclosure visits call this.
+pub(super) fn disclosure_color(traversal: &Traversal<'_>, row: tansy_core::NodeRef<'_>) -> Hsla {
+    let colors = traversal.selection_colors;
+    let selected = row.parent().is_some_and(|list| {
+        let emphasized = traversal
+            .emphasized
+            .and_then(|target| traversal.tree.get(target))
+            .is_some_and(|target| {
+                std::iter::successors(Some(target), |node| node.parent())
+                    .any(|ancestor| ancestor.id() == list.id())
+            });
+        if !emphasized {
+            return false;
+        }
+        let Some(selection) = traversal.tree.list_selection(list.id()) else {
+            return false;
+        };
+        let position = traversal
+            .list_indices
+            .get(&list.id())
+            .and_then(|index| index.core_position(row.id()))
+            .and_then(|position| u32::try_from(position).ok())
+            .unwrap_or_else(|| unreachable!("a painted outline row has a mounted index"));
+        let logical = {
+            let mut position = position;
+            if super::super::props(list)
+                .and_then(|props| props.list.as_ref())
+                .is_some_and(|config| config.windowed)
+            {
+                let rows = traversal
+                    .tree
+                    .list_rows(list.id())
+                    .unwrap_or_else(|| unreachable!("outline lists have committed rows"));
+                let mut logical = None;
+                // Core bounds mounted runs to sixteen; no sibling scan or second index.
+                for run in rows.mounted() {
+                    if position < run.count {
+                        logical = Some(run.start + position);
+                        break;
+                    }
+                    position -= run.count;
+                }
+                logical.unwrap_or_else(|| unreachable!("mounted outline row belongs to a run"))
+            } else {
+                position
+            }
+        };
+        selection.contains(logical)
+    });
+    if selected {
+        colors.alternate_selected_text
+    } else {
+        colors.secondary_label
     }
 }
 

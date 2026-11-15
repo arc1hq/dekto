@@ -490,7 +490,10 @@ fn chevrons_follow_the_committed_declaration_at_one_and_two_device_pixels() -> T
         for ((bounds, _, color), ((_, slot), (index, level))) in
             paths.iter().zip(slots.iter().zip([(0_u32, 1_u32), (1, 2)]))
         {
-            assert_eq!(*color, super::CHEVRON_COLOR);
+            assert_eq!(
+                *color,
+                crate::selection_colors::SelectionColors::FALLBACK.secondary_label
+            );
             let (x, y) = slot_centre(index, level);
             assert_eq!(slot.size.width, px(20.0));
             assert_eq!(slot.size.height, px(EXTENT));
@@ -849,5 +852,56 @@ fn a_frame_without_outline_declarations_records_no_chrome() -> TestResult {
     window.click(slot_centre(0, 1));
     assert!(intents(&window.events()).is_empty());
     assert_eq!(window.selection().2, Some(0));
+    Ok(())
+}
+
+#[test]
+fn chevron_palette_tracks_selected_emphasis_and_preserves_ordinary_rows() -> TestResult {
+    use crate::selection_colors::SelectionColors;
+    let mut window = Window::new(1.0, true, &mixed()?, 100, Extra::default())?;
+    let palette = SelectionColors {
+        secondary_label: gpui::hsla(0.2, 0.3, 0.4, 0.7),
+        alternate_selected_text: gpui::hsla(0.6, 0.7, 0.8, 0.9),
+        ..SelectionColors::FALLBACK
+    };
+    window.select(0);
+    window.update(|renderer, tree| {
+        renderer.window_active(tree, true);
+        renderer.set_surface_focused(true);
+        renderer.change_focus(tree, Some(id(LIST)), false);
+        renderer.set_selection_colors(palette);
+    });
+    let colors = |window: &mut Window| {
+        window
+            .paths()
+            .into_iter()
+            .map(|(_, _, color)| color)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        colors(&mut window),
+        [palette.alternate_selected_text, palette.secondary_label]
+    );
+    // Focus inside a row still emphasizes its list.
+    window.update(|renderer, tree| renderer.change_focus(tree, Some(id(CONTENT)), false));
+    assert_eq!(
+        colors(&mut window),
+        [palette.alternate_selected_text, palette.secondary_label]
+    );
+    window.update(|renderer, tree| {
+        renderer.set_surface_focused(true);
+        renderer.window_active(tree, false);
+    });
+    assert_eq!(colors(&mut window), [palette.secondary_label; 2]);
+    window.update(|renderer, tree| renderer.window_active(tree, true));
+    window.select(1);
+    assert_eq!(
+        colors(&mut window),
+        [palette.secondary_label, palette.alternate_selected_text]
+    );
+    window.cx.update(gpui::Window::blur);
+    window.cx.update(|window, _| window.refresh());
+    window.cx.run_until_parked();
+    assert_eq!(colors(&mut window), [palette.secondary_label; 2]);
     Ok(())
 }

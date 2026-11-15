@@ -1,20 +1,28 @@
-//! The system's text selection colours. They are resolved from the platform only when a
+//! The system's selection and outline colours. They are resolved from the platform only when a
 //! surface installs, when its window's effective appearance changes and when the window
 //! becomes active (accent and contrast settings change while another app is in front),
-//! never from a render, layout or paint path. The renderer keeps the result as two
+//! never from a render, layout or paint path. The renderer keeps the result as six
 //! plain colours that paint reads.
 
 use crate::application::Surface;
 use gpui::{App, Context, Hsla, Window};
 use std::rc::Rc;
 
-/// The selection background for each emphasis, resolved for one window's appearance.
+/// Selection backgrounds and outline foregrounds for one window's appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SelectionColors {
     /// Behind a selection in the control that takes keys in the active window.
     pub(crate) active: Hsla,
     /// Behind a selection whose control or window does not take keys.
     pub(crate) inactive: Hsla,
+    /// Emphasized table and outline row background.
+    pub(crate) content_active: Hsla,
+    /// Unemphasized table and outline row background.
+    pub(crate) content_inactive: Hsla,
+    /// Disclosure foreground on ordinary and unemphasized rows.
+    pub(crate) secondary_label: Hsla,
+    /// Disclosure foreground on emphasized selected rows.
+    pub(crate) alternate_selected_text: Hsla,
 }
 
 /// The translucent blue drawn without a system colour: on platforms other than macOS,
@@ -28,18 +36,44 @@ const FALLBACK: Hsla = Hsla {
 };
 
 impl SelectionColors {
-    /// Both emphases drawn with the fallback blue.
+    /// Blue selection backgrounds, grey ordinary and white selected chevrons.
     pub(crate) const FALLBACK: Self = Self {
         active: FALLBACK,
         inactive: FALLBACK,
+        content_active: FALLBACK,
+        content_inactive: FALLBACK,
+        secondary_label: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.55,
+            a: 1.0,
+        },
+        alternate_selected_text: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 1.0,
+            a: 1.0,
+        },
     };
 
     /// Falls back each member alone, so one failed conversion never keeps a stale or
     /// substituted value for the other.
-    fn resolved(active: Option<Hsla>, inactive: Option<Hsla>) -> Self {
+    fn resolved(
+        active: Option<Hsla>,
+        inactive: Option<Hsla>,
+        content_active: Option<Hsla>,
+        content_inactive: Option<Hsla>,
+        secondary_label: Option<Hsla>,
+        alternate_selected_text: Option<Hsla>,
+    ) -> Self {
         Self {
             active: active.unwrap_or(FALLBACK),
             inactive: inactive.unwrap_or(FALLBACK),
+            content_active: content_active.unwrap_or(Self::FALLBACK.content_active),
+            content_inactive: content_inactive.unwrap_or(Self::FALLBACK.content_inactive),
+            secondary_label: secondary_label.unwrap_or(Self::FALLBACK.secondary_label),
+            alternate_selected_text: alternate_selected_text
+                .unwrap_or(Self::FALLBACK.alternate_selected_text),
         }
     }
 }
@@ -96,7 +130,7 @@ mod native {
     use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves both dynamic colours under the window's effective appearance, which
+    /// Resolves all six dynamic colours under the window's effective appearance, which
     /// carries light or dark, Increase Contrast and the accent colour. A dynamic
     /// colour is converted inside that scope: outside it, it resolves for whatever
     /// appearance is current instead.
@@ -119,6 +153,10 @@ mod native {
             resolved.set(Some(SelectionColors::resolved(
                 convert(&NSColor::selectedTextBackgroundColor()),
                 convert(&NSColor::unemphasizedSelectedTextBackgroundColor()),
+                convert(&NSColor::selectedContentBackgroundColor()),
+                convert(&NSColor::unemphasizedSelectedContentBackgroundColor()),
+                convert(&NSColor::secondaryLabelColor()),
+                convert(&NSColor::alternateSelectedControlTextColor()),
             )));
         });
         native

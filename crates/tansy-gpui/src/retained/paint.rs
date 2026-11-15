@@ -1329,7 +1329,7 @@ fn record_disclosure(
     let path = super::outline::chevron(bounds, declaration.expanded(), traversal.scale);
     scratch.ops.push(PaintOp::Path {
         path,
-        color: super::outline::CHEVRON_COLOR.opacity(opacity),
+        color: selection_paint::disclosure_color(traversal, row).opacity(opacity),
         clip: clipped,
     });
 }

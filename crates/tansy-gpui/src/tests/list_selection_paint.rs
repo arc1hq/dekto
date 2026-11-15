@@ -28,7 +28,7 @@ use crate::{
     selection_colors::{SelectionColors, TestReader},
 };
 use gpui::{Entity, Hsla, TestAppContext, VisualTestContext, px};
-use std::{error::Error, rc::Rc};
+use std::{cell::Cell, error::Error, rc::Rc};
 use tansy_core::{
     Batch, Color, ItemExtent, Kind, Length, ListAxis, ListConfig, ListExtent, ListMetadata,
     ListRowKind, ListRowMetadata, ListRowsRequest, ListRun, ListSplice, NodeId, NonNegative, Op,
@@ -51,6 +51,15 @@ const INACTIVE: Hsla = Hsla {
     l: 0.6,
     a: 0.6,
 };
+const PALETTE: SelectionColors = SelectionColors {
+    active: gpui::hsla(0.9, 0.8, 0.7, 0.6),
+    inactive: gpui::hsla(0.8, 0.7, 0.6, 0.5),
+    content_active: ACTIVE,
+    content_inactive: INACTIVE,
+    secondary_label: gpui::hsla(0.7, 0.6, 0.5, 0.4),
+    alternate_selected_text: gpui::hsla(0.6, 0.5, 0.4, 0.3),
+};
+
 const RED: Color = Color {
     r: 255,
     g: 0,
@@ -89,20 +98,37 @@ fn config(windowed: bool, native: bool) -> ListConfig {
     }
 }
 
-fn test_app() -> TestAppContext {
+fn test_app(palette: Rc<Cell<SelectionColors>>, reads: Rc<Cell<usize>>) -> TestAppContext {
     let app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(TestReader(Rc::new(|_| SelectionColors {
-            active: ACTIVE,
-            inactive: INACTIVE,
+        cx.set_global(TestReader(Rc::new(move |_| {
+            reads.set(reads.get() + 1);
+            palette.get()
         })));
     });
     app
 }
 
+fn test_surface(window: &mut gpui::Window, cx: &mut gpui::Context<Surface>) -> Surface {
+    window.set_scale_factor(1.0);
+    let mut tree = Tree::default();
+    tree.add_root(id(0))
+        .unwrap_or_else(|error| unreachable!("test root: {error}"));
+    Surface::new(
+        tree,
+        id(0),
+        crate::Options::default().background,
+        Rc::new(|_| {}),
+        window,
+        cx,
+    )
+}
+
 struct Harness {
     cx: VisualTestContext,
     view: Entity<Surface>,
+    palette: Rc<Cell<SelectionColors>>,
+    reads: Rc<Cell<usize>>,
 }
 impl Harness {
     fn new(
@@ -112,24 +138,15 @@ impl Harness {
         overlay: Style,
     ) -> Result<Self, Box<dyn Error>> {
         let overlay: tansy_core::Overlay = overlay.into();
-        let mut app = test_app();
-        let (view, cx) = app.add_window_view(|window, cx| {
-            window.set_scale_factor(1.0);
-            let mut tree = Tree::default();
-            tree.add_root(id(0))
-                .unwrap_or_else(|error| unreachable!("test root: {error}"));
-            Surface::new(
-                tree,
-                id(0),
-                crate::Options::default().background,
-                Rc::new(|_| {}),
-                window,
-                cx,
-            )
-        });
+        let palette = Rc::new(Cell::new(PALETTE));
+        let reads = Rc::new(Cell::new(0));
+        let mut app = test_app(palette.clone(), reads.clone());
+        let (view, cx) = app.add_window_view(test_surface);
         let mut harness = Self {
             cx: cx.clone(),
             view,
+            palette,
+            reads,
         };
         let mut ops = vec![
             Op::Create {
@@ -894,5 +911,48 @@ fn quiet_selection_reuses_boxes_and_invalidates_native_and_core_changes() -> Tes
     harness.update(|renderer, tree| renderer.window_active(tree, false));
     assert!(harness.quads(ACTIVE).is_empty());
     assert!(!harness.quads(INACTIVE).is_empty());
+    Ok(())
+}
+
+#[test]
+fn content_only_palette_change_notifies_once_and_repaints_without_layout() -> TestResult {
+    let mut harness = Harness::new(config(true, true), 100_000, 0, Style::default())?;
+    harness.select(vec![SelectionRange {
+        start: 0,
+        count: 100_000,
+    }]);
+    let reads = harness.reads.get();
+    let notifications = Rc::new(Cell::new(0));
+    let counted = notifications.clone();
+    let observer = harness
+        .cx
+        .update(|_, cx| cx.observe(&harness.view, move |_, _| counted.set(counted.get() + 1)));
+    let writes = harness.read(|surface| surface.renderer.counters().layout_writes);
+    let replacement = gpui::hsla(0.2, 0.4, 0.6, 0.8);
+    let inactive = gpui::hsla(0.3, 0.5, 0.7, 0.9);
+    harness.palette.set(SelectionColors {
+        content_active: replacement,
+        content_inactive: inactive,
+        ..harness.palette.get()
+    });
+    for _ in 0..2 {
+        harness.cx.update(|window, cx| {
+            harness.view.update(cx, |surface, cx| {
+                surface.refresh_selection_colors(window, cx);
+            });
+        });
+        harness.cx.run_until_parked();
+    }
+    assert_eq!(harness.reads.get(), reads + 2);
+    assert_eq!(notifications.get(), 1);
+    assert!(harness.quads(ACTIVE).is_empty());
+    assert!(harness.quads(replacement).len() >= 5);
+    assert_eq!(
+        harness.read(|surface| surface.renderer.counters().layout_writes),
+        writes
+    );
+    harness.update(|renderer, tree| renderer.change_focus(tree, Some(id(OTHER)), false));
+    assert!(harness.quads(inactive).len() >= 5);
+    drop(observer);
     Ok(())
 }

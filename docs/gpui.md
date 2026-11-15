@@ -3319,7 +3319,7 @@ feedback changes or cancels.
 
 ## System selection colours (SEL-COLOR)
 
-Selections fill with `NSColor.selectedTextBackgroundColor` when emphasised and
+Text selections fill with `NSColor.selectedTextBackgroundColor` when emphasised and
 `unemphasizedSelectedTextBackgroundColor` otherwise, both resolved inside
 `performAsCurrentDrawingAppearance` of the window's `effectiveAppearance` (light or
 dark, Increase Contrast, accent) and converted to sRGB with their alpha kept.
@@ -3333,8 +3333,12 @@ and the reader. A non-finite component or a failed conversion falls back that
 member alone to the old translucent blue, as do non-macOS builds and GPUI's test
 window.
 
-The renderer keeps the result as two `Copy` colours; paint only reads them. No
-render, layout or paint path calls `AppKit`. Emphasis: a TextInput is active iff
+List rows resolve `selectedContentBackgroundColor` and
+`unemphasizedSelectedContentBackgroundColor` through the same reader. Outline
+chevrons resolve `secondaryLabelColor` and `alternateSelectedControlTextColor` there
+too. Each failed member falls back independently (blue backgrounds, grey ordinary
+chevrons, white selected chevrons). The renderer keeps six `Copy` colours; paint only
+reads them. No render, layout or paint path calls `AppKit`. Emphasis: a TextInput is active iff
 the window is active, the surface holds GPUI focus and the input is the focus
 target. Selectable Text is active iff the window is active, the surface holds GPUI
 focus and no retained node is the focus target. A single-line TextInput hides its
@@ -3983,7 +3987,9 @@ single binary search starts the selection-range cursor, which then advances with
 logical row order: O(viewport rows + intersecting selection ranges) selection work,
 without expanding ranges into indices. Geometry retains the existing list index
 lookup costs. `highlight: "none"` suppresses these fills, independently of overlays.
-The system palette cached by SEL-COLOR supplies both colours. The list is emphasized
+The system palette cached by SEL-COLOR supplies the content-selection pair
+(`selectedContentBackgroundColor` / `unemphasizedSelectedContentBackgroundColor`),
+independently of the text-selection pair. The list is emphasized
 while its View or a descendant holds retained focus, the window is active and the
 surface holds GPUI focus; otherwise it uses the inactive colour.
 
@@ -4226,11 +4232,10 @@ stamped bounds, its committed declaration and its list's rows revision, and reco
   by row-height marker slot, pointing right when collapsed and down when expanded. It
   is built from four triangles with `Path::new` and `Path::push_triangle`
   (`gpui/src/scene.rs:803`, `:876`), so it tessellates nothing. It is drawn under the
-  row's clip, in `outline::CHEVRON_COLOR`, an opaque grey (lightness 0.55) between
-  `secondaryLabelColor` over light and over dark backgrounds, multiplied by the row's
-  opacity. LS-5 has no native selected-text colour: its fills are
-  `selectedTextBackgroundColor`, and rows keep their own text colour (the gallery's is
-  JS `selectedStyle`). Selected rows therefore keep the same grey. There is no rotation
+  row's clip, in the cached `secondaryLabelColor`, or
+  `alternateSelectedControlTextColor` on an emphasized selected row (the same
+  emphasis as LS-5), multiplied by the row's opacity. Unemphasized selected rows
+  keep the secondary label colour. There is no rotation
   animation, and the triangle never flips before JS commits.
 - a hit region with `Role::Disclosure` over the slot, clipped like row content, plus a
   `PaintedDisclosure {row, rows_revision, expanded}` record. The region neither

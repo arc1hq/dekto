@@ -48,21 +48,23 @@ fn a_failed_member_falls_back_alone() {
         unreachable!("finite components convert");
     };
     assert_eq!(
-        SelectionColors::resolved(blue, None),
+        SelectionColors::resolved(blue, None, None, None, None, None),
         SelectionColors {
             active: blue_color,
             inactive: FALLBACK,
+            ..SelectionColors::FALLBACK
         }
     );
     assert_eq!(
-        SelectionColors::resolved(None, grey),
+        SelectionColors::resolved(None, grey, None, None, None, None),
         SelectionColors {
             active: FALLBACK,
             inactive: grey_color,
+            ..SelectionColors::FALLBACK
         }
     );
     assert_eq!(
-        SelectionColors::resolved(None, None),
+        SelectionColors::resolved(None, None, None, None, None, None),
         SelectionColors::FALLBACK
     );
 }
@@ -74,4 +76,51 @@ fn a_window_without_an_appkit_view_reads_the_fallback() {
     let colors = window.update(|window, _| platform(window));
     assert_eq!(colors, SelectionColors::FALLBACK);
     assert!(close(colors.active.a, 0.35));
+}
+
+#[test]
+fn every_new_member_falls_back_independently() {
+    let valid = srgb(0.2, 0.4, 0.6, 0.7);
+    let color = valid.unwrap_or_else(|| unreachable!("finite colour"));
+    for failed in 0..4 {
+        let members = std::array::from_fn(|member| {
+            if member == failed {
+                srgb(f64::NAN, 0.0, 0.0, 1.0)
+            } else {
+                valid
+            }
+        });
+        let [
+            content_active,
+            content_inactive,
+            secondary_label,
+            alternate_selected_text,
+        ] = members;
+        let resolved = SelectionColors::resolved(
+            valid,
+            valid,
+            content_active,
+            content_inactive,
+            secondary_label,
+            alternate_selected_text,
+        );
+        let fallback = SelectionColors::FALLBACK;
+        let defaults = [
+            fallback.content_active,
+            fallback.content_inactive,
+            fallback.secondary_label,
+            fallback.alternate_selected_text,
+        ];
+        let actual = [
+            resolved.content_active,
+            resolved.content_inactive,
+            resolved.secondary_label,
+            resolved.alternate_selected_text,
+        ];
+        for (member, (actual, default)) in actual.into_iter().zip(defaults).enumerate() {
+            assert_eq!(actual, if member == failed { default } else { color });
+        }
+        assert_eq!(resolved.active, color);
+        assert_eq!(resolved.inactive, color);
+    }
 }

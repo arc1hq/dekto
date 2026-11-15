@@ -2273,6 +2273,8 @@ enclosing list row is selected and that list is emphasized (native emphasis sema
 reject it at decode; non-keep patches on them, on Raw or on a root fail with `kind`. A
 real change sets a new `NodeChange::selected_style` flag (plus `layout_style` when
 layout fields change), stored out of line so `Props` stays 64 bytes.
+List and OutlineList apps style selected-row text through `selectedStyle`; native
+does not flip label colours.
 
 ### 3.7 Role `tabpanel`
 

@@ -8,7 +8,7 @@
 //! column is the slot, reserved by leaves too, so leaf text aligns with sibling branch
 //! text. These dimensions are Tansy recommendations, not measured `AppKit` constants.
 use super::{Renderer, hit::PaintedDisclosure, list_logical::LogicalRow, props};
-use gpui::{Bounds, Hsla, Path, Pixels, Point, point, px};
+use gpui::{Bounds, Path, Pixels, Point, point, px};
 use std::collections::HashMap;
 use tansy_core::{
     ChangeSet, Disclosure, DisclosureAction, DisclosureInput, Event, EventKind, Modifiers, NodeId,
@@ -26,17 +26,6 @@ const CHEVRON: f32 = 8.0;
 
 /// Stroke width of the chevron's arms, measured across an arm, in points.
 const CHEVRON_STROKE: f32 = 1.5;
-
-/// One opaque grey between `secondaryLabelColor` over a light and over a dark window
-/// background. The renderer holds no appearance, and LS-5 has no native selected text
-/// colour to switch to (its fills are `selectedTextBackgroundColor`, under which the
-/// row keeps its own text colour), so selected rows use it too.
-pub(super) const CHEVRON_COLOR: Hsla = Hsla {
-    h: 0.0,
-    s: 0.0,
-    l: 0.55,
-    a: 1.0,
-};
 
 /// The native leading gutter of a mounted outline row, in points. Finite: core caps
 /// levels at 4096.
